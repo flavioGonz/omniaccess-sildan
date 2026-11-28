@@ -15,6 +15,7 @@ import { Pista } from "@/components/ui/pista";
 import { Tabla, type ColumnaTabla } from "@/components/ui/tabla";
 import { hace } from "@/lib/fechas";
 import { CajonComparacion, type PasoComparado } from "@/components/lpr/CajonComparacion";
+import { PestaniasLpr } from "@/components/lpr/PestaniasLpr";
 
 /**
  * Procesamiento LPR (así se llama desde el 25/11; antes «Lecturas de cámara»): el registro de lecturas de cada cámara LPR al lado de lo que recibió
@@ -271,6 +272,7 @@ export default function ProcesamientoLpr() {
                     <p className="text-[12px] text-muted-foreground leading-snug">El registro de cada cámara LPR comparado con lo que recibió OmniAccess y lo que releyó OmniVision.
                         {d?.estado && <> Se copia cada {Math.round(d.estado.cadaMs / 1000)} s · última copia {hace(d.estado.t)}.</>}</p>
                 </div>
+                <PestaniasLpr actual="lecturas" />
                 <Button variant="outline" onClick={() => setExportar(true)} disabled={!d?.camaras.length}><Download />Exportar informe</Button>
             </div>
 

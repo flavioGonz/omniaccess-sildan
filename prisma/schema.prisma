@@ -560,6 +560,35 @@ model HardwareMirror {
   @@unique([deviceId, hardwareId])
 }
 
+/// Una correccion por prefijo que el sistema HABRIA hecho, en sombra (28/11): no cambia el evento.
+/// Una lectura con un prefijo imposible o raro, que se parece a UNA matricula conocida. Queda anotada
+/// para que alguien mire la foto y diga si acerto; con eso se decide si la correccion se prende.
+model CorreccionSombra {
+  id          String    @id @default(cuid())
+  /// El AccessEvent de la lectura. Sin clave foranea: el historial se depura y esto es una medicion.
+  eventoId    String    @unique
+  cuando      DateTime
+  deviceId    String?
+  leida       String
+  sugerida    String
+  /// La distancia entre las dos (lib/chapas-parecidas): 0,35 una confusion tipica; 1 una letra cualquiera.
+  costo       Float
+  /// sin-departamento | prefijo-raro | formato-extranjero
+  motivo      String
+  /// La sugerida es una matricula del padron (si no, es una que se leyo varias veces).
+  padron      Boolean   @default(false)
+  /// Cuantas veces se habia leido la sugerida cuando se anoto.
+  lecturas    Int       @default(0)
+  /// bien | mal | duda: lo que dijo quien miro la foto. Nulo: sin revisar.
+  veredicto   String?
+  revisadaPor String?
+  revisadaAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([cuando])
+  @@index([veredicto, cuando])
+}
+
 model Setting {
   key       String   @id @unique
   value     String

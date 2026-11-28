@@ -1,0 +1,82 @@
+"use server";
+
+import { prisma } from "@/lib/prisma";
+import { getSession } from "@/app/actions/auth";
+import { leerObservados, vueltaDePrefijos, type ObservadosGuardados } from "@/lib/prefijos-servidor";
+import type { MotivoSombra } from "@/lib/prefijos-observados";
+
+/**
+ * Los prefijos observados y la corrección en sombra, para Procesamiento LPR (28/11). Las reglas
+ * están en lib/prefijos-observados; la cuenta la hace la vuelta del proceso de despachos
+ * (lib/prefijos-servidor). Acá se lee lo guardado y se anota el veredicto de quien miró la foto.
+ *
+ * El veredicto NO cambia el evento: es la medición con la que se decide si la corrección por
+ * prefijo se puede prender. Corregir un evento sigue siendo «Cargar matrícula».
+ */
+
+/** Los prefijos observados. Si todavía no hubo ninguna vuelta, hace una. */
+export async function prefijosObservados(): Promise<ObservadosGuardados | null> {
+    const ya = await leerObservados();
+    if (ya) return ya;
+    await vueltaDePrefijos();
+    return leerObservados();
+}
+
+export type Veredicto = "bien" | "mal" | "duda";
+export type FilaSombra = {
+    id: string; eventoId: string; cuando: string; camara: string | null;
+    leida: string; sugerida: string; costo: number; motivo: MotivoSombra; padron: boolean; lecturas: number;
+    veredicto: Veredicto | null; revisadaPor: string | null;
+    /** La foto del evento, si sigue en el historial. */
+    foto: string | null;
+};
+export type CuentasSombra = {
+    total: number; pendientes: number; bien: number; mal: number; duda: number;
+    /** Por motivo y por parecido: cuántas se revisaron y cuántas estaban bien. Es lo que dice si se puede prender. */
+    porMotivo: { clave: string; total: number; bien: number; mal: number }[];
+    porParecido: { clave: string; total: number; bien: number; mal: number }[];
+    desde: string | null;
+};
+
+const VEREDICTOS = ["bien", "mal", "duda"] as const;
+const tramo = (costo: number) => (costo <= 0.35 ? "Una confusión típica" : costo < 1 ? "Varias confusiones" : "Una letra cualquiera");
+
+/** Las correcciones en sombra, las más nuevas primero, con sus cuentas. */
+export async function correccionesSombra(f: { veredicto?: "pendientes" | Veredicto | "todas"; motivo?: string } = {}): Promise<{ filas: FilaSombra[]; cuentas: CuentasSombra }> {
+    const todas = await prisma.correccionSombra.findMany({ orderBy: { cuando: "desc" }, take: 5000 });
+    const cuentas: CuentasSombra = { total: todas.length, pendientes: 0, bien: 0, mal: 0, duda: 0, porMotivo: [], porParecido: [], desde: todas.length ? todas[todas.length - 1].cuando.toISOString() : null };
+    const m = new Map<string, { total: number; bien: number; mal: number }>(), p = new Map<string, { total: number; bien: number; mal: number }>();
+    const sumar = (mapa: typeof m, k: string, v: string | null) => { const x = mapa.get(k) || { total: 0, bien: 0, mal: 0 }; x.total++; if (v === "bien") x.bien++; if (v === "mal") x.mal++; mapa.set(k, x); };
+    for (const c of todas) {
+        if (c.veredicto === "bien") cuentas.bien++; else if (c.veredicto === "mal") cuentas.mal++; else if (c.veredicto === "duda") cuentas.duda++; else cuentas.pendientes++;
+        sumar(m, c.motivo, c.veredicto); sumar(p, tramo(c.costo), c.veredicto);
+    }
+    cuentas.porMotivo = [...m.entries()].map(([clave, v]) => ({ clave, ...v }));
+    cuentas.porParecido = [...p.entries()].map(([clave, v]) => ({ clave, ...v }));
+
+    const quiere = f.veredicto || "pendientes";
+    const vistas = todas.filter((c) => (quiere === "todas" || (quiere === "pendientes" ? !c.veredicto : c.veredicto === quiere)) && (!f.motivo || c.motivo === f.motivo)).slice(0, 300);
+    const [eventos, equipos] = await Promise.all([
+        prisma.accessEvent.findMany({ where: { id: { in: vistas.map((c) => c.eventoId) } }, select: { id: true, imagePath: true, snapshotPath: true } }),
+        prisma.device.findMany({ where: { id: { in: [...new Set(vistas.map((c) => c.deviceId).filter((x): x is string => !!x))] } }, select: { id: true, name: true } }),
+    ]);
+    const foto = new Map(eventos.map((e) => [e.id, e.snapshotPath || e.imagePath || null])), nombre = new Map(equipos.map((d) => [d.id, d.name]));
+    return {
+        cuentas,
+        filas: vistas.map((c) => ({
+            id: c.id, eventoId: c.eventoId, cuando: c.cuando.toISOString(), camara: c.deviceId ? nombre.get(c.deviceId) || null : null,
+            leida: c.leida, sugerida: c.sugerida, costo: c.costo, motivo: c.motivo as MotivoSombra, padron: c.padron, lecturas: c.lecturas,
+            veredicto: (VEREDICTOS as readonly string[]).includes(c.veredicto || "") ? (c.veredicto as Veredicto) : null, revisadaPor: c.revisadaPor, foto: foto.get(c.eventoId) || null,
+        })),
+    };
+}
+
+/** Lo que dijo quien miró la foto: acertó, no acertó, o no se puede saber. `null` lo deja sin revisar. */
+export async function veredictoSombra(id: string, veredicto: Veredicto | null): Promise<{ ok: boolean; error?: string }> {
+    if (veredicto !== null && !(VEREDICTOS as readonly string[]).includes(veredicto)) return { ok: false, error: "Ese veredicto no existe." };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- la sesión es el JWT crudo
+    const s: any = await getSession().catch(() => null);
+    const quien = s ? String(s.name || s.sub || "") || null : null;
+    const r = await prisma.correccionSombra.updateMany({ where: { id }, data: { veredicto, revisadaPor: veredicto ? quien : null, revisadaAt: veredicto ? new Date() : null } });
+    return r.count ? { ok: true } : { ok: false, error: "Esa corrección ya no está." };
+}

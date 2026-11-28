@@ -644,6 +644,20 @@ setInterval(async () => {
     try { const j = JSON.parse(r.body); if (j.cambios > 0) console.log(`[lotes] ${j.cambios} cambios sin firma en ${j.lotes} lotes`); else if (j.primera) console.log(`[lotes] primera foto: ${j.lotes} lotes`); } catch { /* respuesta rara: la próxima vuelta dirá */ }
 }, 60000);
 
+/**
+ * Los prefijos de matrícula observados y la corrección por prefijo en sombra (28/11). Cada cinco
+ * minutos se le pide a la aplicación una vuelta: cuenta qué prefijos se leen de verdad y anota
+ * —sin tocar ningún evento— las lecturas que habría corregido, para revisarlas con la foto en
+ * Procesamiento LPR. Si la aplicación no contesta, se saltea y prueba en la siguiente.
+ */
+const vueltaPrefijos = async () => {
+    const r = await getInternal("/api/lpr/prefijos/vuelta").catch(() => null);
+    if (!r || !r.ok) return;
+    try { const j = JSON.parse(r.body); if (j.anotadas > 0) console.log(`[prefijos] ${j.anotadas} correcciones en sombra (${j.mirados} eventos mirados${j.alDia ? "" : ", todavía con atraso"})`); } catch { /* respuesta rara */ }
+};
+setTimeout(vueltaPrefijos, 90_000);
+setInterval(vueltaPrefijos, 5 * 60_000);
+
 worker.on("completed", (j) => console.log(`[dispatch-worker] ✅ completed ${j.id}`));
 worker.on("failed", (j, e) => console.error(`[dispatch-worker] ❌ failed ${j && j.id}: ${e && e.message}`));
 worker.on("error", (e) => console.error(`[dispatch-worker] error: ${e && e.message}`));

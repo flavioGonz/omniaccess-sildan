@@ -155,6 +155,9 @@ export const ACCIONES: Record<string, Archivo> = {
     procesos: { defecto: P("mantenimiento"), por: { auditoriaProcesos: P("mantenimiento") } },
     // La lista reunida de Usuarios › Proveedores (28/11) es lectura del padrón: quien lo ve, la ve.
     proveedores: { defecto: P("visitas", "usuarios.editar"), por: { serviciosReunidos: P("usuarios") } },
+    // Prefijos observados y corrección en sombra (28/11): verlos es ver el historial; anotar el
+    // veredicto de una corrección pide lo mismo que corregir la matrícula de un evento.
+    prefijos: { defecto: P("historial"), por: { veredictoSombra: P("historial.exportar", "lpr.operar") } },
     provision: { defecto: P("dispositivos.editar") },
     "pwa-subs": { defecto: P("notificaciones") },
     "queue-schedules": { defecto: P("filas.config") },

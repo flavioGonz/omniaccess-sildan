@@ -53,6 +53,7 @@
  * Interior (Policía o Bomberos)». Lo distingue la foto (OmniVision: color, balizas, rotulado).
  */
 import { normalizarChapa } from "@/lib/formato-chapa";
+import { estadoDeBrasil } from "@/lib/chapa-brasil";
 
 export const DEPARTAMENTO: Record<string, string> = {
     A: "Canelones", B: "Maldonado", C: "Rocha", D: "Treinta y Tres", E: "Cerro Largo", F: "Rivera", G: "Artigas",
@@ -237,7 +238,7 @@ export type LecturaChapa = {
     extranjera: "Brasil" | "Argentina" | "Paraguay" | null;
     /** La frase para un desconocido: «Taxi de Montevideo», «Particular de Canelones», «Matrícula argentina». */
     frase: string;
-    /** La localidad, donde la segunda letra la dice y está publicada (hoy sólo Maldonado). */
+    /** La localidad, donde la segunda letra la dice y está publicada (hoy sólo Maldonado); en una brasileña, el estado. */
     localidad?: string | null;
     /**
      * Tiene forma de chapa uruguaya pero empieza con una letra que no es de ningún departamento
@@ -259,7 +260,9 @@ export function leerChapa(texto: string | null | undefined): LecturaChapa | null
     const p = n.plate;
     if (PAIS[n.formato]) {
         const pais = PAIS[n.formato]!;
-        return { departamento: null, categoria: null, confianza: null, extranjera: pais, frase: `Matrícula de ${pais}` };
+        // Brasil dice el estado por sus tres letras (lib/chapa-brasil): «Brasil (Rio Grande do Sul)».
+        const estado = n.formato === "BR" ? estadoDeBrasil(p) : null;
+        return { departamento: null, categoria: null, confianza: null, extranjera: pais, localidad: estado, frase: `Matrícula de ${pais}${estado ? ` (${estado})` : ""}` };
     }
     // AAA1234 puede ser también brasileña vieja; acá se la toma como uruguaya, que es lo que se ve en el barrio.
     const dep = DEPARTAMENTO[p[0]] || null;
