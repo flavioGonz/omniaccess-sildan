@@ -106,12 +106,15 @@ export function resumirPrefijos(conteos: ConteoChapa[]): ResumenPrefijos {
         if (c.ultima && (!v.ultima || c.ultima > v.ultima)) v.ultima = c.ultima;
         por.set(k, v);
     }
-    const prefijos = [...por.entries()].map(([prefijo, v]) => ({ prefijo, ...estadoDePrefijo(prefijo, v.motos * 2 > v.chapas), ...v }))
+    // Un prefijo con autos y motos se mira como lo que más tiene; empatado, como moto (SPA: la serie es de motos).
+    const prefijos = [...por.entries()].map(([prefijo, v]) => ({ prefijo, ...estadoDePrefijo(prefijo, v.motos * 2 >= v.chapas && v.motos > 0), ...v }))
         .sort((a, b) => a.prefijo.localeCompare(b.prefijo));
     return { prefijos, dosLetras, firmes, unaSolaVez };
 }
 
-export type MotivoSombra = "sin-departamento" | "prefijo-raro" | "formato-extranjero";
+export type MotivoSombra = "sin-departamento" | "fuera-del-mapa" | "prefijo-raro" | "formato-extranjero";
+/** A una chapa FIRME sólo se le discute el prefijo con confusiones típicas del OCR, no con una letra cualquiera. */
+export const COSTO_SOMBRA_FIRME = 0.7;
 export type Conocida = { plate: string; padron: boolean; lecturas: number };
 export type SugerenciaSombra = {
     sugerida: string;
@@ -126,17 +129,26 @@ export type SugerenciaSombra = {
 
 /**
  * Por qué una lectura es sospechosa por su prefijo, o null si no lo es.
- * `propias`: cuántas veces se leyó esa misma chapa. Una chapa firme no se discute: si se leyó tres
- * veces igual, lo raro no es la lectura sino el mapa.
+ * `propias`: cuántas veces se leyó esa misma chapa.
+ *
+ * Una chapa FIRME también puede ser una mala lectura, si la cámara se equivoca siempre igual. Medido
+ * el 28/11: en Montevideo aparecieron 17 chapas firmes con «SQ» (SQL 5, SQA 4, SQM 3…), una serie que
+ * no existe: son SDL, SDA, SDM —las series más comunes— con la D leída como Q. Por conteo, «SQ» no
+ * es raro; por el mapa, sí. Por eso el mapa se mira antes que la cuenta, y vale también para las
+ * firmes. Lo que NO vale para una firme es «raro en este sitio» ni «formato extranjero»: si se leyó
+ * tres veces igual y el mapa no la contradice, lo raro no es la lectura.
  */
 export function motivoDeSospecha(leida: string, propias: number, dosLetras: Record<string, number>): MotivoSombra | null {
     const p = limpia(leida), n = normalizarChapa(p);
     // Sólo lo que tiene forma exacta de chapa: lo que ya hubo que corregir por posición es otro asunto.
-    if (!n || n.plate !== p || propias >= LECTURAS_FIRME) return null;
-    if (n.formato === "BR" || n.formato === "AR" || n.formato === "PY") return "formato-extranjero";
+    if (!n || n.plate !== p) return null;
+    const firme = propias >= LECTURAS_FIRME;
+    if (n.formato === "BR" || n.formato === "AR" || n.formato === "PY") return firme ? null : "formato-extranjero";
     if (!ES_UY(n.formato)) return null;
-    if (leerChapa(p)?.sinDepartamento) return "sin-departamento";
-    return (dosLetras[p.slice(0, 2)] || 0) < PREFIJO_RARO ? "prefijo-raro" : null;
+    const e = estadoDePrefijo(p.slice(0, 3), n.formato === "UY_MOTO").estado;
+    if (e === "sin-departamento") return "sin-departamento";
+    if (e === "nuevo") return "fuera-del-mapa";
+    return !firme && (dosLetras[p.slice(0, 2)] || 0) < PREFIJO_RARO ? "prefijo-raro" : null;
 }
 
 /**
@@ -147,12 +159,15 @@ export function sugerirPorPrefijo(leida: string, c: { propias: number; dosLetras
     const p = limpia(leida);
     const motivo = motivoDeSospecha(p, c.propias, c.dosLetras);
     if (!motivo) return null;
+    // A una firme se le exige más: sólo confusiones típicas, y contra una chapa que se leyó MÁS que ella.
+    const firme = c.propias >= LECTURAS_FIRME, tope = firme ? COSTO_SOMBRA_FIRME : COSTO_SOMBRA;
     let a: (Conocida & { costo: number }) | null = null, b: number | null = null;
     for (const k of c.conocidas) {
-        if (k.plate === p) return null;                    // es una chapa conocida: no hay nada que corregir
+        if (k.plate === p) { if (k.padron) return null; continue; }   // es de alguien del padrón: no hay nada que corregir
         if (k.plate.length !== p.length) continue;         // el prefijo se corrige cambiando letras, no agregando
+        if (firme && !k.padron && k.lecturas <= c.propias) continue;
         const costo = costoEntre(p, k.plate);
-        if (costo > COSTO_SOMBRA) continue;
+        if (costo > tope) continue;
         if (!a || costo < a.costo) { b = a ? a.costo : b; a = { ...k, costo }; }
         else if (b === null || costo < b) b = costo;
     }
@@ -170,6 +185,7 @@ export function parecidoEnPalabras(costo: number): string {
 
 export const MOTIVO_DICE: Record<MotivoSombra, { rotulo: string; explica: string }> = {
     "sin-departamento": { rotulo: "Sin departamento", explica: "Empieza con una letra que no es de ningún departamento (van de la A a la S)." },
+    "fuera-del-mapa": { rotulo: "Fuera del mapa", explica: "Sus letras no son una serie particular ni una categoría que el mapa de prefijos conozca para ese departamento. Si la serie existe de verdad, hay que anotarla en el mapa." },
     "prefijo-raro": { rotulo: "Prefijo raro", explica: "Sus dos primeras letras casi no aparecen entre las chapas que se leen seguido en este sitio." },
     "formato-extranjero": { rotulo: "Formato extranjero", explica: "Tiene forma de chapa de Brasil, Argentina o Paraguay, se leyó una sola vez y se parece a una chapa conocida." },
 };

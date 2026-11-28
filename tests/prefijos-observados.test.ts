@@ -41,9 +41,12 @@ const dosLetras = { SD: 800, SC: 700, AB: 400, BE: 130 };
 
 test("sombra: qué lectura es sospechosa por su prefijo", () => {
     assert.equal(motivoDeSospecha("TDH1707", 1, dosLetras), "sin-departamento");
-    assert.equal(motivoDeSospecha("IDH1707", 1, dosLetras), "prefijo-raro", "ID casi no existe acá");
+    assert.equal(motivoDeSospecha("IAH1707", 1, dosLetras), "prefijo-raro", "IA está en el mapa (Paysandú), pero acá casi no se lee");
+    assert.equal(motivoDeSospecha("IAH1707", 3, dosLetras), null, "…y leída tres veces igual, no se discute");
+    assert.equal(motivoDeSospecha("IDH1707", 1, dosLetras), "fuera-del-mapa", "ID no es una serie que el mapa conozca");
+    assert.equal(motivoDeSospecha("SQL1707", 9, dosLetras), "fuera-del-mapa", "el mapa se mira antes que la cuenta, y vale para una firme: SQ no existe");
+    assert.equal(motivoDeSospecha("SDH1B07", 5, dosLetras), null, "una brasileña leída varias veces igual es una brasileña");
     assert.equal(motivoDeSospecha("SDH1707", 1, dosLetras), null, "SD es lo más común: el prefijo no dice nada");
-    assert.equal(motivoDeSospecha("IDH1707", 3, dosLetras), null, "leída tres veces igual, no se discute");
     assert.equal(motivoDeSospecha("SDH1B07", 1, dosLetras), "formato-extranjero", "tiene forma de chapa brasileña");
     assert.equal(motivoDeSospecha("5DH1707", 1, dosLetras), null, "lo que ya hubo que corregir por posición es otro asunto");
     assert.equal(motivoDeSospecha("B590612", 1, dosLetras), null, "una chapa vieja no tiene prefijo que mirar");
@@ -62,6 +65,13 @@ test("sombra: se sugiere sólo si hay UNA candidata clara entre las conocidas", 
     assert.equal(sugerirPorPrefijo("IDX1707", { propias: 1, dosLetras, conocidas: [{ plate: "SDX1707", padron: false, lecturas: 9 }, { plate: "ADX1707", padron: false, lecturas: 9 }] }), null);
     // Sin candidata cerca, nada.
     assert.equal(sugerirPorPrefijo("TZZ9999", { propias: 1, dosLetras, conocidas }), null);
+    // Una firme con un prefijo que no existe: SQL es SDL con la D leída como Q. Sólo contra una que se leyó más.
+    const q = sugerirPorPrefijo("SQL1707", { propias: 6, dosLetras, conocidas: [{ plate: "SQL1707", padron: false, lecturas: 6 }, { plate: "SDL1707", padron: false, lecturas: 40 }] });
+    assert.equal(q?.sugerida, "SDL1707");
+    assert.equal(q?.motivo, "fuera-del-mapa");
+    assert.equal(q?.costo, 0.35);
+    assert.equal(sugerirPorPrefijo("SQL1707", { propias: 6, dosLetras, conocidas: [{ plate: "SDL1707", padron: false, lecturas: 5 }] }), null, "la otra se leyó menos: no se sabe cuál es la mala");
+    assert.equal(sugerirPorPrefijo("SQL1707", { propias: 6, dosLetras, conocidas: [{ plate: "SXL1707", padron: false, lecturas: 40 }] }), null, "a una firme no se le cambia una letra cualquiera");
     // Una chapa conocida no se corrige, aunque su prefijo sea raro.
     assert.equal(sugerirPorPrefijo("IDH1707", { propias: 1, dosLetras, conocidas: [...conocidas, { plate: "IDH1707", padron: true, lecturas: 0 }] }), null);
     // El prefijo se corrige cambiando letras: una chapa de otro largo no es candidata.
