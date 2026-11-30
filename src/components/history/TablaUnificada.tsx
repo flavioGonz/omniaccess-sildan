@@ -986,8 +986,8 @@ export function TablaUnificada({ buscar, desde, hasta, tipos, identificacion = "
             )}
             {visionTruncado && <span className="tono-aviso">· el filtro OmniVision miró las 5.000 lecturas más nuevas que lo cumplen</span>}
             {sinVehiculo === "ocultar" && ocultosSinVehiculo > 0 && (
-                <span className="inline-flex items-center gap-1 tabular-nums" title="Disparos de la cámara sin chapa en los que OmniVision no vio ningún vehículo en la foto. No son accesos.">
-                    <span className="opacity-50">·</span><Ban size={11} /> {ocultosSinVehiculo.toLocaleString("es-UY")} sin vehículo ocultos
+                <span className="inline-flex items-center gap-1 tabular-nums" title="Disparos de la cámara sin chapa en los que OmniVision no vio ningún vehículo en la foto, y segundos avisos de un vehículo que la cámara sí leyó. No son accesos.">
+                    <span className="opacity-50">·</span><Ban size={11} /> {ocultosSinVehiculo.toLocaleString("es-UY")} sin vehículo o repetidos ocultos
                     {alVerSinVehiculo && <button type="button" onClick={alVerSinVehiculo} className="font-semibold text-[var(--accion)] hover:underline">ver</button>}
                 </span>
             )}

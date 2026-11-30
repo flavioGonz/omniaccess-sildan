@@ -36,7 +36,7 @@ export type LecturaLpr = {
     molde?: { i: number; de: string; a: string }[];
 };
 /** Las lecturas repetidas que el evento absorbió sin abrir uno nuevo, por capa de antirrebote. */
-export type AntirreboteLpr = { pasada?: number; rebote?: number; quieto?: number; hasta?: string };
+export type AntirreboteLpr = { pasada?: number; rebote?: number; quieto?: number; /** Avisos sin matrícula del mismo vehículo (lib-aviso-doble.js). */ doble?: number; hasta?: string };
 
 /** Lo que queda guardado en `AccessEvent.porque`. */
 export type PorqueLpr = {
@@ -65,6 +65,11 @@ export type PorqueLpr = {
     lectura?: LecturaLpr;
     /** Las lecturas repetidas que este evento absorbió. */
     antirrebote?: AntirreboteLpr;
+    /**
+     * Este evento es el aviso de más de un vehículo que la cámara avisó dos veces (lib-aviso-doble.js):
+     * de qué evento es gemelo y a cuántos segundos está (positivo: la lectura vino después).
+     */
+    doble?: { de: string; seg: number };
     /** En una reevaluación: qué decisión tenía el evento. */
     antes?: { decision: string; regla: ReglaLpr | null };
     fallas?: string[];
@@ -162,15 +167,17 @@ const horaCorta = (iso?: string) => { const d = iso ? new Date(iso) : null; retu
 function antirreboteDice(a: AntirreboteLpr | undefined): string | null {
     if (!a || typeof a !== "object") return null;
     const n = (x: unknown) => (typeof x === "number" && x > 0 ? Math.round(x) : 0);
-    const pasada = n(a.pasada), rebote = n(a.rebote), quieto = n(a.quieto), total = pasada + rebote + quieto;
-    if (!total) return null;
+    const pasada = n(a.pasada), rebote = n(a.rebote), quieto = n(a.quieto), doble = n(a.doble), total = pasada + rebote + quieto;
+    // El aviso doble no es una lectura repetida: es un aviso SIN matrícula del mismo vehículo. Va en su propia oración.
+    const dobleDice = doble ? `La cámara avisó ${doble === 1 ? "otra vez" : `${doble} veces más`} de este vehículo sin leerle la matrícula: OmniVision la leyó en ${doble === 1 ? "esa foto" : "esas fotos"} y es la misma, así que no ${doble === 1 ? "se cuenta" : "se cuentan"} aparte.` : "";
+    if (!total) return dobleDice || null;
     const capas = [
         pasada ? `${pasada} de la misma pasada (la cámara avisó otra vez a los pocos segundos)` : "",
         rebote ? `${rebote} recibida${rebote === 1 ? "" : "s"} casi al mismo tiempo` : "",
         quieto ? `${quieto} con el vehículo quieto frente a la cámara` : "",
     ].filter(Boolean);
     const hasta = horaCorta(a.hasta);
-    return `Este evento absorbió ${total} lectura${total === 1 ? "" : "s"} repetida${total === 1 ? "" : "s"} del mismo vehículo, que no abri${total === 1 ? "ó" : "eron"} un evento nuevo: ${enLista(capas)}${hasta ? `. La última, a las ${hasta}` : ""}.`;
+    return `Este evento absorbió ${total} lectura${total === 1 ? "" : "s"} repetida${total === 1 ? "" : "s"} del mismo vehículo, que no abri${total === 1 ? "ó" : "eron"} un evento nuevo: ${enLista(capas)}${hasta ? `. La última, a las ${hasta}` : ""}.` + (dobleDice ? ` ${dobleDice}` : "");
 }
 
 export type FrasePorque = {
@@ -222,7 +229,8 @@ export function fraseDelPorque(crudo: unknown): FrasePorque {
     return {
         hay: true,
         regla: REGLA_DICE[p.regla],
-        frase: fraseDeRegla(p.regla, p.de || null, unica),
+        // El aviso de más de un vehículo que la cámara avisó dos veces: lo que importa decir es eso, no «no se leyó».
+        frase: p.doble ? `Es el mismo vehículo que la lectura de ${Math.abs(p.doble.seg) < 1 ? "ese mismo segundo" : `${Math.abs(p.doble.seg)} s ${p.doble.seg > 0 ? "después" : "antes"}`}: la cámara avisó dos veces, y en este aviso no leyó la matrícula. OmniVision la leyó en la foto y es la misma. No cuenta como un paso aparte.` : fraseDeRegla(p.regla, p.de || null, unica),
         // Corregida por OmniVision: la cámara SÍ había leído, así que «la cámara no la leyó» sería falso.
         // Sin lectura: «la leyó la lectora» al lado de «no se leyó la matrícula» se contradice. La lectora avisó, no leyó.
         camino: p.regla === "sin-lectura" ? (p.camino === "ANPR" ? "La lectora de la cámara (ANPR) avisó el paso, sin matrícula." : p.camino === "RTSP" ? "OmniVision vio el paso en el video de la cámara, sin matrícula." : null)

@@ -293,7 +293,7 @@ function lecturaDe(l) {
 }
 
 /** Las capas de antirrebote: qué lecturas repetidas NO abrieron un evento nuevo, y por qué. */
-const CAPAS = new Set(["pasada", "rebote", "quieto"]);
+const CAPAS = new Set(["pasada", "rebote", "quieto", "doble"]);
 const SQL_REPETICION = `UPDATE "AccessEvent"
    SET porque = porque || jsonb_build_object('antirrebote', coalesce(porque->'antirrebote', '{}'::jsonb)
                 || jsonb_build_object($2::text, coalesce((porque->'antirrebote'->>$2)::int, 0) + 1, 'hasta', $3::text))
@@ -305,6 +305,7 @@ const SQL_REPETICION = `UPDATE "AccessEvent"
  *   pasada  la misma matrícula en la misma cámara a los pocos segundos: la cámara manda el aviso dos veces
  *   rebote  la misma matrícula recibida casi al mismo tiempo, venga de la cámara que venga
  *   quieto  el vehículo quedó parado frente a la cámara y lo sigue leyendo: es el mismo, no una pasada nueva
+ *   doble   la cámara avisó dos veces del mismo vehículo, una sin matrícula y otra leída (lib-aviso-doble.js)
  *
  * Una sola consulta y sin leer antes. No tira: es un dato de la ficha, no puede frenar una lectura.
  * Sólo toca eventos que ya tienen porqué (los anteriores a esto no se «inventan» uno a medias).

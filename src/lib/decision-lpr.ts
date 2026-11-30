@@ -45,7 +45,7 @@ export type ReevaluacionLpr = EvaluacionLpr & {
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const L = require("../../lib-decision-lpr.js") as {
     evaluar(prisma: unknown, o: { chapa: string; instante: Date; camino: CaminoLpr; camara?: "blanca" | "negra" | null; sinLeer?: boolean; antes?: unknown; decisionAnterior?: string | null; lectura?: LecturaCruda | null }): Promise<EvaluacionLpr>;
-    anotarRepeticion(prisma: unknown, eventoId: string, capa: "pasada" | "rebote" | "quieto", hasta?: Date | number | string): Promise<boolean>;
+    anotarRepeticion(prisma: unknown, eventoId: string, capa: "pasada" | "rebote" | "quieto" | "doble", hasta?: Date | number | string): Promise<boolean>;
     lecturaDe(l: LecturaCruda | null | undefined): LecturaLpr | null;
     reevaluar(prisma: unknown, o: { eventoId: string; chapa: string; camino: CaminoLpr; lectura?: LecturaCruda | null }): Promise<ReevaluacionLpr | null>;
     corregirPorRelectura(prisma: unknown, o: { eventoId: string; omni: string; confianza?: number | null }): Promise<{ aplicar: boolean; motivo: string; r?: ReevaluacionLpr; camara?: string }>;

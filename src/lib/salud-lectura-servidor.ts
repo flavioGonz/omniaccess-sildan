@@ -37,17 +37,20 @@ export const diaDelBarrio = (t: Date = new Date()) => new Intl.DateTimeFormat("e
 
 /** Con cuántas lecturas en noventa días una matrícula es «conocida» aunque no sea del padrón (la regla de lib/prefijos-observados). */
 const LECTURAS_CONOCIDA = 5;
-/** Un aviso sin matrícula a esta distancia de una lectura de la misma cámara es el mismo vehículo. */
-const DOBLE_SEG = 3;
+/** La ventana del aviso doble: la de «la misma pasada» (lib-aviso-doble.js). */
+const DOBLE_SEG = 20;
 
 /**
  * Cuenta los eventos de las lectoras desde `desde`, por cámara, día del barrio y franja.
  *
  * Dos cosas que salieron de medir el lab y que cambian la cuenta:
  *   · EL AVISO DOBLE. La lectora a veces manda dos avisos del mismo vehículo, uno sin matrícula y
- *     otro leído, a un segundo de distancia. En una semana: 131 de las 509 «sin lectura» de «LPR
- *     Entrada» eran eso. Contarlas como fallas le sumaba un cuarto a lo que la cámara deja sin leer.
- *     No cuentan como captura ni como sin lectura; se guardan aparte (`dobles`).
+ *     otro leído, con segundos de diferencia. No cuentan como captura ni como sin lectura; se
+ *     guardan aparte (`dobles`). Es doble SÓLO con prueba: el que marcó lib-aviso-doble.js, o el
+ *     que cumple su misma condición (OmniVision leyó en esa foto la matrícula de una lectura de la
+ *     misma cámara a menos de 20 s). La primera versión contaba como doble todo aviso sin matrícula
+ *     a 3 s de una lectura, y medido eso se equivocaba entre 1 de cada 6 y 1 de cada 3 veces: eran
+ *     otro vehículo, pegado al primero, que la cámara de verdad no leyó.
  *   · QUIÉN SE EQUIVOCA. Que la cámara y OmniVision no coincidan no dice cuál leyó mal. Cuando sólo
  *     una de las dos lecturas es una matrícula conocida (del padrón, o leída cinco veces en noventa
  *     días), la equivocada es la otra. En «LPR Salida»: 146 veces la cámara, 87 OmniVision.
@@ -93,12 +96,14 @@ export async function contar(desde: Date): Promise<FilaSalud[]> {
                  (e."plateDetected" IS NULL OR e."plateDetected" = ANY(${SIN_LEER}) OR c.completada) IS TRUE AS sin) s
           LEFT JOIN "Relectura" r ON r."accessEventId" = e.id
           CROSS JOIN LATERAL (SELECT
-                 (s.sin AND EXISTS (SELECT 1 FROM "AccessEvent" b
-                                     WHERE b."deviceId" = e."deviceId" AND b."accessType" = 'PLATE' AND b.id <> e.id
+                 (jsonb_typeof(e.porque->'doble') = 'object'
+                  OR (s.sin AND r.plate IS NOT NULL AND EXISTS (SELECT 1 FROM "AccessEvent" b
+                                     WHERE b."deviceId" = e."deviceId" AND b."accessType" = 'PLATE' AND b.id <> e.id AND b."sinVehiculo" = false
                                        AND b."timestamp" BETWEEN e."timestamp" - make_interval(secs => ${DOBLE_SEG}) AND e."timestamp" + make_interval(secs => ${DOBLE_SEG})
                                        AND b."plateDetected" IS NOT NULL AND NOT (b."plateDetected" = ANY(${SIN_LEER}))
                                        AND COALESCE(b.details, '') NOT LIKE '%Leída por OmniVision (la cámara no leyó)%'
-                                       AND (b.porque->>'camino' IS DISTINCT FROM 'RELECTURA' OR jsonb_typeof(b.porque->'corregida') = 'object'))) AS doble,
+                                       AND (b.porque->>'camino' IS DISTINCT FROM 'RELECTURA' OR jsonb_typeof(b.porque->'corregida') = 'object')
+                                       AND upper(regexp_replace(COALESCE(b.porque->'corregida'->>'leida', b."plateDetected"), '[^A-Za-z0-9]', '', 'g')) = upper(regexp_replace(r.plate, '[^A-Za-z0-9]', '', 'g'))))) IS TRUE AS doble,
                  (NOT s.sin AND r.estado = 'LEIDA') IS TRUE AS comparada,
                  upper(regexp_replace(COALESCE(r.plate, ''), '[^A-Za-z0-9]', '', 'g')) AS omni,
                  upper(regexp_replace(COALESCE(s.original, ''), '[^A-Za-z0-9]', '', 'g')) AS cam) x
@@ -107,7 +112,8 @@ export async function contar(desde: Date): Promise<FilaSalud[]> {
                  (x.comparada AND x.omni <> x.cam AND EXISTS (SELECT 1 FROM conocidas k WHERE k.p = x.omni)) AS omni_conocida,
                  (x.comparada AND x.omni <> x.cam AND EXISTS (SELECT 1 FROM conocidas k WHERE k.p = x.cam)) AS cam_conocida,
                  (x.comparada AND x.omni <> x.cam) AS distinta) y
-         WHERE e."accessType" = 'PLATE' AND e."timestamp" >= ${desde} AND e."sinVehiculo" = false
+         -- Los disparos sin vehículo no cuentan; los avisos dobles tampoco, pero se traen para poder decir cuántos fueron.
+         WHERE e."accessType" = 'PLATE' AND e."timestamp" >= ${desde} AND (e."sinVehiculo" = false OR jsonb_typeof(e.porque->'doble') = 'object')
            -- Lo que escribe la pasarela por una interior que mira un acceso no es una captura del ANPR.
            AND COALESCE(e.details, '') NOT LIKE '%RTSP Detect%'
          GROUP BY 1, 2, 3`;

@@ -483,6 +483,9 @@ model AccessEvent {
   createdAt     DateTime        @default(now())
   /// La cámara no leyó chapa y OmniVision no vio ningún vehículo en la foto (Relectura SIN_VEHICULO):
   /// un disparo falso. El historial lo oculta por defecto (23/10). Lo marca vision-relectura.js.
+  /// Desde el 30/11 tambien lo lleva el aviso de mas de un vehiculo que la camara aviso dos veces
+  /// (lib-aviso-doble.js; el porque dice de cual es gemelo): es «una captura que no es un vehiculo
+  /// que contar», y se oculta por el mismo camino.
   sinVehiculo   Boolean         @default(false)
   /// Por qué se decidió (30/11, lib-decision-lpr.js): la regla que decidió, el camino por el que llegó
   /// la lectura, de quién es la matrícula, lo que dijo la cámara de su lista y qué pasó con la barrera.

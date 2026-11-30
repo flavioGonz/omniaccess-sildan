@@ -34,6 +34,7 @@ const { achicarEscena } = require("./lib-escena");
 // servidor, la corrección a mano y la relectura (lista negra, padrón, proveedores, invitados).
 const { evaluar: evaluarDecision, anotarRepeticion } = require("./lib-decision-lpr");
 const { mapaQuePersiste, esperarCarga } = require("./lib-antirrebote");
+const { juntarLeida } = require("./lib-aviso-doble");
 const { contextoDeLectura, busquedaPrendida } = require("./lib-contexto-vigilancia");
 const { captureForDevice: captureIntrusion } = require("./lib-intrusion-capture");
 const { getVehicleColorName, getVehicleBrandName } = require("./hikvision-codes");
@@ -1648,6 +1649,15 @@ const handleWebhook = async (req, res, logPrefix) => {
         const enMemoria = ultimoEventoLpr.get(claveEvento);
         if (enMemoria) { enMemoria.eventoId = event.id; ultimoEventoLpr.guardar(claveEvento); }
         if (!isUnknown) eventoDeChapa.set(finalPlate, event.id);
+        // El aviso doble (lib-aviso-doble.js): si la cámara ya había avisado de este mismo vehículo sin
+        // matrícula y OmniVision leyó ésta en esa foto, aquel aviso sobra. Va al costado, sin demorar
+        // nada; y se repite a los ocho segundos, porque la relectura del otro puede terminar después.
+        if (!isUnknown) {
+            const juntar = () => juntarLeida(prisma, event.id).then((hechos) => {
+                for (const j of hechos) { console.log(`${logPrefix} Aviso doble: ${j.dobleId} es el mismo vehículo que ${j.gemeloId}`); if (global.io) global.io.emit("lectura_descartada", { accessEventId: j.dobleId, motivo: "aviso-doble", de: j.gemeloId }); }
+            }).catch(() => { });
+            juntar(); setTimeout(juntar, 8000).unref();
+        }
 
         // Recorrido del vehiculo: se registra al costado, sin demorar la barrera.
         registrarAvistamiento({

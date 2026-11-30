@@ -27,6 +27,7 @@
 const sharp = require("sharp");
 const { normalizarChapa } = require("./lib-chapa");
 const { reevaluar, corregirPorRelectura } = require("./lib-decision-lpr");
+const { juntarSinLeer } = require("./lib-aviso-doble");
 const http = require("http");
 
 /**
@@ -410,7 +411,19 @@ function iniciar({ prisma, subir, ajuste, log, vision, activa, permitidas = () =
         }, ev.rid, esDoble(ev));
         if (mejor && (estado === "LEIDA" || estado === "DUDOSA")) {
             // La cámara no leyó: se valida con lo que leyó OmniVision. La cámara leyó otra cosa: se corrige, si corresponde.
-            try { if (esDoble(ev)) await corregirPorPadron(ev.id, mejor); else await validarPorPadron(ev.id, mejor, unicas); }
+            try {
+                if (esDoble(ev)) await corregirPorPadron(ev.id, mejor);
+                else {
+                    // ¿Es el segundo aviso de un vehículo que la cámara sí leyó? Entonces no hay nada que
+                    // completar: se oculta y queda anotado en la lectura (lib-aviso-doble.js).
+                    const j = await juntarSinLeer(prisma, ev.id, mejor.plate);
+                    if (j) {
+                        contadores.dobles = (contadores.dobles || 0) + 1;
+                        emitir("lectura_descartada", { accessEventId: j.dobleId, motivo: "aviso-doble", de: j.gemeloId });
+                        log(`relectura: aviso doble, es el mismo vehículo que una lectura a ${Math.abs(j.seg)} s`);
+                    } else await validarPorPadron(ev.id, mejor, unicas);
+                }
+            }
             catch (e) { log("relectura: no se pudo validar por padrón:", e.message); }
         }
         contadores.hechas++; contadores.msUltima = Date.now() - t0;

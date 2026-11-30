@@ -360,9 +360,9 @@ export function BarraFiltros({ f, cambiar, limpiar, puestos, camarasDisponibles,
                 </div>
                 {visionPuesta > 0 && <button type="button" onClick={() => cambiar("vision", [])} className="text-[12px] font-semibold tono-accion">Quitar este filtro</button>}
                 <div className="border-t border-border pt-2">
-                    <Titulo>Disparos sin vehículo</Titulo>
+                    <Titulo>Disparos sin vehículo y avisos dobles</Titulo>
                     <p className="text-[11px] text-muted-foreground leading-snug mt-1 mb-1.5">
-                        La cámara disparó sin leer chapa y OmniVision no vio ningún vehículo en la foto (de noche, luces y reflejos). No son accesos: por defecto no se muestran.
+                        La cámara disparó sin leer chapa y OmniVision no vio ningún vehículo en la foto (de noche, luces y reflejos), o era el segundo aviso de un vehículo que la cámara sí leyó. No son accesos: por defecto no se muestran.
                     </p>
                     <div className="flex flex-wrap gap-1.5">
                         {([["ocultar", "Ocultar"], ["mostrar", "Mostrar"], ["solo", "Sólo esos"]] as const).map(([v, t]) => (
