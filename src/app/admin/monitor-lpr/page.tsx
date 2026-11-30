@@ -7,8 +7,9 @@ import { useEffect, useState, useMemo, useRef, memo, useCallback, createContext,
 import { io, Socket } from "socket.io-client";
 import { useRouter } from "next/navigation";
 import { getAccessEvents, getLastEventPerDevice, relecturasDeEventos } from "@/app/actions/history";
-import { leerMonitorLpr } from "@/app/actions/monitor-lpr";
-import { atencionDe, esSinLeer, ESPERA_RELECTURA_MS, POR_SENTIDO, recorteDeCamara, resultadoDe, sumarDelVivo, TOPE_POR_SENTIDO, unirLecturas, type Sentido } from "@/lib/monitor-lpr";
+import { leerFrecuentes, leerMonitorLpr } from "@/app/actions/monitor-lpr";
+import { FrecuentesSinRegistrar } from "@/components/monitor/FrecuentesSinRegistrar";
+import { atencionDe, esSinLeer, ESPERA_RELECTURA_MS, fraseDeFrecuencia, POR_SENTIDO, recorteDeCamara, resultadoDe, sumarDelVivo, TOPE_POR_SENTIDO, unirLecturas, type Sentido } from "@/lib/monitor-lpr";
 import { conAncho } from "@/lib/ancho-foto";
 import { buscarParecidas, sugerenciasParecidas, type DelPadron, type Vista } from "@/app/actions/matriculas-parecidas";
 import type { Parecida } from "@/lib/chapas-parecidas";
@@ -35,6 +36,7 @@ import { getAnalyticsGeometryBatch, type DetItem } from "@/app/actions/detection
 import {
     Car,
     ChevronDown,
+    Repeat,
     CheckCircle2,
     Ban,
     Siren,
@@ -152,6 +154,8 @@ function useRelectura(ev: any): RelecturaEvento | null {
 /** Cuánto se sigue esperando la relectura de una NO_LEIDA nueva, y cada cuánto se pregunta. */
 const RELECTURA_ESPERA_MAX_MS = 120_000;
 const RELECTURA_SONDEO_MS = 3_000;
+/** Con el vivo andando, el servidor avisa cuando la relectura está lista: el sondeo queda de respaldo, espaciado. */
+const RELECTURA_SONDEO_CON_VIVO_MS = 15_000;
 function tipoDeteccion(event: any, watch?: any, comp?: Comportamiento): TipoMeta | null {
     const clase = claseDeLectura(event?.user, watch?.category);
     /* Proveedor de un lote que entra por su matrícula (26/11, lib-proveedores): no es una persona del
@@ -749,6 +753,8 @@ const VehicleCard = memo(function VehicleCard({ event, onRegister, platesWithPar
                             {/* Cómo se leyó y con qué confianza: ANPR de la cámara o RTSP Detect del contenedor. Discreto: es un dato de calidad, no la captura. */}
                             {rotuloLectura(event.details) && <span className="shrink-0 tabular-nums">&middot; {rotuloLectura(event.details)}</span>}
                             {at.motivo && !watchStyle && <span className={cn("shrink-0 font-semibold", at.nivel === "alerta" ? "tono-mal" : "tono-aviso")}>&middot; {at.motivo}</span>}
+                            {/* No es de nadie y vuelve: se dice, sin hacer ruido. La decisión se toma en «Frecuentes». */}
+                            {event.frecuencia?.dias && !watchStyle && <span className="shrink-0 inline-flex items-center gap-1 font-semibold text-foreground" title="Matrícula sin registrar que se leyó en varios días distintos. Está en «Frecuentes», arriba, para registrarla o sacarla de la lista."><Repeat size={11} className="text-muted-foreground" /> Vino {fraseDeFrecuencia(event.frecuencia.dias)}</span>}
                         </div>
                     </div>
                     {/* Las acciones, todas del mismo gris: el azul aparece al pasar. Antes eran cinco colores. */}
@@ -963,6 +969,12 @@ export default function MonitorLPR() {
     const [opciones, setOpciones] = useState<{ colors: string[]; types: string[] }>({ colors: [], types: [] });
     /** Cuándo contestó bien el servidor por última vez: con eso se dice si lo que se ve está al día. */
     const [ultimaBuena, setUltimaBuena] = useState(0);
+    /** Las que vienen seguido y no están registradas: el número del botón, y la bandeja. */
+    const [verFrecuentes, setVerFrecuentes] = useState(false);
+    const [frecuentes, setFrecuentes] = useState<number | null>(null);
+    const contarFrecuentes = useCallback(() => { leerFrecuentes({ deviceIds: idsAreaRef.current }).then((r) => { if (r?.ok) setFrecuentes(r.total); }).catch(() => { }); }, []);
+    // Cambia poco (se cuenta por días): al entrar y cada diez minutos alcanza.
+    useEffect(() => { const t0 = setTimeout(contarFrecuentes, 1500); const iv = setInterval(() => { if (!document.hidden) contarFrecuentes(); }, 600_000); return () => { clearTimeout(t0); clearInterval(iv); }; }, [contarFrecuentes]);
     const [lastCapByDev, setLastCapByDev] = useState<Record<string, any>>({});
     const [isConnected, setIsConnected] = useState(false);
     const [devices, setDevices] = useState<Device[]>([]);
@@ -1232,6 +1244,19 @@ export default function MonitorLPR() {
             });
         });
 
+        // La relectura de OmniVision está lista (30/11): se la va a buscar ya, sin esperar al sondeo.
+        // Las que llegan juntas (una tanda del worker) se piden en un solo viaje.
+        let porPedir: string[] = [], tPedir: ReturnType<typeof setTimeout> | null = null;
+        newSocket.on("relectura_lista", (d: { accessEventId?: string }) => {
+            const id = d?.accessEventId; if (!id) return;
+            porPedir.push(id);
+            if (tPedir) return;
+            tPedir = setTimeout(() => {
+                const ids = [...new Set(porPedir)]; porPedir = []; tPedir = null;
+                relecturasDeEventos(ids).then((m) => { if (Object.keys(m).length) setRelecturas((r) => ({ ...r, ...m })); }).catch(() => { });
+            }, 300);
+        });
+
         // OmniVision leyó una NO_LEIDA y la chapa es de alguien del padrón (26/11, vision-relectura):
         // el evento pasa a válido. Se actualiza en su lugar —la chapa, la persona y la decisión—, sin
         // volver a contarlo: ya estaba en el total, sólo cambia de denegado a permitido.
@@ -1315,9 +1340,10 @@ export default function MonitorLPR() {
     const lprDevs = useMemo(() => devices.filter((x: any) => fa.enArea(x.id)), [devices, fa.enArea]);
     // Al cambiar el área: los ids nuevos y se vuelve a pedir enseguida (no al próximo refresco).
     const claveIds = fa.filtrando ? lprDevs.map((x: any) => x.id).sort().join(",") : "";
+    const idsDelArea = useMemo(() => (fa.filtrando ? (claveIds ? claveIds.split(",") : []) : null), [fa.filtrando, claveIds]);
     useEffect(() => {
         idsAreaRef.current = fa.filtrando ? (claveIds ? claveIds.split(",") : []) : null;
-        if (devices.length) pedirDeCero();
+        if (devices.length) { pedirDeCero(); contarFrecuentes(); }
     }, [claveIds, fa.filtrando, devices.length]); // eslint-disable-line react-hooks/exhaustive-deps
     // Las LPR de adentro (sentido INTERIOR, 26/11) se ven junto a las entradas, marcadas: su cuadro y su
     // última lectura, pero sus lecturas no entran a la lista ni a la foto grande de «Entradas».
@@ -1347,9 +1373,9 @@ export default function MonitorLPR() {
         const iv = setInterval(() => {
             if (Date.now() - desde > RELECTURA_ESPERA_MAX_MS) { clearInterval(iv); return; }
             relecturasDeEventos(esperando).then((m) => { if (Object.keys(m).length) setRelecturas((r) => ({ ...r, ...m })); }).catch(() => {});
-        }, RELECTURA_SONDEO_MS);
+        }, isConnected ? RELECTURA_SONDEO_CON_VIVO_MS : RELECTURA_SONDEO_MS);
         return () => clearInterval(iv);
-    }, [esperando.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [esperando.join(","), isConnected]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const lastByCam = useMemo(() => {
         const m: Record<string, any> = {};
@@ -1466,6 +1492,11 @@ export default function MonitorLPR() {
                                 {/* Cámaras que esperan una decisión (sin confirmar o confirmadas sin resolver). */}
                                 {(alarmas.porCamara.size + alarmas.atencion.size) > 0 && <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full pleno-mal text-[9px] font-bold flex items-center justify-center">{new Set([...alarmas.porCamara.keys(), ...alarmas.atencion]).size}</span>}
                             </button>
+                            {/* Las que vuelven y no son de nadie (30/11). El número va en neutro: no es una alarma, es trabajo por hacer. */}
+                            <button onClick={() => setVerFrecuentes(true)} title="Matrículas sin registrar que vienen seguido: para registrarlas o sacarlas de la lista" className="relative h-[30px] px-2.5 rounded-md inline-flex items-center gap-1.5 text-[12px] font-semibold text-muted-foreground hover:text-foreground hover:bg-background transition-colors">
+                                <Repeat size={15} /><span className="hidden 2xl:inline">Frecuentes</span>
+                                {!!frecuentes && <span className="min-w-[18px] h-[16px] px-1 rounded-full bg-foreground/75 text-background text-[10px] font-bold flex items-center justify-center tabular-nums">{frecuentes > 99 ? "99+" : frecuentes}</span>}
+                            </button>
                             {/* Con el rótulo a la vista: sólo el escudo no se reconocía como la lista negra (San Nicolás, 15/10). */}
                             <button onClick={() => setShowWatch(true)} title="Lista negra" className="relative h-[30px] px-2.5 rounded-md inline-flex items-center gap-1.5 text-[12px] font-semibold text-muted-foreground hover:text-foreground hover:bg-background transition-colors">
                                 <ShieldAlert size={15} /><span className="hidden 2xl:inline">Lista negra</span>
@@ -1515,9 +1546,13 @@ export default function MonitorLPR() {
                 {/* Registrar pregunta primero qué es la matrícula (persona del barrio o seguimiento)
                     y recién ahí abre el cajón que corresponde. Antes abría el alta vieja de persona. */}
                 <FichaMatriculaDrawer plate={fichaInterior} abierto={!!fichaInterior} onCerrar={() => setFichaInterior(null)} />
+                <FrecuentesSinRegistrar abierto={verFrecuentes} alCerrar={() => setVerFrecuentes(false)} deviceIds={idsDelArea}
+                    alRegistrar={(p) => { setVerFrecuentes(false); openRegister(p); }}
+                    alInvestigar={(p) => { setVerFrecuentes(false); setFichaInterior(p); }}
+                    alCambiar={setFrecuentes} />
                 <RegistrarMatricula plate={registerOpen ? registerInit?.plate || null : null}
                     alCerrar={() => { setRegisterOpen(false); setRegisterInit(undefined); }}
-                    alTerminar={() => { loadInitialData(); refreshWatch(); }}
+                    alTerminar={() => { loadInitialData(); refreshWatch(); contarFrecuentes(); }}
                     units={units} groups={groups} devices={devices} parkingSlots={parkingSlots} />
         </TooltipProvider>
         </RelecturasCtx.Provider>

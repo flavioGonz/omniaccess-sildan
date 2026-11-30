@@ -247,6 +247,10 @@ function iniciar({ prisma, subir, ajuste, log, vision, activa, permitidas = () =
             const r = await prisma.accessEvent.updateMany({ where: { id, plateDetected: { in: NO_LEIDAS } }, data: { sinVehiculo: true } }).catch(() => ({ count: 0 }));
             if (r.count) emitir("lectura_descartada", { accessEventId: id, motivo: "sin-vehiculo" });
         }
+        /* La relectura está lista (30/11): el monitor la va a buscar en el momento. Antes le preguntaba
+           al servidor cada 3 s por cada lectura que la esperaba. Sólo va el id: lo que se muestra (de
+           quién es la chapa, si está en la lista negra, las fotos) lo arma la aplicación al pedirla. */
+        emitir("relectura_lista", { accessEventId: id, estado: datos.estado });
     }
 
     /**

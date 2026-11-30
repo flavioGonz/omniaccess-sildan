@@ -100,3 +100,32 @@ test("el recorte de la chapa sale del detalle que escribió la cámara", () => {
     assert.equal(recorteDeCamara("Marca: X"), null);
     assert.equal(recorteDeCamara(null), null);
 });
+
+// ───────── Frecuentes sin registrar ─────────
+import { conIgnorada, fraseDeFrecuencia, leerIgnoradas, normalizarChapa, TOPE_IGNORADAS } from "@/lib/monitor-lpr";
+
+test("la frecuencia se dice en días, que es como se cuenta", () => {
+    assert.equal(fraseDeFrecuencia(4), "4 de los últimos 7 días");
+    assert.equal(fraseDeFrecuencia(7), "los 7 días de la última semana");
+});
+
+test("«no es de acá»: la lista se guarda normalizada, sin repetidos, y aguanta basura", () => {
+    assert.deepEqual(leerIgnoradas('["sbc 1234","SBC1234","x",null,123456]'), ["SBC1234", "123456"]);
+    assert.deepEqual(leerIgnoradas("no es json"), []);
+    assert.deepEqual(leerIgnoradas('{"a":1}'), []);
+    assert.deepEqual(leerIgnoradas(null), []);
+    assert.equal(normalizarChapa(" sbc-12.34 "), "SBC1234");
+});
+
+test("«no es de acá» suma una vez y «volver a mostrar» la saca; con el tope salen las más viejas", () => {
+    let l = conIgnorada([], "sbc 1234", true);
+    l = conIgnorada(l, "SBC1234", true);
+    assert.deepEqual(l, ["SBC1234"]);
+    assert.deepEqual(conIgnorada(l, "SBC-1234", false), []);
+    assert.deepEqual(conIgnorada(l, "x", true), l, "una chapa que no es chapa no entra");
+    const llena = Array.from({ length: TOPE_IGNORADAS }, (_, i) => `AAA${1000 + i}`);
+    const r = conIgnorada(llena, "ZZZ9999", true);
+    assert.equal(r.length, TOPE_IGNORADAS);
+    assert.equal(r[r.length - 1], "ZZZ9999");
+    assert.ok(!r.includes("AAA1000"));
+});

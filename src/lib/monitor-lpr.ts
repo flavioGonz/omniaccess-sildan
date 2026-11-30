@@ -122,3 +122,40 @@ export function recorteDeCamara(details?: string | null): string | null {
     const m = String(details || "").match(/PlateCrop:\s*([^,\s]+)/);
     return m ? m[1] : null;
 }
+
+/* ───────── Frecuentes sin registrar ───────── */
+
+/**
+ * Una chapa que no es de nadie y vuelve. En el lab, 354 chapas sin dueño aparecieron en tres días
+ * distintos o más en una semana, y eran el 35 % de las lecturas sin dueño: en un barrio son el
+ * servicio de una casa, un familiar, un proveedor sin cargar. Se cuenta por DÍAS y no por lecturas:
+ * un auto que pasa seis veces en una tarde no es frecuente, uno que viene cuatro días sí.
+ */
+export const FRECUENTE_VENTANA_DIAS = 7;
+export const FRECUENTE_DIAS_MIN = 3;
+/** Cuántas se muestran en la bandeja, y cuántas chapas «no es de acá» se recuerdan como mucho. */
+export const FRECUENTES_A_LA_VISTA = 60;
+export const TOPE_IGNORADAS = 3000;
+
+export const normalizarChapa = (p?: string | null) => String(p || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+/** «4 de los últimos 7 días». */
+export function fraseDeFrecuencia(dias: number, ventana = FRECUENTE_VENTANA_DIAS): string {
+    return dias >= ventana ? `los ${ventana} días de la última semana` : `${dias} de los últimos ${ventana} días`;
+}
+
+/** La lista de chapas marcadas «no es de acá», como está guardada. Lo que no se entiende, se ignora. */
+export function leerIgnoradas(crudo?: string | null): string[] {
+    try {
+        const v = JSON.parse(crudo || "[]");
+        return Array.isArray(v) ? [...new Set(v.filter((x) => typeof x === "string" || typeof x === "number").map((x) => normalizarChapa(String(x))).filter((x) => x.length >= 4 && x.length <= 12))] : [];
+    } catch { return []; }
+}
+
+/** La lista con una chapa sumada o quitada. Si se pasa del tope salen las más viejas (las primeras). */
+export function conIgnorada(lista: string[], chapa: string, ignorar: boolean): string[] {
+    const c = normalizarChapa(chapa);
+    if (c.length < 4 || c.length > 12) return lista;
+    const sin = lista.filter((x) => x !== c);
+    return ignorar ? [...sin, c].slice(-TOPE_IGNORADAS) : sin;
+}
