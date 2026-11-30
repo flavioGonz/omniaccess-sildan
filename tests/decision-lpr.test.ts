@@ -344,6 +344,9 @@ test("la lectura queda en el porqué: quién leyó, con qué confianza y qué ca
     assert.deepEqual(lecturaDe({ lector: "omnivision", confianza: 250, lecturas: 2, dudas: [{ i: 2, gano: "", contra: "B" }, { i: 99, gano: "8", contra: "B" }], molde: [{ i: 1, de: "A", a: "A" }] }), { lector: "omnivision", lecturas: 2 });
     assert.equal(lecturaDe({ lector: "camara" }), null, "sin ningún dato no se guarda una lectura vacía");
     assert.equal((await evaluar(b.prisma, { chapa: "SBA1001", instante: MARTES_9, camino: "ANPR", lectura: { lector: "camara", confianza: null } })).porque.lectura, undefined);
+    // Visto en el lab al desplegar: una lectora manda confianza 0 cuando no leyó, y la ficha decía «la leyó con 0 %».
+    assert.equal(lecturaDe({ lector: "camara", confianza: 0 }), null, "un 0 es que no mandó confianza, no una lectura al 0 %");
+    assert.equal((await evaluar(b.prisma, { chapa: "NO_LEIDA", instante: MARTES_9, camino: "ANPR", sinLeer: true, lectura: { lector: "camara", confianza: 85 } })).porque.lectura, undefined, "sin matrícula no hay con qué se leyó");
     // Reevaluar no pierde con qué había leído la cámara ni lo que el evento había absorbido.
     const ev = eventoSinLeer({ plateDetected: "SBA1081", porque: { v: 1, regla: "desconocida", camino: "ANPR", de: null, camara: null, barrera: null, parecida: null, lectura: { lector: "camara", confianza: 88 }, antirrebote: { pasada: 2, hasta: "2026-11-24T12:00:10.000Z" } } });
     const r = await reevaluar(conRegla(baseDeMentira({ credenciales: [CRED], eventos: [ev] }), false).prisma, { eventoId: "ev1", chapa: "SBA1001", camino: "MANUAL" });

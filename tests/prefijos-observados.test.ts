@@ -1,7 +1,7 @@
 /** Los prefijos observados, la corrección por prefijo en sombra y el estado de una chapa brasileña (28/11). */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { estadoDePrefijo, juicioDeOmniVision, margenDeAcierto, motivoDeSospecha, parecidoEnPalabras, resumirPrefijos, sugerirPorPrefijo, type Conocida } from "@/lib/prefijos-observados";
+import { estadoDePrefijo, juicioDeOmniVision, margenDeAcierto, relecturaSirve, motivoDeSospecha, parecidoEnPalabras, resumirPrefijos, sugerirPorPrefijo, type Conocida } from "@/lib/prefijos-observados";
 import { estadoDeBrasil, ufDeBrasil } from "@/lib/chapa-brasil";
 import { leerChapa } from "@/lib/categoria-chapa";
 
@@ -111,6 +111,9 @@ test("sombra: OmniVision da el veredicto cuando leyó la sugerida o lo mismo que
     assert.equal(j({ estado: "SIN_CHAPA", plate: null }).juicio, "sin-chapa");
     assert.equal(j({ estado: "SIN_VEHICULO" }).juicio, "sin-chapa");
     assert.equal(j(null).juicio, "sin-relectura");
+    assert.equal(j({ estado: "ERROR" }).juicio, "sin-relectura", "con error no la miró: no es lo mismo que mirarla y no ver una matrícula");
+    assert.equal(relecturaSirve({ estado: "SIN_FOTO" }), false);
+    assert.equal(relecturaSirve({ estado: "SIN_CHAPA" }), true, "que no haya matrícula también es una respuesta");
     assert.equal(j(undefined).veredicto, null);
     assert.equal(j({ estado: "LEIDA", plate: "SBC1234", confianza: null }).confianza, null, "sin confianza guardada no se inventa una");
 });
@@ -122,4 +125,39 @@ test("sombra: el acierto se dice con su margen", () => {
     assert.equal(margenDeAcierto(5, 3), null);
     const m = margenDeAcierto(900, 1000)!;
     assert.ok(m.desde >= 88 && m.hasta <= 92, "con mil casos el margen se cierra");
+});
+
+test("sombra: la vuelta copia lo que leyó OmniVision y da el veredicto sólo donde no hay ninguno", async () => {
+    const { juzgarConOmniVision } = await import("@/lib/prefijos-servidor");
+    type Fila = { id: string; eventoId: string; leida: string; sugerida: string; veredicto: string | null; revisadaPor: string | null; omniEstado: string | null; omniPlate: string | null; omniConfianza: number | null };
+    const fila = (id: string, o: Partial<Fila> = {}): Fila => ({ id, eventoId: `e${id}`, leida: "TBC1234", sugerida: "SBC1234", veredicto: null, revisadaPor: null, omniEstado: null, omniPlate: null, omniConfianza: null, ...o });
+    const filas = [fila("1"), fila("2"), fila("3"), fila("4"), fila("5"), fila("6", { veredicto: "mal", revisadaPor: "Guardia" }), fila("7", { omniEstado: "LEIDA", omniPlate: "SBC1234" })];
+    const relecturas = [
+        { accessEventId: "e1", estado: "LEIDA", plate: "SBC1234", confianza: 0.93 },     // leyó la sugerida
+        { accessEventId: "e2", estado: "DUDOSA", plate: "TBC1234", confianza: 0.66 },    // leyó lo mismo que la cámara
+        { accessEventId: "e3", estado: "DUDOSA", plate: "SBC1284", confianza: 0.5 },     // una tercera
+        { accessEventId: "e4", estado: "ERROR", plate: null, confianza: null },          // no la miró: se espera
+        { accessEventId: "e6", estado: "LEIDA", plate: "SBC1234", confianza: 0.95 },     // ya la juzgó una persona
+    ];
+    const db = {
+        correccionSombra: {
+            findMany: async ({ where }: { where: { omniEstado: null } }) => filas.filter((f) => f.omniEstado === where.omniEstado),
+            update: async ({ where, data }: { where: { id: string }; data: Partial<Fila> }) => Object.assign(filas.find((f) => f.id === where.id)!, data),
+            updateMany: async ({ where, data }: { where: { id: { in: string[] }; veredicto: null }; data: Partial<Fila> }) => { const t = filas.filter((f) => where.id.in.includes(f.id) && f.veredicto === null); t.forEach((f) => Object.assign(f, data)); return { count: t.length }; },
+        },
+        relectura: { findMany: async ({ where }: { where: { accessEventId: { in: string[] } } }) => relecturas.filter((r) => where.accessEventId.in.includes(r.accessEventId)) },
+    };
+    // Una base de mentira con lo justo: sólo las cuatro consultas que hace la vuelta.
+    const base = db as unknown as Parameters<typeof juzgarConOmniVision>[0];
+    const r = await juzgarConOmniVision(base);
+    assert.deepEqual(r, { miradas: 6, copiadas: 4, bien: 1, mal: 1 }, "la 7 ya tenía su lectura copiada y no se vuelve a mirar");
+    const de = (id: string) => filas.find((f) => f.id === id)!;
+    assert.deepEqual([de("1").veredicto, de("1").revisadaPor, de("1").omniPlate, de("1").omniConfianza], ["bien", "OmniVision", "SBC1234", 0.93]);
+    assert.deepEqual([de("2").veredicto, de("2").revisadaPor, de("2").omniEstado], ["mal", "OmniVision", "DUDOSA"]);
+    assert.deepEqual([de("3").veredicto, de("3").omniPlate], [null, "SBC1284"], "una tercera matrícula se guarda para quien revise, pero no decide");
+    assert.equal(de("4").omniEstado, null, "con error se le vuelve a preguntar en la vuelta siguiente");
+    assert.equal(de("5").omniEstado, null, "sin relectura queda como estaba");
+    assert.deepEqual([de("6").veredicto, de("6").revisadaPor, de("6").omniPlate], ["mal", "Guardia", "SBC1234"], "lo que dijo una persona no se pisa; lo que leyó OmniVision se guarda igual");
+    // La segunda vuelta no encuentra nada nuevo que escribir.
+    assert.deepEqual(await juzgarConOmniVision(base), { miradas: 2, copiadas: 0, bien: 0, mal: 0 });
 });

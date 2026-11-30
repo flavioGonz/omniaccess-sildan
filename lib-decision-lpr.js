@@ -278,8 +278,9 @@ function lecturaDe(l) {
     if (!l || typeof l !== "object") return null;
     const o = { lector: l.lector === "omnivision" ? "omnivision" : "camara" };
     // Siempre de 0 a 100: quien llama convierte (los lectores dan 0 a 1; la cámara, un porcentaje).
+    // Un 0 no es «la leyó con 0 %»: es la cámara que no mandó confianza (o que no leyó). No se guarda.
     const conf = l.confianza == null ? null : entero(l.confianza, 0, 100);
-    if (conf != null) o.confianza = conf;
+    if (conf) o.confianza = conf;
     const lecturas = entero(l.lecturas, 1, 9999), cuadros = entero(l.cuadros, 1, 9999);
     if (lecturas != null) o.lecturas = lecturas;
     if (cuadros != null) o.cuadros = cuadros;
@@ -334,7 +335,8 @@ async function evaluar(prisma, { chapa, instante, camino, camara = null, sinLeer
     // las reglas de aviso. Se anota en sombra para poder contarlo antes de prender nada.
     const cambia = unica ? null : (nueva.decision !== vieja.decision || nueva.regla !== vieja.regla) ? "decision" : nueva.evento !== vieja.evento ? "aviso" : null;
     const porque = porqueDe(r, {
-        camino, camara: hechos.camara, unica, fallas: hechos.fallas, lectura: lecturaDe(lectura),
+        // Sin matrícula no hay «con qué se leyó»: la cámara manda igual su confianza, y no dice nada.
+        camino, camara: hechos.camara, unica, fallas: hechos.fallas, lectura: hechos.leida ? lecturaDe(lectura) : null,
         // RTSP: la anota quien llama, después de intentar abrir (barreraDeServidor).
         barrera: camino === "ANPR" ? barreraDeLectora(r.decision, hechos.camara) : camino === "RTSP" ? null : barreraDeReevaluacion(antes),
         nueva: cambia === "decision" ? { cambia, decision: nueva.decision, regla: nueva.regla, evento: nueva.evento, de: nueva.de } : cambia === "aviso" ? { cambia, decision: nueva.decision, regla: nueva.regla, evento: nueva.evento } : null,

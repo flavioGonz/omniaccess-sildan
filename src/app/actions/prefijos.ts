@@ -47,7 +47,7 @@ export type CuentasSombra = {
     porParecido: { clave: string; total: number; bien: number; mal: number }[];
     desde: string | null;
     /** Quién dio los veredictos. Los de OmniVision, partidos por si leyó segura o con dudas. */
-    porJuez: { persona: BienMal; omniSegura: BienMal; omniDudas: BienMal };
+    porJuez: { persona: BienMal; omniSegura: BienMal; omniDudas: BienMal; /** Veredictos de OmniVision cuya relectura se borró antes de copiarse: se sabe qué dijo, no con qué seguridad. */ omniSinDato: BienMal };
     /** Por qué las pendientes siguen pendientes: qué pudo decir OmniVision de cada una. */
     sinJuicio: { otra: number; sinChapa: number; sinRelectura: number };
     /** Donde opinaron los dos: cuántas veces la persona dijo lo mismo que habría dicho OmniVision. Es la medida de cuánto se le puede creer. */
@@ -62,15 +62,12 @@ export async function correccionesSombra(f: { veredicto?: "pendientes" | Veredic
     const todas = await prisma.correccionSombra.findMany({ orderBy: { cuando: "desc" }, take: 5000 });
     const cuentas: CuentasSombra = {
         total: todas.length, pendientes: 0, bien: 0, mal: 0, duda: 0, porMotivo: [], porParecido: [], desde: todas.length ? todas[todas.length - 1].cuando.toISOString() : null,
-        porJuez: { persona: { bien: 0, mal: 0 }, omniSegura: { bien: 0, mal: 0 }, omniDudas: { bien: 0, mal: 0 } }, sinJuicio: { otra: 0, sinChapa: 0, sinRelectura: 0 }, acuerdo: { comparadas: 0, coinciden: 0 },
+        porJuez: { persona: { bien: 0, mal: 0 }, omniSegura: { bien: 0, mal: 0 }, omniDudas: { bien: 0, mal: 0 }, omniSinDato: { bien: 0, mal: 0 } }, sinJuicio: { otra: 0, sinChapa: 0, sinRelectura: 0 }, acuerdo: { comparadas: 0, coinciden: 0 },
     };
-    // Lo que leyó OmniVision en la foto de cada una. En tandas: son hasta cinco mil ids.
-    const relecturas = new Map<string, { estado: string; plate: string | null; confianza: number | null }>();
-    for (let i = 0; i < todas.length; i += 1000) {
-        const r = await prisma.relectura.findMany({ where: { accessEventId: { in: todas.slice(i, i + 1000).map((c) => c.eventoId) } }, select: { accessEventId: true, estado: true, plate: true, confianza: true } });
-        for (const x of r) relecturas.set(x.accessEventId, x);
-    }
-    const juicios = new Map(todas.map((c) => [c.id, juicioDeOmniVision(c.leida, c.sugerida, relecturas.get(c.eventoId))]));
+    // Lo que leyó OmniVision en la foto de cada una, como quedó copiado en la corrección: la
+    // relectura misma se borra a los días.
+    const omniDe = (c: (typeof todas)[number]) => ({ estado: c.omniEstado, plate: c.omniPlate, confianza: c.omniConfianza });
+    const juicios = new Map(todas.map((c) => [c.id, juicioDeOmniVision(c.leida, c.sugerida, omniDe(c))]));
     const m = new Map<string, { total: number; bien: number; mal: number }>(), p = new Map<string, { total: number; bien: number; mal: number }>();
     const sumar = (mapa: typeof m, k: string, v: string | null) => { const x = mapa.get(k) || { total: 0, bien: 0, mal: 0 }; x.total++; if (v === "bien") x.bien++; if (v === "mal") x.mal++; mapa.set(k, x); };
     for (const c of todas) {
@@ -78,7 +75,7 @@ export async function correccionesSombra(f: { veredicto?: "pendientes" | Veredic
         sumar(m, c.motivo, c.veredicto); sumar(p, tramo(c.costo), c.veredicto);
         const j = juicios.get(c.id)!;
         if (c.veredicto === "bien" || c.veredicto === "mal") {
-            if (c.revisadaPor === JUEZ_OMNIVISION) cuentas.porJuez[j.segura ? "omniSegura" : "omniDudas"][c.veredicto]++;
+            if (c.revisadaPor === JUEZ_OMNIVISION) cuentas.porJuez[j.juicio === "sin-relectura" ? "omniSinDato" : j.segura ? "omniSegura" : "omniDudas"][c.veredicto]++;
             else {
                 cuentas.porJuez.persona[c.veredicto]++;
                 if (j.veredicto) { cuentas.acuerdo.comparadas++; if (j.veredicto === c.veredicto) cuentas.acuerdo.coinciden++; }
@@ -104,7 +101,7 @@ export async function correccionesSombra(f: { veredicto?: "pendientes" | Veredic
             leida: c.leida, sugerida: c.sugerida, costo: c.costo, motivo: c.motivo as MotivoSombra, padron: c.padron, lecturas: c.lecturas,
             veredicto: (VEREDICTOS as readonly string[]).includes(c.veredicto || "") ? (c.veredicto as Veredicto) : null, revisadaPor: c.revisadaPor, foto: foto.get(c.eventoId) || null,
             juez: !c.veredicto ? null : c.revisadaPor === JUEZ_OMNIVISION ? "omnivision" : "persona",
-            omni: (() => { const j = juicios.get(c.id)!; return { juicio: j.juicio, plate: relecturas.get(c.eventoId)?.plate || null, confianza: j.confianza, segura: j.segura }; })(),
+            omni: (() => { const j = juicios.get(c.id)!; return { juicio: j.juicio, plate: c.omniPlate || null, confianza: j.confianza, segura: j.segura }; })(),
         })),
     };
 }

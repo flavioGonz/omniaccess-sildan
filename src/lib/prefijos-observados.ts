@@ -215,9 +215,15 @@ export type RelecturaDeSombra = { estado?: string | null; plate?: string | null;
 /** Con quién firma OmniVision un veredicto: es lo que distingue los suyos de los de una persona. */
 export const JUEZ_OMNIVISION = "OmniVision";
 
+/** Los estados de una relectura en los que OmniVision no llegó a mirar la foto. */
+const NO_MIRO = new Set(["SIN_FOTO", "ERROR"]);
+/** ¿Esta relectura ya dice algo que valga guardar? Una con error se puede reintentar: se espera. */
+export const relecturaSirve = (r: RelecturaDeSombra): boolean => !!r && !!r.estado && !NO_MIRO.has(r.estado);
+
 export function juicioDeOmniVision(leida: string, sugerida: string, r: RelecturaDeSombra): { juicio: JuicioOmni; veredicto: "bien" | "mal" | null; segura: boolean; confianza: number | null } {
     const nada = { veredicto: null, segura: false, confianza: null } as const;
-    if (!r || !r.estado) return { juicio: "sin-relectura", ...nada };
+    // Sin foto o con error no la miró: no es lo mismo que mirarla y no encontrar una matrícula.
+    if (!r || !r.estado || NO_MIRO.has(r.estado)) return { juicio: "sin-relectura", ...nada };
     const o = limpia(r.plate);
     if (!o) return { juicio: "sin-chapa", ...nada };
     // La relectura guarda la confianza de 0 a 1; acá sale en por ciento, como en el resto de las pantallas.
@@ -233,7 +239,7 @@ export const JUICIO_DICE: Record<JuicioOmni, { rotulo: string; explica: string }
     "leyo-lo-mismo": { rotulo: "Leyó lo mismo", explica: "OmniVision miró la misma foto y leyó lo mismo que la cámara: la matrícula era así de verdad, y corregirla la habría roto." },
     "leyo-otra": { rotulo: "Leyó otra", explica: "OmniVision leyó una tercera matrícula, que no es la de la cámara ni la sugerida. No alcanza para decir quién tiene razón: mirá la foto." },
     "sin-chapa": { rotulo: "No leyó matrícula", explica: "OmniVision miró la foto y no encontró una matrícula legible. Mirá la foto." },
-    "sin-relectura": { rotulo: "Sin relectura", explica: "OmniVision no miró esta foto: es anterior a la doble verificación, o de una cámara que no la tiene." },
+    "sin-relectura": { rotulo: "Sin relectura", explica: "OmniVision no miró esta foto, o la miró hace tanto que su relectura ya se borró antes de que se guardara acá." },
 };
 
 /**

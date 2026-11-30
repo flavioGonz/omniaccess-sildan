@@ -139,6 +139,7 @@ function Medicion({ c }: { c: CuentasSombra }) {
                 <p className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground"><ScanEye size={11} strokeWidth={2.4} />Quién lo dijo</p>
                 <Renglon rotulo="OmniVision, segura" bien={j.omniSegura.bien} mal={j.omniSegura.mal} vacio="ninguna" />
                 <Renglon rotulo="OmniVision, con dudas" bien={j.omniDudas.bien} mal={j.omniDudas.mal} vacio="ninguna" />
+                {j.omniSinDato.bien + j.omniSinDato.mal > 0 && <Renglon rotulo="OmniVision, sin el dato" bien={j.omniSinDato.bien} mal={j.omniSinDato.mal} />}
                 <Renglon rotulo="Una persona" bien={j.persona.bien} mal={j.persona.mal} vacio="ninguna" />
                 <p className="pt-0.5 text-[11.5px] text-muted-foreground leading-snug">
                     {c.acuerdo.comparadas

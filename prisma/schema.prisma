@@ -589,6 +589,13 @@ model CorreccionSombra {
   veredicto   String?
   revisadaPor String?
   revisadaAt  DateTime?
+  /// Lo que leyo OmniVision en la misma foto, copiado de la Relectura cuando se la encuentra (30/11).
+  /// Se copia porque la relectura se borra a los dias (son fotos) y el veredicto tiene que poder
+  /// explicarse despues. Nulo: OmniVision todavia no la miro, o no la miro nunca.
+  omniEstado    String?
+  omniPlate     String?
+  /// De 0 a 1, como en Relectura.
+  omniConfianza Float?
   createdAt   DateTime  @default(now())
 
   @@index([cuando])
