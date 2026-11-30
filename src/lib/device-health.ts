@@ -117,14 +117,18 @@ async function ajusteAvisos(deviceId: string): Promise<AjusteAvisos> {
 
 /**
  * Para quien manda algo más que texto: `clave` es el aviso que gobierna esta alerta cuando el tipo no
- * alcanza (las de imagen: tapada, borrosa o movida), y `foto` la arma sólo si de verdad va a Telegram.
+ * alcanza (las de imagen: tapada, borrosa o movida), y `foto` la arma sólo si de verdad sale por Telegram o WhatsApp.
  */
 export type OpcAlerta = { clave?: ClaveAviso; foto?: () => Promise<Buffer | null> };
 
 async function avisar(aj: AjusteAvisos, texto: string, foto?: () => Promise<Buffer | null>) {
-    if (!prendido(aj, "telegram")) return;
+    const aTelegram = prendido(aj, "telegram"), aWhatsApp = prendido(aj, "whatsapp");
+    if (!aTelegram && !aWhatsApp) return;
+    // La foto se arma una sola vez y va por los dos canales.
     const jpeg = foto ? await foto().catch(() => null) : null;
-    await (jpeg ? enviarFotoTelegram(jpeg, texto) : sendTelegramMessage(texto)).catch(() => { });
+    if (aTelegram) await (jpeg ? enviarFotoTelegram(jpeg, texto) : sendTelegramMessage(texto)).catch(() => { });
+    // WhatsApp (30/11): por la cola de despachos, a los números de Ajustes › WhatsApp (lib/avisos-whatsapp).
+    if (aWhatsApp) await import("@/lib/avisos-whatsapp").then((m) => m.avisarPorWhatsApp(texto, jpeg)).catch(() => { });
 }
 
 export async function ensureAlert(deviceId: string, name: string, type: string, severity: string, message: string, opc: OpcAlerta = {}) {

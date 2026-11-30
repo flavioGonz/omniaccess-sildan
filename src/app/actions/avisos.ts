@@ -21,9 +21,16 @@ export async function leerAvisos(deviceId: string): Promise<AjusteAvisos> {
     return leerAjuste(d?.avisos);
 }
 
-/** Lo que se guarda en un equipo: sólo los avisos que le corresponden por tipo, y Telegram. */
+/** A cuántos números les llegan los avisos por WhatsApp (los de Ajustes › WhatsApp): la ficha lo dice al lado del interruptor. */
+export async function destinosWhatsApp(): Promise<{ numeros: number }> {
+    await exigirPermiso("dispositivos", "ver avisos");
+    const { destinatariosWhatsApp } = await import("@/lib/avisos-whatsapp");
+    return { numeros: (await destinatariosWhatsApp()).length };
+}
+
+/** Lo que se guarda en un equipo: sólo los avisos que le corresponden por tipo, Telegram y WhatsApp. */
 function paraEquipo(deviceType: string, previo: AjusteAvisos, cambio: AjusteAvisos): AjusteAvisos {
-    const validas = new Set<string>([...avisosDe(deviceType).map((a) => a.clave), "telegram"]);
+    const validas = new Set<string>([...avisosDe(deviceType).map((a) => a.clave), "telegram", "whatsapp"]);
     const out: AjusteAvisos = { ...previo };
     for (const [k, v] of Object.entries(leerAjuste(cambio))) if (validas.has(k)) (out as any)[k] = v;
     return out;
@@ -39,7 +46,7 @@ async function cerrarApagadas(deviceId: string, aj: AjusteAvisos) {
     }
 }
 
-const resumen = (aj: AjusteAvisos) => [...AVISOS.map((a) => [a.clave, a.rotulo] as const), ["telegram", "Telegram"] as const]
+const resumen = (aj: AjusteAvisos) => [...AVISOS.map((a) => [a.clave, a.rotulo] as const), ["telegram", "Telegram"] as const, ["whatsapp", "WhatsApp"] as const]
     .filter(([k]) => k in aj).map(([k, r]) => `${r}: ${(aj as any)[k] ? "sí" : "no"}`).join(" · ");
 
 export async function guardarAvisos(deviceId: string, cambio: AjusteAvisos): Promise<AjusteAvisos> {
