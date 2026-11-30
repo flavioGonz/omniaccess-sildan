@@ -89,6 +89,7 @@ import VisitasSection from "./VisitasSection";
 import PrioridadesCentralesSection from "./PrioridadesCentralesSection";
 import EmpresasSection from "./EmpresasSection";
 import { HistorialBot } from "@/components/settings/HistorialBot";
+import ReglaUnicaLpr from "@/components/settings/ReglaUnicaLpr";
 import ColasSection from "./procesos/ColasSection";
 import AuditoriaSection from "./procesos/AuditoriaSection";
 import { Vistas, MENU_SUAVE } from "@/components/ui/entrada";
@@ -535,13 +536,17 @@ export default function SettingsPage() {
                                  * matrícula; el interruptor es una característica y vive en
                                  * Sistema → Características, con todas las demás. */
                                 if (activo.id === "MODULE_LPR") return (
-                                    <div className="rounded-[var(--radius)] border border-border bg-card p-5">
-                                        <div className="text-[13px] font-semibold text-foreground">Matrículas está puesto</div>
-                                        <p className="mt-1 max-w-xl text-[11px] leading-[1.45] text-muted-foreground">
-                                            Lo que esta instalación puede prender y apagar —Omni-LPR, estadías, intrusión,
-                                            alarmas, censo— está en <span className="font-semibold text-foreground">Sistema → Características</span>.
-                                            Las matrículas permitidas y bloqueadas se administran en Usuarios y en las listas.
-                                        </p>
+                                    <div className="space-y-4">
+                                        <div className="rounded-[var(--radius)] border border-border bg-card p-5">
+                                            <div className="text-[13px] font-semibold text-foreground">Matrículas está puesto</div>
+                                            <p className="mt-1 max-w-xl text-[11px] leading-[1.45] text-muted-foreground">
+                                                Lo que esta instalación puede prender y apagar —Omni-LPR, estadías, intrusión,
+                                                alarmas, censo— está en <span className="font-semibold text-foreground">Sistema → Características</span>.
+                                                Las matrículas permitidas y bloqueadas se administran en Usuarios y en las listas.
+                                            </p>
+                                        </div>
+                                        {/* Cómo se decide una matrícula, y la medición para prender la regla única (30/11). */}
+                                        <ReglaUnicaLpr />
                                     </div>
                                 );
 

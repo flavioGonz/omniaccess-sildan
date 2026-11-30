@@ -484,6 +484,11 @@ model AccessEvent {
   /// La cámara no leyó chapa y OmniVision no vio ningún vehículo en la foto (Relectura SIN_VEHICULO):
   /// un disparo falso. El historial lo oculta por defecto (23/10). Lo marca vision-relectura.js.
   sinVehiculo   Boolean         @default(false)
+  /// Por qué se decidió (30/11, lib-decision-lpr.js): la regla que decidió, el camino por el que llegó
+  /// la lectura, de quién es la matrícula, lo que dijo la cámara de su lista y qué pasó con la barrera.
+  /// Es un dato, no una frase: la frase se arma al mostrar (src/lib/decision-lpr.ts). Los eventos
+  /// anteriores quedan en null y la ficha dice que no tienen la explicación guardada.
+  porque        Json?
   device        Device?         @relation(fields: [deviceId], references: [id], map: "AccessEvent_deviceId_fkey_v2")
   user          User?           @relation(fields: [userId], references: [id], onDelete: Cascade)
   bitacora      Bitacora?

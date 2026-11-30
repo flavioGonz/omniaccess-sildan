@@ -28,6 +28,7 @@ import { getCarLogo } from "@/lib/car-logos";
 import { datoDeCamara, useMarcasCamara } from "@/lib/marca-vehiculo";
 import { fechaCorta, hora, horaSeg } from "@/lib/fechas";
 import { CapaAnalisis } from "@/components/vision/CapaAnalisis";
+import { PorqueDecision } from "@/components/eventos/PorqueDecision";
 import { LogoSobreFoto } from "@/components/empresas/LogoSobreFoto";
 import { useSiluetas } from "@/lib/use-siluetas";
 import { useSiluetaDeFoto } from "@/lib/use-silueta-foto";
@@ -155,6 +156,8 @@ export type DatosVisor = {
         caja?: [number, number, number, number] | null;
     } | null;
     empresa?: { nombre: string; logo: string; transparente: boolean } | null;
+    /** La decisión del evento de matrícula y por qué se tomó (`AccessEvent.porque`; null en uno anterior). */
+    decision?: { decision: string; porque: unknown } | null;
     /** Los pasos de la chapa en los últimos días y cuándo se la ve (panel «Comportamiento»). */
     comportamiento?: ComportamientoVisor | null;
     /** Una lectura de omni-lpr: dónde está la chapa en su foto y cuántos cuadros la confirmaron. */
@@ -1337,6 +1340,9 @@ export function VisorCuadro({
                             </p>
                         )}
                     </Seccion>
+
+                    {/* ── Por qué quedó permitido o denegado, cómo llegó la lectura y qué pasó con la barrera ── */}
+                    {datos?.decision && <PorqueDecision decision={datos.decision.decision} porque={datos.decision.porque} />}
 
                     {/* ── Los hábitos de la chapa: frecuencia, horarios y cámaras habituales (lo que tenía
                         la pestaña «Perfil» de la ficha vieja del monitor LPR). ── */}

@@ -54,6 +54,10 @@ Una lectura sin matrícula (la cámara no leyó) MUST quedar DENEGADO sin aplica
 - **WHEN** una lectora ANPR informa que la matrícula está en su lista blanca y la matrícula no es de nadie del padrón, ni de un proveedor, ni de un invitado
 - **THEN** el evento queda PERMITIDO porque la cámara abrió, y la explicación advierte que la matrícula está en la lista de la cámara y no en el padrón
 
+#### Scenario: Sitio en modo «lista negra»
+- **WHEN** el sitio está en modo «lista negra» y se lee la matrícula de un proveedor de lote en su horario o de un invitado vigente
+- **THEN** el evento no se permite por ser proveedor ni por ser invitado: en ese modo el sitio no permite a nadie por estar anotado, y queda DENEGADO como matrícula desconocida
+
 #### Scenario: Residente es además proveedor de otro lote
 - **WHEN** se lee una matrícula que es de un residente y también figura como proveedor de otro lote fuera de su horario
 - **THEN** el evento queda PERMITIDO como residente

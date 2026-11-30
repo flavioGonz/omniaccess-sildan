@@ -57,6 +57,9 @@ export const ACCIONES: Record<string, Archivo> = {
     "contador-fila": { defecto: P("filas.config", "dispositivos.editar") },
     credentials: { defecto: P("vehiculos.editar") },
     descubrir: { defecto: P("dispositivos.editar") },
+    // La regla única de decisión LPR (30/11): ver la medición y prender o apagar el interruptor
+    // cambia a quién se le permite el paso, así que es de quien configura el sistema.
+    "decision-lpr": { defecto: P("ajustes") },
     "destino-eventos": { defecto: P("ajustes") },
     detections: {
         // Atender una detección lo hace quien atiende alarmas o quien atiende intrusiones.

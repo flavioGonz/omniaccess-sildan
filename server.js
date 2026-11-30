@@ -30,8 +30,9 @@ const https = require("https");
 const crypto = require("crypto");
 const { uploadToS3 } = require("./lib-s3");
 const { achicarEscena } = require("./lib-escena");
-const { estaEnListaNegra, detalleListaNegra } = require("./lib-lista-negra");
-const { proveedorPorChapa } = require("./lib-proveedores");
+// La decisión de acceso de una matrícula: una sola regla para la lectora, la cámara leída por el
+// servidor, la corrección a mano y la relectura (lista negra, padrón, proveedores, invitados).
+const { evaluar: evaluarDecision } = require("./lib-decision-lpr");
 const { contextoDeLectura, busquedaPrendida } = require("./lib-contexto-vigilancia");
 const { captureForDevice: captureIntrusion } = require("./lib-intrusion-capture");
 const { getVehicleColorName, getVehicleBrandName } = require("./hikvision-codes");
@@ -1340,7 +1341,9 @@ const handleWebhook = async (req, res, logPrefix) => {
         // A veces viene en <ListName> o <ListType> dentro de matchInfo
         // Buscamos en varios lugares posibles según firmware
 
-        let cameraDecision = null;
+        // Lo que la cámara dijo de SU lista: "blanca", "negra" o null. Es un hecho, no la decisión:
+        // la decisión la toma lib-decision-lpr.js con éste y los demás hechos (30/11).
+        let listaDeCamara = null;
 
         // Método 1: Buscar en matches/matchInfo
         const matchList = eventAlert.ANPR?.matches || eventAlert.matches || eventAlert.ANPR?.matchInfo || eventAlert.matchInfo;
@@ -1357,17 +1360,17 @@ const handleWebhook = async (req, res, logPrefix) => {
                 console.log(`${logPrefix} 🔍 [MATCH-INFO] listType: ${listType}, listName: ${listName}`);
 
                 if (listType === 'whiteList' || listType === 'WhiteList' || listName === 'whiteList' || listName === 'WhiteList') {
-                    cameraDecision = "GRANT";
+                    listaDeCamara = "blanca";
                     console.log(`${logPrefix} ✅ [WHITELIST] Detected from camera - GRANT`);
                 } else if (listType === 'blackList' || listType === 'BlackList' || listName === 'blackList' || listName === 'BlackList') {
-                    cameraDecision = "DENY";
+                    listaDeCamara = "negra";
                     console.log(`${logPrefix} ❌ [BLACKLIST] Detected from camera - DENY`);
                 }
             }
         }
 
         // Método 2: Buscar directamente en ANPR
-        if (!cameraDecision) {
+        if (!listaDeCamara) {
             const anprListType = eventAlert.ANPR?.listType || eventAlert.ANPR?.ListType;
             const anprListName = eventAlert.ANPR?.listName || eventAlert.ANPR?.ListName;
             const vehicleListName = eventAlert.ANPR?.vehicleListName; // Campo específico de Hikvision
@@ -1379,10 +1382,10 @@ const handleWebhook = async (req, res, logPrefix) => {
                 if (vehicleListName) {
                     const listNameLower = vehicleListName.toLowerCase();
                     if (listNameLower.includes('white') || listNameLower.includes('allow') || listNameLower.includes('blanca') || listNameLower.includes('permitida')) {
-                        cameraDecision = "GRANT";
+                        listaDeCamara = "blanca";
                         console.log(`${logPrefix} ✅ [WHITELIST] Detected from vehicleListName: ${vehicleListName} - GRANT`);
                     } else if (listNameLower.includes('black') || listNameLower.includes('block') || listNameLower.includes('negra') || listNameLower.includes('bloqueada')) {
-                        cameraDecision = "DENY";
+                        listaDeCamara = "negra";
                         console.log(`${logPrefix} ❌ [BLACKLIST] Detected from vehicleListName: ${vehicleListName} - DENY`);
                     } else if (listNameLower.includes('other')) {
                         console.log(`${logPrefix} ℹ️ [OTHER-LIST] Plate on 'otherList' (Common for unknown plates) - Will check DB`);
@@ -1390,17 +1393,17 @@ const handleWebhook = async (req, res, logPrefix) => {
                 }
 
                 // Si no se detectó por vehicleListName, verificar otros campos
-                if (!cameraDecision && (anprListType === 'whiteList' || anprListType === 'WhiteList' || anprListName === 'whiteList' || anprListName === 'WhiteList')) {
-                    cameraDecision = "GRANT";
+                if (!listaDeCamara && (anprListType === 'whiteList' || anprListType === 'WhiteList' || anprListName === 'whiteList' || anprListName === 'WhiteList')) {
+                    listaDeCamara = "blanca";
                     console.log(`${logPrefix} ✅ [WHITELIST] Detected from ANPR - GRANT`);
-                } else if (!cameraDecision && (anprListType === 'blackList' || anprListType === 'BlackList' || anprListName === 'blackList' || anprListName === 'BlackList')) {
-                    cameraDecision = "DENY";
+                } else if (!listaDeCamara && (anprListType === 'blackList' || anprListType === 'BlackList' || anprListName === 'blackList' || anprListName === 'BlackList')) {
+                    listaDeCamara = "negra";
                     console.log(`${logPrefix} ❌ [BLACKLIST] Detected from ANPR - DENY`);
                 }
             }
         }
 
-        if (!cameraDecision) {
+        if (!listaDeCamara) {
             console.log(`${logPrefix} ⚠️ [NO-CAMERA-DECISION] Camera did not send whitelist/blacklist info`);
             console.log(`${logPrefix} ⚠️ [NO-CAMERA-DECISION] Event will be marked as UNKNOWN - manual review required`);
         }
@@ -1569,82 +1572,26 @@ const handleWebhook = async (req, res, logPrefix) => {
             deviceMac: macAddress || device?.mac
         });
 
-        // Create Event Logic
-        // ACCESS LOGIC: Prioritize Camera Decision (allowList/whiteList)
-        // Fallback to local DB if camera doesn't provide decision
-        let accessDecision = cameraDecision;
-        let credentialId = null;
-        let userId = null;
-
-        // Search for plate in local database to enrich event and as fallback
-        console.log(`${logPrefix} 🔍 [DB-SEARCH] Searching for plate: "${finalPlate}" (type: PLATE)`);
-        const credential = !isUnknown ? await prisma.credential.findFirst({
-            where: {
-                type: 'PLATE',
-                value: finalPlate
-            },
-            include: { user: { include: { unit: true } } }
-        }) : null;
-
-        if (credential) {
-            const user = credential.user;
-            credentialId = credential.id;
-            userId = user.id;
-
-            // --- Check System Mode for LPR ---
-            const modeSetting = await prisma.setting.findUnique({ where: { key: 'MODE_LPR' } });
-            const mode = modeSetting?.value || 'WHITELIST';
-
-            if (mode === 'BLACKLIST') {
-                accessDecision = "DENY";
-                console.log(`${logPrefix} ⛔ [MODE-LPR] BLACKLIST Active - Plate found in DB -> DENIED.`);
-            } else {
-                if (!accessDecision) {
-                    accessDecision = "GRANT";
-                    console.log(`${logPrefix} ✅ [MODE-LPR] WHITELIST Active - Plate found in DB -> GRANTED.`);
-                }
-            }
-        } else {
-            if (!accessDecision) {
-                accessDecision = "DENY";
-                console.log(`${logPrefix} ❌ [DB-DECISION] Camera silent, Plate NOT found in DB - DENY`);
-            } else {
-                console.log(`${logPrefix} ℹ️ [DB-INFO] Plate NOT found in DB, but using Camera Decision: ${accessDecision}`);
-            }
-        }
-
-        // ── LISTA NEGRA: manda sobre la credencial, el modo LPR y la lista de la cámara ──
-        // Hasta el 7/10 esto se consultaba DESPUÉS de guardar el evento y sólo para pintar la
-        // tarjeta: un auto en lista negra con credencial entraba PERMITIDO. Ahora se pregunta
-        // antes de decidir, desde la misma consulta que usa la aplicación (lib-lista-negra), y
-        // si está, la decisión es DENY y el evento dice por qué.
-        let listaNegra = { negra: false, motivo: null, origen: null, watch: null };
-        if (!isUnknown) listaNegra = await estaEnListaNegra(prisma, finalPlate);
+        // ── LA DECISIÓN ──────────────────────────────────────────────────────────────────────
+        // Acá estaba la regla escrita a mano: la lista de la cámara, después el padrón y el modo
+        // del sitio, después la lista negra por encima, después el proveedor del lote. Era una de
+        // cuatro copias (ésta, la cámara leída por el servidor, la corrección a mano y la
+        // relectura de OmniVision) y las cuatro decidían distinto. Desde el 30/11 la regla vive en
+        // lib-decision-lpr.js y acá sólo se le dan los hechos de esta lectura. Mientras el ajuste
+        // DECISION_LPR_UNICA esté apagado devuelve la decisión de antes y anota en el porqué qué
+        // decidiría la regla única (etapa de sombra).
+        const d = await evaluarDecision(prisma, { chapa: finalPlate, instante: eventTimestamp, camino: "ANPR", camara: listaDeCamara, sinLeer: isUnknown });
+        const accessDecision = d.decision;
+        const credential = d.credencial;
+        const credentialId = credential ? credential.id : null;
+        const userId = credential ? credential.userId : null;
+        const listaNegra = d.negra;
         let watchHit = listaNegra.watch ? { label: listaNegra.watch.label, category: listaNegra.watch.category, color: listaNegra.watch.color, source: listaNegra.watch.source, motivo: listaNegra.watch.motivo } : null;
-        if (listaNegra.negra) {
-            accessDecision = "DENY";
-            console.log(`${logPrefix} ⛔ [LISTA-NEGRA] ${finalPlate} (${listaNegra.origen}): ${listaNegra.motivo || 'sin motivo'} -> DENY`);
-        }
-        const detalleNegra = listaNegra.negra ? `${detalleListaNegra(listaNegra.motivo)}, ` : "";
-
-        // ── PROVEEDORES DEL LOTE (26/11): el jardinero o el piscinero con la entrada habilitada entra
-        // por su matrícula, sólo en sus días y horario (lib-proveedores). Sólo si la chapa no es de
-        // nadie del padrón, no está en lista negra ni la cámara la rechazó, y en modo lista blanca.
-        // Fuera de horario queda DENEGADO pero el evento dice de qué lote es: la guardia lo sabe.
-        let proveedor = null;
-        let detalleProveedor = "";
-        if (!isUnknown && !credential && !listaNegra.negra && cameraDecision !== "DENY") {
-            try {
-                const modoP = (await prisma.setting.findUnique({ where: { key: 'MODE_LPR' } }))?.value || 'WHITELIST';
-                const pv = modoP === 'WHITELIST' ? await proveedorPorChapa(prisma, finalPlate, eventTimestamp) : null;
-                if (pv) {
-                    proveedor = { quien: pv.quien, lote: pv.lote, lotes: pv.lotes, cuando: pv.cuando, enHorario: pv.enHorario, unitId: pv.unitId };
-                    detalleProveedor = pv.detalle;
-                    if (pv.enHorario) accessDecision = "GRANT";
-                    console.log(`${logPrefix} 🧰 [PROVEEDOR] ${finalPlate} -> ${pv.quien} (lote ${pv.lote}) ${pv.enHorario ? 'en su horario -> GRANT' : 'FUERA de horario'}`);
-                }
-            } catch (e) { console.error(`${logPrefix} Proveedores check error:`, (e && e.message) || e); }
-        }
+        // Lo que va al principio de `details`, con las mismas palabras de siempre (hay pantallas que lo leen).
+        const detalleNegra = d.textos.negra ? `${d.textos.negra}, ` : "";
+        const proveedor = d.proveedor;
+        const detalleProveedor = [d.textos.proveedor, d.textos.invitado].filter(Boolean).map((t) => `${t} `).join("");
+        console.log(`${logPrefix} [DECISION] ${finalPlate} -> ${accessDecision} (${d.regla}${listaDeCamara ? `, cámara: lista ${listaDeCamara}` : ""}${d.porque.nueva ? `; regla única: ${d.porque.nueva.decision} ${d.porque.nueva.regla}` : ""})`);
 
         // Persist Event
         const event = await prisma.accessEvent.create({
@@ -1655,11 +1602,12 @@ const handleWebhook = async (req, res, logPrefix) => {
                 timestamp: eventTimestamp,
                 accessType: 'PLATE',
                 direction: device?.direction || "ENTRY",
-                decision: accessDecision || "DENY", // If still null after DB check, default to DENY
+                decision: accessDecision,
+                porque: d.porque,
                 snapshotPath: relativeImagePath,
                 plateNumber: finalPlate,
                 plateDetected: finalPlate, // Ensure we fill both
-                details: `${detalleNegra}${detalleProveedor}${isUnknown ? 'ALERTA: Matrícula No Reconocida. ' : ''}Marca: ${vehicleBrand}, Modelo: ${vehicleModel}, Color: ${vehicleColor}, Tipo: ${vehicleType}, Source: ${cameraDecision ? 'Camera' : 'Server'}${metodoStr}${rectStr}${plateCropPath ? `, PlateCrop: ${plateCropPath}` : ''}`
+                details: `${detalleNegra}${detalleProveedor}${isUnknown ? 'ALERTA: Matrícula No Reconocida. ' : ''}Marca: ${vehicleBrand}, Modelo: ${vehicleModel}, Color: ${vehicleColor}, Tipo: ${vehicleType}, Source: ${listaDeCamara ? 'Camera' : 'Server'}${metodoStr}${rectStr}${plateCropPath ? `, PlateCrop: ${plateCropPath}` : ''}`
             }
         });
 
@@ -1676,7 +1624,7 @@ const handleWebhook = async (req, res, logPrefix) => {
             timestamp: eventTimestamp,
             source: "LPR",
             eventType: device?.direction || "ENTRY",
-            decision: accessDecision || "DENY",
+            decision: accessDecision,
             snapshotUrl: relativeImagePath || null,
             accessEventId: event.id,
         }).catch(() => { });
@@ -1685,7 +1633,10 @@ const handleWebhook = async (req, res, logPrefix) => {
         // antirrebote, igual que Filas. Fuera del camino de la barrera.
         notificarPorReglas({
             modulo: "LPR",
-            evento: isUnknown ? "UNKNOWN" : (accessDecision === "GRANTED" || accessDecision === "ALLOW" ? "ALLOW" : "DENY"),
+            // El tipo de evento sale de la regla (lib-decision-lpr). Antes se comparaba la decisión con
+            // "GRANTED" y "ALLOW", valores que nunca toma: toda lectura con chapa se informaba DENY. En
+            // sombra se sigue informando igual; con la regla única prendida, un residente es ALLOW.
+            evento: d.evento,
             deviceId: device ? device.id : null,
             deviceName: (device && device.name) || null,
             plate: finalPlate,

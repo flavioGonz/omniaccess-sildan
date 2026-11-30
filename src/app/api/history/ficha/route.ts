@@ -87,7 +87,7 @@ export async function GET(req: NextRequest) {
     let plate = normalizarMatricula(sp.get("plate"));
 
     const [evento, analisis, relecturas] = eventoId ? await Promise.all([
-        prisma.accessEvent.findUnique({ where: { id: eventoId }, select: { userId: true, deviceId: true, location: true, details: true, device: { select: { name: true } } } }).catch(() => null),
+        prisma.accessEvent.findUnique({ where: { id: eventoId }, select: { userId: true, deviceId: true, location: true, details: true, accessType: true, decision: true, porque: true, device: { select: { name: true } } } }).catch(() => null),
         prisma.analisisFoto.findUnique({ where: { accessEventId: eventoId }, select: { estado: true, analisis: true } }).catch(() => null),
         relecturasDe([eventoId], (clave) => `/api/vision/imagen/${clave}`).catch(() => new Map()),
     ]) : [null, null, new Map()];
@@ -202,6 +202,10 @@ export async function GET(req: NextRequest) {
         lectura: lectura ? { bbox: lectura.bbox, reads: lectura.reads, confianza: lectura.confidence } : null,
         plate: conChapa ? plate : null,
         porRelectura,
+        // La decisión del evento y por qué (lib-decision-lpr): sólo en un evento de matrícula. Uno de
+        // rostro o de tarjeta se decide en otro lado, y decir «no tiene la explicación guardada» de
+        // un evento que nunca la va a tener sería otra forma de mentir.
+        decision: evento && (evento as any).accessType === "PLATE" ? { decision: String((evento as any).decision), porque: (evento as any).porque ?? null } : null,
         ficha,
         vision: an?.ancho && an?.alto ? { ancho: an.ancho, alto: an.alto, objetos: an.objetos || [] } : null,
         relectura,

@@ -1,8 +1,9 @@
 "use server";
 
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { sinClaves } from "@/lib/equipo-publico";
-import { estaEnListaNegra, detalleListaNegra } from "@/lib/lista-negra";
+import { reevaluar } from "@/lib/decision-lpr";
 import { relecturasDe, esNoLeida, type RelecturaEvento } from "@/lib/relectura";
 
 /**
@@ -665,52 +666,39 @@ export async function getLastEventPerDevice() {
 
 
 /**
- * Carga/corrige a mano la matrícula de un evento (típicamente una detección NO_LEIDA)
- * y RE-EVALÚA el acceso con la misma lógica que la ingesta en vivo:
- *  - busca la matrícula en credenciales (residente) para vincular el usuario,
- *  - decide GRANT/DENY según el modo MODE_LPR (WHITELIST por defecto),
- *  - marca si está en la watchlist (PlateWatch activa).
+ * Carga/corrige a mano la matrícula de un evento (típicamente una detección NO_LEIDA) y
+ * REEVALÚA el acceso con la misma regla que la lectura en vivo (lib-decision-lpr.js, 30/11).
+ *
+ * Antes tenía su propia copia de la regla —padrón, modo y lista negra— y al corregir la chapa
+ * de un proveedor el evento lo dejaba como desconocido, aunque la cámara lo hubiera dejado pasar
+ * de haberla leído bien. Ahora se decide con el instante del evento (el jardinero estaba en su
+ * horario cuando pasó, no cuando se corrigió), se conserva lo que la cámara había dicho de su
+ * lista, y el porqué guarda que la matrícula se cargó a mano y cuál era la decisión anterior.
+ * Mientras el ajuste de la regla única esté apagado, la decisión que se escribe es la de antes.
  */
 export async function setEventPlate(eventId: string, rawPlate: string) {
     const plate = String(rawPlate || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (!eventId || !plate) return { ok: false as const, error: "Datos incompletos" };
     try {
-        const credential = await prisma.credential.findFirst({
-            where: { type: "PLATE", value: plate },
-            include: { user: { include: { unit: true } } },
-        });
-        const modeSetting = await prisma.setting.findUnique({ where: { key: "MODE_LPR" } });
-        const mode = modeSetting?.value || "WHITELIST";
-        // La lista negra manda sobre credencial y modo: misma regla que server.js y que las
-        // cámaras de acceso leídas por RTSP (lib/lista-negra).
-        const negra = await estaEnListaNegra(plate);
-        const decision: "GRANT" | "DENY" = negra.negra ? "DENY" : credential ? (mode === "BLACKLIST" ? "DENY" : "GRANT") : "DENY";
-        const watch = negra.watch ? { label: negra.watch.label, category: negra.watch.category } : null;
+        const r = await reevaluar(prisma, { eventoId: eventId, chapa: plate, camino: "MANUAL" });
+        if (!r) return { ok: false as const, error: "No se encontró el evento" };
+        const credential = r.credencial;
+        const watch = r.negra.watch ? { label: r.negra.watch.label, category: r.negra.watch.category } : null;
+        const quien = [r.textos.proveedor, r.textos.invitado].filter(Boolean).join(" ");
+        const details = ((r.textos.negra ? `${r.textos.negra}, ` : "") + (r.previo.details || "") + ` | Matrícula cargada manualmente: ${plate}${quien ? `. ${quien}` : ""}`).slice(0, 900);
 
-        const prev = await prisma.accessEvent.findUnique({ where: { id: eventId } });
-        const details = ((negra.negra ? `${detalleListaNegra(negra.motivo)}, ` : "") + (prev?.details || "") + ` | Matrícula cargada manualmente: ${plate}`).slice(0, 900);
-
-        await prisma.accessEvent.update({
-            where: { id: eventId },
-            data: {
-                plateDetected: plate,
-                plateNumber: plate,
-                accessType: "PLATE",
-                userId: credential?.userId ?? null,
-                credentialId: credential?.id ?? null,
-                decision,
-                details,
-            },
-        });
+        await prisma.accessEvent.update({ where: { id: eventId }, data: { ...r.datos, porque: r.datos.porque as unknown as Prisma.InputJsonValue, details } });
 
         return {
             ok: true as const,
             plate,
-            decision,
+            decision: r.decision,
             user: credential
                 ? { name: credential.user?.name || "", unit: credential.user?.unit?.name || (credential.user?.unit as any)?.lot || "" }
                 : null,
             watch,
+            /** De quién es cuando no es del padrón: el proveedor o el invitado (con la regla única prendida). */
+            de: r.de,
         };
     } catch (e: any) {
         return { ok: false as const, error: e?.message || String(e) };

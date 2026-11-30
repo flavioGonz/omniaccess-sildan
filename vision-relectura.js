@@ -26,7 +26,7 @@
 
 const sharp = require("sharp");
 const { normalizarChapa } = require("./lib-chapa");
-const { estaEnListaNegra } = require("./lib-lista-negra");
+const { reevaluar } = require("./lib-decision-lpr");
 const http = require("http");
 
 /**
@@ -276,30 +276,34 @@ function iniciar({ prisma, subir, ajuste, log, vision, activa, permitidas = () =
      * «dudosa». Se prueba la mejor lectura y, si no es del padrón, las alternativas con buena
      * confianza (el OCR a veces pone primero la que confunde un 8 con una B).
      *
-     * La regla de acceso es la de «Cargar matrícula» (setEventPlate): credencial del padrón, modo
-     * lista blanca, y la lista negra manda. Sólo se reescribe el REGISTRO: la barrera no se abre
-     * desde acá (el auto ya pasó o se fue; abrir por OmniVision es lprAbre, otra decisión).
+     * La regla de acceso es la única (lib-decision-lpr.js, 30/11), la misma de la lectora y de
+     * «Cargar matrícula»: acá había otra copia, que sólo miraba el padrón. Se decide con el instante
+     * del evento y el porqué guarda que la leyó OmniVision. Con el ajuste de la regla única apagado
+     * valida lo mismo que antes (alguien del padrón, en modo lista blanca, fuera de la lista negra);
+     * prendido, también al proveedor de un lote en su horario y al invitado vigente.
+     * Sólo se reescribe el REGISTRO: la barrera no se abre desde acá (el auto ya pasó o se fue;
+     * abrir por OmniVision es lprAbre, otra decisión).
      */
     async function validarPorPadron(id, mejor, otras) {
         const candidatas = [mejor, ...(otras || []).filter((o) => (o.confianza || 0) >= ALTERNATIVA_MIN)].filter(Boolean).map((o) => String(o.plate || "").toUpperCase().replace(/[^A-Z0-9]/g, "")).filter(Boolean);
         for (const plate of [...new Set(candidatas)]) {
-            const cred = await prisma.credential.findFirst({ where: { type: "PLATE", value: plate }, include: { user: { select: { id: true, name: true, role: true, vip: true, unit: { select: { id: true, name: true } } } } } });
-            if (!cred || !cred.user) continue;
-            const modo = (await prisma.setting.findUnique({ where: { key: "MODE_LPR" } }).catch(() => null))?.value || "WHITELIST";
-            const negra = await estaEnListaNegra(prisma, plate);
-            if (modo === "BLACKLIST" || negra.negra) {
-                log(`relectura: ${plate} es del padrón pero ${negra.negra ? "está en lista negra" : "el modo es lista negra"}: no se valida`);
+            const r = await reevaluar(prisma, { eventoId: id, chapa: plate, camino: "RELECTURA" });
+            if (!r) return null;
+            if (r.noSeguir) {
+                log(`relectura: ${plate} no se valida (${r.regla})`);
                 return null;
             }
-            const prev = await prisma.accessEvent.findUnique({ where: { id }, select: { details: true } });
-            const nota = `Leída por OmniVision (la cámara no leyó): ${plate}, matrícula de ${cred.user.name}. Computada como válida.`;
+            if (r.decision !== "GRANT") continue;
+            const u = r.credencial && r.credencial.user;
+            const quien = u ? `matrícula de ${u.name}` : [r.textos.proveedor, r.textos.invitado].filter(Boolean).join(" ") || "permitida";
+            const nota = `Leída por OmniVision (la cámara no leyó): ${plate}, ${quien}${/[.!]$/.test(quien) ? "" : "."} Computada como válida.`;
             // Sólo si sigue sin lectura: si el guardia ya la cargó a mano, manda lo suyo.
-            const r = await prisma.accessEvent.updateMany({
+            const w = await prisma.accessEvent.updateMany({
                 where: { id, plateDetected: { in: NO_LEIDAS } },
-                data: { plateDetected: plate, plateNumber: plate, userId: cred.userId, credentialId: cred.id, decision: "GRANT", details: `${prev?.details ? prev.details + " | " : ""}${nota}`.slice(0, 900) },
+                data: { ...r.datos, details: `${r.previo.details ? r.previo.details + " | " : ""}${nota}`.slice(0, 900) },
             });
-            if (!r.count) return null;
-            emitir("lectura_validada", { accessEventId: id, plate, decision: "GRANT", user: { id: cred.user.id, name: cred.user.name, role: cred.user.role, vip: cred.user.vip, unit: cred.user.unit }, details: nota });
+            if (!w.count) return null;
+            emitir("lectura_validada", { accessEventId: id, plate, decision: r.decision, user: u ? { id: u.id, name: u.name, role: u.role, vip: u.vip, unit: u.unit ? { id: u.unit.id, name: u.unit.name } : null } : null, proveedor: r.proveedor, de: r.de, details: nota });
             contadores.validadas = (contadores.validadas || 0) + 1;
             return plate;
         }
