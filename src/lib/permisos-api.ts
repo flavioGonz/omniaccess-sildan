@@ -19,6 +19,8 @@ const P = (...claves: string[]) => claves as readonly string[];
 export const RUTAS_API: [RegExp, ClaseApi][] = [
     // ── Con su propia regla ──
     [/^\/api\/webhooks\//, "propio"],
+    // La web de un equipo dentro de OmniAccess: abrirla y el intermediario miran ellos la sesión, el permiso y el pase.
+    [/^\/api\/equipo-web\//, "propio"],
     [/^\/api\/monitor\//, "propio"],
     // La foto del celular para la pared: pública, la autoriza el token del QR (lib/monitor/subida).
     [/^\/api\/subida\//, "propio"],

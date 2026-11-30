@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 import { jwtVerify } from 'jose'
+import { COOKIE_WEB_EQUIPO, esRutaDeWebEquipo } from '@/lib/web-equipo-reglas'
 import { puedeAbrir, permisosDeSesion, tieneAlguno } from '@/lib/permisos'
 import { claseDeAccion } from '@/lib/permisos-acciones'
 import { claseDeApi, METODOS_DE_ESCRITURA } from '@/lib/permisos-api'
@@ -125,6 +126,17 @@ export async function middleware(request: NextRequest) {
 
     const rechazo = (await puertaDeAcciones(request)) || (await puertaDeApi(request))
     if (rechazo) return rechazo
+
+    // --- La web de un equipo, dentro de OmniAccess (30/11, lib/web-equipo-reglas) ---
+    // La web de una cámara pide sus cosas con caminos propios (/doc, /ISAPI, /SDK, /PSIA). Con el
+    // pase puesto (lo deja /api/equipo-web/abrir, después de mirar sesión y permiso) esos caminos van
+    // al intermediario, que vuelve a mirar la sesión, el permiso y el pase en cada pedido. Sin pase
+    // no se reescribe nada: son caminos que OmniAccess no tiene, y contestan 404 como siempre.
+    if (esRutaDeWebEquipo(pathname) && request.cookies.get(COOKIE_WEB_EQUIPO)?.value) {
+        const url = request.nextUrl.clone()
+        url.pathname = '/api/equipo-web/x' + pathname
+        return NextResponse.rewrite(url)
+    }
 
     // --- go2rtc: sólo lo que reproduce, nada de su administración ---
     // Por qué (15/10, medido desde internet sin sesión): /go2rtc/ se reenviaba entero a la API
