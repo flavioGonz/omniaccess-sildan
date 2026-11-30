@@ -10,7 +10,7 @@
  * QUÉ MANDA LA CÁMARA (medido en el lab, 3 días, 12.110 avisos):
  *   · el recuadro de la matrícula, en milésimas del cuadro (0–1000), en todos los avisos leídos;
  *   · `direction`: forward / reverse / unknown. En LPR Entrada y MATRICULA SALIDA casi todo es
- *     «reverse» (82 % y 94 %); en LPR Salida, «unknown» en 6 de cada 10. No se sabe todavía qué
+ *     «reverse» (92 % y 94 % de las pasadas); en LPR Salida, «unknown» en 8 de cada 10. No se sabe todavía qué
  *     quiere decir cada valor en cada instalación: se guarda tal cual, no se interpreta;
  *   · `vehicleInfo.index`: el contador de vehículo de la cámara. Los avisos repetidos de una misma
  *     pasada lo comparten.
