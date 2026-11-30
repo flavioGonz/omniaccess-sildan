@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Radio, ImageOff, Layers } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { cn } from "@/lib/utils";
@@ -182,6 +183,13 @@ export function PilaCapturas({ lecturas, ahora, alResaltar }: { lecturas: Lectur
     const [ampliada, setAmpliada] = useState<LecturaViva | null>(null);
     // Al ocultar la pila con una señalada, que no quede dibujada sobre la escena.
     useEffect(() => () => alResaltar(null), [alResaltar]);
+    // Con una captura abierta, Esc la cierra a ella y no al calibrador entero (que también escucha Esc).
+    useEffect(() => {
+        if (!ampliada) return;
+        const k = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopImmediatePropagation(); setAmpliada(null); } };
+        window.addEventListener("keydown", k, true);
+        return () => window.removeEventListener("keydown", k, true);
+    }, [ampliada]);
     return (
         <aside className="flex h-full w-[172px] shrink-0 flex-col" onMouseLeave={() => alResaltar(null)}>
             <div className="mb-2 flex items-center gap-1.5 px-0.5">
@@ -228,7 +236,11 @@ export function PilaCapturas({ lecturas, ahora, alResaltar }: { lecturas: Lectur
                 </ul>
             )}
 
-            <AnimatePresence>
+            {/* La captura en grande va colgada del documento, no de la pila (30/11). La pila flota dentro de
+                un panel de vidrio que se desliza: el desenfoque y el movimiento hacen que un `fixed` de
+                adentro se mida contra ESE panel y no contra la pantalla, y la foto se abría recortada
+                dentro de la columna de 172 px, tapando las miniaturas. */}
+            {typeof document !== "undefined" && createPortal(<AnimatePresence>
                 {ampliada?.foto && (
                     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setAmpliada(null)}
                         className="fixed inset-0 z-[3500] grid cursor-zoom-out place-items-center bg-black/80 p-8 backdrop-blur-sm">
@@ -244,7 +256,7 @@ export function PilaCapturas({ lecturas, ahora, alResaltar }: { lecturas: Lectur
                         </motion.figure>
                     </motion.div>
                 )}
-            </AnimatePresence>
+            </AnimatePresence>, document.body)}
         </aside>
     );
 }
