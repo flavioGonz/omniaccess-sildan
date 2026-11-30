@@ -40,7 +40,9 @@ export async function medirTasas(days: number): Promise<Tasas> {
     // ── ANPR (barrera e interiores con ANPR propio), por cámara y por hora ──
     const anpr: { deviceId: string | null; name: string | null; direction: string | null; hr: number; total: number; read: number; ultima: Date | null }[] = await prisma.$queryRaw`
         SELECT e."deviceId" AS "deviceId", d."name" AS name, d."direction"::text AS direction,
-               EXTRACT(HOUR FROM (e."timestamp" AT TIME ZONE 'America/Montevideo'))::int AS hr,
+               -- La base guarda UTC sin zona: hay que decirlo antes de pasar a la hora del barrio. Hasta el
+               -- 30/11 se convertía directo y daba la hora UTC: «de noche» y «las peores horas» salían corridas tres horas.
+               EXTRACT(HOUR FROM ((e."timestamp" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Montevideo'))::int AS hr,
                COUNT(*)::int AS total,
                COUNT(*) FILTER (WHERE e."plateDetected" IS NOT NULL AND e."plateDetected" NOT IN ('NO_LEIDA','unknown','UNKNOWN','S/P',''))::int AS read,
                MAX(e."timestamp") AS ultima
@@ -72,7 +74,7 @@ export async function medirTasas(days: number): Promise<Tasas> {
     // ── OmniVision (la pasarela), por cámara y por hora ──
     const ov: { deviceId: string; name: string | null; direction: string | null; hr: number; disparos: number; lecturas: number; descartes: number; fuera: number; frenados: number; reconexiones: number; minutos: number; escena: number; ultima: Date | null }[] = await prisma.$queryRaw`
         SELECT m."deviceId" AS "deviceId", COALESCE(d."name", MAX(m."nombre")) AS name, d."direction"::text AS direction,
-               EXTRACT(HOUR FROM (m."momento" AT TIME ZONE 'America/Montevideo'))::int AS hr,
+               EXTRACT(HOUR FROM ((m."momento" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Montevideo'))::int AS hr,
                SUM(m."disparos")::int AS disparos, SUM(m."lecturas")::int AS lecturas, SUM(m."descartes")::int AS descartes,
                SUM(m."fueraDeLinea")::int AS fuera, SUM(m."frenados")::int AS frenados, SUM(m."reconexiones")::int AS reconexiones,
                COUNT(*)::int AS minutos, COUNT(*) FILTER (WHERE m."modo" = 'escena')::int AS escena,
