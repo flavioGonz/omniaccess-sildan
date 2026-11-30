@@ -141,8 +141,10 @@ function cambioDice(leida: string, a: string): string {
 }
 
 /** Con qué se leyó, en una o dos oraciones. Null si no se guardó nada de la lectura. */
-function lecturaDice(l: LecturaLpr | undefined): string | null {
-    if (!l || typeof l !== "object") return null;
+function lecturaDice(l0: LecturaLpr | undefined): string | null {
+    if (!l0 || typeof l0 !== "object") return null;
+    // Un 0 guardado no es una lectura al 0 %: es una cámara que no mandó confianza. No se dice.
+    const l = l0.confianza ? l0 : { ...l0, confianza: undefined };
     const partes: string[] = [];
     const quien = l.lector === "omnivision" ? "OmniVision" : "La cámara";
     const cuadros = l.lecturas != null && l.cuadros != null && l.cuadros >= l.lecturas
@@ -230,7 +232,8 @@ export function fraseDelPorque(crudo: unknown): FrasePorque {
                 ? `Se corrigió sola a ${p.corregida.a}: OmniVision leyó esa matrícula en la misma foto${p.corregida.confianza != null ? `, con ${p.corregida.confianza} % de confianza` : ""}.`
                 : `Se corrigió a mano a ${p.corregida.a}.`}${cambioDice(p.corregida.leida, p.corregida.a)} La lectura original queda guardada.`
             : null,
-        lectura: lecturaDice(p.lectura),
+        // En un evento sin matrícula no hay con qué se leyó, aunque la cámara haya mandado su confianza.
+        lectura: p.regla === "sin-lectura" ? null : lecturaDice(p.lectura),
         antirrebote: antirreboteDice(p.antirrebote),
         antes: p.antes ? `Antes de esto el evento estaba ${DECISION_DICE(p.antes.decision)}${p.antes.regla && REGLA_DICE[p.antes.regla] ? ` (${REGLA_DICE[p.antes.regla].toLowerCase()})` : ""}.` : null,
         sombra: !p.nueva ? null : p.nueva.cambia === "aviso"
