@@ -20,10 +20,10 @@
 
 ## 4. Los cuatro caminos, en sombra
 
-- [ ] 4.1 `server.js` (ANPR): juntar los hechos con lo que dijo la cámara, llamar a la regla y guardar `porque` con `nueva` cuando difiere de la decisión de hoy. La decisión escrita no cambia. Verificación: `node -c server.js`; en el lab, los eventos nuevos tienen `porque` y ninguno cambió de decisión respecto de la regla vieja.
+- [x] 4.1 `server.js` (ANPR): juntar los hechos con lo que dijo la cámara, llamar a la regla y guardar `porque` con `nueva` cuando difiere de la decisión de hoy. La decisión escrita no cambia. Verificación: `node -c server.js`; en el lab, los eventos nuevos tienen `porque` y ninguno cambió de decisión respecto de la regla vieja.
 - [x] 4.2 `src/lib/paso-por-acceso.ts` (RTSP): lo mismo. Verificación: prueba de `registrarPasoPorAcceso` con el ajuste apagado: la decisión es la de hoy y `porque.nueva` aparece para un proveedor en horario.
 - [x] 4.3 `setEventPlate` y `validarPorPadron`: lo mismo, conservando el `camara` que el evento ya tenía. Verificación: pruebas de las dos con el ajuste apagado.
-- [ ] 4.4 Desplegar en el lab con `DECISION_LPR_UNICA` apagado y reiniciar `omniaccess-web`, `omniaccess-webhooks` y el proceso de la relectura. Verificación: build terminado, `/api/health` 200, pm2 en línea, sin errores nuevos en los logs.
+- [x] 4.4 Desplegar en el lab con `DECISION_LPR_UNICA` apagado y reiniciar `omniaccess-web`, `omniaccess-webhooks` y el proceso de la relectura. Verificación: build terminado, `/api/health` 200, pm2 en línea, sin errores nuevos en los logs.
 - [ ] 4.5 Medir una semana en el lab: eventos con `porque.nueva`, por regla y por camino. Verificación: las cuentas quedan en el doc del proyecto y se le muestran a Nico.
 
 ## 5. Prender la regla
@@ -36,12 +36,13 @@
 
 ## 6. Verificación final
 
-- [ ] 6.1 `node scripts/probar.js` y `npx tsc --noEmit` limpios; build en el lab DONE_0; HTTP 200 en `/api/health`; `/admin/monitor-lpr`, `/admin/history`, `/admin/procesamiento-lpr` y `/admin/notificaciones` responden; pm2 en línea y sin errores nuevos. Verificación: la salida de los comandos, anotada en el doc del proyecto.
-- [ ] 6.2 Escribir el doc del proyecto (`claude/motor-unico-decision-lpr-<fecha>.md`) con lo medido, lo que cambió y cómo volver atrás, y actualizar `claude/pendientes-lpr-premium.md` (puntos 1 y 2). Verificación: los dos docs existen en el proyecto.
+- [x] 6.1 `node scripts/probar.js` y `npx tsc --noEmit` limpios; build en el lab DONE_0; HTTP 200 en `/api/health`; `/admin/monitor-lpr`, `/admin/history`, `/admin/procesamiento-lpr` y `/admin/notificaciones` responden; pm2 en línea y sin errores nuevos. Verificación: la salida de los comandos, anotada en el doc del proyecto.
+- [x] 6.2 Escribir el doc del proyecto (`claude/motor-unico-decision-lpr-<fecha>.md`) con lo medido, lo que cambió y cómo volver atrás, y actualizar `claude/pendientes-lpr-premium.md` (puntos 1 y 2). Verificación: los dos docs existen en el proyecto.
 
 ## Workflow follow-up
 
 - Producción (San Nicolás): sólo cuando Nico lo diga, repitiendo 4.4, 4.5 y 5.5.
+- Quedan abiertas a propósito: **4.5** (medir una semana en sombra: el lab empezó a guardar el porqué el 30/11 a las 12:18 UTC; la cuenta se ve en Ajustes › Matrículas) y **5.5** (prender en el lab, con el OK de Nico y lecturas reales de un residente, un proveedor y un invitado).
 - Encontrado al aplicar, fuera de este cambio (es de rostros, no de matrículas): el aviso de ROSTROS de `server.js` tiene la misma comparación que tenía el de matrículas (`finalDecision === "GRANTED" || … "ALLOW"`, valores que la decisión nunca toma), así que a las reglas de aviso de rostros toda persona reconocida les llega como «denegado». No se tocó: cambia qué avisos salen y merece su propia medición.
 - Las pruebas de 4.3 corren sobre `reevaluar` (la función de la librería que usan `setEventPlate` y `validarPorPadron`), no sobre esas dos funciones montadas: una es una acción de servidor con sesión y la otra vive dentro del proceso de OmniVision. La prueba 2.4 comprueba que las dos la llaman y que no deciden por su cuenta.
 - Etapa siguiente, cambio aparte: que la lectora ANPR le abra a proveedores e invitados (sincronizar su lista con vigencia, o accionarla desde el servidor). Necesita el OK de Nico por acción.
