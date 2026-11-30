@@ -1,0 +1,102 @@
+// Las reglas del Monitor LPR (lib/monitor-lpr.ts): qué queda en pantalla y qué pide atención.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { atencionDe, esSinLeer, ESPERA_RELECTURA_MS, POR_SENTIDO, recorteDeCamara, resultadoDe, sumarDelVivo, unirLecturas } from "@/lib/monitor-lpr";
+
+const T0 = Date.UTC(2026, 10, 30, 12, 0, 0);
+/** n lecturas de un sentido, la más nueva primero; `desde` corre el reloj hacia atrás en minutos. */
+const tanda = (sentido: "ENTRY" | "EXIT", n: number, desde = 0, pref = "") => Array.from({ length: n }, (_, i) => ({ id: `${pref}${sentido[1]}${desde + i}`, direction: sentido, timestamp: new Date(T0 - (desde + i) * 60_000).toISOString() }));
+const TOPES = { ENTRY: POR_SENTIDO, EXIT: POR_SENTIDO };
+const ids = (l: { id: string; direction?: string | null }[], s: string) => l.filter((x) => x.direction === s).map((x) => x.id);
+
+test("cada sentido tiene su lugar: las salidas no dejan sin filas a las entradas", () => {
+    const r = unirLecturas([], [...tanda("ENTRY", POR_SENTIDO), ...tanda("EXIT", POR_SENTIDO)], TOPES);
+    assert.equal(ids(r, "ENTRY").length, POR_SENTIDO);
+    assert.equal(ids(r, "EXIT").length, POR_SENTIDO);
+    // Y van juntas en orden de hora: la más nueva arriba.
+    for (let i = 1; i < r.length; i++) assert.ok(new Date(r[i - 1].timestamp) >= new Date(r[i].timestamp));
+});
+
+test("lo que el servidor ya no devuelve dentro de su tramo, sale (se juntó, se descartó o no cumple el filtro)", () => {
+    const antes = tanda("EXIT", POR_SENTIDO);
+    const ahora = antes.filter((x) => x.id !== "X3");
+    assert.ok(!unirLecturas(antes, ahora, TOPES).some((x) => x.id === "X3"));
+});
+
+test("las anteriores que la persona trajo se conservan, mientras la cabeza venga llena", () => {
+    const cabeza = tanda("EXIT", POR_SENTIDO), viejas = tanda("EXIT", POR_SENTIDO, POR_SENTIDO);
+    const topes = { ENTRY: POR_SENTIDO, EXIT: POR_SENTIDO * 2 };
+    const r = unirLecturas([...cabeza, ...viejas], cabeza, topes);
+    assert.equal(r.length, POR_SENTIDO * 2);
+    // Con el tope de siempre no se acumulan: quedan las más nuevas.
+    assert.equal(unirLecturas([...cabeza, ...viejas], cabeza, TOPES).length, POR_SENTIDO);
+    // Cabeza corta: el servidor no tiene nada más viejo, lo que hubiera era de otra pregunta.
+    const corta = tanda("EXIT", 4);
+    assert.deepEqual(ids(unirLecturas([...cabeza, ...viejas], corta, topes), "EXIT"), corta.map((x) => x.id));
+});
+
+test("lo que entró por el vivo mientras el pedido viajaba no parpadea", () => {
+    const cabeza = tanda("ENTRY", 5, 1);
+    const delVivo = { id: "nueva", direction: "ENTRY", timestamp: new Date(T0 + 1000).toISOString() };
+    const r = unirLecturas([delVivo, ...cabeza], cabeza, TOPES, new Set(["nueva"]));
+    assert.equal(r[0].id, "nueva");
+    // Si no llegó durante el pedido, es una que el servidor ya no tiene: sale.
+    assert.ok(!unirLecturas([delVivo, ...cabeza], cabeza, TOPES).some((x) => x.id === "nueva"));
+});
+
+test("el vivo suma arriba sin duplicar y respeta el tope de cada sentido", () => {
+    const previas = [...tanda("ENTRY", POR_SENTIDO), ...tanda("EXIT", POR_SENTIDO)];
+    const nuevas = Array.from({ length: 5 }, (_, i) => ({ id: `n${i}`, direction: "EXIT", timestamp: new Date(T0 + (i + 1) * 1000).toISOString() }));
+    const r = sumarDelVivo(previas, [...nuevas, previas[0]], TOPES);
+    assert.equal(ids(r, "EXIT").length, POR_SENTIDO, "cinco salidas nuevas sacan cinco salidas viejas");
+    assert.equal(ids(r, "ENTRY").length, POR_SENTIDO, "y ninguna entrada");
+    assert.equal(new Set(r.map((x) => x.id)).size, r.length);
+    assert.equal(r[0].id, "n4");
+});
+
+const hace = (ms: number) => new Date(T0 - ms).toISOString();
+const A = (e: Parameters<typeof atencionDe>[0], x: Parameters<typeof atencionDe>[1] = {}) => atencionDe(e, { ahora: T0, ...x });
+
+test("una chapa que no es de nadie pasando NO pide atención: es 7 de cada 10 filas", () => {
+    assert.equal(A({ decision: "DENY", plateDetected: "SBC1234", timestamp: hace(1000) }).nivel, null);
+    assert.equal(A({ decision: "GRANT", plateDetected: "SBC1234", timestamp: hace(1000), user: { id: "u1" } }).nivel, null);
+    assert.equal(A({ decision: "GRANT", plateDetected: "SBC1234", timestamp: hace(1000), watch: { category: "WHITELISTED" } }).nivel, null, "la autorizada tampoco");
+});
+
+test("la lista negra y la búsqueda son alerta, antes que cualquier otra cosa", () => {
+    assert.deepEqual(A({ decision: "DENY", plateDetected: "SBC1234", timestamp: hace(1000), watch: { category: "BLACKLISTED" } }), { nivel: "alerta", motivo: "En la lista negra" });
+    assert.equal(A({ decision: "GRANT", plateDetected: "SBC1234", timestamp: hace(1000), user: { id: "u" }, watch: { category: "SEARCH" } }).nivel, "alerta");
+});
+
+test("piden que alguien mire: del padrón y denegada, proveedor fuera de horario, parecida a una del padrón", () => {
+    assert.equal(A({ decision: "DENY", plateDetected: "SBC1234", timestamp: hace(1000), user: { id: "u1" } }).motivo, "Es del padrón y no se le permitió");
+    assert.equal(A({ decision: "DENY", plateDetected: "SBC1234", timestamp: hace(1000), details: "Proveedor del lote 12: fuera de horario" }).motivo, "Proveedor fuera de su horario");
+    assert.equal(A({ decision: "DENY", plateDetected: "SBC1234", timestamp: hace(1000) }, { parecida: true }).motivo, "Se parece a una del padrón");
+    // Una permitida no «se parece» a nadie: ya es de alguien.
+    assert.equal(A({ decision: "GRANT", plateDetected: "SBC1234", timestamp: hace(1000), user: { id: "u" } }, { parecida: true }).nivel, null);
+});
+
+test("una sin lectura recién llegada espera a OmniVision; después, o con su respuesta, se mira", () => {
+    const e = (ms: number) => ({ decision: "DENY", plateDetected: "NO_LEIDA", timestamp: hace(ms) });
+    assert.equal(A(e(2000)).nivel, null, "OmniVision tarda 2 s de mediana: todavía la está mirando");
+    assert.equal(A(e(ESPERA_RELECTURA_MS + 1000)).motivo, "Sin lectura");
+    assert.equal(A(e(2000), { relectura: { estado: "LEIDA", plate: "SBC1234" } }).motivo, "Sin lectura: OmniVision propone una");
+    assert.equal(A(e(2000), { relectura: { estado: "SIN_CHAPA", plate: null } }).motivo, "Sin lectura: OmniVision tampoco la leyó");
+    for (const p of [null, "", "unknown", "S/P", "no_leida"]) assert.ok(esSinLeer(p), String(p));
+    assert.ok(!esSinLeer("SBC1234"));
+});
+
+test("el resultado se dice en castellano, y sólo «Denegada» a alguien del padrón va en rojo", () => {
+    assert.deepEqual(resultadoDe({ decision: "GRANT", plateDetected: "SBC1234", timestamp: hace(0) }), { texto: "Permitida", tono: "bien" });
+    assert.deepEqual(resultadoDe({ decision: "DENY", plateDetected: "SBC1234", timestamp: hace(0) }), { texto: "No registrada", tono: "quieto" });
+    assert.deepEqual(resultadoDe({ decision: "DENY", plateDetected: "SBC1234", timestamp: hace(0), user: { id: "u" } }), { texto: "Denegada", tono: "mal" });
+    assert.deepEqual(resultadoDe({ decision: "DENY", plateDetected: "NO_LEIDA", timestamp: hace(0) }), { texto: "Sin lectura", tono: "aviso" });
+    assert.equal(resultadoDe({ decision: "DENY", plateDetected: "SBC1234", timestamp: hace(0), details: "Proveedor del lote 4 fuera de horario" }).texto, "Fuera de horario");
+});
+
+test("el recorte de la chapa sale del detalle que escribió la cámara", () => {
+    assert.equal(recorteDeCamara("Marca: X, Color: Y, PlateRect: 1/2/3/4, PlateCrop: lpr/2026/11/30/abc_crop.jpg"), "lpr/2026/11/30/abc_crop.jpg");
+    assert.equal(recorteDeCamara("PlateCrop: a/b.jpg, Source: Camera"), "a/b.jpg");
+    assert.equal(recorteDeCamara("Marca: X"), null);
+    assert.equal(recorteDeCamara(null), null);
+});

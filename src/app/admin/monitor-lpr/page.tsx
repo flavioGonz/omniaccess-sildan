@@ -6,7 +6,10 @@ import { useSilencioAvisos } from "@/lib/avisos-pantalla";
 import { useEffect, useState, useMemo, useRef, memo, useCallback, createContext, useContext } from "react";
 import { io, Socket } from "socket.io-client";
 import { useRouter } from "next/navigation";
-import { getAccessEvents, getEventsCountToday, getLprCounters, getLastEventPerDevice, relecturasDeEventos } from "@/app/actions/history";
+import { getAccessEvents, getLastEventPerDevice, relecturasDeEventos } from "@/app/actions/history";
+import { leerMonitorLpr } from "@/app/actions/monitor-lpr";
+import { atencionDe, esSinLeer, ESPERA_RELECTURA_MS, POR_SENTIDO, recorteDeCamara, resultadoDe, sumarDelVivo, TOPE_POR_SENTIDO, unirLecturas, type Sentido } from "@/lib/monitor-lpr";
+import { conAncho } from "@/lib/ancho-foto";
 import { buscarParecidas, sugerenciasParecidas, type DelPadron, type Vista } from "@/app/actions/matriculas-parecidas";
 import type { Parecida } from "@/lib/chapas-parecidas";
 import { ChapaMarcada, SugerenciaParecida } from "@/components/monitor/SugerenciaParecida";
@@ -31,6 +34,7 @@ import type { Geom } from "@/components/intrusion/comun";
 import { getAnalyticsGeometryBatch, type DetItem } from "@/app/actions/detections";
 import {
     Car,
+    ChevronDown,
     CheckCircle2,
     Ban,
     Siren,
@@ -72,7 +76,6 @@ import { VisorEventoAcceso } from "@/components/eventos/VisorEventoAcceso";
 import { VerGrabacion, canalDe } from "@/components/video/VerGrabacion";
 import Image from "next/image";
 import { AccessEvent, Device, Unit } from "@prisma/client";
-import { getCarLogo } from "@/lib/car-logos";
 import { marcaDeEvento, AVISO_MARCA_CAMARA, useMarcasCamara, datoDeCamara } from "@/lib/marca-vehiculo";
 import { MarcaFormatoChapa } from "@/components/ui/MarcaFormatoChapa";
 import { getVehicleBrandName } from "@/lib/hikvision-codes";
@@ -97,7 +100,7 @@ import { RegistrarMatricula } from "@/components/registro/RegistrarMatricula";
 import { Filtros } from "@/components/ui/filtros";
 import { ElegirArea } from "@/components/devices/ElegirArea";
 import { useFiltroArea } from "@/lib/use-filtro-area";
-import { parseVehicleMeta, collectVehicleFacets } from "@/lib/vehicle-details";
+import { parseVehicleMeta } from "@/lib/vehicle-details";
 
 /** Matrícula → logo de su empresa (ver logosPorMatricula). */
 type LogosMatricula = Awaited<ReturnType<typeof logosPorMatricula>>;
@@ -149,7 +152,6 @@ function useRelectura(ev: any): RelecturaEvento | null {
 /** Cuánto se sigue esperando la relectura de una NO_LEIDA nueva, y cada cuánto se pregunta. */
 const RELECTURA_ESPERA_MAX_MS = 120_000;
 const RELECTURA_SONDEO_MS = 3_000;
-const esSinLeer = (p?: string | null) => !p || ["NO_LEIDA", "UNKNOWN", "S/P"].includes(String(p).toUpperCase());
 function tipoDeteccion(event: any, watch?: any, comp?: Comportamiento): TipoMeta | null {
     const clase = claseDeLectura(event?.user, watch?.category);
     /* Proveedor de un lote que entra por su matrícula (26/11, lib-proveedores): no es una persona del
@@ -276,7 +278,7 @@ function CamTile({ dev, accent = "emerald", ev, onRegister, className }: { dev: 
                 <div className="absolute inset-x-1.5 bottom-1.5 z-20 pointer-events-none flex justify-center">
                     <div className={cn("inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md font-mono text-sm font-bold tracking-widest text-white backdrop-blur-sm border shadow-lg",
                         interior && "px-2 text-[12.5px]",
-                        chCam.omni ? "bg-black/65 border-dashed border-[var(--accion-en-oscuro)]" : anomalous ? "bg-yellow-500/40 border-yellow-300/50 text-yellow-100" : interior ? "bg-black/70 border-white/25" : ok ? "bg-emerald-600/80 border-emerald-300/40" : "bg-red-600/80 border-red-300/40")}>
+                        chCam.omni ? "bg-black/65 border-dashed border-[var(--accion-en-oscuro)]" : anomalous ? "bg-yellow-500/40 border-yellow-300/50 text-yellow-100" : interior ? "bg-black/70 border-white/25" : ok ? "bg-emerald-600/80 border-emerald-300/40" : resultadoDe(ev).tono === "mal" ? "bg-red-600/80 border-red-300/40" : "bg-black/70 border-white/25")}>
                         {/* Una NO_LEIDA: la chapa que leyó OmniVision, con su destello. */}
                         {chCam.omni ? <>{textoChapa(chCam)}<MarcaOmniVision r={relCam} oscuro tamano="xs" soloIcono /></> : anomalous ? "S/L" : <>{plate}<MarcaVerificacion plate={plate} r={relCam} oscuro tamano="xs" soloIcono /></>}
                     </div>
@@ -395,6 +397,10 @@ function CenterShot({ ev, onRegister, dir, className, watchMap, logos }: { ev: a
             if (!first) { setFlash(true); playShutter(); const t = setTimeout(() => setFlash(false), 900); return () => clearTimeout(t); }
         }
     }, [ev?.id]);
+    // Antes del «todavía no hay lecturas»: estos dos se llamaban después de ese return, y al llegar la
+    // primera lectura React avisaba que el orden de los hooks había cambiado.
+    const relHero = useRelectura(ev);
+    const comp = useContext(ComportamientoCtx);
     if (!ev) {
         return (
             <div className={cn("relative w-full rounded-xl overflow-hidden bg-muted border border-border flex flex-col items-center justify-center gap-2 text-muted-foreground", className || "aspect-video")}>
@@ -407,14 +413,17 @@ function CenterShot({ ev, onRegister, dir, className, watchMap, logos }: { ev: a
     const plate = ev.plateDetected as string | undefined;
     const ok = ev.decision === "GRANT";
     const anomalous = !plate || ["NO_LEIDA", "unknown", "S/P"].includes(plate || "");
-    const relHero = useRelectura(ev);
+    /* El resultado, como lo dice la fila (lib/monitor-lpr): una chapa que no es de nadie es «No
+       registrada» y va en neutro; el rojo queda para la denegada a alguien del padrón y la lista negra. */
+    const resHero = resultadoDe(ev);
+    const catHero = String((ev as any).watch?.category || (watchMap && ev.plateDetected ? watchMap[String(ev.plateDetected).toUpperCase()]?.category : "") || "").toUpperCase();
+    const alertaHero = catHero === "BLACKLISTED" || catHero === "SEARCH";
     const chHero = chapaDe(plate, relHero);
     // Padrón primero; la de la cámara sólo con LPR_MARCAS prendida (lib/marca-vehiculo).
     const marca = marcaDeEvento(ev, (String(ev.details || "").match(/Marca:\s*([^,]+)/)?.[1] || "").trim())?.marca || "";
     const crop = getImagePath((String(ev.details || "").match(/PlateCrop:\s*([^,]+)/)?.[1] || "").trim()) || "";
     const sentido = ev.direction;
     const watch = (ev as any).watch || (watchMap && ev.plateDetected ? watchMap[String(ev.plateDetected).toUpperCase()] : null);
-    const comp = useContext(ComportamientoCtx);
     const tipo = tipoDeteccion(ev, watch, comp);
     const empresa = plate && logos ? logos[String(plate).toUpperCase()] : null;
     const ring = sentido === "EXIT" ? "border-orange-400 shadow-[0_0_24px_rgba(251,146,60,0.7)]" : "border-emerald-400 shadow-[0_0_24px_rgba(52,211,153,0.7)]";
@@ -430,7 +439,7 @@ function CenterShot({ ev, onRegister, dir, className, watchMap, logos }: { ev: a
                     {/* En la columna de su sentido el cartel ENTRADA/SALIDA sobra: lo dice la columna. Se deja la
                         cámara. El contador de captura se movió abajo a la derecha, más destacado. */}
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/55 backdrop-blur-md ring-1 ring-white/10 text-[11px] font-semibold text-white/90 shadow-sm"><Camera size={12} className="text-white/70 shrink-0" />{ev.device?.name || "Cámara"}</span>
-                    {tipo && <span className={cn("inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider px-2 py-1 rounded-lg shadow-sm backdrop-blur-md", tipo.badge)}>{tipo.label}{tipo.key === "residente" && ev.user?.unit?.name ? ` · ${ev.user.unit.name}` : ""}</span>}
+                    {tipo && tipo.key !== "desconocido" && <span className={cn("inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider px-2 py-1 rounded-lg shadow-sm backdrop-blur-md", tipo.badge)}>{tipo.label}{tipo.key === "residente" && ev.user?.unit?.name ? ` · ${ev.user.unit.name}` : ""}</span>}
                     {/* El motivo de la lista viaja con la captura: en búsqueda es lo que el guardia tiene que saber. */}
                     {/* Requerida por el Ministerio: el cartel con la fecha de la confirmación, no el motivo en letra chica. */}
                     {esRequerida(watch?.label, watch?.motivo)
@@ -439,7 +448,7 @@ function CenterShot({ ev, onRegister, dir, className, watchMap, logos }: { ev: a
                     {/* Y, en la Lista Amarilla, cuánto se la vio antes (viene con la lectura en vivo). */}
                     {watch?.contexto?.frase && <span className="max-w-[72%] text-[11px] font-semibold px-2 py-1 rounded-lg shadow-sm backdrop-blur-md leading-snug bg-black/60 text-white">{watch.contexto.frase}</span>}
                 </div>
-                <div className="absolute top-3 right-3 z-10"><span className={cn("inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-black uppercase tracking-wider text-white shadow-lg ring-1 backdrop-blur-md", ok ? "bg-emerald-600/90 ring-emerald-300/30" : "bg-red-600/90 ring-red-300/30")}>{ok ? <CheckCircle2 size={13} /> : <Ban size={13} />}{ok ? "Permitido" : "Denegado"}</span></div>
+                <div className="absolute top-3 right-3 z-10"><span className={cn("inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-black uppercase tracking-wider text-white shadow-lg ring-1 backdrop-blur-md", resHero.tono === "bien" ? "bg-emerald-600/90 ring-emerald-300/30" : resHero.tono === "mal" || alertaHero ? "bg-red-600/90 ring-red-300/30" : resHero.tono === "aviso" ? "bg-amber-600/90 ring-amber-300/30" : "bg-black/65 ring-white/20")}>{resHero.tono === "bien" ? <CheckCircle2 size={13} /> : resHero.tono === "mal" || alertaHero ? <Ban size={13} /> : null}{alertaHero && !ok ? "Denegada" : resHero.texto}</span></div>
                 {/* Columna derecha bajo el badge: el recorte de la patente. CÓMO se leyó (ANPR de la cámara
                     o RTSP Detect del contenedor) va abajo, pegado a la matrícula leída: es el dato de
                     calidad de esa lectura (13/11: debajo del recorte llegaba hasta la franja de abajo). */}
@@ -585,17 +594,63 @@ function fetchNvrChannel(deviceId: string): Promise<number | null> {
     return canalDe(deviceId).then((c) => c.ch);
 }
 
+/** Los botones de una fila: un solo color. El azul de acción aparece al pasar o al enfocar. */
+const ACCION_DE_FILA = "p-2 rounded-[6px] text-muted-foreground hover:text-[var(--accion)] hover:bg-[color-mix(in_oklab,var(--accion)_10%,transparent)] focus-visible:text-[var(--accion)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accion)]/40 transition-colors";
+
+/** ¿Sigue siendo reciente? Cambia sola cuando deja de serlo, sin un reloj que redibuje toda la lista. */
+function useReciente(timestamp: string | Date, ventanaMs: number): boolean {
+    const [reciente, setReciente] = useState(false);
+    useEffect(() => {
+        const falta = ventanaMs - (Date.now() - new Date(timestamp).getTime());
+        const t0 = setTimeout(() => setReciente(falta > 0), 0);
+        const t1 = falta > 0 ? setTimeout(() => setReciente(false), falta) : null;
+        return () => { clearTimeout(t0); if (t1) clearTimeout(t1); };
+    }, [timestamp, ventanaMs]);
+    return reciente;
+}
+
+/**
+ * Qué pide una lectura de la lista, con lo que la pantalla sabe además del evento: la lista negra
+ * por matrícula, la relectura que llegó después y si hay una chapa del padrón parecida. La usan la
+ * fila y la cuenta «para mirar» de la columna: tienen que decir lo mismo.
+ */
+function atencionDeFila(event: any, c: { watchMap?: Record<string, any>; relecturas: Record<string, RelecturaEvento>; parecidas: Record<string, Parecida<DelPadron>>; ahora: number }) {
+    const chapa = event?.plateDetected ? String(event.plateDetected).toUpperCase() : "";
+    const watch = event?.watch || (c.watchMap && chapa ? c.watchMap[chapa] : null);
+    const parecida = !esSinLeer(event?.plateDetected) && event?.decision !== "GRANT" && !event?.user?.id && !watch && chapa ? !!c.parecidas[chapa.replace(/[^A-Z0-9]/g, "")] : false;
+    return atencionDe({ ...event, watch }, { parecida, relectura: event?.relectura || (event?.id ? c.relecturas[event.id] : null) || null, ahora: c.ahora });
+}
+
+/**
+ * La foto de la fila: el recorte de la chapa (lo que el guardia compara con lo leído) y, si no hay,
+ * la captura achicada. Si el recorte no carga, cae a la captura. 16:9, como todo en esta pantalla.
+ */
+function FotoDeFila({ recorte, captura }: { recorte?: string; captura?: string }) {
+    const [sinRecorte, setSinRecorte] = useState(false);
+    const usarRecorte = !!recorte && !sinRecorte;
+    return (
+        <div className="relative w-[116px] aspect-video shrink-0 overflow-hidden rounded-[6px] bg-black/85">
+            {usarRecorte
+                // eslint-disable-next-line @next/next/no-img-element
+                ? <img src={recorte} alt="" loading="lazy" decoding="async" onError={() => setSinRecorte(true)} className="absolute inset-0 h-full w-full object-contain" />
+                : captura
+                    // eslint-disable-next-line @next/next/no-img-element
+                    ? <img src={conAncho(captura, 240) || captura} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" />
+                    : <span className="absolute inset-0 grid place-items-center text-white/40"><Car size={18} /></span>}
+        </div>
+    );
+}
+
 function VehicleCardSkeleton() {
     return (
-        <div className="p-3 border-b border-border animate-pulse">
+        <div className="px-4 py-2.5 border-b border-border animate-pulse">
             <div className="flex items-center gap-3">
-                <div className="w-16 h-14 rounded-lg bg-muted/50 shrink-0" />
+                <div className="w-[116px] aspect-video rounded-[6px] bg-muted/50 shrink-0" />
                 <div className="flex-1 min-w-0 space-y-2">
-                    <div className="flex items-center gap-2"><div className="h-3.5 w-24 rounded bg-muted/50" /><div className="h-3 w-8 rounded bg-muted/40" /></div>
-                    <div className="h-2.5 w-32 rounded bg-muted/40" />
-                    <div className="h-2.5 w-20 rounded bg-muted/30" />
+                    <div className="flex items-center gap-2"><div className="h-4 w-24 rounded bg-muted/50" /><div className="h-3 w-16 rounded bg-muted/40" /></div>
+                    <div className="h-3 w-40 rounded bg-muted/40" />
+                    <div className="h-2.5 w-28 rounded bg-muted/30" />
                 </div>
-                <div className="flex items-center gap-1 shrink-0"><div className="w-7 h-7 rounded-lg bg-muted/40" /><div className="w-7 h-7 rounded-lg bg-muted/40" /></div>
             </div>
         </div>
     );
@@ -607,7 +662,6 @@ const VehicleCard = memo(function VehicleCard({ event, onRegister, platesWithPar
     // Padrón primero; la de la cámara, atenuada (lib/marca-vehiculo).
     useMarcasCamara();
     const marcaEv = marcaDeEvento(event, meta.Marca);
-    const logoUrl = getCarLogo(marcaEv?.marca);
     const fullImageUrl = getImagePath(event.snapshotPath || event.imagePath) || "";
     const isAnomalous = event.plateDetected === "NO_LEIDA" || event.plateDetected === "unknown" || event.plateDetected === "S/P" || !event.plateDetected;
     const relCard = useRelectura(event);
@@ -622,6 +676,16 @@ const VehicleCard = memo(function VehicleCard({ event, onRegister, platesWithPar
     const tipo = tipoDeteccion(event, watch, comp);
     const parecidasCtx = useContext(ParecidasCtx);
     const sugParecida = !isAnomalous && event.decision !== "GRANT" && !event.user?.id && !watch && _wp ? parecidasCtx.mapa[_wp.replace(/[^A-Z0-9]/g, "")] : undefined;
+    // Qué pide esta lectura, y cómo se dice su resultado (lib/monitor-lpr).
+    /** Sin lectura y recién llegada: OmniVision la está mirando (tarda 2 s de mediana). */
+    const leyendo = useReciente(event.timestamp, ESPERA_RELECTURA_MS) && isAnomalous && !relCard;
+    // Reciente: todavía no cuenta como «sin lectura»; se le pasa una hora que la deja dentro de la espera.
+    const at = atencionDe({ ...event, watch }, { parecida: !!sugParecida, relectura: relCard, ahora: leyendo ? new Date(event.timestamp).getTime() : Number.MAX_SAFE_INTEGER });
+    const res = resultadoDe(event);
+    // La foto de la chapa: el recorte que mandó la cámara, o el de OmniVision si la leyó ella.
+    const fotoChapa = getImagePath(recorteDeCamara(event.details) || "") || relCard?.chapa || "";
+    /** El tipo con su nombre («Sedán», «Camión»), no como lo escribe la cámara («sedan», «SUV/MPV»). */
+    const tipoVeh = parseVehicleMeta(event.details).typeLabel || meta.Tipo;
     const [nvrCh, setNvrCh] = useState<number | null>(null);
     const [showVid, setShowVid] = useState(false);
     const [corregirOmni, setCorregirOmni] = useState<string | null>(null);
@@ -630,66 +694,72 @@ const VehicleCard = memo(function VehicleCard({ event, onRegister, platesWithPar
     return (
       <>
         <VisorEventoAcceso event={relCard && !event.relectura ? { ...event, relectura: relCard } : event} timeStatus={null} onRegister={(p) => onRegister(p)} empresa={empresa}>
-            <div className={cn(
-                "relative p-3 cursor-pointer transition-all group border-b border-border last:border-0",
-                isAnomalous ? "bg-yellow-500/5 hover:bg-yellow-500/10" : "hover:bg-accent",
-                watchStyle?.ring || tipo?.ring
+            {/* La fila (30/11, claude/monitor-lpr-mejoras-propuesta): a la izquierda la FOTO de la chapa
+                (antes iba el logo de la marca y la captura sólo se veía en la grande), el resultado en
+                castellano, y con fondo sólo las que piden que alguien las mire. El resto va tranquilo. */}
+            <div data-atencion={at.nivel || undefined} className={cn(
+                "relative px-4 py-2.5 cursor-pointer transition-colors group border-b border-border last:border-0 hover:bg-accent",
+                at.nivel === "alerta" ? "bg-[var(--mal-suave)]" : at.nivel === "mirar" ? "bg-[var(--aviso-suave)]" : "",
             )}>
-                {tipo && <span className={cn("absolute left-0 top-0 bottom-0 w-1", tipo.dot)} />}
+                {(at.nivel || (tipo?.dot && tipo.key !== "desconocido")) && <span className={cn("absolute left-0 top-0 bottom-0 w-1", at.nivel === "alerta" ? "pleno-mal" : at.nivel === "mirar" ? "bg-[var(--aviso)]" : tipo?.dot)} />}
                 <div className="flex items-center gap-3">
-                    <div className="w-16 h-14 rounded-lg border border-border shrink-0 bg-card/60 flex items-center justify-center overflow-hidden p-1.5" title={!marcaEv ? "Marca desconocida" : marcaEv.deCamara ? `${marcaEv.marca} · ${AVISO_MARCA_CAMARA}` : `${marcaEv.marca} · del padrón`}>
-                        {/* La marca en texto, sin logo del fabricante (17/10); la de la cámara, atenuada y en cursiva. */}
-                        {logoUrl ? <Image src={logoUrl} alt={marcaEv?.marca || "marca"} width={48} height={48} className={cn("object-contain w-full h-full", marcaEv?.deCamara && "grayscale opacity-40")} />
-                            : marcaEv ? <span className={cn("text-[10px] font-bold uppercase tracking-[0.04em] leading-[1.15] text-center line-clamp-2 break-words", marcaEv.deCamara ? "text-muted-foreground italic font-semibold" : "text-foreground")}>{marcaEv.marca}</span>
-                                : <Car size={22} className="text-muted-foreground" />}
-                    </div>
+                    <FotoDeFila recorte={fotoChapa} captura={fullImageUrl} />
                     <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                             {chCard.omni ? (
                                 <span className="inline-flex items-center gap-1.5">
-                                    <span className="font-mono text-sm font-bold text-foreground tracking-wider">{textoChapa(chCard)}</span>
+                                    <span className="text-[15px] font-bold tabular-nums tracking-[0.04em] text-foreground">{textoChapa(chCard)}</span>
                                     <MarcaOmniVision r={relCard} tamano="xs" />
                                 </span>
                             ) : isAnomalous ? (
-                                <div className="flex items-center gap-1.5 text-yellow-400">
-                                    <AlertTriangle size={12} />
-                                    <span className="text-xs font-bold">SIN LECTURA</span>
+                                <span className="inline-flex items-center gap-1.5 text-[13px] font-bold tono-aviso">
+                                    {leyendo ? <Loader2 size={13} /> : <AlertTriangle size={13} />}
+                                    {leyendo ? "Leyendo…" : "Sin lectura"}
                                     {relCard && <MarcaOmniVision r={relCard} tamano="xs" soloIcono />}
-                                </div>
+                                </span>
                             ) : (
-                                <span className="inline-flex items-center gap-1.5"><span className="font-mono text-sm font-bold text-foreground tracking-wider">{event.plateDetected}</span><MarcaFormatoChapa plate={event.plateDetected} /><MarcaVerificacion plate={event.plateDetected} r={relCard} tamano="xs" onCorregir={event.id ? (omni) => setCorregirOmni(omni) : undefined} /><MarcaCorregida porque={event.porque} /></span>
+                                <span className="inline-flex items-center gap-1.5"><span className="text-[15px] font-bold tabular-nums tracking-[0.04em] text-foreground">{event.plateDetected}</span><MarcaFormatoChapa plate={event.plateDetected} /><MarcaVerificacion plate={event.plateDetected} r={relCard} tamano="xs" onCorregir={event.id ? (omni) => setCorregirOmni(omni) : undefined} /><MarcaCorregida porque={event.porque} /></span>
                             )}
-                            <Badge variant="outline" className={cn("text-[9px] px-1.5 py-0", event.decision === "GRANT" ? "border-emerald-500/50 text-emerald-400" : "border-red-500/50 text-red-400")}>{event.decision === "GRANT" ? "OK" : "DENY"}</Badge>
                             {watchStyle && (esRequerida(watch?.label, watch?.motivo)
                                 ? <CartelRequerida tam="sello" motivo={watch?.motivo} />
-                                : <span className={cn("inline-flex items-center gap-1 text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded", watchStyle.badge)} title={watch?.label || ""}><ShieldAlert size={9} /> {watchStyle.label}</span>)}
-                            {!watchStyle && tipo && <span className={cn("inline-flex items-center gap-1 text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded", tipo.badge)}>{tipo.label}{tipo.key === "residente" && event.user?.unit?.name ? ` · ${event.user.unit.name}` : ""}</span>}
+                                : <span className={cn("inline-flex items-center gap-1 text-[11px] font-bold px-1.5 py-0.5 rounded-[6px]", watchStyle.badge)} title={watch?.label || ""}><ShieldAlert size={11} /> {watchMeta?.label}</span>)}
+                            {/* Quién es, si se sabe. «Desconocido» ya lo dice el resultado («No registrada»). */}
+                            {!watchStyle && tipo && tipo.key !== "desconocido" && <span className={cn("inline-flex items-center text-[11px] font-semibold px-1.5 py-0.5 rounded-[6px]", tipo.badge, "text-foreground")}>{tipo.label}{tipo.key === "residente" && event.user?.unit?.name ? ` · ${event.user.unit.name}` : ""}</span>}
+                            {/* El resultado, en castellano. Sólo grita lo que hay que mirar. */}
+                            {!isAnomalous && !(watchStyle && event.decision !== "GRANT") && <span className={cn("inline-flex items-center gap-1 text-[11px] font-semibold", res.tono === "bien" ? "tono-bien" : res.tono === "mal" ? "chip-mal px-1.5 py-0.5 rounded-[6px]" : res.tono === "aviso" ? "tono-aviso" : "text-muted-foreground")}>
+                                {res.tono === "bien" && <CheckCircle2 size={12} />}{res.texto}
+                            </span>}
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             {empresa && <img src={empresa.logo} alt={empresa.nombre} title={empresa.nombre} className="h-4 w-auto max-w-16 object-contain" />}
                         </div>
-                        {watch?.motivo && <p className={cn("text-[11px] font-semibold mt-1 truncate", watchMeta?.text)} title={watch.motivo}>{watch.motivo}</p>}
-                        {watch?.contexto?.frase && <p className="text-[11px] mt-0.5 truncate text-muted-foreground" title={watch.contexto.frase}>{watch.contexto.frase}</p>}
+                        {watch?.motivo && <p className={cn("text-[11.5px] font-semibold mt-1 truncate", watchMeta?.text)} title={watch.motivo}>{watch.motivo}</p>}
+                        {watch?.contexto?.frase && <p className="text-[11.5px] mt-0.5 truncate text-muted-foreground" title={watch.contexto.frase}>{watch.contexto.frase}</p>}
                         {isAnomalous && relCard?.plate && <div className="mt-1"><SugerenciaRelectura r={relCard} soloContexto /></div>}
                         {sugParecida && event.id && <SugerenciaParecida eventId={event.id} sug={sugParecida} verificada={compararLectura(event.plateDetected, relCard)?.estado === "coincide"} alCorregir={(r) => parecidasCtx.alCorregir(event.id, r.plate, r.decision, sugParecida)} />}
-                        <div className="flex items-center gap-2 mt-1">
-                            {(marcaEv || meta.Tipo) && <span className="text-[10px] text-muted-foreground font-semibold">{[marcaEv?.marca, marcaEv ? (datoDeCamara(meta.Modelo) || meta.Tipo) : meta.Tipo].filter(Boolean).join(" · ")}</span>}
-                            {event.user?.name && (<span className="text-[10px] text-blue-400 truncate">{event.user.name}</span>)}
-                        </div>
-                        <div className="flex items-center gap-2 mt-0.5 text-[10px] text-muted-foreground">
-                            <TimeAgo timestamp={event.timestamp} />
-                            {event.device?.name && <span>&middot; {event.device.name}</span>}
+                        {(event.user?.name || marcaEv || meta.Tipo) && (
+                            <p className="mt-0.5 truncate text-[12px]">
+                                {event.user?.name && <span className="font-semibold text-foreground">{event.user.name}</span>}
+                                {event.user?.name && (marcaEv || meta.Tipo) && <span className="text-muted-foreground"> · </span>}
+                                {(marcaEv || meta.Tipo) && <span className={cn("text-muted-foreground", marcaEv?.deCamara && "italic")} title={!marcaEv ? undefined : marcaEv.deCamara ? `${marcaEv.marca} · ${AVISO_MARCA_CAMARA}` : `${marcaEv.marca} · del padrón`}>{[marcaEv?.marca, marcaEv ? (datoDeCamara(meta.Modelo) || tipoVeh) : tipoVeh].filter(Boolean).join(" · ")}</span>}
+                            </p>
+                        )}
+                        <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-muted-foreground min-w-0">
+                            <span className="shrink-0 tabular-nums"><TimeAgo timestamp={event.timestamp} /></span>
+                            {event.device?.name && <span className="truncate">&middot; {event.device.name}</span>}
                             {/* Cómo se leyó y con qué confianza: ANPR de la cámara o RTSP Detect del contenedor. Discreto: es un dato de calidad, no la captura. */}
-                            {rotuloLectura(event.details) && <span className="tabular-nums opacity-80">&middot; {rotuloLectura(event.details)}</span>}
+                            {rotuloLectura(event.details) && <span className="shrink-0 tabular-nums">&middot; {rotuloLectura(event.details)}</span>}
+                            {at.motivo && !watchStyle && <span className={cn("shrink-0 font-semibold", at.nivel === "alerta" ? "tono-mal" : "tono-aviso")}>&middot; {at.motivo}</span>}
                         </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0 self-center">
+                    {/* Las acciones, todas del mismo gris: el azul aparece al pasar. Antes eran cinco colores. */}
+                    <div className="flex items-center gap-0.5 shrink-0 self-center">
                         {event.plateDetected && !isAnomalous && (<>
-                            <button onClick={(e) => { e.stopPropagation(); setInvestigar(event.plateDetected!); }} title="Investigar" className="p-2 rounded-lg text-blue-500 hover:bg-blue-500/15 transition-colors"><Search size={17} /></button>
-                            <MinInteriorButton plate={event.plateDetected} className="!p-2 rounded-lg" />
-                            {event.decision !== "GRANT" && <button onClick={(e) => { e.stopPropagation(); onRegister(event.plateDetected!); }} title="Registrar" className="p-2 rounded-lg text-emerald-500 hover:bg-emerald-500/15 transition-colors"><UserPlus size={17} /></button>}
+                            <button onClick={(e) => { e.stopPropagation(); setInvestigar(event.plateDetected!); }} title="Investigar esta matrícula" aria-label="Investigar esta matrícula" className={ACCION_DE_FILA}><Search size={17} /></button>
+                            <MinInteriorButton plate={event.plateDetected} className={cn("!p-2 !text-muted-foreground hover:!text-[var(--accion)]", ACCION_DE_FILA)} />
+                            {event.decision !== "GRANT" && <button onClick={(e) => { e.stopPropagation(); onRegister(event.plateDetected!); }} title="Registrar esta matrícula" aria-label="Registrar esta matrícula" className={ACCION_DE_FILA}><UserPlus size={17} /></button>}
                         </>)}
-                        {nvrCh != null && <button onClick={(e) => { e.stopPropagation(); setShowVid(true); }} title="Ver grabación" className="p-2 rounded-lg text-cyan-400 hover:bg-cyan-500/15 transition-colors"><PlayCircle size={17} /></button>}
-                        {onPlaza && <button onClick={(e) => { e.stopPropagation(); if (!isAnomalous && event.plateDetected) onPlaza?.(String(event.plateDetected).toUpperCase()); }} disabled={isAnomalous} title={isAnomalous ? "Sin matrícula leída: no hay plaza que buscar" : hasPlaza ? "Ver su plaza y el camino" : "Sin plaza: tocá para asignarle una"} className={cn("p-2 rounded-lg transition-colors", hasPlaza ? "text-emerald-500 hover:bg-emerald-500/15" : "text-red-500 hover:bg-red-500/15")}><SquareParking size={18} /></button>}
+                        {nvrCh != null && <button onClick={(e) => { e.stopPropagation(); setShowVid(true); }} title="Ver la grabación de este momento" aria-label="Ver la grabación" className={ACCION_DE_FILA}><PlayCircle size={17} /></button>}
+                        {onPlaza && !isAnomalous && <button onClick={(e) => { e.stopPropagation(); if (event.plateDetected) onPlaza?.(String(event.plateDetected).toUpperCase()); }} title={hasPlaza ? "Ver su plaza y el camino" : "Sin plaza: tocá para asignarle una"} aria-label="Plaza de parking" className={cn(ACCION_DE_FILA, hasPlaza && "tono-bien")}><SquareParking size={17} /></button>}
                     </div>
                 </div>
             </div>
@@ -715,6 +785,27 @@ const VehicleCard = memo(function VehicleCard({ event, onRegister, platesWithPar
 
 
 /**
+ * ¿Lo que se ve está al día? La pantalla lo sabía y no lo decía: con el vivo cortado seguía igual,
+ * con las lecturas de hace un rato. Tres estados: en vivo; sin el vivo pero refrescando cada 5 s; y
+ * sin respuesta del servidor, que es cuando lo que se ve puede ser viejo.
+ */
+const SIN_DATOS_MS = 20_000;
+function EstadoDelVivo({ conectado, ultimaBuena }: { conectado: boolean; ultimaBuena: number }) {
+    const [ahora, setAhora] = useState(0);
+    useEffect(() => { const t0 = setTimeout(() => setAhora(Date.now()), 0); const iv = setInterval(() => setAhora(Date.now()), 2000); return () => { clearTimeout(t0); clearInterval(iv); }; }, []);
+    const atraso = ultimaBuena && ahora ? ahora - ultimaBuena : 0;
+    const e = !ultimaBuena ? { punto: "bg-muted-foreground/50", clase: "text-muted-foreground", texto: "Conectando…", ayuda: "Pidiendo las lecturas al servidor." }
+        : atraso > SIN_DATOS_MS ? { punto: "pleno-mal", clase: "tono-mal", texto: `Sin datos desde hace ${atraso < 90_000 ? `${Math.round(atraso / 1000)} s` : `${Math.round(atraso / 60_000)} min`}`, ayuda: "El servidor no contesta: lo que se ve puede ser viejo. Se sigue intentando solo." }
+            : !conectado ? { punto: "bg-[var(--aviso)]", clase: "tono-aviso", texto: "Sin conexión en vivo", ayuda: "Las lecturas no están llegando al instante: la pantalla las vuelve a pedir cada 5 segundos, así que pueden aparecer con unos segundos de demora." }
+                : { punto: "bg-[var(--bien)]", clase: "text-muted-foreground", texto: "En vivo", ayuda: "Las lecturas llegan al instante." };
+    return (
+        <p role="status" title={e.ayuda} className={cn("flex items-center gap-1.5 text-[11.5px] font-semibold whitespace-nowrap", e.clase)}>
+            <span className={cn("h-1.5 w-1.5 rounded-full", e.punto)} />{e.texto}
+        </p>
+    );
+}
+
+/**
  * Una columna del monitor: todo lo de un sentido.
  *
  * Antes eran tres columnas y dos mentían: «Entradas» y «Salidas» listaban TODAS las
@@ -730,7 +821,7 @@ function ResumenSentido({ eventos }: { eventos: any[] }) {
     const sinLeer = (e: any) => !e.plateDetected || ["NO_LEIDA", "unknown", "S/P"].includes(e.plateDetected);
     const filas: [string, number, string][] = [
         ["Permitidas", eventos.filter((e) => e.decision === "GRANT").length, "tono-bien"],
-        ["Denegadas", eventos.filter((e) => e.decision !== "GRANT").length, ""],
+        ["No registradas", eventos.filter((e) => e.decision !== "GRANT" && !sinLeer(e) && !e.user?.id).length, ""],
         ["Sin lectura", eventos.filter(sinLeer).length, "tono-aviso"],
         ["Residentes", eventos.filter((e) => e.user?.id).length, ""],
     ];
@@ -749,7 +840,7 @@ function ResumenSentido({ eventos }: { eventos: any[] }) {
     );
 }
 
-function ColumnaSentido({ dir, camaras, eventos, ultimaPorCamara, cargando, onRegister, platesPark, watchMap, onPlaza, logos }: {
+function ColumnaSentido({ dir, camaras, eventos, ultimaPorCamara, cargando, onRegister, platesPark, watchMap, onPlaza, logos, hayMas, trayendo, alTraerAnteriores }: {
     dir: "ENTRY" | "EXIT";
     camaras: any[];
     eventos: any[];
@@ -761,8 +852,22 @@ function ColumnaSentido({ dir, camaras, eventos, ultimaPorCamara, cargando, onRe
     logos: LogosMatricula;
     /** Sin «Plazas de parking» (función de LPR) no hay botón de plaza. */
     onPlaza?: (plate: string) => void;
+    /** Hay lecturas más viejas de este sentido para traer (dentro de las 24 h y con los filtros puestos). */
+    hayMas: boolean;
+    trayendo: boolean;
+    alTraerAnteriores: () => void;
 }) {
     const entrada = dir === "ENTRY";
+    /* Las que piden que alguien las mire (lib/monitor-lpr): se cuentan arriba y se pueden dejar solas.
+       La hora se toma cada 5 s: decide cuándo una «sin lectura» dejó de ser reciente. */
+    const relecturas = useContext(RelecturasCtx), parecidas = useContext(ParecidasCtx).mapa;
+    const [ahora, setAhora] = useState(0);
+    useEffect(() => { const t0 = setTimeout(() => setAhora(Date.now()), 0); const iv = setInterval(() => setAhora(Date.now()), 5000); return () => { clearTimeout(t0); clearInterval(iv); }; }, []);
+    const paraMirar = useMemo(() => (ahora ? eventos.filter((e) => atencionDeFila(e, { watchMap, relecturas, parecidas, ahora }).nivel) : []), [eventos, watchMap, relecturas, parecidas, ahora]);
+    const [soloMirar, setSoloMirar] = useState(false);
+    const filtrando = soloMirar && paraMirar.length > 0;
+    // La primera ya está en grande arriba: la lista arranca en la segunda. Con «para mirar», van todas las que lo piden.
+    const lista = filtrando ? paraMirar : eventos.slice(1);
     const Icono = entrada ? LogIn : LogOut;
     const interiores = camaras.filter((c) => c.direction === "INTERIOR").length, propias = camaras.length - interiores;
     const sinLeer = eventos.filter((e) => !e.plateDetected || ["NO_LEIDA", "unknown", "S/P"].includes(e.plateDetected)).length;
@@ -777,7 +882,14 @@ function ColumnaSentido({ dir, camaras, eventos, ultimaPorCamara, cargando, onRe
                 <span className="text-[11.5px] text-muted-foreground tabular-nums">{propias} cámara{propias === 1 ? "" : "s"}{interiores ? ` · ${interiores} interior` : ""}</span>
                 <span className="ml-auto flex items-center gap-2 text-[11.5px] text-muted-foreground tabular-nums">
                     <span><b className="text-foreground">{eventos.length}</b> en la lista</span>
-                    {sinLeer > 0 && <span className="text-[var(--aviso-texto)]">· {sinLeer} sin lectura</span>}
+                    {sinLeer > 0 && <span>· {sinLeer} sin lectura</span>}
+                    {paraMirar.length > 0 && (
+                        <button type="button" onClick={() => setSoloMirar((v) => !v)} aria-pressed={filtrando}
+                            title={filtrando ? "Volver a ver todas las lecturas" : "Dejar sólo las que piden que alguien las mire: lista negra, del padrón denegadas, sin lectura, parecidas a una del padrón"}
+                            className={cn("inline-flex h-6 items-center gap-1 rounded-[6px] px-2 text-[11.5px] font-semibold transition-colors", filtrando ? "chip-aviso" : "tono-aviso hover:bg-[var(--aviso-suave)]")}>
+                            <AlertTriangle size={12} /> {paraMirar.length} para mirar{filtrando && <X size={12} />}
+                        </button>
+                    )}
                 </span>
             </div>
 
@@ -801,18 +913,25 @@ function ColumnaSentido({ dir, camaras, eventos, ultimaPorCamara, cargando, onRe
             {/* Las lecturas del sentido */}
             <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
                 <div className="sticky top-0 z-10 px-4 py-2 bg-background/95 backdrop-blur border-b border-border text-[11px] font-semibold text-muted-foreground">
-                    Lecturas recientes
+                    {filtrando ? "Para mirar" : "Lecturas recientes"}
                 </div>
                 {cargando && eventos.length === 0 ? (
                     <>{Array.from({ length: 6 }).map((_, i) => <VehicleCardSkeleton key={i} />)}</>
-                ) : eventos.length <= 1 ? (
+                ) : lista.length === 0 ? (
                     <div className="flex flex-col items-center justify-center h-32 text-muted-foreground">
                         <Car size={22} className="mb-2 opacity-30" />
-                        <span className="text-[12px]">{eventos.length ? "Sólo la de arriba, por ahora" : "Sin lecturas con estos filtros"}</span>
+                        <span className="text-[12px]">{eventos.length ? "Sólo la de arriba, por ahora" : "Sin lecturas con estos filtros en las últimas 24 horas"}</span>
                     </div>
                 ) : (
-                    // La primera ya está en grande arriba: la lista arranca en la segunda.
-                    eventos.slice(1).map((e) => <VehicleCard key={e.id} event={e} onRegister={onRegister} platesWithParking={platesPark} watchMap={watchMap} onPlaza={onPlaza} logos={logos} />)
+                    lista.map((e) => <VehicleCard key={e.id} event={e} onRegister={onRegister} platesWithParking={platesPark} watchMap={watchMap} onPlaza={onPlaza} logos={logos} />)
+                )}
+                {/* El fondo de la lista: traer las anteriores o decir que no hay más. Antes se cortaba en 50 sin avisar. */}
+                {!filtrando && eventos.length > 1 && (
+                    <div className="px-4 py-3 text-center text-[11.5px] text-muted-foreground">
+                        {hayMas
+                            ? <Button type="button" variant="ghost" size="sm" onClick={alTraerAnteriores} disabled={trayendo} className="h-8 gap-1.5 text-[12px]">{trayendo ? <Loader2 size={13} /> : <ChevronDown size={13} />} Ver anteriores</Button>
+                            : eventos.length >= POR_SENTIDO ? <span>Hasta acá el monitor (últimas 24 horas). Lo anterior está en el Historial.</span> : null}
+                    </div>
                 )}
             </div>
         </section>
@@ -826,7 +945,24 @@ export default function MonitorLPR() {
     const [filterColor, setFilterColor] = useState<string>("ALL");
     const [filterVehType, setFilterVehType] = useState<string>("ALL");
     const [stats, setStats] = useState({ total: 0, grants: 0, denies: 0 });
-    const [aforo, setAforo] = useState({ entradas: 0, salidas: 0, inside: 0 });
+    /* El pedido liviano (30/11, app/actions/monitor-lpr.ts): por sentido, con los filtros aplicados en el
+       servidor. Lo que el refresco necesita leer «al momento» va en refs, como el área. */
+    const filtrosRef = useRef({ decision: "ALL" as "ALL" | "GRANT" | "DENY", color: "ALL", tipo: "ALL" });
+    /** Hasta cuántas lecturas se guardan por sentido: crece cuando se traen las anteriores. */
+    const topesRef = useRef<Record<Sentido, number>>({ ENTRY: POR_SENTIDO, EXIT: POR_SENTIDO });
+    const huellaRef = useRef<string | null>(null);
+    /** Lo que entró por el vivo mientras un pedido viajaba: el servidor contestó sin verlo y no se saca. */
+    const recienRef = useRef<Set<string>>(new Set());
+    const pidiendoRef = useRef(false), otraVezRef = useRef(false), reiniciarRef = useRef(true);
+    const eventsRef = useRef<FullAccessEvent[]>([]);
+    const [hayMas, setHayMas] = useState<Record<Sentido, boolean>>({ ENTRY: false, EXIT: false });
+    /** El servidor ya dijo que no hay nada más viejo en ese sentido (dentro de las 24 h y con estos filtros). */
+    const [agotado, setAgotado] = useState<Record<Sentido, boolean>>({ ENTRY: false, EXIT: false });
+    const [trayendo, setTrayendo] = useState<Sentido | null>(null);
+    /** Los colores y tipos que hay para elegir: de las 24 h, no de lo que quedó en pantalla. */
+    const [opciones, setOpciones] = useState<{ colors: string[]; types: string[] }>({ colors: [], types: [] });
+    /** Cuándo contestó bien el servidor por última vez: con eso se dice si lo que se ve está al día. */
+    const [ultimaBuena, setUltimaBuena] = useState(0);
     const [lastCapByDev, setLastCapByDev] = useState<Record<string, any>>({});
     const [isConnected, setIsConnected] = useState(false);
     const [devices, setDevices] = useState<Device[]>([]);
@@ -868,21 +1004,60 @@ export default function MonitorLPR() {
     const lastEntry = events.find(e => e.direction === 'ENTRY');
     const lastExit = events.find(e => e.direction === 'EXIT');
 
+    const claveDelPedido = () => JSON.stringify([idsAreaRef.current, filtrosRef.current]);
     const loadInitialData = async () => {
+        // Uno por vez. Si llega otro pedido mientras tanto (cambió un filtro), se repite al terminar.
+        if (pidiendoRef.current) { otraVezRef.current = true; return; }
+        pidiendoRef.current = true;
+        recienRef.current = new Set();
+        const clave = claveDelPedido(), f = filtrosRef.current;
         try {
-            const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-            // Con un área elegida, las 50 lecturas se piden de SUS cámaras (22/10, Nico: «cuando cambio el
-            // área no muestra bien las últimas capturas»): eran las 50 últimas de todo el servidor y
-            // se filtraban acá; las de un área tranquila quedaban afuera y la columna salía vacía.
-            const data = await getAccessEvents({ take: 50, from: twentyFourHoursAgo, type: "PLATE", ...(idsAreaRef.current ? { deviceIds: idsAreaRef.current } : {}) });
-            setEvents(data.events as FullAccessEvent[]);
+            const r = await leerMonitorLpr({ deviceIds: idsAreaRef.current, decision: f.decision, color: f.color, tipo: f.tipo, huella: reiniciarRef.current ? null : huellaRef.current });
+            // Cambió el área o un filtro mientras viajaba: esta respuesta es de la pregunta anterior.
+            if (clave !== claveDelPedido()) { otraVezRef.current = true; return; }
+            if (!r?.ok) return;
+            setUltimaBuena(Date.now());
             setEventsLoading(false);
-            const todayStats = await getEventsCountToday("PLATE");
-            setStats(todayStats);
-            getLprCounters().then(setAforo).catch(() => {});
+            // «Igual que antes»: el navegador ya lo tiene, no viajó nada.
+            if (r.igual || r.anteriores) return;
+            huellaRef.current = r.huella;
+            const desdeCero = reiniciarRef.current; reiniciarRef.current = false;
+            const recien = recienRef.current;
+            setEvents((prev) => unirLecturas(desdeCero ? prev.filter((e) => recien.has(e.id)) : prev, r.lecturas as unknown as FullAccessEvent[], topesRef.current, recien));
+            setStats(r.hoy);
+            setHayMas(r.hayMas);
+            setOpciones(r.opciones);
         } catch (error) {
             console.error("Error loading LPR data:", error);
+        } finally {
+            pidiendoRef.current = false;
+            if (otraVezRef.current) { otraVezRef.current = false; void loadInitialData(); }
         }
+    };
+    /** Empezar de nuevo: cambió el área o un filtro, lo que había en pantalla es de otra pregunta. */
+    const pedirDeCero = () => {
+        reiniciarRef.current = true; huellaRef.current = null;
+        topesRef.current = { ENTRY: POR_SENTIDO, EXIT: POR_SENTIDO };
+        setAgotado({ ENTRY: false, EXIT: false });
+        setEventsLoading(true);
+        void loadInitialData();
+    };
+    /** «Ver anteriores»: una tanda más vieja de ese sentido, con los mismos filtros. */
+    const traerAnteriores = async (sentido: Sentido) => {
+        const suyas = eventsRef.current.filter((e) => e.direction === sentido);
+        const ultima = suyas[suyas.length - 1];
+        if (!ultima || trayendo) return;
+        setTrayendo(sentido);
+        const clave = claveDelPedido(), f = filtrosRef.current;
+        try {
+            const r = await leerMonitorLpr({ deviceIds: idsAreaRef.current, decision: f.decision, color: f.color, tipo: f.tipo, antes: { sentido, ts: new Date(ultima.timestamp).toISOString() } });
+            if (clave !== claveDelPedido() || !r?.ok || r.igual || !r.anteriores) return;
+            const nuevas = r.lecturas as unknown as FullAccessEvent[];
+            topesRef.current = { ...topesRef.current, [sentido]: Math.min(TOPE_POR_SENTIDO, topesRef.current[sentido] + POR_SENTIDO) };
+            setEvents((prev) => { const ya = new Set(prev.map((e) => e.id)); return [...prev, ...nuevas.filter((e) => !ya.has(e.id))].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()); });
+            if (!r.hayMas || topesRef.current[sentido] >= TOPE_POR_SENTIDO) setAgotado((a) => ({ ...a, [sentido]: true }));
+        } catch { /* queda el botón para volver a probar */ }
+        finally { setTrayendo(null); }
     };
 
     // Las lectoras de barrera y las interiores que miran un acceso (trackAcceso): a esas
@@ -974,7 +1149,8 @@ export default function MonitorLPR() {
     // Auto-refresh cada 5s: mismo efecto que el botón de refrescar (re-baja los eventos
     // con snapshotPath actualizado, no sólo cache-bust de imágenes).
     useEffect(() => {
-        const id = setInterval(() => { loadInitialData(); }, 5000);
+        // Con la pestaña oculta no se pide: al volver se sincroniza (onVisible, más abajo).
+        const id = setInterval(() => { if (!document.hidden) loadInitialData(); }, 5000);
         return () => clearInterval(id);
     }, []);
 
@@ -1041,6 +1217,7 @@ export default function MonitorLPR() {
             // Buffer the event; a 250ms flush loop coalesces bursts into a single render
             // so the main thread stays free to paint incoming snapshots.
             pendingRef.current.push(event);
+            if (event.id) recienRef.current.add(event.id);
         });
 
         // Un disparo sin vehículo (OmniVision no vio ningún vehículo en la foto de una NO_LEIDA): se
@@ -1066,7 +1243,6 @@ export default function MonitorLPR() {
                 const ev = prev.find((e) => e.id === id); if (!ev) return prev;
                 if (ev.decision !== "GRANT") {
                     setStats((s) => ({ ...s, grants: s.grants + 1, denies: Math.max(0, s.denies - (ev.decision === "DENY" ? 1 : 0)) }));
-                    if (ev.direction === "ENTRY" || ev.direction === "EXIT") setAforo((a) => ev.direction === "ENTRY" ? { ...a, entradas: a.entradas + 1, inside: a.inside + 1 } : { ...a, salidas: a.salidas + 1, inside: Math.max(0, a.inside - 1) });
                 }
                 return prev.map(aplicar);
             });
@@ -1089,15 +1265,11 @@ export default function MonitorLPR() {
             if (batch.length === 0) return;
             pendingRef.current = [];
             const ordered = batch.slice().reverse();
-            setEvents(prev => [...ordered, ...prev].slice(0, 50) as FullAccessEvent[]);
+            // Por sentido: antes eran las 50 más nuevas de los dos juntos, y las salidas dejaban sin lugar a las entradas.
+            setEvents(prev => sumarDelVivo(prev, ordered as FullAccessEvent[], topesRef.current));
             let g = 0, d = 0;
             for (const e of batch) { if (e.decision === "GRANT") g++; else if (e.decision === "DENY") d++; }
             setStats(s => ({ total: s.total + batch.length, grants: s.grants + g, denies: s.denies + d }));
-            setAforo(a => {
-                let entradas = a.entradas, salidas = a.salidas, inside = a.inside;
-                for (const e of batch) { if (e.decision === "GRANT") { if (e.direction === "ENTRY") { entradas++; inside++; } else if (e.direction === "EXIT") { salidas++; inside = Math.max(0, inside - 1); } } }
-                return { entradas, salidas, inside };
-            });
         }, 250);
         return () => clearInterval(iv);
     }, []);
@@ -1114,7 +1286,15 @@ export default function MonitorLPR() {
         return cat === "negra" || cat === "blacklisted" || role === "BLACKLISTED";
     }, [watchMap]);
 
-    const vehFacets = useMemo(() => collectVehicleFacets(events as any[]), [events]);
+    useEffect(() => { eventsRef.current = events; }, [events]);
+    const vehFacets = opciones;
+    // Un filtro cambia la pregunta: se le hace al servidor (antes se filtraban acá las 50 que hubiera).
+    useEffect(() => {
+        const antes = filtrosRef.current;
+        if (antes.decision === activeFilter && antes.color === filterColor && antes.tipo === filterVehType) return;
+        filtrosRef.current = { decision: activeFilter, color: filterColor, tipo: filterVehType };
+        pedirDeCero();
+    }, [activeFilter, filterColor, filterVehType]); // eslint-disable-line react-hooks/exhaustive-deps
     const filteredEvents = useMemo(() => {
         return events.filter(e => {
             const plate = (e.plateDetected || '').toUpperCase();
@@ -1137,7 +1317,7 @@ export default function MonitorLPR() {
     const claveIds = fa.filtrando ? lprDevs.map((x: any) => x.id).sort().join(",") : "";
     useEffect(() => {
         idsAreaRef.current = fa.filtrando ? (claveIds ? claveIds.split(",") : []) : null;
-        if (devices.length) { setEventsLoading(true); loadInitialData(); }
+        if (devices.length) pedirDeCero();
     }, [claveIds, fa.filtrando, devices.length]); // eslint-disable-line react-hooks/exhaustive-deps
     // Las LPR de adentro (sentido INTERIOR, 26/11) se ven junto a las entradas, marcadas: su cuadro y su
     // última lectura, pero sus lecturas no entran a la lista ni a la foto grande de «Entradas».
@@ -1228,7 +1408,7 @@ export default function MonitorLPR() {
                         </span>
                         <div>
                             <h1 className="text-lg font-bold tracking-tight whitespace-nowrap">Monitor LPR</h1>
-                            <p className="text-xs text-muted-foreground hidden 2xl:block">Reconocimiento de matrículas en tiempo real</p>
+                            <EstadoDelVivo conectado={isConnected} ultimaBuena={ultimaBuena} />
                         </div>
                     </div>
 
@@ -1314,13 +1494,15 @@ export default function MonitorLPR() {
                 {/* Dos columnas, un sentido cada una; con interiores, la del centro es de ellas (26/11). */}
                 <div className={cn("flex-1 min-h-0 grid grid-cols-1 divide-y lg:divide-y-0 lg:divide-x divide-border overflow-hidden", columnaInterior ? "lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.62fr)_minmax(0,1fr)]" : "lg:grid-cols-2")}>
                     <ColumnaSentido dir="ENTRY" camaras={entryCams} eventos={entryEvents} ultimaPorCamara={(id) => lastByCam[id] || lastCapByDev[id]}
-                        cargando={eventsLoading} onRegister={openRegister} platesPark={platesPark} watchMap={watchMap} onPlaza={plazasOn ? setPlazaDe : undefined} logos={logos} />
+                        cargando={eventsLoading} onRegister={openRegister} platesPark={platesPark} watchMap={watchMap} onPlaza={plazasOn ? setPlazaDe : undefined} logos={logos}
+                        hayMas={hayMas.ENTRY && !agotado.ENTRY} trayendo={trayendo === "ENTRY"} alTraerAnteriores={() => { void traerAnteriores("ENTRY"); }} />
                     {columnaInterior && (
                         <ColumnaInteriores camaras={interiorCams.length} alOcultar={() => cambiarInteriores(false)} alInvestigar={setFichaInterior}
                             tiles={interiorCams.map((d) => <CamTile key={d.id} dev={d} accent="violet" ev={lastByCam[d.id] || lastCapByDev[d.id]} onRegister={openRegister} className="aspect-video" />)} />
                     )}
                     <ColumnaSentido dir="EXIT" camaras={exitCams} eventos={exitEvents} ultimaPorCamara={(id) => lastByCam[id] || lastCapByDev[id]}
-                        cargando={eventsLoading} onRegister={openRegister} platesPark={platesPark} watchMap={watchMap} onPlaza={plazasOn ? setPlazaDe : undefined} logos={logos} />
+                        cargando={eventsLoading} onRegister={openRegister} platesPark={platesPark} watchMap={watchMap} onPlaza={plazasOn ? setPlazaDe : undefined} logos={logos}
+                        hayMas={hayMas.EXIT && !agotado.EXIT} trayendo={trayendo === "EXIT"} alTraerAnteriores={() => { void traerAnteriores("EXIT"); }} />
                 </div>
             </div>
                 {fichaDet && <FichaDeteccion det={fichaDet} geom={geomDet} onClose={() => { setFichaDet(null); setVerDetecciones(true); }}

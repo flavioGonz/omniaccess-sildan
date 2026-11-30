@@ -203,6 +203,8 @@ export const ACCIONES: Record<string, Archivo> = {
         },
     },
     "matriculas-parecidas": { defecto: P("lpr", "historial", "vehiculos") },
+    // El pedido del Monitor LPR: una lectura, alcanza con la sesión (como getAccessEvents).
+    "monitor-lpr": { defecto: P("lpr", "lpr.operar") },
     vehicles: { defecto: P("vehiculos.editar") },
     visitas: { defecto: P("visitas", "guardia"), por: { guardarAjustesVisitas: P("ajustes") } },
     watchlist: {
