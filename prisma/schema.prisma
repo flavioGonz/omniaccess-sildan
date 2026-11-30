@@ -459,6 +459,8 @@ model Device {
   accessGroups    AccessGroup[]    @relation("AccessGroupToDevice")
   franja          Franja?
   ocupaciones     Ocupacion[]
+  // Con qué se entra a su web desde OmniAccess, cuando no es lo de la ficha (lib/web-equipo-acceso).
+  accesoWeb       AccesoWebEquipo?
   /// Si es un Alarm Hub: cuenta, clave y estado de la central (alarm-receiver.js).
   central         CentralAlarma?
   cuentasLocales  CuentaEquipo[]
@@ -603,6 +605,22 @@ model CorreccionSombra {
 
   @@index([cuando])
   @@index([veredicto, cuando])
+}
+
+/// Con qué se entra a la web de un equipo desde OmniAccess (lib/web-equipo, 30/11). Nico: «en abrir
+/// la web debo poder indicar el puerto, y debe recordar todos los datos de acceso web».
+/// Es aparte de la ficha a propósito: la ficha es con lo que OmniAccess le lee matrículas y salud, y
+/// la web puede estar en otro puerto (publicado) o entrarse con otro usuario. Lo que acá falta se
+/// toma de la ficha. La clave se guarda como la de la ficha y no vuelve nunca al navegador.
+model AccesoWebEquipo {
+  deviceId  String   @id
+  puerto    Int?
+  usuario   String?
+  clave     String?
+  // Cuando el equipo acepte un ingreso con estos datos, copiarlos a la ficha (usuario, clave y puerto).
+  aFicha    Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+  device    Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
 }
 
 /// La salud de lectura de una lectora ANPR, por dia del barrio y por franja (30/11).

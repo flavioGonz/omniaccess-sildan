@@ -192,3 +192,58 @@ export function conGuion(html: string, guion: string): string {
     const i = html.search(/<\/body\s*>/i);
     return i >= 0 ? html.slice(0, i) + guion + html.slice(i) : html + guion;
 }
+
+
+/* ───────── Con qué se entra: los datos de acceso web de un equipo (lib/web-equipo-acceso.ts los guarda) ───────── */
+
+/** Lo que la ficha del equipo dice, y lo propio del acceso web (lo que haya). */
+export type FichaParaAcceso = { ip: string; httpPort?: number | null; username?: string | null; password?: string | null };
+export type PropioDeAcceso = { puerto?: number | null; usuario?: string | null; clave?: string | null; aFicha?: boolean | null } | null | undefined;
+/** Para mostrar: SIN la clave. Sólo si hay una, y de dónde sale cada dato. */
+export type DatosDeAcceso = { direccion: string; puerto: number; usuario: string; hayClave: boolean; propio: { puerto: boolean; usuario: boolean; clave: boolean }; puertoFicha: number; usuarioFicha: string; aFicha: boolean };
+
+/** Con qué entra el intermediario: lo propio del acceso web, y de la ficha lo que falte. */
+export function resolverAcceso(d: FichaParaAcceso, a: PropioDeAcceso): { puerto: number; usuario: string; clave: string | null; datos: DatosDeAcceso } {
+    const puertoFicha = d.httpPort || 80, usuarioFicha = d.username || "admin";
+    const puerto = a?.puerto || puertoFicha, usuario = a?.usuario || usuarioFicha, clave = a?.clave || d.password || null;
+    return {
+        puerto, usuario, clave,
+        datos: { direccion: d.ip, puerto, usuario, hayClave: !!clave, propio: { puerto: !!a?.puerto, usuario: !!a?.usuario, clave: !!a?.clave }, puertoFicha, usuarioFicha, aFicha: !!a?.aFicha },
+    };
+}
+
+export type CambioDeAcceso = { puerto?: number | null; usuario?: string | null; /** Vacía o ausente: no se toca la guardada. */ clave?: string; aFicha?: boolean };
+
+/** Lo que mandó la pantalla, validado. Tira con un texto que se entiende. */
+export function leerCambio(b: unknown): CambioDeAcceso {
+    const o = (b && typeof b === "object" ? b : {}) as Record<string, unknown>;
+    const out: CambioDeAcceso = {};
+    if ("puerto" in o) {
+        if (o.puerto == null || o.puerto === "") out.puerto = null;
+        else { const p = Number(o.puerto); if (!Number.isInteger(p) || p < 1 || p > 65535) throw new Error("El puerto tiene que ser un número entre 1 y 65535."); out.puerto = p; }
+    }
+    if ("usuario" in o) { const u = String(o.usuario ?? "").trim(); if (u.length > 64) throw new Error("El usuario es demasiado largo."); out.usuario = u || null; }
+    if (typeof o.clave === "string" && o.clave !== "") { if (o.clave.length > 128) throw new Error("La clave es demasiado larga."); out.clave = o.clave; }
+    if (typeof o.aFicha === "boolean") out.aFicha = o.aFicha;
+    return out;
+}
+
+/** Qué se guarda como propio del acceso web. Lo que coincide con la ficha no se duplica: queda «el de la ficha» (null). */
+export function loPropio(d: Pick<FichaParaAcceso, "httpPort" | "username">, c: CambioDeAcceso): { puerto?: number | null; usuario?: string | null; clave?: string; aFicha?: boolean } {
+    const data: { puerto?: number | null; usuario?: string | null; clave?: string; aFicha?: boolean } = {};
+    if (c.puerto !== undefined) data.puerto = c.puerto === (d.httpPort || 80) ? null : c.puerto;
+    if (c.usuario !== undefined) data.usuario = c.usuario === (d.username || "admin") ? null : c.usuario;
+    if (c.clave) data.clave = c.clave;
+    if (c.aFicha !== undefined) data.aFicha = c.aFicha;
+    return data;
+}
+
+/** Lo que pasa a la ficha cuando el equipo aceptó el ingreso y se había pedido. null: no se pidió. */
+export function paraLaFicha(a: PropioDeAcceso): { username?: string; password?: string; httpPort?: number } | null {
+    if (!a?.aFicha) return null;
+    const data: { username?: string; password?: string; httpPort?: number } = {};
+    if (a.usuario) data.username = a.usuario;
+    if (a.clave) data.password = a.clave;
+    if (a.puerto) data.httpPort = a.puerto;
+    return data;
+}

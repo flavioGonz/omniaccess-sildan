@@ -1167,7 +1167,7 @@ export function CajonDispositivo({ device, groups = [], onSuccess, open, onOpenC
                         {/* La web del propio equipo, sin salir de OmniAccess (30/11, components/devices/WebEquipo). Se abre
                             colgada de la página y la ficha se cierra: adentro de la ficha, un clic en la web la cerraba. */}
                         {device?.id && device.brand === "HIKVISION" && (
-                            <Bloque titulo="Web del equipo" icono={Globe} ayuda="La web de configuración del propio equipo, dentro de OmniAccess. OmniAccess ingresa con la clave guardada en esta ficha; la clave no llega al navegador. En prueba.">
+                            <Bloque titulo="Web del equipo" icono={Globe} ayuda="La web de configuración del propio equipo, dentro de OmniAccess. OmniAccess ingresa con la clave guardada en esta ficha, o con los datos de acceso propios de la web (puerto, usuario y clave) si se los cargaste ahí; la clave no llega al navegador. En prueba.">
                                 <button type="button" onClick={() => { abrirWebEquipo({ id: device.id, name: device.name }); onOpenChange(false); }}
                                     className="flex w-full items-center gap-3 rounded-[10px] border border-border p-3 text-left transition-colors hover:border-[var(--accion)] hover:bg-[color-mix(in_oklab,var(--accion)_5%,transparent)]">
                                     <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground"><Globe size={15} /></span>

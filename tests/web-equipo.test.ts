@@ -221,11 +221,11 @@ import { motivoDelRechazo } from "@/lib/web-equipo";
 
 test("el porqué del rechazo sale de lo que cuenta el propio equipo", () => {
     assert.equal(motivoDelRechazo(401, "<SessionLogin><statusValue>401</statusValue><lockStatus>unlock</lockStatus><retryLoginTime>4</retryLoginTime></SessionLogin>"),
-        "no aceptó el usuario y la clave de la ficha; le quedan 4 intentos antes de bloquear al usuario");
-    assert.equal(motivoDelRechazo(401, "<x><retryLoginTime>1</retryLoginTime></x>"), "no aceptó el usuario y la clave de la ficha; le queda 1 intento antes de bloquear al usuario");
+        "no aceptó el usuario y la clave guardados; le quedan 4 intentos antes de bloquear al usuario");
+    assert.equal(motivoDelRechazo(401, "<x><retryLoginTime>1</retryLoginTime></x>"), "no aceptó el usuario y la clave guardados; le queda 1 intento antes de bloquear al usuario");
     assert.equal(motivoDelRechazo(401, "<SessionLogin><lockStatus>lock</lockStatus><unlockTime>1500</unlockTime></SessionLogin>"), "el equipo tiene bloqueado al usuario por 25 min");
-    assert.equal(motivoDelRechazo(401, ""), "no aceptó el usuario y la clave de la ficha");
-    assert.equal(motivoDelRechazo(503, ""), "no aceptó el usuario y la clave de la ficha (respondió 503)");
+    assert.equal(motivoDelRechazo(401, ""), "no aceptó el usuario y la clave guardados");
+    assert.equal(motivoDelRechazo(503, ""), "no aceptó el usuario y la clave guardados (respondió 503)");
 });
 
 test("el guion le cuenta a la pantalla cómo va el ingreso, sólo a su propio sitio", () => {
@@ -253,4 +253,83 @@ test("ingreso a mano: el intermediario no toca el ingreso ni la página", async 
         assert.equal(mal.status, 401);
         assert.equal(pausaDeIngreso(c.equipo.id), null);
     } finally { await c.cerrar(); }
+});
+
+// ───────── Los datos de acceso web: puerto, usuario y clave recordados por equipo ─────────
+import { resolverAcceso, leerCambio, loPropio, paraLaFicha } from "@/lib/web-equipo-reglas";
+
+const FICHA = { ip: "10.0.0.9", httpPort: null, username: "admin", password: "la-de-la-ficha" };
+
+test("acceso web: sin datos propios se entra con los de la ficha, y el puerto es el 80", () => {
+    const r = resolverAcceso(FICHA, null);
+    assert.deepEqual([r.puerto, r.usuario, r.clave], [80, "admin", "la-de-la-ficha"]);
+    assert.deepEqual(r.datos.propio, { puerto: false, usuario: false, clave: false });
+    assert.equal(r.datos.hayClave, true);
+});
+
+test("acceso web: lo propio gana, dato por dato, y lo que falta sale de la ficha", () => {
+    const r = resolverAcceso({ ...FICHA, httpPort: 8080 }, { puerto: 8443, usuario: null, clave: "la-de-la-web", aFicha: true });
+    assert.deepEqual([r.puerto, r.usuario, r.clave], [8443, "admin", "la-de-la-web"]);
+    assert.deepEqual(r.datos.propio, { puerto: true, usuario: false, clave: true });
+    assert.deepEqual([r.datos.puertoFicha, r.datos.usuarioFicha, r.datos.aFicha], [8080, "admin", true]);
+});
+
+test("acceso web: lo que se le cuenta a la pantalla no lleva la clave", () => {
+    const r = resolverAcceso(FICHA, { clave: "la-de-la-web" });
+    const texto = JSON.stringify(r.datos);
+    assert.ok(!texto.includes("la-de-la-web") && !texto.includes("la-de-la-ficha"));
+    assert.equal(resolverAcceso({ ip: "10.0.0.9" }, null).datos.hayClave, false, "sin clave en ningún lado, se dice");
+});
+
+test("acceso web: el puerto se valida, y una clave vacía no pisa la guardada", () => {
+    assert.deepEqual(leerCambio({ puerto: "8081", usuario: "  operador ", clave: "", aFicha: true }), { puerto: 8081, usuario: "operador", aFicha: true });
+    assert.deepEqual(leerCambio({ puerto: "", usuario: "" }), { puerto: null, usuario: null }, "vacío: vuelve al de la ficha");
+    for (const mal of [0, 65536, "80a", 80.5, -1]) assert.throws(() => leerCambio({ puerto: mal }), /puerto/, String(mal));
+    assert.throws(() => leerCambio({ usuario: "x".repeat(65) }), /usuario/);
+    assert.throws(() => leerCambio({ clave: "x".repeat(129) }), /clave/);
+    assert.deepEqual(leerCambio(null), {});
+});
+
+test("acceso web: lo que coincide con la ficha no se guarda dos veces", () => {
+    assert.deepEqual(loPropio({ httpPort: null, username: "admin" }, { puerto: 80, usuario: "admin", clave: "nueva" }), { puerto: null, usuario: null, clave: "nueva" });
+    assert.deepEqual(loPropio({ httpPort: 8080, username: "admin" }, { puerto: 80, usuario: "web" }), { puerto: 80, usuario: "web" });
+    assert.deepEqual(loPropio({ httpPort: 8080, username: "admin" }, { aFicha: false }), { aFicha: false }, "lo que no vino no se toca");
+});
+
+test("acceso web: a la ficha pasa sólo si se pidió, y sólo lo propio", () => {
+    assert.equal(paraLaFicha({ puerto: 8081, clave: "x", aFicha: false }), null);
+    assert.equal(paraLaFicha(null), null);
+    assert.deepEqual(paraLaFicha({ puerto: 8081, usuario: null, clave: "x", aFicha: true }), { password: "x", httpPort: 8081 });
+});
+
+test("acceso web: el intermediario entra por el puerto y con la clave del acceso, no con los de la ficha", async () => {
+    const c = await camaraDeMentira();
+    try {
+        // La ficha apunta a otro puerto y tiene otra clave: con ella no se llega ni se entra.
+        const ficha = { ip: c.equipo.ip, httpPort: 1, username: USUARIO, password: "vieja" };
+        const r = resolverAcceso(ficha, { puerto: c.equipo.httpPort, clave: CLAVE });
+        const equipo: EquipoWeb = { id: "acc-1", name: "con acceso propio", ip: ficha.ip, httpPort: r.puerto, username: r.usuario, password: r.clave };
+        const d = await pedirAlEquipo(equipo, { metodo: "GET", ruta: `/ISAPI/Security/sessionLogin/capabilities?username=${USUARIO}`, encabezados: {}, cuerpo: null });
+        const des = leerDesafio((await cuerpoDe(d.cuerpo)).toString())!;
+        const cuerpo = Buffer.from(`<SessionLogin><userName>${USUARIO}</userName><password>relleno</password><sessionID>${des.sessionID}</sessionID></SessionLogin>`);
+        const ok = await pedirAlEquipo(equipo, { metodo: "POST", ruta: "/ISAPI/Security/sessionLogin", encabezados: {}, cuerpo });
+        assert.equal(ok.status, 200);
+        assert.equal(ok.ingreso, "aceptado", "se avisa que el equipo aceptó: ahí se copian los datos a la ficha si se pidió");
+    } finally { await c.cerrar(); }
+});
+
+import { entradaOFalla, porQueNoSeLlega } from "@/lib/web-equipo";
+
+test("un puerto donde no atiende nadie se dice, y no se confunde con «contestó»", async () => {
+    const c = await camaraDeMentira();
+    try {
+        assert.equal((await entradaOFalla(c.equipo)).falla, null, "contesta: no hay falla");
+        // Un puerto recién liberado: nadie escucha ahí.
+        const libre = await new Promise<number>((res) => { const s = http.createServer(); s.listen(0, "127.0.0.1", () => { const p = (s.address() as { port: number }).port; s.close(() => res(p)); }); });
+        const r = await entradaOFalla({ ...c.equipo, httpPort: libre });
+        assert.equal(r.falla, "nadie atiende en ese puerto");
+        assert.equal(r.entrada, "/doc/page/login.asp");
+    } finally { await c.cerrar(); }
+    assert.equal(porQueNoSeLlega(Object.assign(new Error("x"), { code: "EHOSTUNREACH" })), "no se llega a esa dirección desde este servidor");
+    assert.equal(porQueNoSeLlega(new Error("el equipo no contestó a tiempo")), "no contestó a tiempo");
 });

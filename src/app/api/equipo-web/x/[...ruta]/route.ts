@@ -8,7 +8,7 @@
 import { NextRequest } from "next/server";
 import { Readable } from "node:stream";
 import { getSession } from "@/app/actions/auth";
-import { prisma } from "@/lib/prisma";
+import { accesoWebDe, copiarALaFichaSiSePidio } from "@/lib/web-equipo-acceso";
 import { permisosDeSesion } from "@/lib/permisos";
 import { pedirAlEquipo } from "@/lib/web-equipo";
 import { COOKIE_WEB_EQUIPO } from "@/lib/web-equipo-reglas";
@@ -25,13 +25,17 @@ async function manejar(req: NextRequest): Promise<Response> {
     if (!permisosDeSesion(s as never).includes("dispositivos.editar")) return texto(403, "Hace falta el permiso Editar dispositivos.");
     const pase = await leerPase(req.cookies.get(COOKIE_WEB_EQUIPO)?.value);
     if (!pase) return texto(401, "La web del equipo se cerró o venció. Volvé a abrirla desde Dispositivos.");
-    const d = await prisma.device.findUnique({ where: { id: pase.equipoId }, select: { id: true, name: true, ip: true, httpPort: true, brand: true, username: true, password: true } });
-    if (!d?.ip) return texto(404, "El equipo ya no existe.");
+    // Con los datos de acceso web del equipo (puerto, usuario y clave propios; de la ficha lo que falte).
+    const acceso = await accesoWebDe(pase.equipoId);
+    if (!acceso) return texto(404, "El equipo ya no existe.");
+    const d = acceso.equipo;
     const camino = req.nextUrl.pathname.startsWith(PREFIJO) ? req.nextUrl.pathname.slice(PREFIJO.length) || "/" : req.nextUrl.pathname;
     const encabezados: Record<string, string> = {};
     req.headers.forEach((v, k) => { encabezados[k] = v; });
     const conCuerpo = !["GET", "HEAD"].includes(req.method);
     const r = await pedirAlEquipo(d, { metodo: req.method, ruta: camino + req.nextUrl.search, encabezados, cuerpo: conCuerpo ? Buffer.from(await req.arrayBuffer()) : null }, { manual: pase.manual });
+    // El equipo aceptó: si se había pedido, estos datos pasan a la ficha (ya se sabe que son buenos).
+    if (r.ingreso === "aceptado") await copiarALaFichaSiSePidio(d.id);
     const h = new Headers();
     for (const [k, v] of r.encabezados) { try { h.append(k, v); } catch { /* un encabezado que el equipo mandó mal formado no rompe la respuesta */ } }
     const sinCuerpo = req.method === "HEAD" || r.status === 204 || r.status === 304;

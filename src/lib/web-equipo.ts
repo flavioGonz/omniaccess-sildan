@@ -25,10 +25,12 @@ import {
 
 export type EquipoWeb = { id: string; name: string; ip: string; httpPort?: number | null; username?: string | null; password?: string | null };
 export type PedidoWeb = { metodo: string; /** Camino y consulta, como los pidió el navegador. */ ruta: string; encabezados: Record<string, string | undefined>; cuerpo: Buffer | null };
-export type RespuestaWeb = { status: number; encabezados: [string, string][]; cuerpo: Buffer | NodeJS.ReadableStream };
+export type RespuestaWeb = { status: number; encabezados: [string, string][]; cuerpo: Buffer | NodeJS.ReadableStream; /** Si este pedido era el ingreso que completa OmniAccess: qué contestó el equipo. */ ingreso?: "aceptado" | "rechazado" };
 
 /** Cuánto vale un desafío sin usar, y cuánto se espera después de un ingreso rechazado. */
 const DESAFIO_MS = 2 * 60_000, PAUSA_MS = 15 * 60_000, ESPERA_MS = 20_000;
+/** Cuánto se espera la raíz del equipo al abrir su web: es la pregunta «¿hay alguien en ese puerto?», y la persona está mirando el intro. */
+const SONDEO_MS = 9_000;
 
 type Memoria = { desafios: Map<string, DesafioDeSesion & { al: number }>; pausas: Map<string, { hasta: number; motivo: string }> };
 const g = globalThis as unknown as { __webEquipo?: Memoria };
@@ -47,11 +49,11 @@ export function levantarPausa(equipoId: string) { memoria().pausas.delete(equipo
 const xmlDeError = (status: number, texto: string) => Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><ResponseStatus><statusCode>4</statusCode><statusString>${texto}</statusString><subStatusCode>omniaccess</subStatusCode><httpStatus>${status}</httpStatus></ResponseStatus>`);
 const cortar = (status: number, texto: string): RespuestaWeb => ({ status, encabezados: [["content-type", "application/xml; charset=utf-8"], ["cache-control", "no-store"]], cuerpo: xmlDeError(status, texto) });
 
-function pedir(equipo: EquipoWeb, metodo: string, ruta: string, encabezados: Record<string, string>, cuerpo: Buffer | null): Promise<http.IncomingMessage> {
+function pedir(equipo: EquipoWeb, metodo: string, ruta: string, encabezados: Record<string, string>, cuerpo: Buffer | null, espera = ESPERA_MS): Promise<http.IncomingMessage> {
     return new Promise((resolver, rechazar) => {
         const h: Record<string, string | number> = { ...encabezados };
         if (cuerpo) h["content-length"] = cuerpo.length;
-        const r = http.request({ host: equipo.ip, port: equipo.httpPort || 80, method: metodo, path: ruta, headers: h, timeout: ESPERA_MS }, resolver);
+        const r = http.request({ host: equipo.ip, port: equipo.httpPort || 80, method: metodo, path: ruta, headers: h, timeout: espera }, resolver);
         r.on("error", rechazar);
         r.on("timeout", () => r.destroy(new Error("el equipo no contestó a tiempo")));
         if (cuerpo) r.write(cuerpo);
@@ -81,7 +83,7 @@ export function motivoDelRechazo(status: number, xml: string): string {
     const n = (e: string) => { const m = xml.match(new RegExp(`<${e}>\\s*(\\d+)\\s*</${e}>`, "i")); return m ? Number(m[1]) : null; };
     if (/<lockStatus>\s*lock\s*<\/lockStatus>/i.test(xml)) { const s = n("unlockTime"); return `el equipo tiene bloqueado al usuario${s ? ` por ${Math.ceil(s / 60)} min` : ""}`; }
     const quedan = n("retryLoginTime");
-    return `no aceptó el usuario y la clave de la ficha${quedan != null ? `; ${quedan === 1 ? "le queda 1 intento" : `le quedan ${quedan} intentos`} antes de bloquear al usuario` : ""}${status !== 401 && status !== 200 ? ` (respondió ${status})` : ""}`;
+    return `no aceptó el usuario y la clave guardados${quedan != null ? `; ${quedan === 1 ? "le queda 1 intento" : `le quedan ${quedan} intentos`} antes de bloquear al usuario` : ""}${status !== 401 && status !== 200 ? ` (respondió ${status})` : ""}`;
 }
 
 const sinLargo = (h: [string, string][]) => h.filter(([k]) => !["content-length", "content-encoding"].includes(k.toLowerCase()));
@@ -111,8 +113,8 @@ export async function pedirAlEquipo(equipo: EquipoWeb, p: PedidoWeb, opc: { /** 
     const esIngreso = !opc.manual && metodo === "POST" && ES_INGRESO.test(ruta) && !ES_DESAFIO.test(ruta);
     if (esIngreso) {
         const pausa = pausaDeIngreso(equipo.id);
-        if (pausa) return cortar(423, `El equipo rechazó el ingreso hace poco (${pausa.motivo}). No se vuelve a intentar hasta dentro de ${Math.ceil((pausa.hasta - Date.now()) / 60_000)} min, para no bloquear a OmniAccess en el equipo. Revisá la clave en su ficha.`);
-        if (!equipo.password) return cortar(409, "El equipo no tiene la clave cargada en su ficha: OmniAccess no puede ingresar por vos.");
+        if (pausa) return cortar(423, `El equipo rechazó el ingreso hace poco (${pausa.motivo}). No se vuelve a intentar hasta dentro de ${Math.ceil((pausa.hasta - Date.now()) / 60_000)} min, para no bloquear a OmniAccess en el equipo. Revisá los datos de acceso.`);
+        if (!equipo.password) return cortar(409, "El equipo no tiene clave guardada: OmniAccess no puede ingresar por vos.");
         const xml = cuerpo ? cuerpo.toString("utf8") : "";
         const sesion = sesionDelIngreso(xml);
         const d = sesion ? m.desafios.get(`${equipo.id}|${sesion}`) : null;
@@ -126,7 +128,7 @@ export async function pedirAlEquipo(equipo: EquipoWeb, p: PedidoWeb, opc: { /** 
 
     let r: http.IncomingMessage;
     try { r = await pedir(equipo, metodo, ruta, ida, cuerpo); }
-    catch (e) { return cortar(502, `No se pudo hablar con el equipo: ${(e as Error)?.message || "sin respuesta"}.`); }
+    catch (e) { return cortar(502, `No se pudo hablar con el equipo: ${porQueNoSeLlega(e)}.`); }
     const vuelta = encabezadosDeVuelta(r.headers);
     const status = r.statusCode || 502;
 
@@ -146,7 +148,7 @@ export async function pedirAlEquipo(equipo: EquipoWeb, p: PedidoWeb, opc: { /** 
             if (!bien) m.pausas.set(equipo.id, { hasta: Date.now() + PAUSA_MS, motivo: motivoDelRechazo(status, xml) });
             // Sin cuerpos ni claves: sólo qué equipo y qué contestó. Es lo que hay para mirar cuando «no entra».
             console.log(`[web-equipo] ingreso a «${equipo.name}»: ${bien ? "aceptado" : `RECHAZADO (${motivoDelRechazo(status, xml)})`}`);
-            return { status, encabezados: vuelta, cuerpo: b };
+            return { status, encabezados: vuelta, cuerpo: b, ingreso: bien ? "aceptado" : "rechazado" };
         }
         // La página de entrada: con el guion que completa el ingreso.
         if (!opc.manual && metodo === "GET" && status === 200 && ES_ENTRADA.test(p.ruta) && /text\/html/i.test(String(r.headers["content-type"] || ""))) {
@@ -160,14 +162,34 @@ export async function pedirAlEquipo(equipo: EquipoWeb, p: PedidoWeb, opc: { /** 
 }
 
 /** A qué página entra la web del equipo: la que su propia raíz indica (cambia con la generación de la interfaz). */
-export async function entradaDeLaWeb(equipo: EquipoWeb): Promise<string> {
+export async function entradaDeLaWeb(equipo: EquipoWeb): Promise<string> { return (await entradaOFalla(equipo)).entrada; }
+
+/** Por qué no se llegó al equipo, dicho para alguien que tiene que decidir si el puerto está mal. */
+export function porQueNoSeLlega(e: unknown): string {
+    const c = String((e as { code?: string })?.code || ""), m = String((e as Error)?.message || "");
+    if (c === "ECONNREFUSED") return "nadie atiende en ese puerto";
+    if (c === "EHOSTUNREACH" || c === "ENETUNREACH" || c === "EHOSTDOWN") return "no se llega a esa dirección desde este servidor";
+    if (c === "ETIMEDOUT" || /no contestó a tiempo/.test(m)) return "no contestó a tiempo";
+    if (c === "ECONNRESET" || /socket hang up/i.test(m)) return "cortó la conexión: en ese puerto puede haber otra cosa que no es su web";
+    if (c === "ENOTFOUND" || c === "EAI_AGAIN") return "esa dirección no se resuelve";
+    return m || c || "sin respuesta";
+}
+
+/**
+ * Lo mismo, y además si el equipo contestó. Desde que el puerto se elige (30/11), «no hay nadie en
+ * ese puerto» es lo primero que hay que poder decir: `falla` es ese porqué, o null si contestó.
+ */
+export async function entradaOFalla(equipo: EquipoWeb): Promise<{ entrada: string; falla: string | null }> {
+    const DE_SIEMPRE = "/doc/page/login.asp";
+    let r: http.IncomingMessage;
+    try { r = await pedir(equipo, "GET", "/", { "accept-encoding": "gzip", "user-agent": "Mozilla/5.0" }, null, SONDEO_MS); }
+    catch (e) { return { entrada: DE_SIEMPRE, falla: porQueNoSeLlega(e) }; }
     try {
-        const r = await pedir(equipo, "GET", "/", { "accept-encoding": "gzip", "user-agent": "Mozilla/5.0" }, null);
         const cabecera = String(r.headers.location || "");
         const html = texto(r, await entero(r, 300_000));
         const destino = cabecera || (html.match(/(?:location\.href|window\.location(?:\.href)?)\s*=\s*["']([^"'?]+)/) || [])[1] || "";
         const camino = destino.replace(/^https?:\/\/[^/]+/i, "").replace(/^\.\//, "/");
-        if (camino.startsWith("/doc/")) return camino;
-    } catch { /* se prueba con la entrada de siempre */ }
-    return "/doc/page/login.asp";
+        if (camino.startsWith("/doc/")) return { entrada: camino, falla: null };
+    } catch { /* contestó, pero la raíz no se pudo leer: se prueba con la entrada de siempre */ }
+    return { entrada: DE_SIEMPRE, falla: null };
 }
