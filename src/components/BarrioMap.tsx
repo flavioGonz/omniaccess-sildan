@@ -667,7 +667,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     // Por rendimiento: por defecto NO se dibujan los polígonos de lotes, solo los nombres.
     /* Con la característica Rastreo GPS apagada (25/11), los vehículos no se dibujan. */
     const gpsOn = useFuncion("FUNC_GPS");
-    const [show, setShow] = useState({ cameras: true, lotes: false, loteNames: false, ubicLotes: true, ubicCenso: true, divisions: true, perimeter: true, guards: true, names: true, intrusion: true, fov: false });
+    const [show, setShow] = useState({ cameras: true, lotes: false, loteNames: false, ubicLotes: true, divisions: true, perimeter: true, guards: true, names: true, intrusion: true, fov: false });
     const [mapBounds, setMapBounds] = useState<L.LatLngBounds | null>(null);
     const [openCamPopup, setOpenCamPopup] = useState<string | null>(null); // cámara con popup de video abierto (lazy)
     const [pantalla, setPantalla] = useState(false);
@@ -1109,9 +1109,8 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         { key: "fov", label: "Campo de visiÃ³n", Icon: Eye },
         { key: "lotes", label: "Lotes (polígonos)", Icon: LoteIco },
         { key: "loteNames", label: "Nombres de lotes", Icon: TypeIco },
-        /* Los lotes del padrón en su ubicación, y lo que marcó el vecino en el censo (25/11). */
+        /* Los lotes del padrón en su ubicación (25/11). La capa «Ubicación del censo» se retiró el 30/11. */
         { key: "ubicLotes", label: "Lotes del padrón", Icon: TypeIco },
-        { key: "ubicCenso", label: "Ubicación del censo", Icon: LoteIco },
         { key: "divisions", label: "Divisiones", Icon: Fence },
         { key: "perimeter", label: "Perímetro", Icon: PerimIco },
         { key: "guards", label: "Guardias", Icon: GuardIco },
@@ -1196,7 +1195,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     {show.perimeter && data.perimeter.length >= 3 && <Polygon positions={data.perimeter} pathOptions={{ color: "#22c55e", weight: 2, fillOpacity: 0.08, className: "perim-breath" }} />}
                     {draftPerimeter.length > 0 && <Polyline positions={draftPerimeter} pathOptions={{ color: "#22c55e", weight: 2, dashArray: "6 6" }} />}
 
-                    {modo === "panel" && (show.ubicLotes || show.ubicCenso) && <CapaUbicacionLotes verNombres={show.ubicLotes} verCenso={show.ubicCenso} zoom={zoom} bounds={mapBounds} />}
+                    {modo === "panel" && show.ubicLotes && <CapaUbicacionLotes zoom={zoom} bounds={mapBounds} />}
                     {(show.lotes || show.loteNames) && (
                         <LotesLayer lotes={lotes} selectedId={selected?.type === "lote" ? selected.id : null} showNames={show.loteNames} showPolys={show.lotes} zoom={zoom} bounds={mapBounds}
                             locatedId={locatedLoteId} onSelect={onSelectLote} onEdit={editLote} onCtx={onCtxLote} />

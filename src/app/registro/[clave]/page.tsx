@@ -1,6 +1,5 @@
 import { notFound } from "next/navigation";
 import { funcionActiva } from "@/app/actions/funciones";
-import { getBarrioMap } from "@/app/actions/barriomap";
 import { prisma } from "@/lib/prisma";
 import { normalizarClave } from "@/lib/censo-invitaciones";
 import { Formulario, type CargaDelLote, type CargaPrevia, type PadronDelLote, type PersonaDelPadron } from "../Formulario";
@@ -33,23 +32,17 @@ export default async function RegistroConClave({ params, searchParams }: { param
        otro lote, o que no existe, se ignora: el enlace sigue sirviendo, sin saludar a nadie. */
     const { de } = await searchParams;
     const copia = de ? await prisma.copiaCenso.findFirst({ where: { id: String(de).slice(0, 40), invitacionId: inv.id }, select: { id: true, email: true, nombre: true } }).catch(() => null) : null;
-    const { center } = await getBarrioMap();
     /* Una persona puede tener más de un lote (21/11: el código es por persona). Al formulario van
        los nombres y qué es de cada uno, nunca los ids: la carga se hace para UNO, que elige ella. */
     const lotes = (Array.isArray(inv.lotes) ? (inv.lotes as { nombre?: unknown; vinculo?: unknown }[]) : [])
         .filter((l) => typeof l?.nombre === "string" && l.nombre).map((l) => ({ nombre: String(l.nombre), vinculo: String(l.vinculo || "PROPIETARIO") }));
-    /* Dónde queda el lote (25/11): el punto del plano del barrio, para que nadie tenga que pelearse
-       con el GPS ni arrastrar el mapa hasta su techo. */
-    const u = inv.unitId ? await prisma.unit.findUnique({ where: { id: inv.unitId }, select: { coordinates: true } }).catch(() => null) : null;
-    const [lat, lng] = String(u?.coordinates || "").split(/[,;\s]+/).map(Number);
-    const ubicacion: [number, number] | null = Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0 ? [lat, lng] : null;
     /* Lo que ya cargó la gente de este lote (25/11, el código le llega a todos): para que el que entra
        vea qué hay y no cargue a ciegas lo mismo. Sólo de ESTE lote, sólo con su clave, y nunca las
        rechazadas. Sin teléfonos ni correos. */
     const filas = await prisma.solicitudPadron.findMany({
         where: { estado: { in: ["pendiente", "aprobada"] }, OR: [...(inv.unitId ? [{ unitId: inv.unitId }] : []), { clave: inv.clave }] },
         orderBy: { createdAt: "desc" }, take: 20,
-        select: { id: true, nombre: true, apellido: true, createdAt: true, estado: true, vehiculos: true, servicios: true, paraUserId: true, email: true, telefono: true, tenencia: true, comentario: true, lat: true, lng: true },
+        select: { id: true, nombre: true, apellido: true, createdAt: true, estado: true, vehiculos: true, servicios: true, paraUserId: true, email: true, telefono: true, tenencia: true, comentario: true },
     }).catch(() => []);
     const miCorreo = (copia?.email || "").trim().toLowerCase();
     const yo = copia ? await prisma.copiaCenso.findUnique({ where: { id: copia.id }, select: { userId: true } }).catch(() => null) : null;
@@ -69,7 +62,7 @@ export default async function RegistroConClave({ params, searchParams }: { param
             nombre: mia.nombre, apellido: mia.apellido, telefono: mia.telefono, email: mia.email || copia?.email || inv.email,
             tenencia: mia.tenencia === "INQUILINO" ? "INQUILINO" : "PROPIETARIO", comentario: mia.comentario,
             vehiculos: ((mia.vehiculos as unknown as VehiculoCargado[]) || []).length ? (mia.vehiculos as unknown as VehiculoCargado[]) : [{ chapa: "", tipo: "PROPIO" }],
-            servicios: (mia.servicios as unknown as ServicioCargado[]) || [], lat: mia.lat, lng: mia.lng,
+            servicios: (mia.servicios as unknown as ServicioCargado[]) || [],
         },
     } : null;
     const cargas: CargaDelLote[] = filas.map((c) => ({
@@ -104,7 +97,7 @@ export default async function RegistroConClave({ params, searchParams }: { param
             padron[rol].push(p);
         }
     }
-    return <Formulario centro={center} cargas={cargas} previa={previa} portal={portal} altaDirecta={altaDirecta} invitacion={{ clave: inv.clave, lote: lotes[0]?.nombre || inv.lote, lotes, email: copia?.email || inv.email, nombre: copia ? copia.nombre : inv.nombre, ubicacion, de: copia?.id, padron }} />;
+    return <Formulario cargas={cargas} previa={previa} portal={portal} altaDirecta={altaDirecta} invitacion={{ clave: inv.clave, lote: lotes[0]?.nombre || inv.lote, lotes, email: copia?.email || inv.email, nombre: copia ? copia.nombre : inv.nombre, de: copia?.id, padron }} />;
 }
 
 /** «•••• 456»: alcanza para reconocer el propio sin mostrarle a otro el celular de nadie. */

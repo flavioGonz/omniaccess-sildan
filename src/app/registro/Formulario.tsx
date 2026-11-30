@@ -1,9 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import dynamic from "next/dynamic";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowUpRight, Car, Check, ChevronLeft, ChevronRight, Crosshair, Home, KeyRound, MapPin, Plus, Sparkles, Trash2, UserCheck, Wrench, X } from "lucide-react";
+import { ArrowUpRight, Car, Check, ChevronLeft, ChevronRight, Home, KeyRound, Plus, Sparkles, Trash2, UserCheck, Wrench } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { getAppBranding } from "@/app/actions/settings";
 import { OmniLogo } from "@/components/brand/OmniLogo";
@@ -49,7 +48,6 @@ import { cn } from "@/lib/utils";
  */
 
 /** El mapa entra sólo si lo piden: son ~40 KB de Leaflet que la mayoría no va a abrir. */
-const MapaPunto = dynamic(() => import("@/components/mapa/MapaPunto"), { ssr: false, loading: () => <div className="h-[280px] w-full animate-pulse rounded-[10px] bg-card" /> });
 
 const PASOS = ["Tu casa", "Vehículos", "Quién entra"] as const;
 
@@ -83,9 +81,8 @@ export type Form = {
     lote: string; apellido: string; nombre: string; tenencia: Tenencia; telefono: string; email: string;
     vehiculos: VehiculoCargado[]; servicios: ServicioCargado[]; comentario: string;
     /** Dónde queda el lote. Opcional de punta a punta: nadie queda afuera por no marcarlo. */
-    lat: number | null; lng: number | null;
 };
-const VACIO: Form = { lote: "", apellido: "", nombre: "", tenencia: "PROPIETARIO", telefono: "", email: "", vehiculos: [{ chapa: "", tipo: "PROPIO" }], servicios: [], comentario: "", lat: null, lng: null };
+const VACIO: Form = { lote: "", apellido: "", nombre: "", tenencia: "PROPIETARIO", telefono: "", email: "", vehiculos: [{ chapa: "", tipo: "PROPIO" }], servicios: [], comentario: "" };
 /** Lo que se va escribiendo se guarda en el teléfono: en una asamblea la señal se corta. */
 const CLAVE = "oa.censo.borrador";
 
@@ -108,8 +105,7 @@ export type PadronDelLote = { PROPIETARIO: PersonaDelPadron[]; INQUILINO: Person
 
 export type CargaPrevia = { id: string; cuando: string; datos: Partial<Form> };
 
-export function Formulario({ centro, invitacion, cargas = [], previa, portal, altaDirecta = false }: {
-    centro: [number, number];
+export function Formulario({ invitacion, cargas = [], previa, portal, altaDirecta = false }: {
     /** Barrio abierto con invitación: lo cargado queda dado de alta al guardar, sin revisión. */
     altaDirecta?: boolean;
     /** Su portal del residente (26/11): el mismo sistema que el censo, para invitar y ver sus matrículas. */
@@ -120,8 +116,6 @@ export function Formulario({ centro, invitacion, cargas = [], previa, portal, al
     cargas?: CargaDelLote[];
     /** Cuando se entró por el enlace del correo: el lote y el correo los pone la invitación. */
     invitacion?: { clave: string; lote: string; email: string; nombre: string; lotes?: { nombre: string; vinculo: string }[];
-        /** Dónde queda el lote según el plano del barrio (25/11): el punto ya viene puesto. */
-        ubicacion?: [number, number] | null;
         /** A quién le llegó este enlace, cuando es la copia del código del lote a otro residente (25/11). */
         de?: string;
         /** Quién figura en el padrón como propietario y como inquilino de este lote (27/11). */
@@ -129,8 +123,7 @@ export function Formulario({ centro, invitacion, cargas = [], previa, portal, al
 }) {
     /** Quien alquila u ocupa arranca marcado como inquilino: es lo que la administración ya sabe de él. */
     const tenenciaDe = (lote: string): Tenencia => { const v = invitacion?.lotes?.find((l) => l.nombre === lote)?.vinculo; return v === "INQUILINO" || v === "OCUPANTE" ? "INQUILINO" : "PROPIETARIO"; };
-    const ubicacionLote = invitacion?.ubicacion || null;
-    const delaInvitacion = invitacion ? { lote: invitacion.lote, email: invitacion.email, tenencia: tenenciaDe(invitacion.lote), ...(ubicacionLote ? { lat: ubicacionLote[0], lng: ubicacionLote[1] } : {}) } : null;
+    const delaInvitacion = invitacion ? { lote: invitacion.lote, email: invitacion.email, tenencia: tenenciaDe(invitacion.lote) } : null;
     const [marca, setMarca] = useState<{ name: string; barrio: string; logoUrl: string }>({ name: "OmniAccess", barrio: "", logoUrl: "" });
     const [paso, setPaso] = useState(0);
     /** Hacia dónde se va: el paso entra por donde se lo empujó y sale por el mismo lado. */
@@ -153,31 +146,28 @@ export function Formulario({ centro, invitacion, cargas = [], previa, portal, al
         try {
             const v = localStorage.getItem(CLAVE);
             if (!v) return;
-            const guardado = JSON.parse(v);
+            /* La ubicación ya no se pide (30/11): un borrador de antes puede traerla y no se usa. */
+            const { lat: _lat, lng: _lng, ...guardado } = JSON.parse(v);
+            void _lat; void _lng;
             // El lote y el correo de la invitación le ganan al borrador: si no, el que entra con el
             // enlace del C7 después de haber mirado el del B4 carga el padrón equivocado.
             /* Con varios lotes, el que venía eligiendo en el borrador vale si es uno de los suyos. */
             const suyo = invitacion?.lotes?.some((l) => l.nombre === guardado.lote) ? guardado.lote : invitacion?.lote;
-            /* El punto del plano le gana a un borrador sin punto o con uno lejos (más de 60 m: el GPS
-               de adentro de una casa, que es justo lo que no se podía corregir). Uno cerca, que la
-               persona ajustó a mano, se respeta. */
-            const ub = ubicacionLote && (guardado.lat == null || guardado.lng == null || metrosEntre([guardado.lat, guardado.lng], ubicacionLote) > 60)
-                ? { lat: ubicacionLote[0], lng: ubicacionLote[1] } : {};
-            setF({ ...VACIO, ...guardado, ...(invitacion ? { lote: suyo, email: invitacion.email || guardado.email || "" } : {}), ...ub });
+            setF({ ...VACIO, ...guardado, ...(invitacion ? { lote: suyo, email: invitacion.email || guardado.email || "" } : {}) });
         } catch { /* sin borrador */ }
-    }, [invitacion, ubicacionLote, previa]);
+    }, [invitacion, previa]);
     useEffect(() => { try { localStorage.setItem(CLAVE, JSON.stringify(f)); } catch { /* el navegador puede no dejar */ } }, [f]);
 
     const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
     /** Cambiar de paso vuelve arriba: si no, el que venía abajo del paso largo entra al siguiente
      *  por la mitad y cree que le falta algo. */
     const irA = (n: number) => { setSentido(n > paso ? 1 : -1); setPaso(n); try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch { /* da igual */ } };
-    /* Lo obligatorio del primer paso (18/11, Nico): lote, apellido, celular, correo y el punto en
-       el mapa. El correo es por donde vuelve el aviso del alta; el punto es lo que pone la casa en
-       el plano, y sin él alguien tiene que ubicar trescientos lotes a mano. */
+    /* Lo obligatorio del primer paso (18/11, Nico): lote, apellido, celular y correo. El correo es
+       por donde vuelve el aviso del alta. El punto en el mapa también era obligatorio y se retiró
+       (30/11): el GPS del teléfono marcaba mal y cada lote ya tiene su ubicación en el croquis. */
     const correoSirve = /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(f.email.trim());
     const puedeSeguir = paso > 0 || !!(eligio && f.lote.trim() && f.apellido.trim().length >= 2
-        && f.telefono.replace(/\D/g, "").length >= 8 && correoSirve && f.lat != null && f.lng != null);
+        && f.telefono.replace(/\D/g, "").length >= 8 && correoSirve);
 
     /** En barrio abierto la carga queda dada de alta al guardarla (api/registro): el agradecimiento no dice «se revisa». */
     const [aplicada, setAplicada] = useState(false);
@@ -198,7 +188,7 @@ export function Formulario({ centro, invitacion, cargas = [], previa, portal, al
         } finally { setEnviando(false); }
     }
 
-    if (listo) return <Gracias aplicada={aplicada} marca={marca} portal={portal} lote={f.lote} vehiculos={f.vehiculos.filter((v) => v.chapa.trim()).length} servicios={f.servicios.length} ubicado={f.lat != null}
+    if (listo) return <Gracias aplicada={aplicada} marca={marca} portal={portal} lote={f.lote} vehiculos={f.vehiculos.filter((v) => v.chapa.trim()).length} servicios={f.servicios.length}
         alCorregir={reemplaza ? () => { setListo(false); setSentido(-1); setPaso(0); try { window.scrollTo({ top: 0 }); } catch { /* da igual */ } } : undefined} />;
 
     return (
@@ -242,7 +232,7 @@ export function Formulario({ centro, invitacion, cargas = [], previa, portal, al
                             </div>
                         )}
                         {paso < 2 && cargas.filter((c) => !(reemplaza && c.suya && c.estado === "pendiente")).length > 0 && <YaCargaron altaDirecta={altaDirecta} portal={portal} cargas={cargas.filter((c) => !(reemplaza && c.suya && c.estado === "pendiente"))} />}
-                        {paso === 0 && <PasoCasa f={f} set={set} centro={centro} delPlano={ubicacionLote} loteFijo={!!invitacion} lotes={invitacion?.lotes} alElegirLote={(l) => setF((v) => ({ ...v, lote: l, tenencia: tenenciaDe(l) }))}
+                        {paso === 0 && <PasoCasa f={f} set={set} loteFijo={!!invitacion} lotes={invitacion?.lotes} alElegirLote={(l) => setF((v) => ({ ...v, lote: l, tenencia: tenenciaDe(l) }))}
                             eligio={eligio} padron={invitacion?.padron}
                             alElegirTenencia={(t) => {
                                 setEligio(true);
@@ -485,11 +475,9 @@ function Seccion({ icono: I, titulo, children }: { icono: typeof Car; titulo: st
     );
 }
 
-function PasoCasa({ f, set, centro, delPlano, loteFijo, lotes, alElegirLote, eligio = true, padron, alElegirTenencia }: {
-    f: Form; set: <K extends keyof Form>(k: K, v: Form[K]) => void; centro: [number, number]; loteFijo?: boolean;
+function PasoCasa({ f, set, loteFijo, lotes, alElegirLote, eligio = true, padron, alElegirTenencia }: {
+    f: Form; set: <K extends keyof Form>(k: K, v: Form[K]) => void; loteFijo?: boolean;
     eligio?: boolean; padron?: PadronDelLote; alElegirTenencia?: (t: Tenencia) => void;
-    /** El punto del lote según el plano del barrio, si se sabe. */
-    delPlano?: [number, number] | null;
     /** Los lotes de la invitación, cuando son más de uno: se elige para cuál es esta carga. */
     lotes?: { nombre: string; vinculo: string }[]; alElegirLote?: (lote: string) => void;
 }) {
@@ -528,7 +516,6 @@ function PasoCasa({ f, set, centro, delPlano, loteFijo, lotes, alElegirLote, eli
             <Campo rotulo="Correo" ayuda="Ahí te avisamos cuando quede dado de alta.">
                 <input value={f.email} onChange={(e) => set("email", e.target.value)} placeholder="nombre@correo.com" inputMode="email" autoCapitalize="none" className={ENTRADA} />
             </Campo>
-            {delPlano ? <UbicacionDelPlano f={f} set={set} delPlano={delPlano} /> : <Ubicacion f={f} set={set} centro={centro} />}
             </>}
         </Seccion>
     );
@@ -612,154 +599,6 @@ function Chapa({ valor, alCambiar, tono, alto = true }: {
             <input value={valor} onChange={(e) => alCambiar(e.target.value.toUpperCase())} placeholder="ABC 1234"
                 autoCapitalize="characters" autoCorrect="off" spellCheck={false} inputMode="text"
                 aria-label="Matrícula" style={alto ? undefined : { height: 42, fontSize: 20 }} />
-        </div>
-    );
-}
-
-/**
- * Dónde queda el lote. Opcional, y se dice que es opcional.
- *
- * Sirve para dos cosas concretas: que el lote quede dibujado en el mapa del barrio sin que nadie
- * lo marque a mano uno por uno (son más de trescientos), y que un aviso de la guardia sepa a qué
- * casa ir. Por eso se pide acá y no después.
- *
- * El GPS de un teléfono adentro de una casa se corre; cuando viene con poca precisión se abre el
- * mapa en vez de dar el punto por bueno.
- */
-function Ubicacion({ f, set, centro }: { f: Form; set: <K extends keyof Form>(k: K, v: Form[K]) => void; centro: [number, number] }) {
-    const [mapa, setMapa] = useState(false);
-    const [buscando, setBuscando] = useState(false);
-    const [aviso, setAviso] = useState("");
-    const punto: [number, number] | null = f.lat != null && f.lng != null ? [f.lat, f.lng] : null;
-
-    const marcar = (lat: number, lng: number) => { set("lat", lat); set("lng", lng); };
-
-    function usarGps() {
-        if (!navigator.geolocation) { setAviso("Este teléfono no da la ubicación. Marcala en el mapa."); setMapa(true); return; }
-        setBuscando(true); setAviso("");
-        navigator.geolocation.getCurrentPosition(
-            (pos) => {
-                setBuscando(false);
-                marcar(Number(pos.coords.latitude.toFixed(6)), Number(pos.coords.longitude.toFixed(6)));
-                setMapa(true);
-                // 50 m es media manzana: con eso el punto puede caer en la casa del vecino.
-                if (pos.coords.accuracy > 50) setAviso("El GPS no está fino acá adentro. Movelo hasta tu casa.");
-            },
-            (e) => {
-                setBuscando(false);
-                setAviso(e.code === e.PERMISSION_DENIED
-                    ? "No nos diste permiso de ubicación. Podés marcarla en el mapa."
-                    : "No se pudo leer el GPS. Marcala en el mapa.");
-                setMapa(true);
-            },
-            { enableHighAccuracy: true, timeout: 10_000, maximumAge: 0 },
-        );
-    }
-
-    return (
-        <div className="rounded-[10px] border border-border bg-card p-3.5">
-            <div className="flex items-start gap-2">
-                <MapPin size={16} className="mt-0.5 shrink-0 tono-accion" />
-                <div className="min-w-0 flex-1">
-                    <p className="text-[14px] font-bold">¿Dónde queda tu lote?</p>
-                    <p className="mt-1 text-[12.5px] leading-snug text-muted-foreground">
-                        Para que tu casa quede en el mapa del barrio y la guardia sepa adónde ir. Hace falta
-                        para poder enviar.
-                    </p>
-                </div>
-            </div>
-
-            <div className="mt-3 grid grid-cols-2 gap-2">
-                <button type="button" onClick={usarGps} disabled={buscando}
-                    className={cn("h-11 rounded-[10px] border border-border text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 hover:bg-accent disabled:opacity-60", PULSABLE)}>
-                    {buscando ? <Loader2 size={15} className="animate-spin" /> : <Crosshair size={15} />} Mi ubicación
-                </button>
-                <button type="button" onClick={() => setMapa((v) => !v)}
-                    className={cn("h-11 rounded-[10px] border border-border text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 hover:bg-accent", PULSABLE)}>
-                    <MapPin size={15} /> {mapa ? "Cerrar mapa" : "En el mapa"}
-                </button>
-            </div>
-
-            {aviso && <p className="mt-2 text-[12.5px] leading-snug tono-aviso">{aviso}</p>}
-
-            <AnimatePresence initial={false}>
-                {mapa && (
-                    <motion.div key="mapa" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}
-                        transition={RESORTE} className="overflow-hidden">
-                        <div className="pt-3">
-                            <MapaPunto punto={punto} centro={centro} alElegir={marcar} />
-                        </div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
-
-            {punto && (
-                <div className="mt-2.5 flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 rounded-full chip-bien px-2.5 py-1 text-[12px] font-bold">
-                        <Check size={13} /> Ubicación marcada
-                    </span>
-                    <span className="truncate text-[11.5px] tabular-nums text-muted-foreground">{punto[0].toFixed(5)}, {punto[1].toFixed(5)}</span>
-                    <button type="button" onClick={() => { set("lat", null); set("lng", null); }}
-                        className="ml-auto grid h-7 w-7 shrink-0 place-items-center rounded-full border border-border text-muted-foreground hover:text-[var(--mal)]" aria-label="Quitar la ubicación">
-                        <X size={13} />
-                    </button>
-                </div>
-            )}
-        </div>
-    );
-}
-
-/** Distancia aproximada en metros entre dos puntos (alcanza para saber si un punto está en la casa o a media cuadra). */
-function metrosEntre(a: [number, number], b: [number, number]): number {
-    const k = Math.cos((a[0] * Math.PI) / 180);
-    return Math.hypot((a[0] - b[0]) * 110_574, (a[1] - b[1]) * 111_320 * k);
-}
-
-/**
- * La ubicación cuando el lote ya está en el plano del barrio (25/11).
- *
- * Nico: «tienen que corregir el GPS de la ubicación de las casas: no lo toma automático, y mover el
- * punto hasta tu casa es imposible y poco agradable». El GPS de un teléfono adentro de una casa se
- * corre media cuadra, y arrastrar un mapa satelital con el pulgar hasta el techo propio es justo lo
- * que nadie quiere hacer para cargar sus autos. Cada lote ya tiene su punto, sacado del croquis del
- * barrio calibrado contra el mapa: viene puesto, se muestra para que la persona lo reconozca, y sólo
- * si no es su casa abre el mapa para corregirlo.
- */
-function UbicacionDelPlano({ f, set, delPlano }: { f: Form; set: <K extends keyof Form>(k: K, v: Form[K]) => void; delPlano: [number, number] }) {
-    const [corrigiendo, setCorrigiendo] = useState(false);
-    const punto: [number, number] = f.lat != null && f.lng != null ? [f.lat, f.lng] : delPlano;
-    const movido = metrosEntre(punto, delPlano) > 3;
-    const marcar = (lat: number, lng: number) => { set("lat", Number(lat.toFixed(6))); set("lng", Number(lng.toFixed(6))); };
-    return (
-        <div className="rounded-[10px] border border-border bg-card p-3.5">
-            <div className="flex items-start gap-2">
-                <MapPin size={16} className="mt-0.5 shrink-0 tono-accion" />
-                <div className="min-w-0 flex-1">
-                    <p className="text-[14px] font-bold">Tu lote ya está ubicado</p>
-                    <p className="mt-1 text-[12.5px] leading-snug text-muted-foreground">
-                        Lo tomamos del plano del barrio: no tenés que hacer nada. Si el punto no cae en tu casa, corregilo.
-                    </p>
-                </div>
-            </div>
-            <div className="pt-3">
-                {/* Mirar, sin arrastrar: así nadie lo corre sin querer al bajar por la página. */}
-                {corrigiendo ? <MapaPunto punto={punto} centro={delPlano} alElegir={marcar} /> : <MapaPunto punto={punto} centro={delPlano} soloVer alto={180} />}
-            </div>
-            <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full chip-bien px-2.5 py-1 text-[12px] font-bold">
-                    <Check size={13} /> {movido ? "Ubicación corregida" : "Ubicación del plano"}
-                </span>
-                <div className="ml-auto flex gap-1.5">
-                    {movido && (
-                        <button type="button" onClick={() => { set("lat", delPlano[0]); set("lng", delPlano[1]); setCorrigiendo(false); }}
-                            className={cn("h-8 rounded-full border border-border px-3 text-[12px] font-semibold hover:bg-accent", PULSABLE)}>Volver a la del plano</button>
-                    )}
-                    <button type="button" onClick={() => setCorrigiendo((v) => !v)}
-                        className={cn("h-8 rounded-full border border-border px-3 text-[12px] font-semibold hover:bg-accent", PULSABLE)}>
-                        {corrigiendo ? "Listo" : "No es mi casa: corregir"}
-                    </button>
-                </div>
-            </div>
         </div>
     );
 }
@@ -893,12 +732,12 @@ function PasoServicios({ f, set, altaDirecta }: { f: Form; set: <K extends keyof
     );
 }
 
-function Gracias({ marca, lote, vehiculos, servicios, ubicado, alCorregir, portal, aplicada }: {
+function Gracias({ marca, lote, vehiculos, servicios, alCorregir, portal, aplicada }: {
     marca: { name: string; barrio: string; logoUrl: string };
     /** Quedó dada de alta en el momento (barrio abierto). */
     aplicada?: boolean;
     portal?: string | null;
-    lote: string; vehiculos: number; servicios: number; ubicado: boolean;
+    lote: string; vehiculos: number; servicios: number;
     /** Volver al formulario con lo mandado, para agregar o corregir (reemplaza la carga). */
     alCorregir?: () => void;
 }) {
@@ -906,7 +745,6 @@ function Gracias({ marca, lote, vehiculos, servicios, ubicado, alCorregir, porta
     const linea = [
         vehiculos > 0 ? `${vehiculos} ${vehiculos === 1 ? "matrícula" : "matrículas"}` : null,
         servicios > 0 ? `${servicios} ${servicios === 1 ? "servicio" : "servicios"}` : null,
-        ubicado ? "la ubicación del lote" : null,
     ].filter(Boolean) as string[];
     const dice = linea.length ? linea.join(", ").replace(/, ([^,]*)$/, " y $1") : "tus datos";
 

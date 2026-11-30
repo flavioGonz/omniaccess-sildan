@@ -1,12 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Car, Check, CheckCheck, ClipboardList, Clock, Download, Home, Info, ListChecks, Mail, MapPin, MessageSquare, Phone, QrCode, Send, ShieldCheck, TriangleAlert, Users, Wrench, X } from "lucide-react";
+import { Car, Check, CheckCheck, ClipboardList, Clock, Download, Home, Info, ListChecks, Mail, MessageSquare, Phone, QrCode, Send, ShieldCheck, TriangleAlert, Users, Wrench, X } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { sileo as toast } from "sileo";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import dynamic from "next/dynamic";
 import { Cajon, CajonContenido, CajonSeccion } from "@/components/ui/cajon";
 import { CajonInvitaciones } from "@/components/censo/CajonInvitaciones";
 import { Chip, Cargando, ErrorEstado } from "@/components/ui/estados";
@@ -28,7 +27,6 @@ import { rotuloServicio } from "@/lib/servicios-lote";
 type Carga = {
     id: string; lote: string; apellido: string; nombre: string; tenencia: string; telefono: string; email: string;
     vehiculos: VehiculoCargado[]; servicios: ServicioCargado[]; comentario: string;
-    lat: number | null; lng: number | null;
     estado: string; revisadaPor: string | null; revisadaAt: string | null; nota: string | null; createdAt: string;
 };
 
@@ -39,11 +37,6 @@ const VISTAS = [
     { valor: "todas", rotulo: "Todas" },
 ];
 
-/* El mapa de la ficha sólo se dibuja cuando la carga TRAE punto, y entonces se centra en él:
-   este valor es el respaldo que el mapa pide y que en la práctica no se usa. */
-const CENTRO_RESPALDO: [number, number] = [-34.9011, -56.1645];
-
-const MapaPunto = dynamic(() => import("@/components/mapa/MapaPunto"), { ssr: false, loading: () => <div className="h-[190px] w-full animate-pulse rounded-[10px] bg-card" /> });
 
 const tel = (t: string) => (t.startsWith("598") ? `0${t.slice(3)}` : t).replace(/(\d{3})(\d{3})(\d{3})/, "$1 $2 $3");
 
@@ -153,7 +146,7 @@ export default function BandejaCenso() {
 
             </div>
 
-            <Ficha carga={abierta} alCerrar={() => setAbierta(null)} alResolver={resolver} centro={CENTRO_RESPALDO} />
+            <Ficha carga={abierta} alCerrar={() => setAbierta(null)} alResolver={resolver} />
             <CajonQr abierto={qr} alCerrar={() => setQr(false)} />
             <CajonAprobarTodas abierto={todas} alCerrar={() => setTodas(false)} alTerminar={() => { traer(); }} />
             <CajonInvitaciones abierto={invitaciones} alCerrar={() => { setInvitaciones(false); traer(); }} />
@@ -169,18 +162,16 @@ export default function BandejaCenso() {
  * de este sistema se vea como los demás. Antes el contenido arrancaba pegado al borde mientras
  * el título respiraba, y eso es exactamente lo que se ve como «mal alineado».
  */
-function Ficha({ carga, alCerrar, alResolver, centro }: {
+function Ficha({ carga, alCerrar, alResolver }: {
     carga: Carga | null;
     alCerrar: () => void;
     alResolver: (c: Carga, a: "aprobar" | "rechazar", motivo?: string) => Promise<void>;
-    centro: [number, number];
 }) {
     const [trabajando, setTrabajando] = useState<"aprobar" | "rechazar" | null>(null);
     const [motivo, setMotivo] = useState("");
     useEffect(() => { setMotivo(""); setTrabajando(null); }, [carga?.id]);
     const hacer = async (a: "aprobar" | "rechazar") => { if (!carga) return; setTrabajando(a); try { await alResolver(carga, a, motivo); } finally { setTrabajando(null); } };
     const pendiente = carga?.estado === "pendiente";
-    const punto: [number, number] | null = carga?.lat != null && carga?.lng != null ? [carga.lat, carga.lng] : null;
 
     return (
         <Cajon open={!!carga} onOpenChange={(o) => { if (!o && !trabajando) alCerrar(); }}>
@@ -238,25 +229,6 @@ function Ficha({ carga, alCerrar, alResolver, centro }: {
                                 </div>
                             </CajonSeccion>
                         )}
-
-                        {/* La ubicación, dicha de las dos maneras: con el mapa cuando la marcó, y con una
-                            línea cuando no — que un bloque desaparezca sin explicación deja pensando si
-                            la pantalla se rompió. Al aprobar, este punto completa el lote si no tenía. */}
-                        <CajonSeccion titulo="Dónde queda el lote" icono={MapPin} compacta>
-                            {punto ? (
-                                <div className="space-y-2">
-                                    <MapaPunto punto={punto} centro={centro} soloVer alto={190} />
-                                    <p className="text-[11.5px] text-muted-foreground tabular-nums">
-                                        {punto[0].toFixed(5)}, {punto[1].toFixed(5)} · se guarda en el lote al aprobar, si todavía no tenía ubicación
-                                    </p>
-                                </div>
-                            ) : (
-                                <p className="flex items-start gap-2 text-[12.5px] leading-snug text-muted-foreground">
-                                    <MapPin size={14} className="mt-0.5 shrink-0 opacity-50" />
-                                    No marcó la ubicación: es opcional en el formulario. El lote se puede ubicar después en Mapa.
-                                </p>
-                            )}
-                        </CajonSeccion>
 
                         {carga.comentario && (
                             <CajonSeccion titulo="Dijo" icono={MessageSquare} compacta>
@@ -354,7 +326,6 @@ function AprobarTodas({ alCerrar, alTerminar }: { alCerrar: () => void; alTermin
     const chapas = (cargas || []).reduce((k, c) => k + c.vehiculos.length, 0);
     const servicios = (cargas || []).reduce((k, c) => k + c.servicios.length, 0);
     const lotes = new Set((cargas || []).map((c) => c.lote)).size;
-    const conPunto = (cargas || []).filter((c) => c.lat != null).length;
     const aprobar = async () => {
         setTrabajando(true);
         try {
@@ -413,7 +384,6 @@ function AprobarTodas({ alCerrar, alTerminar }: { alCerrar: () => void; alTermin
                         <ul className="space-y-2 text-[13px] leading-snug">
                             <li className="flex gap-2"><Users size={14} className="mt-0.5 shrink-0 text-muted-foreground" /><span>Cada persona se reconoce entre la gente de su lote (por su correo, su teléfono o su nombre); si no es nadie del lote, se la suma.</span></li>
                             <li className="flex gap-2"><Car size={14} className="mt-0.5 shrink-0 text-muted-foreground" /><span>Sus matrículas quedan dadas de alta. <b>Una matrícula que ya es de otra persona no se le saca a nadie</b>: se deja como estaba y se avisa.</span></li>
-                            <li className="flex gap-2"><MapPin size={14} className="mt-0.5 shrink-0 text-muted-foreground" /><span>El punto del mapa ({conPunto} {conPunto === 1 ? "carga lo trae" : "cargas lo traen"}) completa la ubicación sólo de los lotes que no tenían: la del plano no se pisa.</span></li>
                             <li className="flex gap-2"><Wrench size={14} className="mt-0.5 shrink-0 text-muted-foreground" /><span>Los servicios (jardinero, piscinero…) quedan escritos en la ficha: no se convierten en autorizaciones de entrada.</span></li>
                             <li className="flex gap-2"><Info size={14} className="mt-0.5 shrink-0 text-muted-foreground" /><span>Cada alta queda en el historial de su lote, firmada por vos.</span></li>
                         </ul>

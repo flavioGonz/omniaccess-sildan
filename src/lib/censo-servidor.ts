@@ -76,21 +76,13 @@ export async function aprobarSolicitud(id: string, quien: string): Promise<Resul
 
     // ── El lote ──
     const nombreUnidad = `Lote ${s.lote}`;
-    // El punto que marcó la persona, en el formato en que el resto del sistema guarda coordenadas.
-    const punto = s.lat != null && s.lng != null ? `${s.lat}, ${s.lng}` : null;
     /* Si la carga vino por una invitación, el lote ya es uno del padrón y se usa ÉSE: con lotes
        que se repiten entre etapas («A 2» está en dos), buscarlo por el texto traería cualquiera. */
     let unidad = s.unitId ? await prisma.unit.findUnique({ where: { id: s.unitId }, select: { id: true, name: true, coordinates: true } }) : null;
     if (!unidad) unidad = await prisma.unit.findFirst({ where: { OR: [{ name: s.lote }, { lot: s.lote }, { name: nombreUnidad }] }, select: { id: true, name: true, coordinates: true } });
-    if (!unidad) unidad = await prisma.unit.create({ data: { name: nombreUnidad, lot: s.lote, type: "CASA", coordinates: punto }, select: { id: true, name: true, coordinates: true } });
-    else if (punto && !unidad.coordinates?.trim()) {
-        // Se completa la que falta, nunca se pisa la que ya está: la del mapa la dibujó la
-        // administración sobre el plano y vale más que un GPS tomado desde el living.
-        await prisma.unit.update({ where: { id: unidad.id }, data: { coordinates: punto } });
-        avisos.push("Se guardó la ubicación del lote.");
-    } else if (punto && unidad.coordinates?.trim() && unidad.coordinates.trim() !== punto) {
-        avisos.push("El lote ya tenía ubicación: la del censo quedó sin usar.");
-    }
+    /* La ubicación del lote no sale del censo (30/11): la da el croquis del barrio o la corrige la
+       administración en el cajón del lote. Las cargas viejas que traen un punto no lo aplican. */
+    if (!unidad) unidad = await prisma.unit.create({ data: { name: nombreUnidad, lot: s.lote, type: "CASA" }, select: { id: true, name: true, coordinates: true } });
 
     // ── La persona ──
     const nombre = [s.nombre, s.apellido].filter(Boolean).join(" ").trim() || s.apellido;

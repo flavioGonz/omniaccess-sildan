@@ -67,28 +67,10 @@ export type Solicitud = {
     vehiculos: VehiculoCargado[];
     servicios: ServicioCargado[];
     comentario: string;
-    /** Dónde queda el lote, si lo marcó. `null` es lo normal: es opcional. */
-    lat: number | null;
-    lng: number | null;
+    /** Siempre null desde el 30/11: la ubicación ya no se pide (las columnas quedan por las cargas viejas). */
+    lat: null;
+    lng: null;
 };
-
-/**
- * Un punto que sirve para poner un lote en el mapa.
- *
- * Se valida el RANGO y no la cercanía al barrio a propósito: el GPS de un teléfono adentro de una
- * casa se va cuadras enteras, y rechazar por eso la ubicación de alguien que está parado en su
- * puerta es peor que guardarla corrida —la administración la ve en la bandeja y la mueve—. Lo que
- * sí se descarta es lo imposible: un (0,0) del Golfo de Guinea, que es lo que manda un navegador
- * cuando el permiso se negó, y cualquier cosa que no sea un número.
- */
-export function puntoSirve(lat: unknown, lng: unknown): { lat: number; lng: number } | null {
-    const a = Number(lat), o = Number(lng);
-    if (!Number.isFinite(a) || !Number.isFinite(o)) return null;
-    if (Math.abs(a) > 90 || Math.abs(o) > 180) return null;
-    if (Math.abs(a) < 0.0001 && Math.abs(o) < 0.0001) return null;
-    // Seis decimales son ~11 cm: más que suficiente para una casa, y no guarda ruido del GPS.
-    return { lat: Number(a.toFixed(6)), lng: Number(o.toFixed(6)) };
-}
 
 const texto = (v: unknown, max = TEXTO_MAX) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
@@ -182,13 +164,14 @@ export function validarSolicitud(x: any): { datos: Solicitud | null; errores: st
     }
 
     const comentario = texto(x?.comentario, COMENTARIO_MAX);
-    // Un punto que no se entiende (un (0,0) de un permiso negado) cuenta como no marcado: se pide
-    // de nuevo en vez de guardar una ubicación falsa que después hay que descubrir en el mapa.
-    const punto = puntoSirve(x?.lat, x?.lng);
-    if (!punto) errores.push("Falta marcar en el mapa dónde queda el lote.");
+    /* La ubicación ya no se pide ni se guarda (30/11, Nico: «el GPS que solicitamos en la autogestión
+       marca mal en el mapa; retiremos la solicitud de GPS del portal de residente y del censo»). El
+       GPS de un teléfono adentro de una casa cae a media cuadra, y trece cargas vinieron de donde
+       estaba la persona, a kilómetros del barrio. Cada lote ya tiene su punto, del croquis calibrado.
+       Si un formulario viejo, abierto en un teléfono, manda un punto igual, se descarta. */
     if (errores.length) return { datos: null, errores };
     return {
-        datos: { lote, apellido, nombre, tenencia, telefono, email, vehiculos, servicios, comentario, lat: punto?.lat ?? null, lng: punto?.lng ?? null },
+        datos: { lote, apellido, nombre, tenencia, telefono, email, vehiculos, servicios, comentario, lat: null, lng: null },
         errores: [],
     };
 }

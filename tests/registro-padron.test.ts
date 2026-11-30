@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizarLote, normalizarTelefono, puntoSirve, resumenDeSolicitud, validarSolicitud, VEHICULOS_MAX } from "@/lib/registro-padron";
+import { normalizarLote, normalizarTelefono, resumenDeSolicitud, validarSolicitud, VEHICULOS_MAX } from "@/lib/registro-padron";
 
-/* Desde el 18/11 el correo y la ubicación son obligatorios: la base los trae, y hay pruebas
-   aparte para cuando faltan. */
-const base = { lote: "B4", apellido: "Pérez", telefono: "099123456", tenencia: "PROPIETARIO", email: "ana@correo.com", lat: -34.9011, lng: -56.1645 };
+/* Desde el 18/11 el correo es obligatorio: la base lo trae, y hay una prueba aparte para cuando
+   falta. La ubicación también lo era y se retiró el 30/11 (el GPS del teléfono marcaba mal). */
+const base = { lote: "B4", apellido: "Pérez", telefono: "099123456", tenencia: "PROPIETARIO", email: "ana@correo.com" };
 
 test("el lote se guarda igual lo escriba como lo escriba", () => {
     for (const x of ["b 4", "B4", "Lote B4", " lote  b4 "]) assert.equal(normalizarLote(x), "B4", x);
@@ -84,27 +84,18 @@ test("el resumen de la bandeja", () => {
     assert.equal(resumenDeSolicitud({ lote: "B4", apellido: "Pérez", vehiculos: [1, 2, 3] as any, servicios: [1] as any }), "Lote B4 · Pérez · 3 vehículos · 1 servicio");
 });
 
-test("el punto del lote: lo que sirve y lo que no", () => {
-    assert.deepEqual(puntoSirve(-34.901123456, -56.164598765), { lat: -34.901123, lng: -56.164599 });
-    // Lo que manda un navegador cuando el permiso se negó, o una isla del Golfo de Guinea.
-    assert.equal(puntoSirve(0, 0), null);
-    assert.equal(puntoSirve(95, -56), null);
-    assert.equal(puntoSirve("acá", -56), null);
-    assert.equal(puntoSirve(undefined, undefined), null);
-});
-
-test("una ubicación que no se entiende se pide de nuevo", () => {
-    const r = validarSolicitud({ ...base, lat: 0, lng: 0 });
-    assert.match(r.errores.join(" "), /mapa/);
-});
-
-test("correo y ubicación son obligatorios", () => {
+test("el correo es obligatorio; la ubicación ya no se pide", () => {
     assert.match(validarSolicitud({ ...base, email: "" }).errores.join(" "), /correo/);
-    assert.match(validarSolicitud({ ...base, lat: null, lng: null }).errores.join(" "), /mapa/);
+    // Sin punto, la carga vale.
+    const sin = validarSolicitud({ ...base });
+    assert.deepEqual(sin.errores, []);
+    assert.deepEqual([sin.datos?.lat, sin.datos?.lng], [null, null]);
 });
 
-test("la ubicación viaja con la carga", () => {
-    const r = validarSolicitud({ ...base, lat: -34.9011, lng: -56.1645 });
-    assert.equal(r.datos?.lat, -34.9011);
-    assert.equal(r.datos?.lng, -56.1645);
+test("un punto que manda un formulario viejo se descarta: ni se guarda ni frena la carga", () => {
+    for (const punto of [{ lat: -34.9011, lng: -56.1645 }, { lat: 0, lng: 0 }, { lat: "acá", lng: -56 }, { lat: -34.80, lng: -55.95 }]) {
+        const r = validarSolicitud({ ...base, ...punto });
+        assert.deepEqual(r.errores, [], JSON.stringify(punto));
+        assert.deepEqual([r.datos?.lat, r.datos?.lng], [null, null], JSON.stringify(punto));
+    }
 });

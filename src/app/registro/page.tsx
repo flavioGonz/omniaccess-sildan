@@ -1,6 +1,5 @@
 import { notFound } from "next/navigation";
 import { funcionActiva } from "@/app/actions/funciones";
-import { getBarrioMap } from "@/app/actions/barriomap";
 import { prisma } from "@/lib/prisma";
 import { Formulario } from "./Formulario";
 import { ClaveNoSirve } from "./ClaveNoSirve";
@@ -18,14 +17,12 @@ export const dynamic = "force-dynamic";
  * formulario: pide la clave que llegó por correo. El formulario abierto queda para los barrios
  * que usan sólo el QR.
  *
- * Del mapa del barrio se saca SÓLO el centro, acá en el servidor. Es lo único que el formulario
- * necesita para abrir el mapa en el lugar correcto, y así esta página pública nunca sirve los
- * lotes, los perímetros ni —sobre todo— dónde está cada cámara.
+ * El formulario no pide la ubicación del lote (30/11) y esta página pública no lee nada del mapa
+ * del barrio: ni el centro, ni los lotes, ni dónde está cada cámara.
  */
 export default async function Registro() {
     if (!(await funcionActiva("PADRON_CENSO"))) notFound();
     const conClave = (await prisma.setting.findUnique({ where: { key: "CENSO_CON_CLAVE" } }).catch(() => null))?.value === "true";
     if (conClave) return <ClaveNoSirve pidiendo />;
-    const { center } = await getBarrioMap();
-    return <Formulario centro={center} />;
+    return <Formulario />;
 }
