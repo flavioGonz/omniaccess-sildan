@@ -33,6 +33,7 @@ const { achicarEscena } = require("./lib-escena");
 // La decisión de acceso de una matrícula: una sola regla para la lectora, la cámara leída por el
 // servidor, la corrección a mano y la relectura (lista negra, padrón, proveedores, invitados).
 const { evaluar: evaluarDecision, anotarRepeticion } = require("./lib-decision-lpr");
+const { mapaQuePersiste, esperarCarga } = require("./lib-antirrebote");
 const { contextoDeLectura, busquedaPrendida } = require("./lib-contexto-vigilancia");
 const { captureForDevice: captureIntrusion } = require("./lib-intrusion-capture");
 const { getVehicleColorName, getVehicleBrandName } = require("./hikvision-codes");
@@ -692,10 +693,23 @@ const fetchAkuvoxFaceImage = async (device, options = {}) => {
     return await fetchCameraSnapshot(device);
 };
 
-const debounceCache = new Map();
-/** matrícula -> id del último evento que abrió: para anotarle las lecturas que el antirrebote absorbe (30/11). */
-const eventoDeChapa = new Map();
 const DEBOUNCE_TIME = 5000;
+/**
+ * El estado del antirrebote se copia a Redis para que sobreviva al reinicio (lib-antirrebote.js,
+ * 30/11). La memoria sigue decidiendo; Redis es sólo la copia. Si Redis no está, esto anda igual
+ * que antes: en memoria y nada más.
+ */
+const redisAntirrebote = (() => {
+    try {
+        const IORedis = require("ioredis");
+        const r = new IORedis(process.env.REDIS_URL || "redis://127.0.0.1:6379", { maxRetriesPerRequest: 2, connectTimeout: 2000, retryStrategy: (n) => Math.min(30000, n * 1000) });
+        r.on("error", () => { /* lo dice lib-antirrebote, una vez; acá sólo se evita que el error tire el proceso */ });
+        return r;
+    } catch (e) { console.warn(`[antirrebote] sin Redis (${e && e.message}): sólo en memoria.`); return null; }
+})();
+const debounceCache = mapaQuePersiste("recibida", DEBOUNCE_TIME * 2, redisAntirrebote);
+/** matrícula -> id del último evento que abrió: para anotarle las lecturas que el antirrebote absorbe (30/11). */
+const eventoDeChapa = mapaQuePersiste("evento", 10 * 60 * 1000, redisAntirrebote);
 // Antirrebote LPR por la HORA DEL EVENTO (la de la cámara), por cámara + matrícula. Medido el
 // 7/10 en San Nicolás: LPR Salida manda 3-4 avisos de la misma pasada en 3 s (18:30:09, :10,
 // :10, :12) y el servidor tarda ~5,5 s en procesar cada uno (sube la foto antes), así que el
@@ -711,10 +725,18 @@ const ANTIRREBOTE_LPR_EVENTO_MS = 20000;
  * lo agarra, la cámara lo relee cada 20-45 s. Y el id del evento, para sumarle las repeticiones
  * al que ya está en vez de escribir uno nuevo.
  *
- * Vive en memoria: si el servidor se reinicia, la primera lectura del auto que sigue ahí abre un
- * evento nuevo y la cadena arranca de cero. Es una repetición cada reinicio, no 327.
+ * Vivía sólo en memoria: si el servidor se reiniciaba, la primera lectura del auto que seguía ahí
+ * abría un evento nuevo y la cadena arrancaba de cero. Desde el 30/11 se copia a Redis y al
+ * arrancar se trae de vuelta (lib-antirrebote.js). Vale diez minutos: la ventana más larga que lo
+ * mira es la del auto quieto, de cinco.
  */
-const ultimoEventoLpr = new Map();
+const ultimoEventoLpr = mapaQuePersiste("pasada", 10 * 60 * 1000, redisAntirrebote);
+/** Lo que quedó de antes del reinicio. Las primeras lecturas lo esperan un momento (ver el uso). */
+const antirreboteCargado = Promise.all([debounceCache.cargar(), eventoDeChapa.cargar(), ultimoEventoLpr.cargar()])
+    .then(([a, b, c]) => { if (a + b + c > 0) console.log(`[antirrebote] recuperadas de antes del reinicio: ${c} lecturas recientes, ${b} eventos, ${a} recibidas`); })
+    .catch(() => { })
+    .finally(() => { antirreboteListo = true; });
+let antirreboteListo = false;
 
 /**
  * Al evento que ya está, decirle cuántas veces se releyó al auto quieto y hasta cuándo.
@@ -1432,6 +1454,8 @@ const handleWebhook = async (req, res, logPrefix) => {
         }
 
         // Debounce
+        // Recién arrancado: esperar (poco) a que llegue de Redis lo que se sabía antes del reinicio.
+        if (!antirreboteListo) await esperarCarga(antirreboteCargado);
         const now = Date.now();
         const lastSeen = debounceCache.get(finalPlate);
         // Además del antirrebote al recibir, el de la hora del evento (ver ANTIRREBOTE_LPR_EVENTO_MS).
@@ -1472,8 +1496,8 @@ const handleWebhook = async (req, res, logPrefix) => {
             return;
         }
         if (finalPlate !== "NO_LEIDA") {
+            // (Lo viejo se vence solo: el mapa barre lo que pasó de diez minutos.)
             ultimoEventoLpr.set(claveEvento, { t: tEvento, cajas: recordarCaja(previo ? previo.cajas : [], plateRect), eventoId: null, desde: tEvento, n: 1 });
-            if (ultimoEventoLpr.size > 5000) { for (const [k, v] of ultimoEventoLpr) if (now - v.t > 10 * 60 * 1000) ultimoEventoLpr.delete(k); }
         }
         if (lastSeen && now - lastSeen < DEBOUNCE_TIME) {
             console.log(`${logPrefix} Debounced: ${finalPlate}`);
@@ -1622,8 +1646,8 @@ const handleWebhook = async (req, res, logPrefix) => {
         console.log(`${logPrefix} Event created: ${event.id} (${accessDecision}) - Plate: ${finalPlate}`);
         // Para encadenar las relecturas del auto quieto con ESTE evento (ver lib-chapa-quieta.js).
         const enMemoria = ultimoEventoLpr.get(claveEvento);
-        if (enMemoria) enMemoria.eventoId = event.id;
-        if (!isUnknown) { eventoDeChapa.set(finalPlate, event.id); if (eventoDeChapa.size > 5000) eventoDeChapa.clear(); }
+        if (enMemoria) { enMemoria.eventoId = event.id; ultimoEventoLpr.guardar(claveEvento); }
+        if (!isUnknown) eventoDeChapa.set(finalPlate, event.id);
 
         // Recorrido del vehiculo: se registra al costado, sin demorar la barrera.
         registrarAvistamiento({
