@@ -3,6 +3,7 @@ import ExcelJS from "exceljs";
 import { verifyApiAuth, unauthorizedResponse } from "@/lib/api-auth";
 import { medirTasas, type CamaraTasa } from "@/lib/tasa-lectura-servidor";
 import { estadoTasa, horaTxt } from "@/lib/tasa-lectura";
+import { ZONA } from "@/lib/fechas";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -17,13 +18,24 @@ export const runtime = "nodejs";
  *  · Sugerencias — una fila por corrección, para repartir el trabajo.
  * Los porcentajes van como número con formato de porcentaje (se pueden ordenar y graficar).
  */
+/**
+ * ExcelJS escribe en la celda la hora UTC de la fecha, y Excel no sabe de zonas: «Última lectura»
+ * salía tres horas adelantada (30/11). La fecha se corre para que la celda muestre la hora del barrio.
+ */
+function enHoraDelBarrio(iso: string): Date {
+    const p = new Intl.DateTimeFormat("en-CA", { timeZone: ZONA, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(iso));
+    const n = (t: string) => Number(p.find((x) => x.type === t)?.value || 0);
+    return new Date(Date.UTC(n("year"), n("month") - 1, n("day"), n("hour"), n("minute"), n("second")));
+}
+
 const ROJO = "FFFDE2E2", AMBAR = "FFFEF3C7", VERDE = "FFDCFCE7", AZUL = "FF0A63B8";
 
 export async function GET(req: NextRequest) {
     const auth = await verifyApiAuth();
     if (!auth.authenticated || auth.pantalla) return unauthorizedResponse();
     const days = Math.min(90, Math.max(1, parseInt(req.nextUrl.searchParams.get("days") || "7", 10)));
-    const t = await medirTasas(days);
+    // El Excel sale de lo mismo que se está viendo: con el reinicio aplicado, o con todo (`todo=1`).
+    const t = await medirTasas(days, { todo: req.nextUrl.searchParams.get("todo") === "1" });
     const filas: (CamaraTasa & { grupo: string })[] = [
         ...t.accesos.camaras.map((c) => ({ ...c, grupo: "Acceso" })),
         ...t.interiores.camaras.map((c) => ({ ...c, grupo: "Interior" })),
@@ -45,7 +57,7 @@ export async function GET(req: NextRequest) {
         { header: "Intentos", key: "total", width: 10 }, { header: "Leídas", key: "read", width: 10 }, { header: "Sin leer", key: "unread", width: 10 },
         { header: "Tasa", key: "tasa", width: 9 }, { header: "Estado", key: "estado", width: 11 }, { header: "Día", key: "dia", width: 8 }, { header: "Noche", key: "noche", width: 8 },
         { header: "Horas peores", key: "peores", width: 34 }, { header: "Rescatadas por OmniVision", key: "rec", width: 14 }, { header: "Por escena", key: "escena", width: 11 },
-        { header: "Fuera de zona", key: "fuera", width: 12 }, { header: "Última lectura", key: "ultima", width: 18 }, { header: "Qué corregir", key: "sug", width: 90 },
+        { header: "Fuera de zona", key: "fuera", width: 12 }, { header: "Última lectura", key: "ultima", width: 18 }, { header: "Reiniciada el", key: "reinicio", width: 18 }, { header: "Qué corregir", key: "sug", width: 90 },
     ];
     for (const c of filas) {
         const r = res.addRow({
@@ -53,10 +65,11 @@ export async function GET(req: NextRequest) {
             tasa: c.ratePct == null ? null : c.ratePct / 100, estado: estadoTasa(c.ratePct), dia: c.dia == null ? null : c.dia / 100, noche: c.noche == null ? null : c.noche / 100,
             peores: c.peores.map((h) => `${horaTxt(h.hour)} (${Math.round(h.ratePct || 0)}%)`).join(", "), rec: c.metodo === "anpr" ? c.recuperadas ?? 0 : null,
             escena: c.minutosEscenaPct == null ? null : c.minutosEscenaPct / 100, fuera: c.fueraDeLinea ?? null,
-            ultima: c.ultima ? new Date(c.ultima) : null, sug: c.sugerencias.map((s) => `${s.titulo}: ${s.detalle}`).join("\n"),
+            ultima: c.ultima ? enHoraDelBarrio(c.ultima) : null, reinicio: c.reinicio ? enHoraDelBarrio(c.reinicio) : null, sug: c.sugerencias.map((s) => `${s.titulo}: ${s.detalle}`).join("\n"),
         });
         for (const k of ["tasa", "dia", "noche", "escena"]) r.getCell(k).numFmt = "0.0%";
         r.getCell("ultima").numFmt = "dd/mm/yyyy hh:mm";
+        r.getCell("reinicio").numFmt = "dd/mm/yyyy hh:mm";
         r.getCell("sug").alignment = { wrapText: true, vertical: "top" };
         pinta(r.getCell("tasa"), c.ratePct);
     }

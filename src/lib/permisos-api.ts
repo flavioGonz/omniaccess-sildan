@@ -79,6 +79,8 @@ export const RUTAS_API: [RegExp, ClaseApi][] = [
     [/^\/api\/censo\/invitaciones\/plantilla$/, P("usuarios.editar")],
     // Traer la bitácora de un control de acceso al historial: lee el equipo y escribe acá.
     [/^\/api\/devices\/bitacora$/, P("dispositivos.editar")],
+    // Reiniciar la tasa de lectura (30/11): cambia desde cuándo se mide cada cámara; es de quien las configura.
+    [/^\/api\/lpr\/read-rate$/, P("dispositivos.editar")],
     // Las personas de un control de acceso: altas, bajas y cambios adentro del equipo.
     [/^\/api\/devices\/personas-equipo$/, P("dispositivos.editar")],
     // ── Administración ──

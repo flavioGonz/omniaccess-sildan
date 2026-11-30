@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { diaYNoche, pct, peoresHoras, sugerencias, type Hora, type Sugerencia } from "@/lib/tasa-lectura";
+import { SIN_REINICIO, desdeCuando, diaYNoche, leerReinicio, pct, peoresHoras, sugerencias, type Hora, type ReinicioTasa, type Sugerencia } from "@/lib/tasa-lectura";
 
 /**
  * Medir la tasa de lectura de cada cámara (26/11): la pantalla y el Excel salen de acá.
@@ -19,9 +19,27 @@ export type CamaraTasa = {
     horas: Hora[]; peores: Hora[]; dia: number | null; noche: number | null;
     recuperadas?: number; fueraDeLinea?: number; frenados?: number; descartes?: number; minutosEscenaPct?: number | null; reconexiones?: number;
     lecturasUnicas?: number; ultima: string | null; sugerencias: Sugerencia[];
+    /** Si un reinicio recorta lo que se cuenta de esta cámara: desde cuándo (ISO) y si es el suyo o el de todas. */
+    reinicio?: string | null; reinicioPropio?: boolean;
 };
 export type GrupoTasa = { overall: { total: number; read: number; unread: number; ratePct: number | null }; camaras: CamaraTasa[]; perHour: Hora[]; hayDatos: boolean };
-export type Tasas = { days: number; desde: string; generado: string; accesos: GrupoTasa; interiores: GrupoTasa };
+export type Tasas = {
+    days: number; desde: string; generado: string; accesos: GrupoTasa; interiores: GrupoTasa;
+    /** El reinicio guardado (lib/tasa-lectura) y si esta medición lo aplicó (`todo` = se pidió ver también lo anterior). */
+    reinicio: ReinicioTasa; todo: boolean;
+    /** El reinicio de todas recorta el período elegido (si el período empieza después, no cambia nada). */
+    recortado: boolean;
+};
+
+const CLAVE_REINICIO = "TASA_LECTURA_REINICIO";
+/** El reinicio guardado. Si no se puede leer, se mide todo: un ajuste roto no puede esconder datos. */
+export async function reinicioGuardado(): Promise<ReinicioTasa> {
+    try { return leerReinicio((await prisma.setting.findUnique({ where: { key: CLAVE_REINICIO } }))?.value); } catch { return leerReinicio(null); }
+}
+export async function guardarReinicio(r: ReinicioTasa): Promise<void> {
+    const value = JSON.stringify(r);
+    await prisma.setting.upsert({ where: { key: CLAVE_REINICIO }, update: { value }, create: { key: CLAVE_REINICIO, value } });
+}
 
 const vacias = (): Hora[] => Array.from({ length: 24 }, (_, h) => ({ hour: h, total: 0, read: 0, ratePct: null }));
 const cerrar = (hs: Hora[]) => hs.map((h) => ({ ...h, ratePct: pct(h.read, h.total) }));
@@ -33,9 +51,19 @@ function grupo(camaras: CamaraTasa[]): GrupoTasa {
     return { overall: { total, read, unread: total - read, ratePct: pct(read, total) }, camaras: camaras.sort((a, b) => (a.ratePct ?? 101) - (b.ratePct ?? 101)), perHour: cerrar(perHour), hayDatos: camaras.length > 0 };
 }
 
-export async function medirTasas(days: number): Promise<Tasas> {
-    const since = new Date(Date.now() - days * 86_400_000);
+export async function medirTasas(days: number, { todo = false }: { /** Contar también lo anterior al reinicio. */ todo?: boolean } = {}): Promise<Tasas> {
+    const periodo = new Date(Date.now() - days * 86_400_000);
     const ahora = Date.now();
+    const reinicio = await reinicioGuardado();
+    const aplicado = todo ? SIN_REINICIO : reinicio;
+    /* Desde cuándo se cuenta: el comienzo del período o el reinicio de todas, lo que sea más reciente;
+       y cada cámara con reinicio propio, desde el suyo (`marcas`, que las consultas cruzan por cámara).
+       Los instantes van como texto ISO y se pasan a hora UTC sin zona DENTRO de la consulta, que es
+       como está guardada la columna. Con la fecha de JavaScript directa, la base comparaba la columna
+       como si fuera hora del barrio y la ventana empezaba tres horas antes: en 7 días no se notaba;
+       en un reinicio «desde ahora» dejaba adentro las tres horas que se querían sacar. */
+    const since = desdeCuando(aplicado, null, periodo).desde.toISOString();
+    const marcas = JSON.stringify(aplicado.camaras);
 
     // ── ANPR (barrera e interiores con ANPR propio), por cámara y por hora ──
     const anpr: { deviceId: string | null; name: string | null; direction: string | null; hr: number; total: number; read: number; ultima: Date | null }[] = await prisma.$queryRaw`
@@ -47,14 +75,18 @@ export async function medirTasas(days: number): Promise<Tasas> {
                COUNT(*) FILTER (WHERE e."plateDetected" IS NOT NULL AND e."plateDetected" NOT IN ('NO_LEIDA','unknown','UNKNOWN','S/P',''))::int AS read,
                MAX(e."timestamp") AS ultima
         FROM "AccessEvent" e LEFT JOIN "Device" d ON d."id" = e."deviceId"
-        WHERE e."accessType" = 'PLATE' AND e."timestamp" >= ${since} AND e."sinVehiculo" = false
+             LEFT JOIN jsonb_each_text(${marcas}::jsonb) k ON k.key = e."deviceId"
+        WHERE e."accessType" = 'PLATE' AND e."sinVehiculo" = false
+          AND e."timestamp" >= GREATEST((${since}::timestamptz AT TIME ZONE 'UTC'), COALESCE((k.value::timestamptz AT TIME ZONE 'UTC'), '-infinity'::timestamp))
           -- Las que escribe la pasarela por una interior que mira un acceso no son capturas del ANPR.
           AND COALESCE(e.details, '') NOT LIKE '%RTSP Detect%'
         GROUP BY e."deviceId", d."name", d."direction", hr`;
     const recuperadas: { deviceId: string | null; n: number }[] = await prisma.$queryRaw`
         SELECT e."deviceId" AS "deviceId", COUNT(*)::int AS n
         FROM "AccessEvent" e JOIN "Relectura" r ON r."accessEventId" = e.id
-        WHERE e."accessType" = 'PLATE' AND e."timestamp" >= ${since} AND e."sinVehiculo" = false
+             LEFT JOIN jsonb_each_text(${marcas}::jsonb) k ON k.key = e."deviceId"
+        WHERE e."accessType" = 'PLATE' AND e."sinVehiculo" = false
+          AND e."timestamp" >= GREATEST((${since}::timestamptz AT TIME ZONE 'UTC'), COALESCE((k.value::timestamptz AT TIME ZONE 'UTC'), '-infinity'::timestamp))
           AND r.estado IN ('LEIDA', 'DUDOSA') AND COALESCE((r.candidatos->>'doble')::boolean, false) = false
         GROUP BY e."deviceId"`;
     const recPor = new Map(recuperadas.map((r) => [r.deviceId, Number(r.n)]));
@@ -80,11 +112,15 @@ export async function medirTasas(days: number): Promise<Tasas> {
                COUNT(*)::int AS minutos, COUNT(*) FILTER (WHERE m."modo" = 'escena')::int AS escena,
                MAX(m."momento") FILTER (WHERE m."lecturas" > 0) AS ultima
         FROM "TrackingCamaraMuestra" m LEFT JOIN "Device" d ON d."id" = m."deviceId"
-        WHERE m."momento" >= ${since}
+             LEFT JOIN jsonb_each_text(${marcas}::jsonb) k ON k.key = m."deviceId"
+        WHERE m."momento" >= GREATEST((${since}::timestamptz AT TIME ZONE 'UTC'), COALESCE((k.value::timestamptz AT TIME ZONE 'UTC'), '-infinity'::timestamp))
         GROUP BY m."deviceId", d."name", d."direction", hr`;
     const unicas: { deviceId: string; n: number }[] = await prisma.$queryRaw`
-        SELECT "deviceId", COUNT(DISTINCT plate)::int AS n FROM "PlateSighting"
-        WHERE source = 'TRACK' AND timestamp >= ${since} AND "deviceId" IS NOT NULL GROUP BY "deviceId"`;
+        SELECT s."deviceId", COUNT(DISTINCT s.plate)::int AS n FROM "PlateSighting" s
+             LEFT JOIN jsonb_each_text(${marcas}::jsonb) k ON k.key = s."deviceId"
+        WHERE s.source = 'TRACK' AND s."deviceId" IS NOT NULL
+          AND s.timestamp >= GREATEST((${since}::timestamptz AT TIME ZONE 'UTC'), COALESCE((k.value::timestamptz AT TIME ZONE 'UTC'), '-infinity'::timestamp))
+        GROUP BY s."deviceId"`;
     const unPor = new Map(unicas.map((u) => [u.deviceId, Number(u.n)]));
     const minutos = new Map<string, { tot: number; escena: number }>();
     for (const r of ov) {
@@ -98,6 +134,17 @@ export async function medirTasas(days: number): Promise<Tasas> {
         if (r.ultima && (!c._ultima || r.ultima > c._ultima)) c._ultima = r.ultima;
     }
 
+    /* Una cámara recién reiniciada no tiene capturas todavía y desaparecería de la lista: no habría
+       dónde ver que está reiniciada ni dónde quitarle el reinicio. Se la deja, en cero. */
+    const reiniciadas = Object.keys(aplicado.camaras).filter((id) => !porCam.has(`anpr:${id}`) && !porCam.has(`ov:${id}`));
+    if (reiniciadas.length) {
+        const equipos = await prisma.device.findMany({ where: { id: { in: reiniciadas } }, select: { id: true, name: true, deviceType: true, direction: true } });
+        for (const d of equipos) {
+            const omni = d.deviceType !== "LPR_CAMERA";
+            porCam.set(`${omni ? "ov" : "anpr"}:${d.id}`, { deviceId: d.id, name: d.name, metodo: omni ? "omnivision" : "anpr", direction: d.direction, total: 0, read: 0, unread: 0, ratePct: null, horas: vacias(), peores: [], dia: null, noche: null, ultima: null, sugerencias: [], _ultima: null });
+        }
+    }
+
     const accesos: CamaraTasa[] = [], interiores: CamaraTasa[] = [];
     for (const [k, c0] of porCam) {
         const { _ultima, ...c } = c0;
@@ -105,8 +152,11 @@ export async function medirTasas(days: number): Promise<Tasas> {
         c.peores = peoresHoras(c.horas); const dn = diaYNoche(c.horas); c.dia = dn.dia; c.noche = dn.noche;
         c.ultima = _ultima ? _ultima.toISOString() : null;
         if (c.metodo === "omnivision") { const m = minutos.get(k); c.minutosEscenaPct = m && m.tot ? pct(m.escena, m.tot) : null; }
-        c.sugerencias = sugerencias({ ...c, silencioMin: _ultima ? Math.round((ahora - _ultima.getTime()) / 60000) : null });
+        // Sin capturas desde el reinicio no hay nada que sugerir: «no lee» sería falso, todavía no pasó nadie.
+        c.sugerencias = c.total ? sugerencias({ ...c, silencioMin: _ultima ? Math.round((ahora - _ultima.getTime()) / 60000) : null }) : [];
+        const dc = desdeCuando(aplicado, c.deviceId, periodo);
+        c.reinicio = dc.reinicio; c.reinicioPropio = dc.propio;
         (c.metodo === "omnivision" || c.direction === "INTERIOR" ? interiores : accesos).push(c);
     }
-    return { days, desde: since.toISOString(), generado: new Date().toISOString(), accesos: grupo(accesos), interiores: grupo(interiores) };
+    return { days, desde: since, generado: new Date().toISOString(), accesos: grupo(accesos), interiores: grupo(interiores), reinicio, todo, recortado: !!desdeCuando(aplicado, null, periodo).reinicio };
 }

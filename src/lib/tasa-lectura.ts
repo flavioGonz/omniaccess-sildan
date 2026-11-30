@@ -92,3 +92,55 @@ export function sugerencias(c: CamaraMedida): Sugerencia[] {
 /** El estado de una cámara en una palabra, para ordenar y para la columna del Excel. */
 export const estadoTasa = (r: number | null): "sin datos" | "bien" | "regular" | "mal" => (r == null ? "sin datos" : r >= TASA_BIEN ? "bien" : r >= TASA_AVISO ? "regular" : "mal");
 export { horaTxt };
+
+// ── Reiniciar la medición ───────────────────────────────────────────────────────────────────
+/*
+ * 30/11, Nico: «debo poder resetear los datos visibles, esconderlos en la base, o poder
+ * consultarlo; pero debe permitir resetear, para evaluar sobre los nuevos datos qué tan bien leen
+ * las cámaras». Después de corregir un encuadre o un foco, la tasa de 7 días sigue arrastrando lo
+ * de antes y no deja ver si el arreglo sirvió.
+ *
+ * Reiniciar NO borra nada: guarda un instante —de todas las cámaras o de una sola— y la medición
+ * cuenta desde ahí. Lo anterior sigue en la base y se puede volver a mirar («ver lo anterior»), y
+ * quitar el reinicio deja todo como estaba.
+ */
+export type ReinicioTasa = { /** Desde cuándo se miden todas (ISO), o null. */ todas: string | null; /** Reinicio propio de una cámara: id → ISO. */ camaras: Record<string, string> };
+export const SIN_REINICIO: ReinicioTasa = { todas: null, camaras: {} };
+const esInstante = (v: unknown): v is string => typeof v === "string" && !Number.isNaN(Date.parse(v));
+
+/** Lo guardado (JSON) → un reinicio válido. Lo que venga roto no cuenta: se mide todo. */
+export function leerReinicio(crudo: unknown): ReinicioTasa {
+    let o: unknown = crudo;
+    if (typeof crudo === "string") { try { o = JSON.parse(crudo); } catch { return { todas: null, camaras: {} }; } }
+    if (!o || typeof o !== "object") return { todas: null, camaras: {} };
+    const r = o as { todas?: unknown; camaras?: unknown };
+    const camaras: Record<string, string> = {};
+    if (r.camaras && typeof r.camaras === "object") for (const [k, v] of Object.entries(r.camaras as Record<string, unknown>)) if (k && esInstante(v)) camaras[k] = new Date(v).toISOString();
+    return { todas: esInstante(r.todas) ? new Date(r.todas).toISOString() : null, camaras };
+}
+
+/** Empezar a medir desde `cuando`: todas (sin `deviceId`) o una sola. Reiniciar todas absorbe los reinicios propios anteriores. */
+export function reiniciar(r: ReinicioTasa, cuando: Date, deviceId?: string | null): ReinicioTasa {
+    const iso = cuando.toISOString();
+    return deviceId ? { todas: r.todas, camaras: { ...r.camaras, [deviceId]: iso } } : { todas: iso, camaras: {} };
+}
+
+/** Volver a contar lo anterior: de todas (sin `deviceId`, quita también los propios) o el propio de una cámara. */
+export function quitarReinicio(r: ReinicioTasa, deviceId?: string | null): ReinicioTasa {
+    if (!deviceId) return { todas: null, camaras: {} };
+    const camaras = { ...r.camaras }; delete camaras[deviceId];
+    return { todas: r.todas, camaras };
+}
+
+/**
+ * Desde cuándo se cuenta una cámara: lo más reciente entre el comienzo del período, el reinicio de
+ * todas y el suyo. `reinicio` es el instante del reinicio si es el que manda (null si el período
+ * elegido empieza después: ahí el reinicio no recorta nada), y `propio` dice si es el de esa cámara.
+ */
+export function desdeCuando(r: ReinicioTasa, deviceId: string | null, periodo: Date): { desde: Date; reinicio: string | null; propio: boolean } {
+    const suya = deviceId ? r.camaras[deviceId] : undefined;
+    const propio = !!suya && (!r.todas || Date.parse(suya) > Date.parse(r.todas));
+    const marca = propio ? suya! : r.todas;
+    if (!marca || Date.parse(marca) <= periodo.getTime()) return { desde: periodo, reinicio: null, propio: false };
+    return { desde: new Date(marca), reinicio: marca, propio };
+}

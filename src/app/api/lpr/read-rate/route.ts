@@ -28,7 +28,10 @@
  * exactamente al revés de lo que el panel tiene que decir. Se informan aparte.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { medirTasas } from "@/lib/tasa-lectura-servidor";
+import { getSession } from "@/app/actions/auth";
+import { prisma } from "@/lib/prisma";
+import { guardarReinicio, medirTasas, reinicioGuardado } from "@/lib/tasa-lectura-servidor";
+import { quitarReinicio, reiniciar } from "@/lib/tasa-lectura";
 
 export const dynamic = "force-dynamic";
 
@@ -40,9 +43,47 @@ export const dynamic = "force-dynamic";
  */
 export async function GET(req: NextRequest) {
     const days = Math.min(90, Math.max(1, parseInt(req.nextUrl.searchParams.get("days") || "7", 10)));
+    // `todo=1`: contar también lo anterior al reinicio (30/11). No lo quita: es sólo para mirar.
+    const todo = req.nextUrl.searchParams.get("todo") === "1";
     try {
-        return NextResponse.json({ ok: true, ...(await medirTasas(days)) }, { headers: { "Cache-Control": "no-store" } });
+        return NextResponse.json({ ok: true, ...(await medirTasas(days, { todo })) }, { headers: { "Cache-Control": "no-store" } });
     } catch (e) {
         return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : "No se pudo medir la tasa." }, { status: 500 });
+    }
+}
+
+/**
+ * POST { accion: "reiniciar" | "quitar", deviceId? } — empezar a medir desde ahora, o volver a contar
+ * lo anterior (30/11, Nico: «debe permitir resetear, para evaluar sobre los nuevos datos qué tan bien
+ * leen las cámaras»). Sin `deviceId` es para todas las cámaras; con él, para esa sola.
+ *
+ * No borra nada: guarda un instante (lib/tasa-lectura) y la medición cuenta desde ahí. Lo anterior
+ * sigue en la base, se puede mirar con `?todo=1` y vuelve a contar al quitar el reinicio.
+ */
+export async function POST(req: NextRequest) {
+    const s = (await getSession()) as { name?: string; sub?: string } | null;
+    if (!s) return NextResponse.json({ ok: false, error: "Hace falta una sesión del panel." }, { status: 401 });
+    const { permisosDeSesion } = await import("@/lib/permisos");
+    if (!permisosDeSesion(s as never).includes("dispositivos.editar")) return NextResponse.json({ ok: false, error: "Hace falta el permiso Editar dispositivos." }, { status: 403 });
+    const b = await req.json().catch(() => ({}));
+    const accion = b?.accion === "quitar" ? "quitar" : b?.accion === "reiniciar" ? "reiniciar" : null;
+    if (!accion) return NextResponse.json({ ok: false, error: "No se entendió qué hacer." }, { status: 400 });
+    let equipo: { id: string; name: string } | null = null;
+    if (b?.deviceId) {
+        equipo = await prisma.device.findUnique({ where: { id: String(b.deviceId) }, select: { id: true, name: true } });
+        if (!equipo) return NextResponse.json({ ok: false, error: "El equipo no existe." }, { status: 404 });
+    }
+    try {
+        const antes = await reinicioGuardado();
+        const ahora = new Date();
+        const despues = accion === "reiniciar" ? reiniciar(antes, ahora, equipo?.id) : quitarReinicio(antes, equipo?.id);
+        await guardarReinicio(despues);
+        await prisma.accionSistema.create({ data: {
+            quien: String(s.name || s.sub || "panel"), accion: accion === "reiniciar" ? "lpr.tasa.reinicio" : "lpr.tasa.reinicio-quitar", objetivo: equipo?.name || "todas las cámaras", ok: true,
+            detalle: accion === "reiniciar" ? "la tasa de lectura se mide desde este momento; lo anterior no se borra" : "la tasa de lectura vuelve a contar lo anterior",
+        } }).catch(() => { });
+        return NextResponse.json({ ok: true, reinicio: despues }, { headers: { "Cache-Control": "no-store" } });
+    } catch (e) {
+        return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : "No se pudo guardar." }, { status: 500 });
     }
 }
