@@ -33,6 +33,11 @@ export type LecturaViva = {
     foto: string | null;
     /** Vino de la base al abrir, no del vivo: va a la pila pero no se dibuja sobre la escena. */
     historica?: boolean;
+    /**
+     * La lectora de la cámara (ANPR): el evento de la pasada. La cámara puede avisar varias veces del
+     * mismo vehículo; cada aviso trae el recorrido completo y reemplaza al anterior en vez de sumarse.
+     */
+    pasada?: string | null;
 };
 
 const VIDA_MS = 9000, RECORRIDO_MS = 1300, MAX = 14;
@@ -66,10 +71,10 @@ function textoSinVelocidad(l: LecturaViva): string {
 export function useLecturasVivas(deviceId: string, activo: boolean) {
     const [lecturas, setLecturas] = useState<LecturaViva[]>([]);
     const [ahora, setAhora] = useState(0);
-    const sumar = useCallback((e: { deviceId?: string; plate?: string; confianza?: number | null; baja?: boolean; trayectoria?: Caja[]; veredicto?: Veredicto | null; foto?: string | null }) => {
+    const sumar = useCallback((e: { deviceId?: string; plate?: string; confianza?: number | null; baja?: boolean; trayectoria?: Caja[]; veredicto?: Veredicto | null; foto?: string | null; pasada?: string | null }) => {
         if (!activo || e?.deviceId !== deviceId || !e?.plate) return;
-        const l: LecturaViva = { id: `${e.plate}-${Date.now()}`, plate: String(e.plate), confianza: typeof e.confianza === "number" ? e.confianza : null, baja: !!e.baja, tray: Array.isArray(e.trayectoria) ? e.trayectoria : [], veredicto: e.veredicto || null, t: Date.now(), foto: getImagePath(e.foto || null) };
-        setLecturas((xs) => [l, ...xs].slice(0, MAX)); setAhora(l.t);
+        const l: LecturaViva = { id: `${e.plate}-${Date.now()}`, plate: String(e.plate), confianza: typeof e.confianza === "number" ? e.confianza : null, baja: !!e.baja, tray: Array.isArray(e.trayectoria) ? e.trayectoria : [], veredicto: e.veredicto || null, t: Date.now(), foto: getImagePath(e.foto || null), pasada: e.pasada || null };
+        setLecturas((xs) => [l, ...(l.pasada ? xs.filter((x) => x.pasada !== l.pasada) : xs)].slice(0, MAX)); setAhora(l.t);
     }, [deviceId, activo]);
     const { conectado } = useTiempoReal("lectura_lpr", sumar);
 
@@ -135,7 +140,7 @@ export function CapaEnVivo({ vivas, ahora, resaltada }: { vivas: LecturaViva[]; 
 }
 
 /** La lista del panel: las últimas lecturas con su veredicto. */
-export function ListaEnVivo({ lecturas, conectado, activo, cambiar }: { lecturas: LecturaViva[]; conectado: boolean; activo: boolean; cambiar: (v: boolean) => void }) {
+export function ListaEnVivo({ lecturas, conectado, activo, cambiar, espera }: { lecturas: LecturaViva[]; conectado: boolean; activo: boolean; cambiar: (v: boolean) => void; /** Qué decir mientras no llega ninguna (la lectora de la cámara no dispara ráfagas). */ espera?: string }) {
     return (
         <div className="space-y-2">
             <button type="button" onClick={() => cambiar(!activo)} className="flex w-full items-center gap-2.5 rounded-[10px] bg-foreground/[0.04] px-3 py-2.5 text-left">
@@ -147,7 +152,7 @@ export function ListaEnVivo({ lecturas, conectado, activo, cambiar }: { lecturas
                 <span className={cn("h-5 w-9 shrink-0 rounded-full p-0.5 transition-colors", activo ? "bg-red-500" : "bg-foreground/15")}><span className={cn("block h-4 w-4 rounded-full bg-white transition-transform", activo && "translate-x-4")} /></span>
             </button>
             {activo && (lecturas.length === 0
-                ? <p className="px-1 text-[11.5px] leading-snug text-foreground/45">Esperando que pase un auto. Las lecturas aparecen cuando la cámara dispara una ráfaga.</p>
+                ? <p className="px-1 text-[11.5px] leading-snug text-foreground/45">{espera || "Esperando que pase un auto. Las lecturas aparecen cuando la cámara dispara una ráfaga."}</p>
                 : (
                     <ul className="space-y-1">
                         {lecturas.map((l) => (

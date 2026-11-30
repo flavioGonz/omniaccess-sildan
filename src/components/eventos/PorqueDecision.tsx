@@ -1,6 +1,6 @@
 "use client";
 
-import { DoorOpen, FlaskConical, History, PencilLine, Repeat, Route, ScanText, Scale, TriangleAlert } from "lucide-react";
+import { DoorOpen, FlaskConical, History, PencilLine, Repeat, Route, ScanText, Scale, TriangleAlert, Waypoints } from "lucide-react";
 import { Seccion } from "@/components/visor/FichaVisor";
 import { Pista } from "@/components/ui/pista";
 import { cn } from "@/lib/utils";
@@ -21,6 +21,8 @@ import { fraseDelPorque } from "@/lib/porque-lpr";
  *     la forma de la matrícula (30/11): una lectura al 62 % no vale lo mismo que una al 97 %;
  *   · qué absorbió — las lecturas repetidas del mismo vehículo que el antirrebote no dejó abrir un
  *     evento nuevo, y cuál de sus capas actuó;
+ *   · dónde — en una lectora con carriles, zonas o líneas dibujados en el calibrador, cuál tomó la
+ *     lectura (30/11, en prueba: se anota y no cambia nada del evento);
  *   · la barrera — que NO es lo mismo que la decisión: un invitado puede quedar permitido en una
  *     lectora que abre con su propia lista y no lo tiene. Se dice con todas las letras.
  *
@@ -68,6 +70,7 @@ export function PorqueDecision({ decision, porque }: { decision: string | null |
                     {f.camino && <Renglon icono={Route}>{f.camino}</Renglon>}
                     {f.lectura && <Renglon icono={ScanText}>{f.lectura}</Renglon>}
                     {f.antirrebote && <Renglon icono={Repeat}>{f.antirrebote}</Renglon>}
+                    {f.geometria && <Renglon icono={Waypoints}>{f.geometria}</Renglon>}
                     {f.barrera && <Renglon icono={DoorOpen}>{f.barrera}</Renglon>}
                     {f.avisos.map((a, i) => (
                         <div key={i} className="rounded-[6px] bg-white/[0.06] px-2.5 py-1.5">

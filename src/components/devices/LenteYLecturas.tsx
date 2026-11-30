@@ -123,7 +123,8 @@ export function LecturasEnVivo({ deviceId, tt }: { deviceId: string; tt: string 
         sumar({ id: String(e.id || `${p}-${Date.now()}`), plate: p, confianza: confianzaDe(e.details), fuente: "Cámara", ts: Date.now(), decision: e.decision || null });
     });
     useTiempoReal("lectura_lpr", (e: any) => {
-        if (e?.deviceId !== deviceId || !e?.plate) return;
+        // Las de la lectora de la cámara ya llegan por access_event: acá serían la misma lectura dos veces.
+        if (e?.deviceId !== deviceId || !e?.plate || e?.fuente === "anpr") return;
         sumar({ id: `lpr-${e.plate}-${Date.now()}`, plate: String(e.plate), confianza: typeof e.confianza === "number" ? e.confianza : null, fuente: "omni-lpr", ts: Date.now(), baja: !!e.baja });
     });
 

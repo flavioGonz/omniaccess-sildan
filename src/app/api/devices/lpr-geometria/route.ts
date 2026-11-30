@@ -7,6 +7,14 @@
  *        dibujar los carriles encima de donde de verdad pasan los autos. `roi` y `linea`: la zona
  *        y la línea del calibrador de lectura, para que se vea con qué conviven.
  *  PUT { geometria } → la guarda normalizada. El worker la toma en el minuto (sin reiniciar).
+ *
+ * LA LECTORA DE LA CÁMARA (ANPR, 30/11). El mismo dibujo vale para una cámara que lee con su propia
+ * lectora (lib-geometria-anpr.js): se guarda en el mismo campo y, en prueba, el servidor de avisos
+ * anota en cada evento qué elemento tomó la lectura. Para esas cámaras:
+ *  · `puntos` sale de los eventos (el recuadro que mandó la cámara), no de los avistamientos;
+ *  · POST { geometria } → { ok, lecturas, prueba }: qué habría dicho ESE dibujo —guardado o no— de
+ *    las lecturas de las últimas 48 h. No guarda nada. Es lo que muestra «Con este dibujo».
+ * Nada de esto le escribe ni le pregunta a la cámara.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { getSession } from "@/app/actions/auth";
@@ -14,6 +22,8 @@ import { prisma } from "@/lib/prisma";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const geo = require("../../../../../lib-geometria-lpr.js");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const anpr = require("../../../../../lib-geometria-anpr.js");
 
 export const dynamic = "force-dynamic";
 const SIN_CACHE = { "Cache-Control": "no-store" };
@@ -21,11 +31,45 @@ const VENTANA_MS = 48 * 3600_000, MAX_PUNTOS = 500;
 
 const json = <T,>(s: string | null | undefined): T | null => { try { return s ? JSON.parse(s) as T : null; } catch { return null; } };
 
+type Caja = { x: number; y: number; w: number; h: number; s?: number | null };
+/**
+ * Las lecturas de la lectora de una cámara en las últimas 48 h, con dónde estaba la matrícula: los
+ * recuadros guardados en el porqué (con los de los avisos repetidos) o, en los eventos anteriores a
+ * eso, el «PlateRect: x/y/w/h» que ya quedaba en `details`.
+ */
+async function lecturasDeLectora(deviceId: string): Promise<{ cajas: Caja[]; quieto: boolean }[]> {
+    const filas = await prisma.accessEvent.findMany({
+        where: { deviceId, accessType: "PLATE", timestamp: { gte: new Date(Date.now() - VENTANA_MS) }, details: { contains: "PlateRect:" } },
+        select: { details: true, porque: true }, orderBy: { timestamp: "desc" }, take: MAX_PUNTOS,
+    });
+    const salida: { cajas: Caja[]; quieto: boolean }[] = [];
+    for (const f of filas) {
+        const g = (f.porque as { geometria?: { cajas?: Caja[] } } | null)?.geometria;
+        let cajas: Caja[] = anpr.cajasDe(g);
+        if (!cajas.length) {
+            const m = String(f.details || "").match(/PlateRect:\s*(\d+)\/(\d+)\/(\d+)\/(\d+)/);
+            const c = m ? anpr.cajaDeCamara({ x: +m[1], y: +m[2], w: +m[3], h: +m[4] }) : null;
+            if (c) cajas = [c];
+        }
+        if (cajas.length) salida.push({ cajas, quieto: /Quieto:/.test(String(f.details || "")) });
+    }
+    return salida;
+}
+
 export async function GET(req: NextRequest) {
     if (!(await getSession())) return NextResponse.json({ ok: false, error: "Hace falta una sesión del panel." }, { status: 401 });
     const id = req.nextUrl.searchParams.get("deviceId") || "";
-    const d = await prisma.device.findUnique({ where: { id }, select: { id: true, lprGeometria: true, trackRoi: true, trackLine: true, trackTrigger: true } });
+    const d = await prisma.device.findUnique({ where: { id }, select: { id: true, deviceType: true, lprGeometria: true, trackRoi: true, trackLine: true, trackTrigger: true } });
     if (!d) return NextResponse.json({ ok: false, error: "El equipo no existe." }, { status: 404 });
+    if (d.deviceType === "LPR_CAMERA") {
+        const lecturas = await lecturasDeLectora(id);
+        return NextResponse.json({
+            ok: true, lectora: true,
+            geometria: geo.normalizar(json(d.lprGeometria)) || { v: 1, activa: true, rebote: geo.REBOTE_DEF, carriles: [], zonas: [], lineas: [] },
+            guardada: !!d.lprGeometria, roi: null, linea: null,
+            puntos: lecturas.map((l) => ({ x: +(l.cajas[0].x + l.cajas[0].w / 2).toFixed(4), y: +(l.cajas[0].y + l.cajas[0].h / 2).toFixed(4), quieto: l.quieto })),
+        }, { headers: SIN_CACHE });
+    }
     const roi = json<{ x: number; y: number; w: number; h: number }>(d.trackRoi);
     const filas = await prisma.plateSighting.findMany({
         where: { deviceId: id, timestamp: { gte: new Date(Date.now() - VENTANA_MS) }, bbox: { not: null } },
@@ -61,4 +105,18 @@ export async function PUT(req: NextRequest) {
     await prisma.accionSistema.create({ data: { quien: String(s.name || s.sub || "panel"), accion: "equipos.lpr-geometria", objetivo: d.name, ok: true,
         detalle: vacia ? "sin geometría: vuelve la compuerta de siempre" : `${g.activa ? "activa" : "apagada"} · ${g.carriles.length} carriles · ${g.zonas.length} zonas · ${g.lineas.length} líneas · rebote ${g.rebote} s` } }).catch(() => { });
     return NextResponse.json({ ok: true, geometria: g, guardada: !vacia }, { headers: SIN_CACHE });
+}
+
+/** Probar un dibujo —guardado o no— contra las lecturas de la lectora de la cámara. No guarda nada. */
+export async function POST(req: NextRequest) {
+    if (!(await getSession())) return NextResponse.json({ ok: false, error: "Hace falta una sesión del panel." }, { status: 401 });
+    const id = req.nextUrl.searchParams.get("deviceId") || "";
+    const d = await prisma.device.findUnique({ where: { id }, select: { id: true, deviceType: true } });
+    if (!d) return NextResponse.json({ ok: false, error: "El equipo no existe." }, { status: 404 });
+    if (d.deviceType !== "LPR_CAMERA") return NextResponse.json({ ok: false, error: "La prueba del dibujo es para las cámaras que leen con su propia lectora." }, { status: 400 });
+    const b = await req.json().catch(() => ({}));
+    // La misma lectura que hace el servidor de avisos: apagada o vacía, no hay nada que probar.
+    const g = geo.leerGeometria(geo.normalizar(b?.geometria));
+    const lecturas = await lecturasDeLectora(id);
+    return NextResponse.json({ ok: true, lecturas: lecturas.length, prueba: g ? anpr.probar(g, lecturas) : null }, { headers: SIN_CACHE });
 }

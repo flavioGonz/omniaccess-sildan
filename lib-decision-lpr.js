@@ -393,6 +393,8 @@ async function reevaluar(prisma, { eventoId, chapa, camino, lectura = null }) {
        confianza de quien corrige va en la corrección. */
     if (porqueAntes && porqueAntes.lectura) r.porque.lectura = porqueAntes.lectura;
     if (porqueAntes && porqueAntes.antirrebote) r.porque.antirrebote = porqueAntes.antirrebote;
+    // Dónde estaba la matrícula en el cuadro y qué carril la tomó (lib-geometria-anpr): también es del paso.
+    if (porqueAntes && porqueAntes.geometria) r.porque.geometria = porqueAntes.geometria;
     const original = (porqueAntes && porqueAntes.corregida && limpia(porqueAntes.corregida.leida)) || (sinLectura(ev.plateDetected) ? null : limpia(ev.plateDetected));
     if (original && original !== limpiaChapa) r.porque.corregida = { leida: original, a: limpiaChapa, por: camino === "MANUAL" ? "mano" : "omnivision" };
     const rechazada = r.regla === "lista-negra" || r.regla === "modo-lista-negra";

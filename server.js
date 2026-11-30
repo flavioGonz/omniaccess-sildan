@@ -33,6 +33,8 @@ const { achicarEscena } = require("./lib-escena");
 // La decisión de acceso de una matrícula: una sola regla para la lectora, la cámara leída por el
 // servidor, la corrección a mano y la relectura (lista negra, padrón, proveedores, invitados).
 const { evaluar: evaluarDecision, anotarRepeticion } = require("./lib-decision-lpr");
+// Los carriles, zonas y líneas del calibrador, para lo que lee la propia cámara (en prueba: sólo anota).
+const geometriaAnpr = require("./lib-geometria-anpr");
 const { mapaQuePersiste, esperarCarga } = require("./lib-antirrebote");
 const { juntarLeida } = require("./lib-aviso-doble");
 const { contextoDeLectura, busquedaPrendida } = require("./lib-contexto-vigilancia");
@@ -1469,6 +1471,10 @@ const handleWebhook = async (req, res, logPrefix) => {
             console.log(`${logPrefix} Debounced (misma pasada, ${Math.round(Math.abs(tEvento - tPrevio) / 1000)} s): ${finalPlate}`);
             // No abre un evento nuevo, pero queda anotado en el que ya estaba cuál antirrebote actuó.
             if (previo.eventoId) anotarRepeticion(prisma, previo.eventoId, "pasada", tEvento).catch(() => { });
+            // Y dónde estaba la matrícula en este aviso: con dos recuadros de la misma pasada se sabe
+            // hacia dónde iba el vehículo (lib-geometria-anpr). Al costado, sin demorar la respuesta.
+            if (previo.eventoId && plateRect) geometriaAnpr.repeticion(prisma, previo.eventoId, plateRect, (tEvento - (previo.desde || tPrevio)) / 1000)
+                .then((r) => { if (r && global.io) global.io.emit("lectura_lpr", geometriaAnpr.paraElVivo({ ...r, confianza: _confNum, pasada: previo.eventoId })); }).catch(() => { });
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ message: "Debounced", plate: finalPlate }));
             return;
@@ -1626,6 +1632,17 @@ const handleWebhook = async (req, res, logPrefix) => {
         const detalleProveedor = [d.textos.proveedor, d.textos.invitado].filter(Boolean).map((t) => `${t} `).join("");
         console.log(`${logPrefix} [DECISION] ${finalPlate} -> ${accessDecision} (${d.regla}${listaDeCamara ? `, cámara: lista ${listaDeCamara}` : ""}${d.porque.nueva ? `; regla única: ${d.porque.nueva.decision} ${d.porque.nueva.regla}` : ""})`);
 
+        // Dónde estaba la matrícula en el cuadro, qué dijo la cámara del sentido y, si esta cámara tiene
+        // carriles, zonas o líneas dibujados en el calibrador, cuál la tomó (lib-geometria-anpr). EN
+        // PRUEBA: se anota en el porqué y nada más; ni la decisión ni el sentido del evento lo miran.
+        const geoDibujada = geometriaAnpr.leer(device && device.lprGeometria);
+        const geoAnpr = geometriaAnpr.inicial({ rect: plateRect, direction: eventAlert.ANPR?.direction ?? xmlData.ANPR?.direction, indice: vehicleInfo.index });
+        if (geoAnpr && d.porque) {
+            const veredictoGeo = geometriaAnpr.juzgar(geoDibujada, geoAnpr);
+            if (veredictoGeo) geoAnpr.veredicto = veredictoGeo;
+            d.porque.geometria = geoAnpr;
+        }
+
         // Persist Event
         const event = await prisma.accessEvent.create({
             data: {
@@ -1649,6 +1666,8 @@ const handleWebhook = async (req, res, logPrefix) => {
         const enMemoria = ultimoEventoLpr.get(claveEvento);
         if (enMemoria) { enMemoria.eventoId = event.id; ultimoEventoLpr.guardar(claveEvento); }
         if (!isUnknown) eventoDeChapa.set(finalPlate, event.id);
+        // El calibrador abierto en esta cámara la dibuja al instante, con el carril que la tomó.
+        if (geoAnpr && device && global.io) global.io.emit("lectura_lpr", geometriaAnpr.paraElVivo({ deviceId: device.id, plate: finalPlate, confianza: _confNum, cajas: geoAnpr.cajas, veredicto: geoAnpr.veredicto || null, hayGeometria: !!geoDibujada, foto: relativeImagePath || null, pasada: event.id }));
         // El aviso doble (lib-aviso-doble.js): si la cámara ya había avisado de este mismo vehículo sin
         // matrícula y OmniVision leyó ésta en esa foto, aquel aviso sobra. Va al costado, sin demorar
         // nada; y se repite a los ocho segundos, porque la relectura del otro puede terminar después.

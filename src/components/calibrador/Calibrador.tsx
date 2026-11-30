@@ -68,20 +68,23 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
         const anpr = eq.deviceType === "LPR_CAMERA";
         return {
             imagen: { ok: hik, motivo: hik ? "" : "La imagen se calibra en cámaras Hikvision." },
-            lectura: { ok: omni && eq.tieneRtsp, motivo: !omni ? (anpr ? "La lee el ANPR de la cámara: su región está en Imagen." : "Esta cámara no lee matrículas.") : "Falta el video (RTSP) de la cámara." },
+            // La lectora de la cámara también dibuja carriles, zonas y líneas (30/11, en prueba: el servidor
+            // anota cuál tomó cada lectura). No necesita el video: se dibuja sobre la captura.
+            lectura: { ok: anpr || (omni && eq.tieneRtsp), motivo: !omni ? "Esta cámara no lee matrículas." : "Falta el video (RTSP) de la cámara." },
             intrusion: { ok: (eq.deviceType === "CAMERA" || eq.deviceType === "LPR_INTERIOR") && (hik || dahua), motivo: "La analítica de intrusión es de cámaras de intrusión Hikvision o Dahua." },
             anpr,
         };
     }, [eq]);
     useEffect(() => {
         if (!disp || (activo && disp[activo].ok)) return;
-        const primero = (["lectura", "intrusion", "imagen"] as ModuloId[]).find((m) => disp[m].ok);
+        // Una lectora ANPR sigue abriendo en Imagen, como siempre: su Lectura es un dibujo en prueba, no lo primero que se viene a tocar.
+        const primero = ((disp.anpr ? ["imagen", "lectura", "intrusion"] : ["lectura", "intrusion", "imagen"]) as ModuloId[]).find((m) => disp[m].ok);
         const t = setTimeout(() => setActivo(primero || null), 0); return () => clearTimeout(t);
     }, [disp, activo]);
 
     const refrescar = useCallback(() => setNonce(Date.now()), []);
     const mImagen = useImagen(device.id, !!disp?.imagen.ok && activo === "imagen", !!disp?.anpr, refrescar);
-    const mLectura = useLecturaOmni(device.id, !!disp?.lectura.ok && activo === "lectura", eq ? { direction: eq.direction, trackAcceso: eq.trackAcceso, intrusionModo: eq.intrusionModo } : null);
+    const mLectura = useLecturaOmni(device.id, !!disp?.lectura.ok && activo === "lectura", eq ? { direction: eq.direction, trackAcceso: eq.trackAcceso, intrusionModo: eq.intrusionModo } : null, !!disp?.anpr);
     const mIntr = useIntrusion(device.id, !!disp?.intrusion.ok && activo === "intrusion", eq?.deviceType === "CAMERA");
     const mods: Record<ModuloId, Modulo> = { imagen: mImagen, lectura: mLectura, intrusion: mIntr };
     const m = activo ? mods[activo] : null;

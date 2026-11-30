@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { sileo as toast } from "sileo";
-import { Route, Square, Minus, Crop, Crosshair, Gauge, Sparkles, ScanLine, ArrowUpDown, MoveUpRight, ListOrdered, Trash2, Eye, EyeOff, Timer, Waypoints, CheckCircle2, XCircle, Layers } from "lucide-react";
+import { Route, Square, Minus, Crop, Crosshair, Gauge, Sparkles, ScanLine, ArrowUpDown, MoveUpRight, ListOrdered, Trash2, Eye, EyeOff, Timer, Waypoints, CheckCircle2, XCircle, Layers, FlaskConical, ListChecks } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { cn } from "@/lib/utils";
 import type { Forma, Pt } from "@/components/calibrador/Lienzo";
@@ -20,6 +20,14 @@ import { BotonPanel, Deslizador, Pildoras, Seccion, TarjetaElemento, Vacio, type
  *    sensibilidad de escena, y «Leer ahora»;
  *  · los carriles, zonas de captura y líneas de cruce (lib-geometria-lpr.js), con el rebote.
  *
+ * LA LECTORA DE LA CÁMARA (ANPR, 30/11). Nico: «¿podemos realizar el mismo dibujo del calibrador que
+ * tenemos en omni-lpr, con los carriles, sentidos, etc., para enriquecer las lecturas ANPR?». Es este
+ * mismo módulo con `anpr`: los carriles, zonas y líneas se dibujan igual y se guardan en el mismo
+ * lugar, pero quien lee es la cámara, así que no hay recorte, disparo ni ajustes del lector, y NO se
+ * le escribe nada a la cámara. Está en prueba: el servidor anota en cada evento qué elemento tomó la
+ * lectura (lib-geometria-anpr.js) y no cambia nada más. «Con este dibujo» muestra, antes de guardar,
+ * qué habría dicho el dibujo de las lecturas de las últimas 48 h.
+ *
  * Se guarda todo junto con un solo botón: la calibración (/api/tracking/calibration), la regla
  * de la cámara si el disparo es por línea o zona (/api/tracking/camera-rule) y la geometría
  * (/api/devices/lpr-geometria). Lo que guardaba cada pantalla vieja se guarda igual.
@@ -34,6 +42,9 @@ type Roi = { x: number; y: number; w: number; h: number };
 type LineaDisparo = { x1: number; y1: number; x2: number; y2: number; sentido: "any" | "left-right" | "right-left" };
 type ModoDisparo = "escena" | "zona" | "linea" | "omnivision";
 type Estado = { escena: number; confianza: number; fps: number; roi: Roi; linea: LineaDisparo | null; geo: Geo };
+
+/** «Con este dibujo»: qué habría dicho la geometría de las lecturas ya hechas (lib-geometria-anpr: probar). */
+type Prueba = { lecturas: number; conMovimiento: number; fuera: number; contramano: number; elementos: { id: string; tipo: "carril" | "linea" | "zona"; nombre: string; n: number; movidas: number }[] };
 
 export const COLOR_LECTURA = { entra: "#34d399", sale: "#fb923c", ambos: "#38bdf8", zona: "#facc15", linea: "#f472b6", recorte: "#60a5fa", disparo: "#e2e8f0" } as const;
 const ROI_TODO: Roi = { x: 0, y: 0, w: 1, h: 1 };
@@ -51,7 +62,7 @@ const MODOS: { id: ModoDisparo; t: string; d: string; icono: typeof Minus }[] = 
     { id: "escena", t: "Por cambio de imagen", d: "Lo decide el servidor mirando si la imagen cambió. Anda con cualquier cámara, pero se despierta con sombras: pide un buen recorte.", icono: Gauge },
 ];
 
-export function useLecturaOmni(deviceId: string, activo: boolean, equipo?: { direction: string; trackAcceso: boolean; intrusionModo?: string | null } | null): Modulo {
+export function useLecturaOmni(deviceId: string, activo: boolean, equipo?: { direction: string; trackAcceso: boolean; intrusionModo?: string | null } | null, anpr = false): Modulo {
     // Las lecturas en vivo (components/calibrador/EnVivo): prendidas por defecto, no gastan GPU.
     const [verVivo, setVerVivo] = useState(true);
     const vivo = useLecturasVivas(deviceId, activo && verVivo);
@@ -71,12 +82,15 @@ export function useLecturaOmni(deviceId: string, activo: boolean, equipo?: { dir
     const [aplicandoModo, setAplicandoModo] = useState(false);
     const [leyendo, setLeyendo] = useState(false);
     const [lectura, setLectura] = useState<{ lecturas?: { plate: string; confidence: number }[]; errorLpr?: string } | null>(null);
+    /** Sólo ANPR: el resultado de probar el dibujo de pantalla, y de qué dibujo es (para no mostrar el de uno anterior). */
+    const [prueba, setPrueba] = useState<{ de: string; r: Prueba | null; total: number } | null>(null);
 
     const cargar = useCallback(async () => {
         try {
+            // A la lectora de la cámara no se le pregunta nada: ni su calibración de OmniVision ni sus reglas.
             const [c, r, g] = await Promise.all([
-                axios.get(`/api/tracking/calibration?deviceId=${deviceId}`).then((x) => x.data).catch(() => ({})),
-                axios.get(`/api/tracking/camera-rule?deviceId=${deviceId}`).then((x) => x.data).catch(() => ({ soportada: false })),
+                anpr ? Promise.resolve({}) : axios.get(`/api/tracking/calibration?deviceId=${deviceId}`).then((x) => x.data).catch(() => ({})),
+                anpr ? Promise.resolve(null) : axios.get(`/api/tracking/camera-rule?deviceId=${deviceId}`).then((x) => x.data).catch(() => ({ soportada: false })),
                 fetch(`/api/devices/lpr-geometria?deviceId=${encodeURIComponent(deviceId)}`, { cache: "no-store" }).then((x) => x.json()).catch(() => null),
             ]);
             // La línea que la cámara tiene puesta manda sobre la guardada (la de intrusión es la misma regla).
@@ -87,8 +101,23 @@ export function useLecturaOmni(deviceId: string, activo: boolean, equipo?: { dir
             setPuntos(g?.puntos || []);
             setSeleccion(null); setHerramienta(null);
         } catch { toast.error({ title: "No se pudo leer la calibración de lectura" }); }
-    }, [deviceId]);
+    }, [deviceId, anpr]);
     useEffect(() => { if (!activo) return; const t = setTimeout(cargar, 0); return () => clearTimeout(t); }, [activo, cargar]);
+
+    // «Con este dibujo» (ANPR): cada vez que cambia lo dibujado se le pregunta al servidor qué habría
+    // dicho de las lecturas de las últimas 48 h. Lo decide la misma librería que decide en vivo, así
+    // que lo que se ve acá es lo que se va a anotar. Con una pausa: mientras se arrastra no se pregunta.
+    const geoTexto = anpr && estado ? JSON.stringify(estado.geo) : "";
+    useEffect(() => {
+        if (!anpr || !activo || !geoTexto) return;
+        let vivo = true;
+        const t = setTimeout(() => {
+            fetch(`/api/devices/lpr-geometria?deviceId=${encodeURIComponent(deviceId)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ geometria: JSON.parse(geoTexto) }) })
+                .then((x) => x.json()).then((d) => { if (vivo) setPrueba({ de: geoTexto, r: d?.ok ? d.prueba : null, total: d?.ok ? d.lecturas || 0 : 0 }); })
+                .catch(() => { if (vivo) setPrueba({ de: geoTexto, r: null, total: 0 }); });
+        }, 450);
+        return () => { vivo = false; clearTimeout(t); };
+    }, [anpr, activo, deviceId, geoTexto]);
 
     const cambiar = (f: (e: Estado) => Estado) => setEstado((e) => (e ? f(structuredClone(e)) : e));
     const cambiarGeo = (f: (g: Geo) => void) => cambiar((e) => { f(e.geo); return e; });
@@ -161,6 +190,15 @@ export function useLecturaOmni(deviceId: string, activo: boolean, equipo?: { dir
         if (!estado) return;
         setGuardando(true);
         try {
+            if (anpr) {
+                // Sólo el dibujo, y sólo en OmniAccess: a la cámara no se le escribe nada.
+                const ga = await fetch(`/api/devices/lpr-geometria?deviceId=${encodeURIComponent(deviceId)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ geometria: estado.geo }) }).then((r) => r.json());
+                if (!ga?.ok) throw new Error(ga?.error || "No se guardó el dibujo");
+                const nuevoA = { ...estado, geo: ga.geometria };
+                setEstado(nuevoA); setOriginal(JSON.stringify(nuevoA));
+                toast.success({ title: "Dibujo guardado", description: "Desde la próxima lectura se anota qué carril, zona o línea la tomó." });
+                return;
+            }
             await axios.put("/api/tracking/calibration", { deviceId, escena: estado.escena, confianza: estado.confianza, fps: estado.fps, roi: estado.roi, linea: estado.linea });
             if (modo === "zona" || modo === "linea") await axios.post("/api/tracking/camera-rule", { deviceId, modo, linea: modo === "linea" ? estado.linea : undefined, roi: modo === "zona" ? estado.roi : undefined });
             // La línea que la cámara ya tenía: borrada acá → se apaga en la cámara; movida → se mueve.
@@ -190,7 +228,7 @@ export function useLecturaOmni(deviceId: string, activo: boolean, equipo?: { dir
     const renombrar = (nombre: string) => cambiarGeo((gg) => { const it = [...gg.carriles, ...gg.zonas, ...gg.lineas].find((x) => x.id === seleccion); if (it) it.nombre = nombre.slice(0, 40); });
     const mejor = lectura?.lecturas?.[0];
 
-    const dock: HerramientaDock[] = [
+    const dockOmni: HerramientaDock[] = [
         { key: "carril", label: "Carril", icono: Route, color: COLOR_LECTURA.entra, herramienta: { tipo: "poligono" as const, color: COLOR_LECTURA.entra, nombre: "Carril" }, ayuda: "Una mano de la calle, con la flecha de hacia dónde va el auto. «Entra» o «Sale» dicen el sentido de la lectura; uno de contramano no cuenta." },
         { key: "zona", label: "Zona", icono: Square, color: COLOR_LECTURA.zona, herramienta: { tipo: "poligono" as const, color: COLOR_LECTURA.zona, nombre: "Zona de captura" }, ayuda: "Sólo cuentan las chapas que caen adentro. Para dejar afuera la vereda, el estacionamiento o la calle de al lado." },
         { key: "linea", label: "Línea", icono: Minus, color: COLOR_LECTURA.linea, herramienta: { tipo: "linea" as const, color: COLOR_LECTURA.linea, nombre: "Línea de cruce" }, ayuda: "Una línea que el auto cruza, con sentido A→B o B→A. Cuenta lo que pasa cerca de ella en ese sentido." },
@@ -198,29 +236,33 @@ export function useLecturaOmni(deviceId: string, activo: boolean, equipo?: { dir
         { key: "disparo", label: "Disparo", icono: Crosshair, color: "var(--foreground)", herramienta: { tipo: "linea" as const, color: COLOR_LECTURA.disparo, nombre: "Línea de disparo de la cámara" }, deshabilitado: regla?.soportaLinea ? false : "La cámara no tiene cruce de línea", ayuda: "La línea que la propia cámara vigila para avisar que pasó un auto (disparo «al cruzar la línea»)." },
         { key: "leer", label: leyendo ? "Leyendo…" : "Leer ahora", icono: ScanLine, color: "var(--foreground)", accion: leer, deshabilitado: leyendo ? "Leyendo…" : false, ayuda: "Una captura, una lectura: para confirmar que la chapa se lee con el recorte de ahora." },
     ];
+    // La lectora de la cámara: sólo lo que se dibuja. El recorte, el disparo y «Leer ahora» son del lector de OmniVision.
+    const AYUDA_ANPR: Record<string, string> = {
+        carril: "Una mano de la calle, con la flecha de hacia dónde va el auto. «Entra» o «Sale» dicen qué mano es. En prueba: se anota en cada lectura, no cambia el evento.",
+        zona: "Un sector de la imagen con nombre. Se anota qué lecturas cayeron adentro; sirve para ver cuáles vienen de la vereda, el estacionamiento o la calle de al lado.",
+        linea: "Una línea que el auto cruza, con sentido A→B o B→A. Se anota la lectura que pasa cerca de ella.",
+    };
+    const dock: HerramientaDock[] = anpr ? dockOmni.filter((d) => d.key in AYUDA_ANPR).map((d) => ({ ...d, ayuda: AYUDA_ANPR[d.key] })) : dockOmni;
 
-    const panel = !estado || !g ? <div className="flex items-center gap-2 p-5 text-[12.5px] text-foreground/60"><Loader2 size={14} className="animate-spin" /> Leyendo la calibración…</div> : (<>
-        <Seccion titulo="En vivo" icono={Eye} ayuda="Las lecturas que hace OmniVision con esta cámara, apenas pasan: la caja sigue a la chapa y dice qué carril la tomó, o por qué no.">
-            <ListaEnVivo lecturas={vivo.lecturas.filter((l) => !l.historica)} conectado={vivo.conectado} activo={verVivo} cambiar={setVerVivo} />
-        </Seccion>
-
-        <Seccion titulo="Dónde leer" icono={Layers} ayuda="Lo dibujado sobre la imagen. Tocá un elemento para ajustarlo; las herramientas están abajo de la escena."
+    // «Dónde leer» es la misma sección para los dos lectores: lo dibujado y el elemento elegido.
+    const seccionDonde = !estado || !g ? null : (
+        <Seccion titulo={anpr ? "Lo dibujado" : "Dónde leer"} icono={Layers} ayuda="Lo dibujado sobre la imagen. Tocá un elemento para ajustarlo; las herramientas están abajo de la escena."
             accion={<button type="button" onClick={() => setVerPuntos((v) => !v)} title="Dónde se leyeron chapas en las últimas 48 h" className="inline-flex h-6 items-center gap-1 rounded-full bg-foreground/[0.06] px-2 text-[10.5px] font-semibold text-foreground/70 hover:bg-foreground/[0.12]">{verPuntos ? <EyeOff size={11} /> : <Eye size={11} />} lecturas {puntos.length}</button>}>
             <label className="flex cursor-pointer items-center gap-2.5 rounded-[10px] bg-foreground/[0.04] px-3 py-2.5">
                 <input type="checkbox" checked={g.activa} onChange={(e) => cambiarGeo((gg) => { gg.activa = e.target.checked; })} className="h-4 w-4 accent-emerald-500" />
                 <span className="min-w-0">
                     <span className="block text-[12.5px] font-semibold text-foreground">Usar carriles, zonas y líneas</span>
-                    <span className="block text-[11px] text-foreground/50">{g.activa ? "Con algo dibujado, OmniVision lee sólo eso." : "Apagado: lee todo el recorte, como antes."}</span>
+                    <span className="block text-[11px] text-foreground/50">{anpr ? (g.activa ? "En cada lectura se anota cuál la tomó." : "Apagado: no se anota nada.") : g.activa ? "Con algo dibujado, OmniVision lee sólo eso." : "Apagado: lee todo el recorte, como antes."}</span>
                 </span>
             </label>
             {/* Un carril «Entra»/«Sale» marca la entrada o la salida sólo en una cámara de acceso (tracking-worker). */}
-            {g.carriles.some((c) => c.sentido !== "ambos") && equipo && !(equipo.trackAcceso && (equipo.direction === "ENTRY" || equipo.direction === "EXIT")) && (
+            {!anpr && g.carriles.some((c) => c.sentido !== "ambos") && equipo && !(equipo.trackAcceso && (equipo.direction === "ENTRY" || equipo.direction === "EXIT")) && (
                 <p className="rounded-[10px] border border-amber-400/25 bg-amber-400/[0.07] px-3 py-2.5 text-[11.5px] leading-snug text-amber-800 dark:text-amber-100/90">
                     Esta cámara está como <b>{equipo.direction === "INTERIOR" ? "Interior" : "seguimiento"}</b>: los carriles con sentido descartan los de contramano, pero <b>no</b> marcan entradas ni salidas. Para que cuenten, en su ficha poné el sentido en Entrada o Salida (cualquiera de los dos: cada carril manda en lo suyo).
                 </p>
             )}
             {g.carriles.length + g.zonas.length + g.lineas.length === 0 && esTodo(estado.roi) && !estado.linea
-                ? <Vacio>Todavía no hay nada dibujado: OmniVision lee todo el cuadro. Elegí <b className="text-foreground/80">Carril</b>, <b className="text-foreground/80">Zona</b> o <b className="text-foreground/80">Línea</b> abajo y tocá sobre la imagen. Los puntos blancos son donde se leyeron chapas: dibujá encima.</Vacio>
+                ? <Vacio>Todavía no hay nada dibujado{anpr ? "" : ": OmniVision lee todo el cuadro"}. Elegí <b className="text-foreground/80">Carril</b>, <b className="text-foreground/80">Zona</b> o <b className="text-foreground/80">Línea</b> abajo y tocá sobre la imagen. Los puntos blancos son donde se leyeron chapas: dibujá encima.</Vacio>
                 : (
                     <div className="space-y-0.5">
                         {g.carriles.map((c) => <TarjetaElemento key={c.id} color={COLOR_LECTURA[c.sentido]} nombre={c.nombre} detalle={`Carril · ${c.sentido === "entra" ? "entra" : c.sentido === "sale" ? "sale" : "dos manos"}`} elegido={seleccion === c.id} apagado={!g.activa} alElegir={() => setSeleccion(c.id)} />)}
@@ -244,7 +286,7 @@ export function useLecturaOmni(deviceId: string, activo: boolean, equipo?: { dir
                             <BotonPanel onClick={() => { setFlechaPara(seleccion); setHerramienta("flecha"); }}><MoveUpRight size={13} /> Dibujar la flecha</BotonPanel>
                             <BotonPanel onClick={() => cambiarGeo((gg) => { const c = gg.carriles.find((x) => x.id === seleccion); if (c) c.flecha = c.flecha ? { a: c.flecha.b, b: c.flecha.a } : flechaDe(c.puntos); })}><ArrowUpDown size={13} /> Invertir</BotonPanel>
                         </div>
-                        <p className="text-[11px] leading-snug text-foreground/50">{herramienta === "flecha" ? "Clic donde arranca el auto y clic hacia donde va. Sirve en cualquier sentido." : elegido.c.sentido === "ambos" ? "Dos manos: la flecha va y viene y no se descarta ningún sentido. Para separar entradas de salidas, dibujá un carril por mano." : "La flecha es hacia dónde va el auto: dibujala con dos clics o arrastrá sus puntas. «Entra» y «Sale» dicen el sentido de la lectura; uno de contramano no cuenta."}</p>
+                        <p className="text-[11px] leading-snug text-foreground/50">{herramienta === "flecha" ? "Clic donde arranca el auto y clic hacia donde va. Sirve en cualquier sentido." : elegido.c.sentido === "ambos" ? "Dos manos: la flecha va y viene y no se descarta ningún sentido. Para separar entradas de salidas, dibujá un carril por mano." : anpr ? "La flecha es hacia dónde va el auto: dibujala con dos clics o arrastrá sus puntas. El sentido sólo se puede comprobar cuando la cámara avisa más de una vez del mismo vehículo; con un solo aviso el carril se decide por el lugar." : "La flecha es hacia dónde va el auto: dibujala con dos clics o arrastrá sus puntas. «Entra» y «Sale» dicen el sentido de la lectura; uno de contramano no cuenta."}</p>
                     </>)}
                     {elegido.tipo === "linea" && (<>
                         <Pildoras valor={elegido.l.sentido} color={COLOR_LECTURA.linea} cambiar={(s) => cambiarGeo((gg) => { const l = gg.lineas.find((x) => x.id === seleccion); if (l) l.sentido = s; })}
@@ -262,6 +304,63 @@ export function useLecturaOmni(deviceId: string, activo: boolean, equipo?: { dir
                 </div>
             )}
         </Seccion>
+    );
+
+    // ── La lectora de la cámara: qué es esto, el vivo, lo dibujado y la prueba del dibujo ──
+    const pr = prueba && prueba.de === geoTexto ? prueba : null;
+    const colorDe = (e: Prueba["elementos"][number]) => (e.tipo === "zona" ? COLOR_LECTURA.zona : e.tipo === "linea" ? COLOR_LECTURA.linea : COLOR_LECTURA[g?.carriles.find((c) => c.id === e.id)?.sentido || "ambos"]);
+    const renglonPrueba = (clave: string, nombre: string, n: number, total: number, color: string, nota?: string) => (
+        <li key={clave} className="space-y-1">
+            <div className="flex items-baseline gap-2 text-[12px]">
+                <span className="h-2 w-2 shrink-0 translate-y-[-1px] rounded-full" style={{ background: color }} />
+                <span className="min-w-0 flex-1 truncate font-semibold text-foreground">{nombre}</span>
+                {nota && <span className="shrink-0 text-[10.5px] text-foreground/45">{nota}</span>}
+                <span className="shrink-0 tabular-nums text-foreground/80">{n}</span>
+                <span className="w-9 shrink-0 text-right text-[11px] tabular-nums text-foreground/45">{total ? `${Math.round((n / total) * 100)} %` : ""}</span>
+            </div>
+            <div className="h-1 overflow-hidden rounded-full bg-foreground/[0.07]"><div className="h-full rounded-full" style={{ width: `${total ? (n / total) * 100 : 0}%`, background: color }} /></div>
+        </li>
+    );
+    const panelAnpr = !estado || !g ? null : (<>
+        <Seccion titulo="En prueba" icono={FlaskConical} ayuda="Qué hace hoy este dibujo en una cámara que lee con su propia lectora (ANPR).">
+            <p className="rounded-[10px] bg-foreground/[0.04] px-3 py-2.5 text-[11.5px] leading-snug text-foreground/70">
+                La matrícula la lee la cámara. Lo que dibujes acá <b className="text-foreground">no cambia ninguna lectura ni se escribe en la cámara</b>: por ahora el servidor sólo anota, en cada evento, qué carril, zona o línea la tomó. Sirve para medir el dibujo con autos de verdad antes de usarlo.
+            </p>
+        </Seccion>
+
+        <Seccion titulo="En vivo" icono={Eye} ayuda="Las lecturas de la cámara, apenas avisa: la caja marca dónde estaba la matrícula y dice qué carril la tomó. Si la cámara avisa más de una vez del mismo vehículo, la caja recorre el camino.">
+            <ListaEnVivo lecturas={vivo.lecturas.filter((l) => !l.historica)} conectado={vivo.conectado} activo={verVivo} cambiar={setVerVivo}
+                espera="Esperando que pase un auto. Aparece apenas la cámara avisa una lectura." />
+        </Seccion>
+
+        {seccionDonde}
+
+        <Seccion titulo="Con este dibujo" icono={ListChecks} ayuda="Qué habría dicho lo dibujado —guardado o no— de las lecturas de esta cámara en las últimas 48 horas. Lo calcula el servidor con la misma regla que usa en vivo.">
+            {!g.activa ? <Vacio>Apagado: no se anota nada. Prendé «Usar carriles, zonas y líneas» para probar el dibujo.</Vacio>
+                : g.carriles.length + g.zonas.length + g.lineas.length === 0 ? <Vacio>Dibujá un carril, una zona o una línea y acá aparece cuántas de las lecturas de las últimas 48 h habría tomado cada uno.</Vacio>
+                : !pr ? <div className="flex items-center gap-2 px-1 py-2 text-[12px] text-foreground/55"><Loader2 size={13} className="animate-spin" /> Probando el dibujo…</div>
+                : !pr.r || !pr.r.lecturas ? <Vacio>{pr.total ? "No se pudo probar el dibujo." : "Esta cámara no tiene lecturas con recuadro en las últimas 48 horas: no hay con qué probar."}</Vacio>
+                : (<>
+                    <ul className="space-y-2.5">
+                        {pr.r.elementos.map((e) => renglonPrueba(e.id, e.nombre, e.n, pr.r!.lecturas, colorDe(e), e.tipo === "carril" ? "carril" : e.tipo === "zona" ? "zona" : "línea"))}
+                        {pr.r.contramano > 0 && renglonPrueba("contramano", "A contramano", pr.r.contramano, pr.r.lecturas, "#f87171")}
+                        {renglonPrueba("fuera", "Fuera de lo dibujado", pr.r.fuera, pr.r.lecturas, "#94a3b8")}
+                    </ul>
+                    <p className="text-[11px] leading-snug text-foreground/50">
+                        Sobre {pr.r.lecturas} lecturas de las últimas 48 h. {pr.r.conMovimiento
+                            ? `En ${pr.r.conMovimiento} la cámara avisó más de una vez y se vio hacia dónde iba el vehículo; en el resto sólo se sabe dónde estaba la matrícula.`
+                            : "Esta cámara avisó una sola vez por vehículo: se sabe dónde estaba la matrícula, no hacia dónde iba. El carril se decide por el lugar, y la flecha no se puede comprobar."}
+                    </p>
+                </>)}
+        </Seccion>
+    </>);
+
+    const panel = !estado || !g ? <div className="flex items-center gap-2 p-5 text-[12.5px] text-foreground/60"><Loader2 size={14} className="animate-spin" /> Leyendo la calibración…</div> : anpr ? panelAnpr : (<>
+        <Seccion titulo="En vivo" icono={Eye} ayuda="Las lecturas que hace OmniVision con esta cámara, apenas pasan: la caja sigue a la chapa y dice qué carril la tomó, o por qué no.">
+            <ListaEnVivo lecturas={vivo.lecturas.filter((l) => !l.historica)} conectado={vivo.conectado} activo={verVivo} cambiar={setVerVivo} />
+        </Seccion>
+
+        {seccionDonde}
 
         <Seccion titulo="Qué dispara la lectura" icono={Waypoints} ayuda="Cuándo se le piden cuadros al lector. Se aplica en el momento.">
             {/* La línea o la zona de la cámara son las mismas reglas que la intrusión: si además se le
@@ -334,6 +433,6 @@ export function useLecturaOmni(deviceId: string, activo: boolean, equipo?: { dir
 
     return {
         disponible: true, formas, seleccion, setSeleccion, herramienta, setHerramienta, dock, herramientasPanel: { flecha: { tipo: "linea", color: "#ffffff", nombre: "Flecha del carril", max: 2 } }, alCrear, alCambiar, alBorrar, capa, lateral, panel,
-        sucio: !!estado && JSON.stringify(estado) !== original, guardando, guardar, revertir: cargar, rotuloGuardar: "Guardar lectura",
+        sucio: !!estado && JSON.stringify(estado) !== original, guardando, guardar, revertir: cargar, rotuloGuardar: anpr ? "Guardar dibujo" : "Guardar lectura",
     };
 }

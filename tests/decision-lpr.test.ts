@@ -348,10 +348,12 @@ test("la lectura queda en el porqué: quién leyó, con qué confianza y qué ca
     assert.equal(lecturaDe({ lector: "camara", confianza: 0 }), null, "un 0 es que no mandó confianza, no una lectura al 0 %");
     assert.equal((await evaluar(b.prisma, { chapa: "NO_LEIDA", instante: MARTES_9, camino: "ANPR", sinLeer: true, lectura: { lector: "camara", confianza: 85 } })).porque.lectura, undefined, "sin matrícula no hay con qué se leyó");
     // Reevaluar no pierde con qué había leído la cámara ni lo que el evento había absorbido.
-    const ev = eventoSinLeer({ plateDetected: "SBA1081", porque: { v: 1, regla: "desconocida", camino: "ANPR", de: null, camara: null, barrera: null, parecida: null, lectura: { lector: "camara", confianza: 88 }, antirrebote: { pasada: 2, hasta: "2026-11-24T12:00:10.000Z" } } });
+    const ev = eventoSinLeer({ plateDetected: "SBA1081", porque: { v: 1, regla: "desconocida", camino: "ANPR", de: null, camara: null, barrera: null, parecida: null, lectura: { lector: "camara", confianza: 88 }, antirrebote: { pasada: 2, hasta: "2026-11-24T12:00:10.000Z" }, geometria: { v: 1, cajas: [{ x: 0.2, y: 0.6, w: 0.04, h: 0.02, s: 0 }], camara: "reverse", indice: 7 } } });
     const r = await reevaluar(conRegla(baseDeMentira({ credenciales: [CRED], eventos: [ev] }), false).prisma, { eventoId: "ev1", chapa: "SBA1001", camino: "MANUAL" });
     assert.deepEqual(r?.porque.lectura, { lector: "camara", confianza: 88 });
     assert.deepEqual(r?.porque.antirrebote, { pasada: 2, hasta: "2026-11-24T12:00:10.000Z" });
+    // Ni dónde estaba la matrícula en el cuadro (lib-geometria-anpr): es del momento del paso.
+    assert.deepEqual((r?.porque as { geometria?: unknown }).geometria, { v: 1, cajas: [{ x: 0.2, y: 0.6, w: 0.04, h: 0.02, s: 0 }], camara: "reverse", indice: 7 });
     // Y la corrección por OmniVision lleva con qué confianza leyó la suya.
     const c = await corregirPorRelectura(conRegla(baseDeMentira({ credenciales: [CRED], eventos: [eventoSinLeer({ plateDetected: "SBA1081" })] }), false).prisma, { eventoId: "ev1", omni: "SBA1001", confianza: 91 });
     assert.deepEqual(c.r?.porque.corregida, { leida: "SBA1081", a: "SBA1001", por: "omnivision", confianza: 91 });

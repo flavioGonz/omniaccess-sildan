@@ -38,6 +38,20 @@ export type LecturaLpr = {
 /** Las lecturas repetidas que el evento absorbió sin abrir uno nuevo, por capa de antirrebote. */
 export type AntirreboteLpr = { pasada?: number; rebote?: number; quieto?: number; /** Avisos sin matrícula del mismo vehículo (lib-aviso-doble.js). */ doble?: number; hasta?: string };
 
+/**
+ * Dónde estaba la matrícula en el cuadro (lib-geometria-anpr.js). `cajas`: el recuadro de la foto del
+ * evento y los de los avisos repetidos de la misma pasada, en fracciones 0..1 del cuadro, con `s` =
+ * segundos desde el primero. `camara`: el sentido que dijo la cámara, tal cual. `veredicto`: qué
+ * carril, zona o línea del calibrador tomó la lectura; `mov`, hacia dónde se movió la matrícula.
+ */
+export type GeometriaLpr = {
+    v: number;
+    cajas?: { x: number; y: number; w: number; h: number; s?: number | null }[];
+    camara?: "forward" | "reverse" | null;
+    indice?: number | null;
+    veredicto?: { pasa: boolean; motivo: string; elemento?: string; nombre?: string; sentido?: "entra" | "sale"; mov?: "derecha" | "izquierda" | "abajo" | "arriba" };
+};
+
 /** Lo que queda guardado en `AccessEvent.porque`. */
 export type PorqueLpr = {
     v: number;
@@ -70,6 +84,8 @@ export type PorqueLpr = {
      * de qué evento es gemelo y a cuántos segundos está (positivo: la lectura vino después).
      */
     doble?: { de: string; seg: number };
+    /** Dónde estaba la matrícula en el cuadro y qué elemento del calibrador la tomó (lectora ANPR; en prueba). */
+    geometria?: GeometriaLpr;
     /** En una reevaluación: qué decisión tenía el evento. */
     antes?: { decision: string; regla: ReglaLpr | null };
     fallas?: string[];
@@ -180,6 +196,28 @@ function antirreboteDice(a: AntirreboteLpr | undefined): string | null {
     return `Este evento absorbió ${total} lectura${total === 1 ? "" : "s"} repetida${total === 1 ? "" : "s"} del mismo vehículo, que no abri${total === 1 ? "ó" : "eron"} un evento nuevo: ${enLista(capas)}${hasta ? `. La última, a las ${hasta}` : ""}.` + (dobleDice ? ` ${dobleDice}` : "");
 }
 
+const HACIA: Record<string, string> = { derecha: "hacia la derecha", izquierda: "hacia la izquierda", abajo: "hacia abajo", arriba: "hacia arriba" };
+
+/**
+ * Qué carril, zona o línea del calibrador tomó la lectura de la cámara. Sólo si la cámara tiene algo
+ * dibujado: sin dibujo no hay nada que decir. Está en prueba, y lo dice: hoy no cambia nada del evento.
+ */
+function geometriaDice(g: GeometriaLpr | undefined): string | null {
+    const v = g?.veredicto;
+    if (!g || g.v !== 1 || !v || typeof v !== "object") return null;
+    const nombre = v.nombre ? `«${v.nombre}»` : null;
+    const donde = v.motivo === "carril" ? `La matrícula estaba en el carril ${nombre || "dibujado"}${v.sentido ? `, que es de ${v.sentido === "entra" ? "entrada" : "salida"}` : ""}.`
+        : v.motivo === "zona" ? `La matrícula estaba dentro de la zona ${nombre || "dibujada"}.`
+        : v.motivo === "linea" ? `La matrícula pasó por la línea ${nombre || "dibujada"}.`
+        : v.motivo === "contramano" ? `La matrícula estaba en ${nombre || "un carril"}, pero se movió al revés de su flecha.`
+        : v.motivo === "fuera" ? "La matrícula quedó fuera de lo dibujado en el calibrador de esta cámara."
+        : null;
+    if (!donde) return null;
+    const avisos = Array.isArray(g.cajas) ? g.cajas.length : 0;
+    const mov = v.mov && HACIA[v.mov] ? ` La cámara avisó ${avisos} veces en la pasada y la matrícula se movió ${HACIA[v.mov]} en la imagen.` : "";
+    return `${donde}${mov} Está en prueba: no cambió nada de este evento.`;
+}
+
 export type FrasePorque = {
     /** Hay una explicación guardada y se entiende. */
     hay: boolean;
@@ -199,6 +237,8 @@ export type FrasePorque = {
     lectura: string | null;
     /** Las lecturas repetidas que absorbió el evento, por capa de antirrebote. */
     antirrebote: string | null;
+    /** Qué carril, zona o línea del calibrador tomó la lectura de la cámara (en prueba). */
+    geometria: string | null;
     /** En una reevaluación: cómo estaba antes. */
     antes: string | null;
     /** En la etapa de sombra: qué decidiría la regla única. */
@@ -215,7 +255,7 @@ const REGLAS = new Set(Object.keys(REGLA_DICE));
  * (sin porqué) dice que no se guardó, y uno guardado con otra versión dice eso.
  */
 export function fraseDelPorque(crudo: unknown): FrasePorque {
-    const nada = (frase: string): FrasePorque => ({ hay: false, regla: null, frase, camino: null, barrera: null, avisos: [], correccion: null, lectura: null, antirrebote: null, antes: null, sombra: null });
+    const nada = (frase: string): FrasePorque => ({ hay: false, regla: null, frase, camino: null, barrera: null, avisos: [], correccion: null, lectura: null, antirrebote: null, geometria: null, antes: null, sombra: null });
     if (!crudo || typeof crudo !== "object") return nada("Este evento no tiene la explicación guardada: es anterior a que el sistema guardara por qué decide.");
     const p = crudo as Partial<PorqueLpr>;
     if (p.v !== 1 || !p.regla || !REGLAS.has(p.regla)) return nada(`La explicación de este evento se guardó con otra versión${p.v != null ? ` (v${p.v})` : ""} y no se puede mostrar acá.`);
@@ -245,6 +285,7 @@ export function fraseDelPorque(crudo: unknown): FrasePorque {
         // En un evento sin matrícula no hay con qué se leyó, aunque la cámara haya mandado su confianza.
         lectura: p.regla === "sin-lectura" ? null : lecturaDice(p.lectura),
         antirrebote: antirreboteDice(p.antirrebote),
+        geometria: geometriaDice(p.geometria),
         antes: p.antes ? `Antes de esto el evento estaba ${DECISION_DICE(p.antes.decision)}${p.antes.regla && REGLA_DICE[p.antes.regla] ? ` (${REGLA_DICE[p.antes.regla].toLowerCase()})` : ""}.` : null,
         sombra: !p.nueva ? null : p.nueva.cambia === "aviso"
             ? `Con la regla única la decisión sería la misma, pero a las reglas de aviso les llegaría «${EVENTO_DICE[p.nueva.evento || ""] || p.nueva.evento}» en lugar de «${EVENTO_DICE[p.evento || ""] || p.evento}».`
