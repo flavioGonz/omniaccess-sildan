@@ -675,7 +675,10 @@ async function leerMatriculas(jpeg) {
         if (!norm) continue;
         const texto = norm.plate;
         const conf = Math.min(promedio(it?.ocr?.confidence) || 0, it?.detection?.confidence ?? 1);
-        crudas.push({ plate: texto, confidence: conf, chars: it?.ocr?.confidence, caja: it?.detection?.bounding_box || null });
+        // `molde`: lo que dijo el lector antes de corregir por posición, sólo si se corrigió algo. No
+        // interviene en el voto: es para que la ficha del evento diga qué carácter se corrigió (30/11).
+        const crudo = norm.cambios > 0 ? String(it?.ocr?.text || "").toUpperCase().replace(/[^A-Z0-9]/g, "") : null;
+        crudas.push({ plate: texto, confidence: conf, chars: it?.ocr?.confidence, caja: it?.detection?.bounding_box || null, molde: crudo && crudo.length === texto.length ? crudo : null });
     }
     if (!crudas.length) return [];
 
@@ -724,7 +727,7 @@ async function leerMatriculas(jpeg) {
                 }
             } catch { /* si la segunda lectura falla, vale la primera */ }
         }
-        salida.push({ plate: fin.plate, confidence: fin.confidence, chars: Array.isArray(fin.chars) ? fin.chars : null, caja: fin.caja || null });
+        salida.push({ plate: fin.plate, confidence: fin.confidence, chars: Array.isArray(fin.chars) ? fin.chars : null, caja: fin.caja || null, molde: fin.plate === m.plate ? m.molde || null : null });
     }
     return salida;
 }
@@ -819,6 +822,9 @@ function votar(lecturas) {
 
     const utiles = lecturas.filter((l) => l.plate.length === largo);
     const texto = [];
+    // Los caracteres en los que los cuadros no coincidieron: cuál ganó y contra cuáles. Sólo se
+    // anota (para la ficha del evento); el voto es el de siempre.
+    const dudas = [];
     for (let i = 0; i < largo; i++) {
         const votos = new Map();
         for (const l of utiles) {
@@ -832,6 +838,7 @@ function votar(lecturas) {
         let ganador = null, peso = -1;
         for (const [c, p] of votos) if (p > peso) { peso = p; ganador = c; }
         texto.push(ganador);
+        if (votos.size > 1 && dudas.length < 4) dudas.push({ i, gano: ganador, contra: [...votos.keys()].filter((c) => c !== ganador).join("").slice(0, 4) });
     }
     const plate = texto.join("");
 
@@ -842,7 +849,11 @@ function votar(lecturas) {
         .reduce((a, l) => a + l.confidence, 0) / (iguales.length || utiles.length);
     const maxima = Math.max(...utiles.map((l) => l.confidence));
 
-    return { plate, confidence: confianza, reads: apoyo, maxima, cuadros: lecturas.length };
+    // Y lo que se corrigió por la forma de la matrícula en una lectura que respalda el resultado.
+    const conMolde = iguales.find((l) => l.molde && l.molde.length === plate.length);
+    const molde = conMolde ? [...plate].map((c, i) => (conMolde.molde[i] !== c ? { i, de: conMolde.molde[i], a: c } : null)).filter(Boolean).slice(0, 3) : [];
+
+    return { plate, confidence: confianza, reads: apoyo, maxima, cuadros: lecturas.length, dudas, molde };
 }
 
 /**
@@ -888,6 +899,8 @@ async function avisarAvistamiento(cam, lectura, url) {
             plate: lectura.plate,
             confidence: lectura.confidence,
             reads: lectura.reads,
+            // Cómo salió la lectura de la ráfaga, para el porqué del evento: no cambia qué se guarda.
+            voto: { cuadros: lectura.cuadros ?? null, dudas: lectura.dudas || [], molde: lectura.molde || [] },
             bbox: lectura.recuadro || null,
             enPuerta: lectura.enPuerta !== false,
             trayectoria: lectura.trayectoria || null,

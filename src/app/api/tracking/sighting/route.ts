@@ -405,6 +405,7 @@ export async function POST(req: NextRequest) {
         await registrarPasoPorAcceso({
             sightingId: guardada.id, plate: patente, deviceId: body.deviceId, eventType: guardada.eventType,
             confidence: confianza, reads: lecturas, snapshotUrl: body.snapshotUrl, timestamp: cuando,
+            voto: body.voto && typeof body.voto === "object" ? body.voto : null,
         });
         return NextResponse.json({
             ok: true, estado: lugar != null ? "OCUPA" : "PASO", id: guardada.id,
@@ -621,6 +622,7 @@ export async function POST(req: NextRequest) {
     const accessEventId = await registrarPasoPorAcceso({
         sightingId: creado.id, plate: patente, deviceId: body.deviceId, eventType: creado.eventType,
         confidence: confianza, reads: lecturas, snapshotUrl: body.snapshotUrl, timestamp: cuando,
+            voto: body.voto && typeof body.voto === "object" ? body.voto : null,
     });
 
     return NextResponse.json({ ok: true, estado: "PASO", id: creado.id, passId: pass.id, accessEventId });

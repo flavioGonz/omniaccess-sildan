@@ -4,7 +4,7 @@ import { avisarPorSocket } from "@/lib/avisar";
 import { notificarEvento } from "@/lib/reglas-notificacion";
 import { alLeerMatricula } from "@/lib/visitas/motor";
 import { abrirPorLectura } from "@/lib/barrera-omnivision";
-import { barreraDeServidor, evaluar } from "@/lib/decision-lpr";
+import { anotarRepeticion, barreraDeServidor, evaluar } from "@/lib/decision-lpr";
 
 /**
  * Una lectura del contenedor en una cámara que mira un ACCESO se convierte en un evento
@@ -51,6 +51,8 @@ type Lectura = {
     reads: number | null | undefined;
     snapshotUrl: string | null | undefined;
     timestamp: Date;
+    /** Cómo salió la lectura de la ráfaga (cuadros, caracteres en duda, corregidos por la forma): va al porqué. */
+    voto?: { cuadros?: number | null; dudas?: unknown; molde?: unknown } | null;
 };
 
 /** Devuelve el id del AccessEvent creado, o null si no correspondía. Nunca lanza. */
@@ -65,9 +67,17 @@ export async function registrarPasoPorAcceso(l: Lectura): Promise<string | null>
             where: { deviceId: device.id, plateDetected: l.plate, timestamp: { gte: desde } },
             select: { id: true },
         });
-        if (repetido) return repetido.id;
+        if (repetido) {
+            // No abre un evento nuevo: queda anotado en el que ya estaba que el antirrebote actuó.
+            void anotarRepeticion(prisma, repetido.id, "pasada", l.timestamp);
+            return repetido.id;
+        }
 
-        const d = await evaluar(prisma, { chapa: l.plate, instante: l.timestamp, camino: "RTSP" });
+        const d = await evaluar(prisma, {
+            chapa: l.plate, instante: l.timestamp, camino: "RTSP",
+            // Con qué se leyó: va al porqué, además del texto de `details`.
+            lectura: { lector: "omnivision", confianza: l.confidence != null ? Math.round(Number(l.confidence) * 100) : null, lecturas: l.reads, cuadros: l.voto?.cuadros, dudas: l.voto?.dudas, molde: l.voto?.molde },
+        });
         const { decision, credencial: credential, negra } = d;
 
         // Antes de escribir: el auto está esperando frente a la barrera.

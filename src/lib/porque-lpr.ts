@@ -12,6 +12,8 @@
  * trae para el servidor.
  */
 
+import { hora } from "@/lib/fechas";
+
 export type ReglaLpr =
     | "lista-negra" | "camara-negra" | "modo-lista-negra" | "camara-blanca" | "padron"
     | "proveedor" | "proveedor-fuera-de-horario" | "invitado" | "desconocida" | "sin-lectura";
@@ -21,6 +23,20 @@ export type EventoLpr = "ALLOW" | "DENY" | "UNKNOWN";
 
 export type DeQuienLpr = { tipo: "padron" | "proveedor" | "invitado"; nombre: string | null; lote: string | null; anfitrion: string | null; cuando?: string | null };
 export type BarreraLpr = { que: string; detalle: string | null };
+
+/** Con qué se leyó la matrícula (lib-decision-lpr, `lecturaDe`). La confianza va de 0 a 100. */
+export type LecturaLpr = {
+    lector: "camara" | "omnivision";
+    confianza?: number;
+    /** En cuántos cuadros de la ráfaga se leyó exactamente esta matrícula, y de cuántos. */
+    lecturas?: number; cuadros?: number;
+    /** Caracteres en los que los cuadros no coincidieron: cuál ganó el voto y contra cuáles. La posición empieza en 0. */
+    dudas?: { i: number; gano: string; contra: string }[];
+    /** Caracteres corregidos por la forma de la matrícula (una O donde va un número es un 0). */
+    molde?: { i: number; de: string; a: string }[];
+};
+/** Las lecturas repetidas que el evento absorbió sin abrir uno nuevo, por capa de antirrebote. */
+export type AntirreboteLpr = { pasada?: number; rebote?: number; quieto?: number; hasta?: string };
 
 /** Lo que queda guardado en `AccessEvent.porque`. */
 export type PorqueLpr = {
@@ -44,7 +60,11 @@ export type PorqueLpr = {
      * La matrícula del evento se corrigió: qué había leído la cámara (no se pierde), a qué se
      * corrigió y quién — una persona, o OmniVision al leer la misma foto.
      */
-    corregida?: { leida: string; a: string; por: "mano" | "omnivision" };
+    corregida?: { leida: string; a: string; por: "mano" | "omnivision"; confianza?: number };
+    /** Con qué se leyó: quién, con qué confianza y qué caracteres se resolvieron por voto o por la forma. */
+    lectura?: LecturaLpr;
+    /** Las lecturas repetidas que este evento absorbió. */
+    antirrebote?: AntirreboteLpr;
     /** En una reevaluación: qué decisión tenía el evento. */
     antes?: { decision: string; regla: ReglaLpr | null };
     fallas?: string[];
@@ -109,6 +129,48 @@ function fraseDeRegla(regla: ReglaLpr, de: DeQuienLpr | null, unica: boolean): s
     }
 }
 
+const ORDINAL = ["1.er", "2.º", "3.er", "4.º", "5.º", "6.º", "7.º", "8.º", "9.º", "10.º"];
+const caracter = (i: number) => `${ORDINAL[i] || `${i + 1}.º`} carácter`;
+const enLista = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} y ${xs[xs.length - 1]}`);
+
+/** Qué carácter cambió entre lo leído y lo corregido (sólo si tienen el mismo largo y cambian hasta tres). */
+function cambioDice(leida: string, a: string): string {
+    if (leida.length !== a.length) return "";
+    const dif = [...a].map((c, i) => (c !== leida[i] ? `el ${caracter(i)} (${leida[i]} → ${c})` : "")).filter(Boolean);
+    return dif.length && dif.length <= 3 ? ` Cambió ${enLista(dif)}.` : "";
+}
+
+/** Con qué se leyó, en una o dos oraciones. Null si no se guardó nada de la lectura. */
+function lecturaDice(l: LecturaLpr | undefined): string | null {
+    if (!l || typeof l !== "object") return null;
+    const partes: string[] = [];
+    const quien = l.lector === "omnivision" ? "OmniVision" : "La cámara";
+    const cuadros = l.lecturas != null && l.cuadros != null && l.cuadros >= l.lecturas
+        ? (l.cuadros === l.lecturas ? ` en ${l.cuadros === 1 ? "un cuadro" : `los ${l.cuadros} cuadros`}` : ` en ${l.lecturas} de ${l.cuadros} cuadros`)
+        : l.lecturas != null ? ` en ${l.lecturas === 1 ? "un cuadro" : `${l.lecturas} cuadros`}` : "";
+    if (l.confianza != null || cuadros) partes.push(`${quien} la leyó${cuadros}${l.confianza != null ? `${cuadros ? "," : ""} con ${l.confianza} % de confianza` : ""}.`);
+    if (l.dudas?.length) partes.push(`Los cuadros no coincidieron en ${enLista(l.dudas.map((d) => `el ${caracter(d.i)} (ganó ${d.gano} contra ${enLista([...d.contra])})`))}.`);
+    if (l.molde?.length) partes.push(`Por la forma de la matrícula se tomó ${enLista(l.molde.map((m) => `${m.de} como ${m.a} en el ${caracter(m.i)}`))}.`);
+    return partes.length ? partes.join(" ") : null;
+}
+
+const horaCorta = (iso?: string) => { const d = iso ? new Date(iso) : null; return d && !Number.isNaN(d.getTime()) ? hora(d) : null; };
+
+/** Las lecturas repetidas que el evento absorbió, y qué capa de antirrebote las frenó. */
+function antirreboteDice(a: AntirreboteLpr | undefined): string | null {
+    if (!a || typeof a !== "object") return null;
+    const n = (x: unknown) => (typeof x === "number" && x > 0 ? Math.round(x) : 0);
+    const pasada = n(a.pasada), rebote = n(a.rebote), quieto = n(a.quieto), total = pasada + rebote + quieto;
+    if (!total) return null;
+    const capas = [
+        pasada ? `${pasada} de la misma pasada (la cámara avisó otra vez a los pocos segundos)` : "",
+        rebote ? `${rebote} recibida${rebote === 1 ? "" : "s"} casi al mismo tiempo` : "",
+        quieto ? `${quieto} con el vehículo quieto frente a la cámara` : "",
+    ].filter(Boolean);
+    const hasta = horaCorta(a.hasta);
+    return `Este evento absorbió ${total} lectura${total === 1 ? "" : "s"} repetida${total === 1 ? "" : "s"} del mismo vehículo, que no abri${total === 1 ? "ó" : "eron"} un evento nuevo: ${enLista(capas)}${hasta ? `. La última, a las ${hasta}` : ""}.`;
+}
+
 export type FrasePorque = {
     /** Hay una explicación guardada y se entiende. */
     hay: boolean;
@@ -122,8 +184,12 @@ export type FrasePorque = {
     barrera: string | null;
     /** Cosas que la guardia tiene que saber además (la chapa se parece a la de un invitado, la cámara la tiene y el padrón no). */
     avisos: string[];
-    /** Si la matrícula se corrigió: qué había leído la cámara y quién la corrigió. */
+    /** Si la matrícula se corrigió: qué había leído la cámara, qué carácter cambió y quién la corrigió. */
     correccion: string | null;
+    /** Con qué se leyó: confianza, cuadros y los caracteres que se resolvieron por voto o por la forma. */
+    lectura: string | null;
+    /** Las lecturas repetidas que absorbió el evento, por capa de antirrebote. */
+    antirrebote: string | null;
     /** En una reevaluación: cómo estaba antes. */
     antes: string | null;
     /** En la etapa de sombra: qué decidiría la regla única. */
@@ -140,7 +206,7 @@ const REGLAS = new Set(Object.keys(REGLA_DICE));
  * (sin porqué) dice que no se guardó, y uno guardado con otra versión dice eso.
  */
 export function fraseDelPorque(crudo: unknown): FrasePorque {
-    const nada = (frase: string): FrasePorque => ({ hay: false, regla: null, frase, camino: null, barrera: null, avisos: [], correccion: null, antes: null, sombra: null });
+    const nada = (frase: string): FrasePorque => ({ hay: false, regla: null, frase, camino: null, barrera: null, avisos: [], correccion: null, lectura: null, antirrebote: null, antes: null, sombra: null });
     if (!crudo || typeof crudo !== "object") return nada("Este evento no tiene la explicación guardada: es anterior a que el sistema guardara por qué decide.");
     const p = crudo as Partial<PorqueLpr>;
     if (p.v !== 1 || !p.regla || !REGLAS.has(p.regla)) return nada(`La explicación de este evento se guardó con otra versión${p.v != null ? ` (v${p.v})` : ""} y no se puede mostrar acá.`);
@@ -161,9 +227,11 @@ export function fraseDelPorque(crudo: unknown): FrasePorque {
         avisos,
         correccion: p.corregida?.leida && p.corregida.a
             ? `La cámara leyó ${p.corregida.leida}. ${p.corregida.por === "omnivision"
-                ? `Se corrigió sola a ${p.corregida.a}: OmniVision leyó esa matrícula en la misma foto.`
-                : `Se corrigió a mano a ${p.corregida.a}.`} La lectura original queda guardada.`
+                ? `Se corrigió sola a ${p.corregida.a}: OmniVision leyó esa matrícula en la misma foto${p.corregida.confianza != null ? `, con ${p.corregida.confianza} % de confianza` : ""}.`
+                : `Se corrigió a mano a ${p.corregida.a}.`}${cambioDice(p.corregida.leida, p.corregida.a)} La lectura original queda guardada.`
             : null,
+        lectura: lecturaDice(p.lectura),
+        antirrebote: antirreboteDice(p.antirrebote),
         antes: p.antes ? `Antes de esto el evento estaba ${DECISION_DICE(p.antes.decision)}${p.antes.regla && REGLA_DICE[p.antes.regla] ? ` (${REGLA_DICE[p.antes.regla].toLowerCase()})` : ""}.` : null,
         sombra: !p.nueva ? null : p.nueva.cambia === "aviso"
             ? `Con la regla única la decisión sería la misma, pero a las reglas de aviso les llegaría «${EVENTO_DICE[p.nueva.evento || ""] || p.nueva.evento}» en lugar de «${EVENTO_DICE[p.evento || ""] || p.evento}».`

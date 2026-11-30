@@ -317,7 +317,7 @@ function iniciar({ prisma, subir, ajuste, log, vision, activa, permitidas = () =
      * escribe. La lectura de la cámara no se pierde: queda en el porqué del evento y en `details`.
      */
     async function corregirPorPadron(id, mejor) {
-        const c = await corregirPorRelectura(prisma, { eventoId: id, omni: mejor.plate });
+        const c = await corregirPorRelectura(prisma, { eventoId: id, omni: mejor.plate, confianza: mejor.confianza != null ? Math.round(mejor.confianza * 100) : null });
         if (!c.aplicar) return null;
         const r = c.r, plate = r.datos.plateDetected;
         const u = r.credencial && r.credencial.user;

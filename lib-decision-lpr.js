@@ -247,12 +247,71 @@ const olvidarAjuste = () => { _ajuste = { valor: false, hasta: 0 }; };
  * pero otro aviso (`cambia`)—: es lo que se cuenta para saber qué cambia al prenderla. `antes`, en una reevaluación (corrección a mano o
  * relectura): cuál era la decisión que tenía el evento.
  */
-function porqueDe(r, { camino, camara, barrera = null, nueva = null, antes = null, unica = false, fallas = [] }) {
+function porqueDe(r, { camino, camara, barrera = null, nueva = null, antes = null, unica = false, fallas = [], lectura = null }) {
     const p = { v: 1, regla: r.regla, camino, de: r.de || null, camara: camara || null, barrera, parecida: r.parecida || null, evento: r.evento, unica: !!unica };
+    if (lectura) p.lectura = lectura;
     if (nueva) p.nueva = nueva;
     if (antes) p.antes = antes;
     if (fallas && fallas.length) p.fallas = fallas.slice(0, 4).map((x) => String(x).slice(0, 160));
     return p;
+}
+
+/* ── Con qué se leyó ─────────────────────────────────────────────────────────────────────────
+ * El porqué decía por qué se decidió, pero no qué tan buena era la lectura sobre la que se decidió
+ * (30/11, Nico: «sumar al porqué la confianza de la lectura, la letra corregida y el antirrebote
+ * que actuó»). Una matrícula al 62 % no vale lo mismo que una al 97 %, y esos datos estaban sólo
+ * en el texto de `details`, o directamente no se guardaban. */
+const entero = (x, min, max) => { const n = Math.round(Number(x)); return Number.isFinite(n) && n >= min && n <= max ? n : null; };
+const letra = (c) => (/^[A-Z0-9]$/.test(String(c || "")) ? String(c) : null);
+
+/**
+ * La lectura, en la forma que se guarda. Se limpia acá porque llega de tres lados (el aviso de la
+ * cámara, el proceso del lector, la relectura) y lo que no cierra se descarta en vez de guardarse.
+ *
+ *   lector     quién leyó: "camara" (el ANPR del equipo) u "omnivision" (el lector del servidor)
+ *   confianza  de 0 a 100
+ *   lecturas   en cuántos cuadros de la ráfaga se leyó exactamente esta matrícula; `cuadros`, de cuántos
+ *   dudas      los caracteres en los que los cuadros no coincidieron: cuál ganó el voto y contra cuáles
+ *   molde      los caracteres que se corrigieron por la forma de la matrícula (una O donde va un número es un 0)
+ */
+function lecturaDe(l) {
+    if (!l || typeof l !== "object") return null;
+    const o = { lector: l.lector === "omnivision" ? "omnivision" : "camara" };
+    // Siempre de 0 a 100: quien llama convierte (los lectores dan 0 a 1; la cámara, un porcentaje).
+    const conf = l.confianza == null ? null : entero(l.confianza, 0, 100);
+    if (conf != null) o.confianza = conf;
+    const lecturas = entero(l.lecturas, 1, 9999), cuadros = entero(l.cuadros, 1, 9999);
+    if (lecturas != null) o.lecturas = lecturas;
+    if (cuadros != null) o.cuadros = cuadros;
+    const dudas = (Array.isArray(l.dudas) ? l.dudas : []).map((d) => ({ i: entero(d && d.i, 0, 9), gano: letra(d && d.gano), contra: String((d && d.contra) || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4) }))
+        .filter((d) => d.i != null && d.gano && d.contra).slice(0, 4);
+    if (dudas.length) o.dudas = dudas;
+    const molde = (Array.isArray(l.molde) ? l.molde : []).map((d) => ({ i: entero(d && d.i, 0, 9), de: letra(d && d.de), a: letra(d && d.a) })).filter((d) => d.i != null && d.de && d.a && d.de !== d.a).slice(0, 3);
+    if (molde.length) o.molde = molde;
+    return o.confianza == null && o.lecturas == null && !o.dudas && !o.molde ? null : o;
+}
+
+/** Las capas de antirrebote: qué lecturas repetidas NO abrieron un evento nuevo, y por qué. */
+const CAPAS = new Set(["pasada", "rebote", "quieto"]);
+const SQL_REPETICION = `UPDATE "AccessEvent"
+   SET porque = porque || jsonb_build_object('antirrebote', coalesce(porque->'antirrebote', '{}'::jsonb)
+                || jsonb_build_object($2::text, coalesce((porque->'antirrebote'->>$2)::int, 0) + 1, 'hasta', $3::text))
+ WHERE id = $1 AND porque IS NOT NULL`;
+/**
+ * Una lectura repetida que el antirrebote absorbió: se le anota al evento que ya estaba, en vez de
+ * perderse. Hay tres capas y hasta ahora no quedaba cuál había actuado ni cuántas veces:
+ *
+ *   pasada  la misma matrícula en la misma cámara a los pocos segundos: la cámara manda el aviso dos veces
+ *   rebote  la misma matrícula recibida casi al mismo tiempo, venga de la cámara que venga
+ *   quieto  el vehículo quedó parado frente a la cámara y lo sigue leyendo: es el mismo, no una pasada nueva
+ *
+ * Una sola consulta y sin leer antes. No tira: es un dato de la ficha, no puede frenar una lectura.
+ * Sólo toca eventos que ya tienen porqué (los anteriores a esto no se «inventan» uno a medias).
+ */
+async function anotarRepeticion(prisma, eventoId, capa, hasta) {
+    if (!eventoId || !CAPAS.has(capa)) return false;
+    try { return (await prisma.$executeRawUnsafe(SQL_REPETICION, String(eventoId), capa, new Date(hasta || Date.now()).toISOString())) > 0; }
+    catch (e) { console.error("[decision-lpr] no se pudo anotar la repetición:", (e && e.message) || e); return false; }
 }
 
 /**
@@ -264,7 +323,7 @@ function porqueDe(r, { camino, camara, barrera = null, nueva = null, antes = nul
  * `antes`: en una reevaluación, el porqué que el evento ya tenía. De ahí se conserva lo que dijo
  * la cámara: si la cámara abrió, abrió, aunque después se corrija la matrícula.
  */
-async function evaluar(prisma, { chapa, instante, camino, camara = null, sinLeer = false, antes = null, decisionAnterior = null }) {
+async function evaluar(prisma, { chapa, instante, camino, camara = null, sinLeer = false, antes = null, decisionAnterior = null, lectura = null }) {
     const camaraQueVale = camara || (antes && (antes.camara === "blanca" || antes.camara === "negra") ? antes.camara : null);
     const [hechos, unica] = await Promise.all([hechosDe(prisma, chapa, instante, { camara: camaraQueVale, sinLeer }), unicaPrendida(prisma)]);
     const nueva = decidir(hechos);
@@ -275,7 +334,7 @@ async function evaluar(prisma, { chapa, instante, camino, camara = null, sinLeer
     // las reglas de aviso. Se anota en sombra para poder contarlo antes de prender nada.
     const cambia = unica ? null : (nueva.decision !== vieja.decision || nueva.regla !== vieja.regla) ? "decision" : nueva.evento !== vieja.evento ? "aviso" : null;
     const porque = porqueDe(r, {
-        camino, camara: hechos.camara, unica, fallas: hechos.fallas,
+        camino, camara: hechos.camara, unica, fallas: hechos.fallas, lectura: lecturaDe(lectura),
         // RTSP: la anota quien llama, después de intentar abrir (barreraDeServidor).
         barrera: camino === "ANPR" ? barreraDeLectora(r.decision, hechos.camara) : camino === "RTSP" ? null : barreraDeReevaluacion(antes),
         nueva: cambia === "decision" ? { cambia, decision: nueva.decision, regla: nueva.regla, evento: nueva.evento, de: nueva.de } : cambia === "aviso" ? { cambia, decision: nueva.decision, regla: nueva.regla, evento: nueva.evento } : null,
@@ -324,6 +383,10 @@ async function reevaluar(prisma, { eventoId, chapa, camino }) {
        había leído la cámara, a qué se corrigió y quién lo hizo. Si se corrige dos veces, la que se
        conserva es la primera: lo que leyó la cámara. Completar una NO_LEIDA no es una corrección
        (no había lectura que perder), y volver a la lectura original la deja sin marca. */
+    /* Reevaluar arma un porqué nuevo: lo que ya se sabía de la lectura de la cámara y de las
+       repeticiones que absorbió el evento es del MOMENTO del paso, y se conserva. */
+    if (porqueAntes && porqueAntes.lectura && !r.porque.lectura) r.porque.lectura = porqueAntes.lectura;
+    if (porqueAntes && porqueAntes.antirrebote) r.porque.antirrebote = porqueAntes.antirrebote;
     const original = (porqueAntes && porqueAntes.corregida && limpia(porqueAntes.corregida.leida)) || (sinLectura(ev.plateDetected) ? null : limpia(ev.plateDetected));
     if (original && original !== limpiaChapa) r.porque.corregida = { leida: original, a: limpiaChapa, por: camino === "MANUAL" ? "mano" : "omnivision" };
     const rechazada = r.regla === "lista-negra" || r.regla === "modo-lista-negra";
@@ -362,7 +425,7 @@ const POR_IDENTIDAD = new Set(["padron", "proveedor", "invitado"]);
  *   · la de OmniVision se permite por identidad —padrón, proveedor en horario, invitado exacto—.
  * No abre nada: esto corre después, sobre el registro; el vehículo ya pasó o se fue.
  */
-async function corregirPorRelectura(prisma, { eventoId, omni }) {
+async function corregirPorRelectura(prisma, { eventoId, omni, confianza = null }) {
     const leida = limpia(omni);
     if (sinLectura(leida)) return { aplicar: false, motivo: "omnivision-sin-lectura" };
     const ev = await prisma.accessEvent.findUnique({ where: { id: eventoId }, select: { plateDetected: true, decision: true, credentialId: true } });
@@ -375,7 +438,10 @@ async function corregirPorRelectura(prisma, { eventoId, omni }) {
     const r = await reevaluar(prisma, { eventoId, chapa: leida, camino: "RELECTURA" });
     if (!r) return { aplicar: false, motivo: "sin-evento" };
     if (r.decision !== "GRANT" || !POR_IDENTIDAD.has(r.regla)) return { aplicar: false, motivo: r.regla === "lista-negra" ? "lista-negra" : "no-es-de-nadie", r };
+    // Con qué confianza leyó OmniVision la matrícula a la que se corrige: va con la corrección.
+    const conf = lecturaDe({ confianza });
+    if (r.porque.corregida && conf && conf.confianza != null) r.porque.corregida.confianza = conf.confianza;
     return { aplicar: true, motivo: r.regla, r, camara: ev.plateDetected };
 }
 
-module.exports = { evaluar, reevaluar, corregirPorRelectura, decidir, comoAntes, hechosDe, invitadoDe, porqueDe, barreraDeLectora, barreraDeServidor, unicaPrendida, olvidarAjuste, parecidas, sinLectura, AJUSTE };
+module.exports = { evaluar, reevaluar, corregirPorRelectura, anotarRepeticion, lecturaDe, decidir, comoAntes, hechosDe, invitadoDe, porqueDe, barreraDeLectora, barreraDeServidor, unicaPrendida, olvidarAjuste, parecidas, sinLectura, AJUSTE };

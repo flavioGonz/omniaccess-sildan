@@ -9,7 +9,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { AJUSTE_DECISION_UNICA, barreraDeServidor, comoAntes, corregirPorRelectura, decidir, evaluar, fraseDelPorque, hechosDe, olvidarAjuste, reevaluar, type HechosLpr, type PorqueLpr } from "@/lib/decision-lpr";
+import { AJUSTE_DECISION_UNICA, anotarRepeticion, barreraDeServidor, comoAntes, corregirPorRelectura, decidir, evaluar, fraseDelPorque, hechosDe, lecturaDe, olvidarAjuste, reevaluar, type HechosLpr, type PorqueLpr } from "@/lib/decision-lpr";
 
 const RAIZ = path.join(__dirname, "..");
 
@@ -112,12 +112,20 @@ function baseDeMentira(o: { ajustes?: Record<string, string>; credenciales?: any
         },
         device: { findUnique: async ({ where }: any) => d.equipos.find((e) => e.id === where.id) || null },
         accessEvent: {
-            findFirst: async () => null,
+            findFirst: async ({ where }: any) => d.eventos.find((e) => e.deviceId === where.deviceId && e.plateDetected === where.plateDetected && e.timestamp >= where.timestamp.gte) || null,
             findUnique: async ({ where }: any) => d.eventos.find((e) => e.id === where.id) || null,
             create: async ({ data }: any) => { const e = { id: `ev${d.eventos.length + 1}`, ...data }; d.eventos.push(e); return e; },
             update: async ({ where, data }: any) => Object.assign(d.eventos.find((e) => e.id === where.id), data),
         },
         plateSighting: { update: async () => ({}) },
+        // La única consulta cruda que escribe: sumar una lectura repetida al porqué del evento.
+        $executeRawUnsafe: async (_sql: string, id: string, capa: string, hasta: string) => {
+            pedir("repeticion");
+            const e = d.eventos.find((x) => x.id === id);
+            if (!e || !e.porque) return 0;
+            e.porque = { ...e.porque, antirrebote: { ...(e.porque.antirrebote || {}), [capa]: ((e.porque.antirrebote || {})[capa] || 0) + 1, hasta } };
+            return 1;
+        },
     };
     return { prisma, d, pedidos };
 }
@@ -324,6 +332,42 @@ test("reevaluar, con la regla prendida: el proveedor corregido a mano queda perm
     assert.deepEqual([neg?.decision, neg?.noSeguir], ["DENY", true]);
 });
 
+// ── Con qué se leyó, y qué absorbió el antirrebote ──────────────────────────────────────────
+
+test("la lectura queda en el porqué: quién leyó, con qué confianza y qué caracteres se resolvieron", async () => {
+    const b = conRegla(baseDeMentira({ credenciales: [CRED] }), false);
+    const anpr = await evaluar(b.prisma, { chapa: "SBA1001", instante: MARTES_9, camino: "ANPR", lectura: { lector: "camara", confianza: 97 } });
+    assert.deepEqual(anpr.porque.lectura, { lector: "camara", confianza: 97 });
+    const rtsp = await evaluar(b.prisma, { chapa: "SBA1001", instante: MARTES_9, camino: "RTSP", lectura: { lector: "omnivision", confianza: 93, lecturas: 4, cuadros: 6, dudas: [{ i: 6, gano: "1", contra: "I" }], molde: [{ i: 3, de: "O", a: "0" }] } });
+    assert.deepEqual(rtsp.porque.lectura, { lector: "omnivision", confianza: 93, lecturas: 4, cuadros: 6, dudas: [{ i: 6, gano: "1", contra: "I" }], molde: [{ i: 3, de: "O", a: "0" }] });
+    // Lo que no cierra se descarta: una confianza fuera de rango, una duda sin letra, un molde que no cambia nada.
+    assert.deepEqual(lecturaDe({ lector: "omnivision", confianza: 250, lecturas: 2, dudas: [{ i: 2, gano: "", contra: "B" }, { i: 99, gano: "8", contra: "B" }], molde: [{ i: 1, de: "A", a: "A" }] }), { lector: "omnivision", lecturas: 2 });
+    assert.equal(lecturaDe({ lector: "camara" }), null, "sin ningún dato no se guarda una lectura vacía");
+    assert.equal((await evaluar(b.prisma, { chapa: "SBA1001", instante: MARTES_9, camino: "ANPR", lectura: { lector: "camara", confianza: null } })).porque.lectura, undefined);
+    // Reevaluar no pierde con qué había leído la cámara ni lo que el evento había absorbido.
+    const ev = eventoSinLeer({ plateDetected: "SBA1081", porque: { v: 1, regla: "desconocida", camino: "ANPR", de: null, camara: null, barrera: null, parecida: null, lectura: { lector: "camara", confianza: 88 }, antirrebote: { pasada: 2, hasta: "2026-11-24T12:00:10.000Z" } } });
+    const r = await reevaluar(conRegla(baseDeMentira({ credenciales: [CRED], eventos: [ev] }), false).prisma, { eventoId: "ev1", chapa: "SBA1001", camino: "MANUAL" });
+    assert.deepEqual(r?.porque.lectura, { lector: "camara", confianza: 88 });
+    assert.deepEqual(r?.porque.antirrebote, { pasada: 2, hasta: "2026-11-24T12:00:10.000Z" });
+    // Y la corrección por OmniVision lleva con qué confianza leyó la suya.
+    const c = await corregirPorRelectura(conRegla(baseDeMentira({ credenciales: [CRED], eventos: [eventoSinLeer({ plateDetected: "SBA1081" })] }), false).prisma, { eventoId: "ev1", omni: "SBA1001", confianza: 91 });
+    assert.deepEqual(c.r?.porque.corregida, { leida: "SBA1081", a: "SBA1001", por: "omnivision", confianza: 91 });
+});
+
+test("una lectura repetida se le anota al evento que ya estaba, con la capa de antirrebote que actuó", async () => {
+    const ev = { id: "ev1", porque: { v: 1, regla: "padron" } as any };
+    const b = baseDeMentira({ eventos: [ev] });
+    assert.equal(await anotarRepeticion(b.prisma, "ev1", "pasada", new Date("2026-11-24T12:00:08Z")), true);
+    assert.equal(await anotarRepeticion(b.prisma, "ev1", "quieto", new Date("2026-11-24T12:03:00Z")), true);
+    assert.equal(await anotarRepeticion(b.prisma, "ev1", "quieto", new Date("2026-11-24T12:04:00Z")), true);
+    assert.deepEqual(b.d.eventos[0].porque.antirrebote, { pasada: 1, quieto: 2, hasta: "2026-11-24T12:04:00.000Z" });
+    // Una capa que no existe, un evento que no está o uno anterior (sin porqué): no escribe, y no tira.
+    assert.equal(await anotarRepeticion(b.prisma, "ev1", "otra" as any), false);
+    assert.equal(await anotarRepeticion(b.prisma, "no-existe", "pasada"), false);
+    assert.equal(await anotarRepeticion(baseDeMentira({ eventos: [{ id: "viejo", porque: null }] }).prisma, "viejo", "pasada"), false);
+    assert.equal(await anotarRepeticion(baseDeMentira({ rompe: ["repeticion"], eventos: [ev] }).prisma, "ev1", "pasada"), false);
+});
+
 // ── Corregir no pierde lo que se leyó ───────────────────────────────────────────────────────
 
 test("corregir una matrícula guarda lo que había leído la cámara, y la primera lectura es la que queda", async () => {
@@ -409,6 +453,14 @@ test("cámara leída por el servidor, en sombra: la decisión es la de hoy y el 
     assert.deepEqual(ev.porque.barrera, { que: "no-corresponde", detalle: null });
     assert.equal(p.avisos[0].evento, "UNKNOWN", "a las reglas de aviso, lo de hoy");
     assert.equal(p.sockets[0].datos.proveedor, null);
+
+    assert.deepEqual(ev.porque.lectura, { lector: "omnivision", confianza: 93, lecturas: 4 }, "con qué se leyó, además de en `details`");
+    // La misma matrícula en la misma cámara un minuto después: no abre otro evento, y queda anotado en el primero.
+    const otra = await p.registrarPasoPorAcceso(LECTURA("SJA5001", { timestamp: new Date(MARTES_9.getTime() + 60_000) }));
+    assert.equal(otra, id);
+    assert.equal(b.d.eventos.length, 1);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(b.d.eventos[0].porque.antirrebote?.pasada, 1);
 
     // Un residente: permitido, como siempre, y sin diferencia.
     const b2 = conRegla(baseDeMentira({ credenciales: [CRED], equipos: [CAMARA()] }), false);
@@ -526,11 +578,26 @@ test("frase: cada regla dice por qué, de quién es, cómo llegó y qué pasó c
 
     // Corregida: dice qué había leído la cámara y quién la corrigió.
     assert.equal(fraseDelPorque(pq({ regla: "padron", de: ANA, camino: "RELECTURA", corregida: { leida: "SBA1081", a: "SBA1001", por: "omnivision" } })).correccion,
-        "La cámara leyó SBA1081. Se corrigió sola a SBA1001: OmniVision leyó esa matrícula en la misma foto. La lectura original queda guardada.");
+        "La cámara leyó SBA1081. Se corrigió sola a SBA1001: OmniVision leyó esa matrícula en la misma foto. Cambió el 6.º carácter (8 → 0). La lectura original queda guardada.");
     assert.equal(fraseDelPorque(pq({ regla: "padron", de: ANA, camino: "MANUAL", corregida: { leida: "SBA1081", a: "SBA1001", por: "mano" } })).correccion,
-        "La cámara leyó SBA1081. Se corrigió a mano a SBA1001. La lectura original queda guardada.");
+        "La cámara leyó SBA1081. Se corrigió a mano a SBA1001. Cambió el 6.º carácter (8 → 0). La lectura original queda guardada.");
     assert.equal(fraseDelPorque(pq({ regla: "padron", de: ANA })).correccion, null);
     assert.equal(fraseDelPorque(pq({ regla: "padron", de: ANA, camino: "RELECTURA", corregida: { leida: "SBA1081", a: "SBA1001", por: "omnivision" } })).camino, "OmniVision releyó la foto del evento.", "la cámara sí había leído: no se dice que no leyó");
+
+    // Con qué se leyó.
+    assert.equal(fraseDelPorque(pq({ lectura: { lector: "camara", confianza: 97 } })).lectura, "La cámara la leyó con 97 % de confianza.");
+    assert.equal(fraseDelPorque(pq({ camino: "RTSP", lectura: { lector: "omnivision", confianza: 93, lecturas: 4, cuadros: 6, dudas: [{ i: 6, gano: "1", contra: "I" }], molde: [{ i: 3, de: "O", a: "0" }] } })).lectura,
+        "OmniVision la leyó en 4 de 6 cuadros, con 93 % de confianza. Los cuadros no coincidieron en el 7.º carácter (ganó 1 contra I). Por la forma de la matrícula se tomó O como 0 en el 4.º carácter.");
+    assert.equal(fraseDelPorque(pq({ lectura: { lector: "omnivision", lecturas: 3, cuadros: 3 } })).lectura, "OmniVision la leyó en los 3 cuadros.");
+    assert.equal(fraseDelPorque(pq({})).lectura, null);
+    // Qué carácter cambió en una corrección, y con qué confianza leyó OmniVision la suya.
+    assert.match(fraseDelPorque(pq({ corregida: { leida: "SBA1081", a: "SBA1001", por: "omnivision", confianza: 91 } })).correccion || "", /con 91 % de confianza\. Cambió el 6\.º carácter \(8 → 0\)\. La lectura original queda guardada\.$/);
+    assert.doesNotMatch(fraseDelPorque(pq({ corregida: { leida: "SBA108", a: "SBA1001", por: "mano" } })).correccion || "", /Cambió/, "con otro largo no se dice qué carácter");
+    // Lo que absorbió el antirrebote.
+    assert.equal(fraseDelPorque(pq({ antirrebote: { pasada: 2, quieto: 3, hasta: "2026-11-24T19:42:00.000Z" } })).antirrebote,
+        "Este evento absorbió 5 lecturas repetidas del mismo vehículo, que no abrieron un evento nuevo: 2 de la misma pasada (la cámara avisó otra vez a los pocos segundos) y 3 con el vehículo quieto frente a la cámara. La última, a las 16:42.");
+    assert.equal(fraseDelPorque(pq({ antirrebote: { rebote: 1 } })).antirrebote, "Este evento absorbió 1 lectura repetida del mismo vehículo, que no abrió un evento nuevo: 1 recibida casi al mismo tiempo.");
+    assert.equal(fraseDelPorque(pq({ antirrebote: {} })).antirrebote, null);
 
     // Qué pasó con la barrera de una cámara leída por el servidor.
     assert.equal(fraseDelPorque(pq({ camino: "RTSP", barrera: { que: "no-se-pudo-abrir", detalle: "no se pudo abrir: timeout" } })).barrera, "No se pudo abrir la barrera: timeout.");

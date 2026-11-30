@@ -1,6 +1,6 @@
 "use client";
 
-import { DoorOpen, FlaskConical, History, PencilLine, Route, Scale, TriangleAlert } from "lucide-react";
+import { DoorOpen, FlaskConical, History, PencilLine, Repeat, Route, ScanText, Scale, TriangleAlert } from "lucide-react";
 import { Seccion } from "@/components/visor/FichaVisor";
 import { Pista } from "@/components/ui/pista";
 import { cn } from "@/lib/utils";
@@ -14,9 +14,13 @@ import { fraseDelPorque } from "@/lib/porque-lpr";
  * guardia veía a un jardinero denegado y no sabía si era por el horario, porque nadie lo había
  * habilitado o porque esa cámara no miraba proveedores.
  *
- * Tres renglones, cada uno contesta una pregunta distinta, y por eso van separados:
+ * Cada renglón contesta una pregunta distinta, y por eso van separados:
  *   · por qué — la regla que decidió y de quién es la matrícula;
  *   · cómo llegó — la lectora, OmniVision, a mano;
+ *   · con qué se leyó — la confianza, en cuántos cuadros, qué carácter se resolvió por voto o por
+ *     la forma de la matrícula (30/11): una lectura al 62 % no vale lo mismo que una al 97 %;
+ *   · qué absorbió — las lecturas repetidas del mismo vehículo que el antirrebote no dejó abrir un
+ *     evento nuevo, y cuál de sus capas actuó;
  *   · la barrera — que NO es lo mismo que la decisión: un invitado puede quedar permitido en una
  *     lectora que abre con su propia lista y no lo tiene. Se dice con todas las letras.
  *
@@ -62,6 +66,8 @@ export function PorqueDecision({ decision, porque }: { decision: string | null |
                         </div>
                     )}
                     {f.camino && <Renglon icono={Route}>{f.camino}</Renglon>}
+                    {f.lectura && <Renglon icono={ScanText}>{f.lectura}</Renglon>}
+                    {f.antirrebote && <Renglon icono={Repeat}>{f.antirrebote}</Renglon>}
                     {f.barrera && <Renglon icono={DoorOpen}>{f.barrera}</Renglon>}
                     {f.avisos.map((a, i) => (
                         <div key={i} className="rounded-[6px] bg-white/[0.06] px-2.5 py-1.5">

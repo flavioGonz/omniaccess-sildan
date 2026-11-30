@@ -10,7 +10,10 @@
  * lo que lee una persona— está en `porque-lpr.ts` y se reexporta desde acá.
  */
 
-import type { BarreraLpr, CaminoLpr, DecisionLpr, DeQuienLpr, EventoLpr, PorqueLpr, ReglaLpr } from "@/lib/porque-lpr";
+import type { BarreraLpr, CaminoLpr, DecisionLpr, DeQuienLpr, EventoLpr, LecturaLpr, PorqueLpr, ReglaLpr } from "@/lib/porque-lpr";
+
+/** La lectura como la manda cada camino, antes de limpiarla (confianza de 0 a 100). */
+export type LecturaCruda = { lector?: "camara" | "omnivision"; confianza?: number | null; lecturas?: number | null; cuadros?: number | null; dudas?: unknown; molde?: unknown };
 
 export type { BarreraLpr, CaminoLpr, DecisionLpr, DeQuienLpr, EventoLpr, PorqueLpr, ReglaLpr, FrasePorque } from "@/lib/porque-lpr";
 /** La frase de la ficha vive en porque-lpr.ts, que no trae la regla: la ficha corre en el navegador. */
@@ -41,9 +44,11 @@ export type ReevaluacionLpr = EvaluacionLpr & {
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const L = require("../../lib-decision-lpr.js") as {
-    evaluar(prisma: unknown, o: { chapa: string; instante: Date; camino: CaminoLpr; camara?: "blanca" | "negra" | null; sinLeer?: boolean; antes?: unknown; decisionAnterior?: string | null }): Promise<EvaluacionLpr>;
+    evaluar(prisma: unknown, o: { chapa: string; instante: Date; camino: CaminoLpr; camara?: "blanca" | "negra" | null; sinLeer?: boolean; antes?: unknown; decisionAnterior?: string | null; lectura?: LecturaCruda | null }): Promise<EvaluacionLpr>;
+    anotarRepeticion(prisma: unknown, eventoId: string, capa: "pasada" | "rebote" | "quieto", hasta?: Date | number | string): Promise<boolean>;
+    lecturaDe(l: LecturaCruda | null | undefined): LecturaLpr | null;
     reevaluar(prisma: unknown, o: { eventoId: string; chapa: string; camino: CaminoLpr }): Promise<ReevaluacionLpr | null>;
-    corregirPorRelectura(prisma: unknown, o: { eventoId: string; omni: string }): Promise<{ aplicar: boolean; motivo: string; r?: ReevaluacionLpr; camara?: string }>;
+    corregirPorRelectura(prisma: unknown, o: { eventoId: string; omni: string; confianza?: number | null }): Promise<{ aplicar: boolean; motivo: string; r?: ReevaluacionLpr; camara?: string }>;
     decidir(h: Partial<HechosLpr>): ResultadoLpr;
     comoAntes(h: Partial<HechosLpr>, camino: CaminoLpr): ResultadoLpr;
     hechosDe(prisma: unknown, chapa: string, instante: Date, o?: { camara?: "blanca" | "negra" | null; sinLeer?: boolean }): Promise<HechosLpr>;
@@ -53,6 +58,6 @@ const L = require("../../lib-decision-lpr.js") as {
     AJUSTE: string;
 };
 
-export const { evaluar, reevaluar, corregirPorRelectura, decidir, comoAntes, hechosDe, barreraDeServidor, unicaPrendida, olvidarAjuste } = L;
+export const { evaluar, reevaluar, corregirPorRelectura, anotarRepeticion, lecturaDe, decidir, comoAntes, hechosDe, barreraDeServidor, unicaPrendida, olvidarAjuste } = L;
 /** La clave del ajuste que prende la regla única. Apagado: se decide como antes y se anota la diferencia. */
 export const AJUSTE_DECISION_UNICA = L.AJUSTE;

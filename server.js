@@ -32,7 +32,7 @@ const { uploadToS3 } = require("./lib-s3");
 const { achicarEscena } = require("./lib-escena");
 // La decisión de acceso de una matrícula: una sola regla para la lectora, la cámara leída por el
 // servidor, la corrección a mano y la relectura (lista negra, padrón, proveedores, invitados).
-const { evaluar: evaluarDecision } = require("./lib-decision-lpr");
+const { evaluar: evaluarDecision, anotarRepeticion } = require("./lib-decision-lpr");
 const { contextoDeLectura, busquedaPrendida } = require("./lib-contexto-vigilancia");
 const { captureForDevice: captureIntrusion } = require("./lib-intrusion-capture");
 const { getVehicleColorName, getVehicleBrandName } = require("./hikvision-codes");
@@ -693,6 +693,8 @@ const fetchAkuvoxFaceImage = async (device, options = {}) => {
 };
 
 const debounceCache = new Map();
+/** matrícula -> id del último evento que abrió: para anotarle las lecturas que el antirrebote absorbe (30/11). */
+const eventoDeChapa = new Map();
 const DEBOUNCE_TIME = 5000;
 // Antirrebote LPR por la HORA DEL EVENTO (la de la cámara), por cámara + matrícula. Medido el
 // 7/10 en San Nicolás: LPR Salida manda 3-4 avisos de la misma pasada en 3 s (18:30:09, :10,
@@ -1440,6 +1442,8 @@ const handleWebhook = async (req, res, logPrefix) => {
         const tPrevio = previo ? previo.t : null;
         if (tPrevio != null && Math.abs(tEvento - tPrevio) < ANTIRREBOTE_LPR_EVENTO_MS) {
             console.log(`${logPrefix} Debounced (misma pasada, ${Math.round(Math.abs(tEvento - tPrevio) / 1000)} s): ${finalPlate}`);
+            // No abre un evento nuevo, pero queda anotado en el que ya estaba cuál antirrebote actuó.
+            if (previo.eventoId) anotarRepeticion(prisma, previo.eventoId, "pasada", tEvento).catch(() => { });
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ message: "Debounced", plate: finalPlate }));
             return;
@@ -1460,6 +1464,7 @@ const handleWebhook = async (req, res, logPrefix) => {
             const m = ultimoEventoLpr.get(claveEvento);
             if (previo.eventoId) {
                 sumarRepeticionLpr(previo.eventoId, m.n, new Date(tEvento)).catch(() => { });
+                anotarRepeticion(prisma, previo.eventoId, "quieto", tEvento).catch(() => { });
             }
             console.log(`${logPrefix} Quieto (mismo recuadro, ${seg} s, ${m.n} lecturas): ${finalPlate}`);
             res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1472,6 +1477,7 @@ const handleWebhook = async (req, res, logPrefix) => {
         }
         if (lastSeen && now - lastSeen < DEBOUNCE_TIME) {
             console.log(`${logPrefix} Debounced: ${finalPlate}`);
+            if (finalPlate !== "NO_LEIDA" && eventoDeChapa.get(finalPlate)) anotarRepeticion(prisma, eventoDeChapa.get(finalPlate), "rebote", tEvento).catch(() => { });
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ message: "Debounced", plate: finalPlate }));
             return;
@@ -1580,7 +1586,9 @@ const handleWebhook = async (req, res, logPrefix) => {
         // lib-decision-lpr.js y acá sólo se le dan los hechos de esta lectura. Mientras el ajuste
         // DECISION_LPR_UNICA esté apagado devuelve la decisión de antes y anota en el porqué qué
         // decidiría la regla única (etapa de sombra).
-        const d = await evaluarDecision(prisma, { chapa: finalPlate, instante: eventTimestamp, camino: "ANPR", camara: listaDeCamara, sinLeer: isUnknown });
+        const d = await evaluarDecision(prisma, { chapa: finalPlate, instante: eventTimestamp, camino: "ANPR", camara: listaDeCamara, sinLeer: isUnknown,
+            // Con qué confianza la leyó la cámara: va al porqué, no sólo al texto de `details`.
+            lectura: { lector: "camara", confianza: _confNum } });
         const accessDecision = d.decision;
         const credential = d.credencial;
         const credentialId = credential ? credential.id : null;
@@ -1615,6 +1623,7 @@ const handleWebhook = async (req, res, logPrefix) => {
         // Para encadenar las relecturas del auto quieto con ESTE evento (ver lib-chapa-quieta.js).
         const enMemoria = ultimoEventoLpr.get(claveEvento);
         if (enMemoria) enMemoria.eventoId = event.id;
+        if (!isUnknown) { eventoDeChapa.set(finalPlate, event.id); if (eventoDeChapa.size > 5000) eventoDeChapa.clear(); }
 
         // Recorrido del vehiculo: se registra al costado, sin demorar la barrera.
         registrarAvistamiento({
