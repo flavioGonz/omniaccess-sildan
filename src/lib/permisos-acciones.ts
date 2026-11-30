@@ -162,6 +162,8 @@ export const ACCIONES: Record<string, Archivo> = {
     // veredicto de una corrección pide lo mismo que corregir la matrícula de un evento.
     prefijos: { defecto: P("historial"), por: { veredictoSombra: P("historial.exportar", "lpr.operar") } },
     provision: { defecto: P("dispositivos.editar") },
+    // La salud de lectura de las lectoras (30/11): es mirar cómo leen las cámaras, lo mismo que el historial.
+    "salud-lectura": { defecto: P("historial") },
     "pwa-subs": { defecto: P("notificaciones") },
     "queue-schedules": { defecto: P("filas.config") },
     queue: { defecto: P("filas.config"), por: { retryDispatchJob: P("filas", "filas.config"), enqueueReportDispatch: P("filas", "filas.config") } },

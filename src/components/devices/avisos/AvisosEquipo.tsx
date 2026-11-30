@@ -11,7 +11,7 @@
  */
 import { useEffect, useState } from "react";
 import {
-    Aperture, BellRing, Clock, EyeOff, HardDrive, Hourglass, Move, ScanLine, Send, WifiOff, type LucideIcon,
+    Aperture, BellRing, Clock, EyeOff, HardDrive, Hourglass, Move, ScanLine, ScanText, Send, WifiOff, type LucideIcon,
 } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { sileo as toast } from "sileo";
@@ -25,7 +25,7 @@ import { leerAvisos, guardarAvisos, aplicarAvisosArea } from "@/app/actions/avis
 import { useSessionRole } from "@/hooks/useSessionRole";
 
 const ICONO: Record<ClaveAviso, LucideIcon> = {
-    offline: WifiOff, tapada: EyeOff, borrosa: Aperture, movida: Move, silencio: Hourglass, drift: Clock, vca: ScanLine, disk: HardDrive,
+    offline: WifiOff, tapada: EyeOff, borrosa: Aperture, movida: Move, silencio: Hourglass, lectura: ScanText, drift: Clock, vca: ScanLine, disk: HardDrive,
 };
 const AYUDA_TELEGRAM = "Al grupo de Ajustes › Notificaciones. Los de imagen van con la foto habitual al lado de la de ahora.";
 

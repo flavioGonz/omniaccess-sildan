@@ -147,7 +147,7 @@ export async function resolveAlert(deviceId: string, name: string, type: string,
     if (!existing) return;
     await prisma.deviceAlert.update({ where: { id: existing.id }, data: { active: false, resolvedAt: new Date() } });
     if (opc.silencioso) return;
-    await avisar(await ajusteAvisos(deviceId), `🟢 <b>NORMALIZADO · ${name}</b>\n${type === "offline" ? "Volvió a responder" : type === "imagen" ? "La imagen volvió a lo habitual" : "Condición resuelta (" + type + ")"}`, opc.foto);
+    await avisar(await ajusteAvisos(deviceId), `🟢 <b>NORMALIZADO · ${name}</b>\n${type === "offline" ? "Volvió a responder" : type === "imagen" ? "La imagen volvió a lo habitual" : type === "lectura" ? "Volvió a leer como lee siempre" : "Condición resuelta (" + type + ")"}`, opc.foto);
 }
 
 export async function persistAndAlert(results: HealthResult[]) {

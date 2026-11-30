@@ -9,7 +9,7 @@
  * Una clave por aviso y no por tipo de alerta: «imagen» es una sola alerta (una cámara no está tapada
  * y movida a la vez), pero se puede querer saber si se tapa y no si se mueve.
  */
-export type ClaveAviso = "offline" | "tapada" | "borrosa" | "movida" | "drift" | "silencio" | "vca" | "disk";
+export type ClaveAviso = "offline" | "tapada" | "borrosa" | "movida" | "drift" | "silencio" | "lectura" | "vca" | "disk";
 export type AjusteAvisos = Partial<Record<ClaveAviso | "telegram", boolean>>;
 
 const CAMARAS = ["LPR_CAMERA", "LPR_INTERIOR", "CAMERA", "QUEUE_COUNTER"];
@@ -20,6 +20,7 @@ export const AVISOS: { clave: ClaveAviso; rotulo: string; ayuda: string; tipos: 
     { clave: "borrosa", rotulo: "Imagen borrosa", ayuda: "Mucha menos nitidez que lo habitual en esta cámara: foco, lente sucio, lluvia o niebla.", tipos: CAMARAS },
     { clave: "movida", rotulo: "Cámara movida", ayuda: "Lo que se ve ya no coincide con su encuadre habitual.", tipos: CAMARAS },
     { clave: "silencio", rotulo: "Deja de reportar", ayuda: "Hace mucho que no manda lecturas o eventos de analítica, aunque conteste.", tipos: CAMARAS },
+    { clave: "lectura", rotulo: "Lee peor que lo habitual", ayuda: "Deja sin leer más vehículos, o coincide menos con OmniVision, que lo normal en esta cámara: lente sucio, infrarrojo, encuadre movido.", tipos: ["LPR_CAMERA"] },
     { clave: "drift", rotulo: "Hora corrida", ayuda: "Su reloj se aleja más de dos minutos del servidor.", tipos: ["LPR_CAMERA", "NVR"] },
     { clave: "vca", rotulo: "ANPR apagado", ayuda: "El recurso inteligente de la cámara dejó de estar en lectura de matrículas.", tipos: ["LPR_CAMERA"] },
     { clave: "disk", rotulo: "Disco degradado", ayuda: "Un disco del grabador falla o su SMART no da bien.", tipos: ["NVR"] },

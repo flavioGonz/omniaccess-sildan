@@ -602,6 +602,44 @@ model CorreccionSombra {
   @@index([veredicto, cuando])
 }
 
+/// La salud de lectura de una lectora ANPR, por dia del barrio y por franja (30/11).
+/// Se guarda sumado porque el acuerdo con OmniVision sale de las relecturas, que se borran a los
+/// 7 dias: sin esto no habria base de dos semanas para el aviso ni mes para el informe.
+/// Sin clave foranea al equipo: es una medicion y sobrevive a que se borre la camara.
+model SaludLecturaDia {
+  id             String   @id @default(cuid())
+  deviceId       String
+  /// El dia del barrio, YYYY-MM-DD. La noche de 0 a 6 cuenta para el dia anterior.
+  dia            String
+  /// dia | noche
+  franja         String
+  /// Vehiculos que la lectora aviso (sin los avisos dobles).
+  capturas       Int      @default(0)
+  /// Avisos sin matricula pegados (3 s) a una lectura de la misma camara: es el mismo vehiculo, que
+  /// la camara si leyo. No cuentan como captura ni como sin lectura; se guardan para poder decirlo.
+  dobles         Int      @default(0)
+  /// Las que la camara no leyo (las haya completado despues OmniVision o no).
+  sinLectura     Int      @default(0)
+  /// De las que no leyo, las que completo OmniVision desde la foto.
+  completadas    Int      @default(0)
+  /// Las que la camara leyo y OmniVision releyo segura: solo ahi se puede comparar.
+  comparadas     Int      @default(0)
+  /// De las comparadas, en cuantas leyeron lo mismo.
+  acuerdo        Int      @default(0)
+  /// De las que no coinciden, cuando solo una de las dos es una matricula conocida (padron o leida
+  /// cinco veces): cuantas veces la equivocada fue la camara, y cuantas OmniVision.
+  fallaCamara    Int      @default(0)
+  fallaOmni      Int      @default(0)
+  corregidasMano Int      @default(0)
+  corregidasOmni Int      @default(0)
+  confianzaSuma  Int      @default(0)
+  confianzaN     Int      @default(0)
+  updatedAt      DateTime @updatedAt
+
+  @@unique([deviceId, dia, franja])
+  @@index([dia])
+}
+
 model Setting {
   key       String   @id @unique
   value     String
