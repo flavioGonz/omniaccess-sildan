@@ -9,7 +9,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { AJUSTE_DECISION_UNICA, barreraDeServidor, comoAntes, decidir, evaluar, fraseDelPorque, hechosDe, olvidarAjuste, reevaluar, type HechosLpr, type PorqueLpr } from "@/lib/decision-lpr";
+import { AJUSTE_DECISION_UNICA, barreraDeServidor, comoAntes, corregirPorRelectura, decidir, evaluar, fraseDelPorque, hechosDe, olvidarAjuste, reevaluar, type HechosLpr, type PorqueLpr } from "@/lib/decision-lpr";
 
 const RAIZ = path.join(__dirname, "..");
 
@@ -324,6 +324,58 @@ test("reevaluar, con la regla prendida: el proveedor corregido a mano queda perm
     assert.deepEqual([neg?.decision, neg?.noSeguir], ["DENY", true]);
 });
 
+// ── Corregir no pierde lo que se leyó ───────────────────────────────────────────────────────
+
+test("corregir una matrícula guarda lo que había leído la cámara, y la primera lectura es la que queda", async () => {
+    // A mano, sobre una lectura: queda qué leyó la cámara, a qué se corrigió y que fue a mano.
+    const b = conRegla(baseDeMentira({ credenciales: [CRED], eventos: [eventoSinLeer({ plateDetected: "SBA1081" })] }), false);
+    const r = await reevaluar(b.prisma, { eventoId: "ev1", chapa: "SBA1001", camino: "MANUAL" });
+    assert.deepEqual(r?.porque.corregida, { leida: "SBA1081", a: "SBA1001", por: "mano" });
+    assert.equal(r?.datos.porque.corregida?.leida, "SBA1081", "viaja con lo que se escribe en el evento");
+    assert.equal(r?.datos.plateDetected, "SBA1001");
+    // Se vuelve a corregir: lo que se conserva es la lectura de la cámara, no la corrección intermedia.
+    Object.assign(b.d.eventos[0], r!.datos);
+    const otra = await reevaluar(b.prisma, { eventoId: "ev1", chapa: "SBA1007", camino: "MANUAL" });
+    assert.deepEqual(otra?.porque.corregida, { leida: "SBA1081", a: "SBA1007", por: "mano" });
+    // Volver a lo que leyó la cámara la deja sin marca: ya no está corregida.
+    Object.assign(b.d.eventos[0], otra!.datos);
+    const vuelve = await reevaluar(b.prisma, { eventoId: "ev1", chapa: "SBA1081", camino: "MANUAL" });
+    assert.equal(vuelve?.porque.corregida, undefined);
+    // Completar una NO_LEIDA no es una corrección: no había lectura que perder.
+    const sin = await reevaluar(conRegla(baseDeMentira({ credenciales: [CRED], eventos: [eventoSinLeer()] }), false).prisma, { eventoId: "ev1", chapa: "SBA1001", camino: "MANUAL" });
+    assert.equal(sin?.porque.corregida, undefined);
+});
+
+test("OmniVision corrige sola una mala lectura sólo si leyó, en la misma foto, la matrícula de alguien", async () => {
+    const con = (o: Parameters<typeof baseDeMentira>[0], unica = false) => conRegla(baseDeMentira(o), unica).prisma;
+    const ev = (o: any = {}) => eventoSinLeer({ plateDetected: "SBA1081", ...o });
+    // La cámara leyó una desconocida y OmniVision leyó la de un residente, a una letra: se corrige.
+    const si = await corregirPorRelectura(con({ credenciales: [CRED], eventos: [ev()] }), { eventoId: "ev1", omni: "sba 1001" });
+    assert.deepEqual([si.aplicar, si.motivo, si.camara], [true, "padron", "SBA1081"]);
+    assert.deepEqual(si.r?.porque.corregida, { leida: "SBA1081", a: "SBA1001", por: "omnivision" });
+    assert.deepEqual([si.r?.decision, si.r?.datos.credentialId, si.r?.porque.camino], ["GRANT", "c1", "RELECTURA"]);
+    // OmniVision leyó lo mismo que la cámara: la cámara leyó bien, no hay nada que corregir.
+    assert.deepEqual(await corregirPorRelectura(con({ credenciales: [CRED], eventos: [ev()] }), { eventoId: "ev1", omni: "SBA1081" }).then((x) => [x.aplicar, x.motivo]), [false, "coinciden"]);
+    // Leyó la de un residente pero no se parece a la de la cámara: es OTRO vehículo de la foto.
+    assert.deepEqual(await corregirPorRelectura(con({ credenciales: [CRED], eventos: [ev({ plateDetected: "MAB4477" })] }), { eventoId: "ev1", omni: "SBA1001" }).then((x) => [x.aplicar, x.motivo]), [false, "no-se-parecen"]);
+    // Leyó algo parecido que tampoco es de nadie: no se corrige (el parecido solo no prueba nada).
+    assert.deepEqual(await corregirPorRelectura(con({ credenciales: [CRED], eventos: [ev()] }), { eventoId: "ev1", omni: "SBA1087" }).then((x) => [x.aplicar, x.motivo]), [false, "no-es-de-nadie"]);
+    // El evento ya es de alguien, o lo permitió la cámara: no se toca.
+    assert.deepEqual(await corregirPorRelectura(con({ credenciales: [CRED], eventos: [ev({ credentialId: "c9" })] }), { eventoId: "ev1", omni: "SBA1001" }).then((x) => [x.aplicar, x.motivo]), [false, "el-evento-ya-es-de-alguien"]);
+    assert.deepEqual(await corregirPorRelectura(con({ credenciales: [CRED], eventos: [ev({ decision: "GRANT" })] }), { eventoId: "ev1", omni: "SBA1001" }).then((x) => [x.aplicar, x.motivo]), [false, "el-evento-ya-es-de-alguien"]);
+    // La cámara no había leído: eso es validar una NO_LEIDA, otro camino.
+    assert.deepEqual(await corregirPorRelectura(con({ credenciales: [CRED], eventos: [eventoSinLeer()] }), { eventoId: "ev1", omni: "SBA1001" }).then((x) => [x.aplicar, x.motivo]), [false, "la-camara-no-leyo"]);
+    // Lista negra: no se corrige a «permitido».
+    assert.deepEqual(await corregirPorRelectura(con({ credenciales: [CRED], vigiladas: [VIGILADA("SBA1001")], eventos: [ev()] }), { eventoId: "ev1", omni: "SBA1001" }).then((x) => [x.aplicar, x.motivo]), [false, "lista-negra"]);
+    // Con la regla única prendida vale también para el proveedor en horario…
+    const pv = await corregirPorRelectura(con({ servicios: [SERVICIO], eventos: [ev({ plateDetected: "SJA5081" })] }, true), { eventoId: "ev1", omni: "SJA5001" });
+    assert.deepEqual([pv.aplicar, pv.motivo], [true, "proveedor"]);
+    // …pero nunca porque la cámara la tuviera en su lista: eso no dice de quién es lo que leyó OmniVision.
+    const antes: PorqueLpr = { v: 1, regla: "desconocida", camino: "ANPR", de: null, camara: "blanca", barrera: null, parecida: null, unica: true };
+    assert.deepEqual(await corregirPorRelectura(con({ eventos: [ev({ porque: antes })] }, true), { eventoId: "ev1", omni: "SBA1087" }).then((x) => [x.aplicar, x.motivo]), [false, "no-es-de-nadie"]);
+    olvidarAjuste();
+});
+
 // ── La cámara leída por el servidor, de punta a punta ───────────────────────────────────────
 
 /** Carga `registrarPasoPorAcceso` con la base de mentira y sin red: sockets, avisos y el relé son de mentira. */
@@ -471,6 +523,14 @@ test("frase: cada regla dice por qué, de quién es, cómo llegó y qué pasó c
     assert.equal(man.camino, "La matrícula se cargó a mano.");
     assert.equal(man.antes, "Antes de esto el evento estaba DENEGADO (sin lectura).");
     assert.match(man.barrera || "", /no acciona la barrera/);
+
+    // Corregida: dice qué había leído la cámara y quién la corrigió.
+    assert.equal(fraseDelPorque(pq({ regla: "padron", de: ANA, camino: "RELECTURA", corregida: { leida: "SBA1081", a: "SBA1001", por: "omnivision" } })).correccion,
+        "La cámara leyó SBA1081. Se corrigió sola a SBA1001: OmniVision leyó esa matrícula en la misma foto. La lectura original queda guardada.");
+    assert.equal(fraseDelPorque(pq({ regla: "padron", de: ANA, camino: "MANUAL", corregida: { leida: "SBA1081", a: "SBA1001", por: "mano" } })).correccion,
+        "La cámara leyó SBA1081. Se corrigió a mano a SBA1001. La lectura original queda guardada.");
+    assert.equal(fraseDelPorque(pq({ regla: "padron", de: ANA })).correccion, null);
+    assert.equal(fraseDelPorque(pq({ regla: "padron", de: ANA, camino: "RELECTURA", corregida: { leida: "SBA1081", a: "SBA1001", por: "omnivision" } })).camino, "OmniVision releyó la foto del evento.", "la cámara sí había leído: no se dice que no leyó");
 
     // Qué pasó con la barrera de una cámara leída por el servidor.
     assert.equal(fraseDelPorque(pq({ camino: "RTSP", barrera: { que: "no-se-pudo-abrir", detalle: "no se pudo abrir: timeout" } })).barrera, "No se pudo abrir la barrera: timeout.");

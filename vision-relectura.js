@@ -26,7 +26,7 @@
 
 const sharp = require("sharp");
 const { normalizarChapa } = require("./lib-chapa");
-const { reevaluar } = require("./lib-decision-lpr");
+const { reevaluar, corregirPorRelectura } = require("./lib-decision-lpr");
 const http = require("http");
 
 /**
@@ -310,6 +310,31 @@ function iniciar({ prisma, subir, ajuste, log, vision, activa, permitidas = () =
         return null;
     }
 
+    /**
+     * La cámara leyó una matrícula que no es de nadie y OmniVision, en la misma foto, leyó otra
+     * parecida que sí es de alguien: se corrige sola (30/11). Cuándo corresponde lo decide
+     * lib-decision-lpr (`corregirPorRelectura`, con el porqué y las mediciones); acá sólo se
+     * escribe. La lectura de la cámara no se pierde: queda en el porqué del evento y en `details`.
+     */
+    async function corregirPorPadron(id, mejor) {
+        const c = await corregirPorRelectura(prisma, { eventoId: id, omni: mejor.plate });
+        if (!c.aplicar) return null;
+        const r = c.r, plate = r.datos.plateDetected;
+        const u = r.credencial && r.credencial.user;
+        const quien = u ? `matrícula de ${u.name}` : [r.textos.proveedor, r.textos.invitado].filter(Boolean).join(" ") || "permitida";
+        const nota = `Corregida por OmniVision: la cámara leyó ${r.porque.corregida ? r.porque.corregida.leida : c.camara} y en la misma foto OmniVision leyó ${plate}, ${quien}${/[.!]$/.test(quien) ? "" : "."}`;
+        // Sólo si el evento sigue con lo que leyó la cámara: si el guardia ya lo corrigió, manda lo suyo.
+        const w = await prisma.accessEvent.updateMany({
+            where: { id, plateDetected: c.camara, credentialId: null },
+            data: { ...r.datos, details: `${r.previo.details ? r.previo.details + " | " : ""}${nota}`.slice(0, 900) },
+        });
+        if (!w.count) return null;
+        emitir("lectura_validada", { accessEventId: id, plate, decision: r.decision, user: u ? { id: u.id, name: u.name, role: u.role, vip: u.vip, unit: u.unit ? { id: u.unit.id, name: u.unit.name } : null } : null, proveedor: r.proveedor, de: r.de, porque: r.porque, details: nota });
+        contadores.corregidas = (contadores.corregidas || 0) + 1;
+        log(`relectura: evento corregido por OmniVision (${r.regla})`);
+        return plate;
+    }
+
     async function relectura(ev) {
         const t0 = Date.now();
         const f = await foto(ev.foto);
@@ -381,8 +406,10 @@ function iniciar({ prisma, subir, ajuste, log, vision, activa, permitidas = () =
             candidatos: { otras: unicas, acuerdo: mejor?.acuerdo ?? null, fina: mejor?.fina || null, caja: mejor ? cajaChapa : null },
             vehiculo, vehiculos: vehiculos.length, recorte, recorteChapa, ms: Date.now() - t0,
         }, ev.rid, esDoble(ev));
-        if (!esDoble(ev) && mejor && (estado === "LEIDA" || estado === "DUDOSA")) {
-            try { await validarPorPadron(ev.id, mejor, unicas); } catch (e) { log("relectura: no se pudo validar por padrón:", e.message); }
+        if (mejor && (estado === "LEIDA" || estado === "DUDOSA")) {
+            // La cámara no leyó: se valida con lo que leyó OmniVision. La cámara leyó otra cosa: se corrige, si corresponde.
+            try { if (esDoble(ev)) await corregirPorPadron(ev.id, mejor); else await validarPorPadron(ev.id, mejor, unicas); }
+            catch (e) { log("relectura: no se pudo validar por padrón:", e.message); }
         }
         contadores.hechas++; contadores.msUltima = Date.now() - t0;
         if (estado === "LEIDA") contadores.leidas++; else if (estado === "DUDOSA") contadores.dudosas++;

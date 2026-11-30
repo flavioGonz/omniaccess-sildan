@@ -1,6 +1,6 @@
 "use client";
 
-import { DoorOpen, FlaskConical, History, Route, Scale, TriangleAlert } from "lucide-react";
+import { DoorOpen, FlaskConical, History, PencilLine, Route, Scale, TriangleAlert } from "lucide-react";
 import { Seccion } from "@/components/visor/FichaVisor";
 import { Pista } from "@/components/ui/pista";
 import { cn } from "@/lib/utils";
@@ -56,6 +56,11 @@ export function PorqueDecision({ decision, porque }: { decision: string | null |
             ) : (
                 <div className="space-y-1.5 py-0.5">
                     <p className="text-[13.5px] font-semibold leading-snug text-white/95">{f.frase}</p>
+                    {f.correccion && (
+                        <div className="rounded-[6px] bg-white/[0.06] px-2.5 py-1.5">
+                            <Renglon icono={PencilLine} tono="text-[var(--accion-en-oscuro)]">{f.correccion}</Renglon>
+                        </div>
+                    )}
                     {f.camino && <Renglon icono={Route}>{f.camino}</Renglon>}
                     {f.barrera && <Renglon icono={DoorOpen}>{f.barrera}</Renglon>}
                     {f.avisos.map((a, i) => (

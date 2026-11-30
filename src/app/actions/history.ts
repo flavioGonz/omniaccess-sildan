@@ -685,7 +685,10 @@ export async function setEventPlate(eventId: string, rawPlate: string) {
         const credential = r.credencial;
         const watch = r.negra.watch ? { label: r.negra.watch.label, category: r.negra.watch.category } : null;
         const quien = [r.textos.proveedor, r.textos.invitado].filter(Boolean).join(" ");
-        const details = ((r.textos.negra ? `${r.textos.negra}, ` : "") + (r.previo.details || "") + ` | Matrícula cargada manualmente: ${plate}${quien ? `. ${quien}` : ""}`).slice(0, 900);
+        /* Lo que había leído la cámara no se pierde (30/11): queda en el porqué y, para quien lee
+           `details`, también acá. */
+        const leyo = r.porque.corregida?.leida ? ` (la cámara había leído ${r.porque.corregida.leida})` : "";
+        const details = ((r.textos.negra ? `${r.textos.negra}, ` : "") + (r.previo.details || "") + ` | Matrícula cargada manualmente: ${plate}${leyo}${quien ? `. ${quien}` : ""}`).slice(0, 900);
 
         await prisma.accessEvent.update({ where: { id: eventId }, data: { ...r.datos, porque: r.datos.porque as unknown as Prisma.InputJsonValue, details } });
 
@@ -699,6 +702,8 @@ export async function setEventPlate(eventId: string, rawPlate: string) {
             watch,
             /** De quién es cuando no es del padrón: el proveedor o el invitado (con la regla única prendida). */
             de: r.de,
+            /** Qué había leído la cámara, si esto corrigió una lectura: no se pierde. */
+            corregida: r.porque.corregida || null,
         };
     } catch (e: any) {
         return { ok: false as const, error: e?.message || String(e) };

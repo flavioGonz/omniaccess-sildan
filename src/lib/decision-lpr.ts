@@ -34,7 +34,7 @@ export type EvaluacionLpr = ResultadoLpr & {
     proveedor: ProveedorLpr | null;
 };
 export type ReevaluacionLpr = EvaluacionLpr & {
-    previo: { id: string; timestamp: Date; decision: string; porque: unknown; details: string | null };
+    previo: { id: string; timestamp: Date; decision: string; porque: unknown; details: string | null; plateDetected: string | null; credentialId: string | null };
     noSeguir: boolean;
     datos: { plateDetected: string; plateNumber: string; accessType: "PLATE"; userId: string | null; credentialId: string | null; decision: DecisionLpr; porque: PorqueLpr };
 };
@@ -43,6 +43,7 @@ export type ReevaluacionLpr = EvaluacionLpr & {
 const L = require("../../lib-decision-lpr.js") as {
     evaluar(prisma: unknown, o: { chapa: string; instante: Date; camino: CaminoLpr; camara?: "blanca" | "negra" | null; sinLeer?: boolean; antes?: unknown; decisionAnterior?: string | null }): Promise<EvaluacionLpr>;
     reevaluar(prisma: unknown, o: { eventoId: string; chapa: string; camino: CaminoLpr }): Promise<ReevaluacionLpr | null>;
+    corregirPorRelectura(prisma: unknown, o: { eventoId: string; omni: string }): Promise<{ aplicar: boolean; motivo: string; r?: ReevaluacionLpr; camara?: string }>;
     decidir(h: Partial<HechosLpr>): ResultadoLpr;
     comoAntes(h: Partial<HechosLpr>, camino: CaminoLpr): ResultadoLpr;
     hechosDe(prisma: unknown, chapa: string, instante: Date, o?: { camara?: "blanca" | "negra" | null; sinLeer?: boolean }): Promise<HechosLpr>;
@@ -52,6 +53,6 @@ const L = require("../../lib-decision-lpr.js") as {
     AJUSTE: string;
 };
 
-export const { evaluar, reevaluar, decidir, comoAntes, hechosDe, barreraDeServidor, unicaPrendida, olvidarAjuste } = L;
+export const { evaluar, reevaluar, corregirPorRelectura, decidir, comoAntes, hechosDe, barreraDeServidor, unicaPrendida, olvidarAjuste } = L;
 /** La clave del ajuste que prende la regla única. Apagado: se decide como antes y se anota la diferencia. */
 export const AJUSTE_DECISION_UNICA = L.AJUSTE;

@@ -40,6 +40,11 @@ export type PorqueLpr = {
      * "decision"`), o la misma pero informando otra cosa a las reglas de aviso (`"aviso"`).
      */
     nueva?: { cambia?: "decision" | "aviso"; decision: DecisionLpr; regla: ReglaLpr; evento?: EventoLpr; de?: DeQuienLpr | null };
+    /**
+     * La matrícula del evento se corrigió: qué había leído la cámara (no se pierde), a qué se
+     * corrigió y quién — una persona, o OmniVision al leer la misma foto.
+     */
+    corregida?: { leida: string; a: string; por: "mano" | "omnivision" };
     /** En una reevaluación: qué decisión tenía el evento. */
     antes?: { decision: string; regla: ReglaLpr | null };
     fallas?: string[];
@@ -117,6 +122,8 @@ export type FrasePorque = {
     barrera: string | null;
     /** Cosas que la guardia tiene que saber además (la chapa se parece a la de un invitado, la cámara la tiene y el padrón no). */
     avisos: string[];
+    /** Si la matrícula se corrigió: qué había leído la cámara y quién la corrigió. */
+    correccion: string | null;
     /** En una reevaluación: cómo estaba antes. */
     antes: string | null;
     /** En la etapa de sombra: qué decidiría la regla única. */
@@ -133,7 +140,7 @@ const REGLAS = new Set(Object.keys(REGLA_DICE));
  * (sin porqué) dice que no se guardó, y uno guardado con otra versión dice eso.
  */
 export function fraseDelPorque(crudo: unknown): FrasePorque {
-    const nada = (frase: string): FrasePorque => ({ hay: false, regla: null, frase, camino: null, barrera: null, avisos: [], antes: null, sombra: null });
+    const nada = (frase: string): FrasePorque => ({ hay: false, regla: null, frase, camino: null, barrera: null, avisos: [], correccion: null, antes: null, sombra: null });
     if (!crudo || typeof crudo !== "object") return nada("Este evento no tiene la explicación guardada: es anterior a que el sistema guardara por qué decide.");
     const p = crudo as Partial<PorqueLpr>;
     if (p.v !== 1 || !p.regla || !REGLAS.has(p.regla)) return nada(`La explicación de este evento se guardó con otra versión${p.v != null ? ` (v${p.v})` : ""} y no se puede mostrar acá.`);
@@ -148,9 +155,15 @@ export function fraseDelPorque(crudo: unknown): FrasePorque {
         hay: true,
         regla: REGLA_DICE[p.regla],
         frase: fraseDeRegla(p.regla, p.de || null, unica),
-        camino: p.camino && CAMINO_DICE[p.camino] ? CAMINO_DICE[p.camino] : null,
+        // Corregida por OmniVision: la cámara SÍ había leído, así que «la cámara no la leyó» sería falso.
+        camino: p.camino === "RELECTURA" && p.corregida ? "OmniVision releyó la foto del evento." : p.camino && CAMINO_DICE[p.camino] ? CAMINO_DICE[p.camino] : null,
         barrera,
         avisos,
+        correccion: p.corregida?.leida && p.corregida.a
+            ? `La cámara leyó ${p.corregida.leida}. ${p.corregida.por === "omnivision"
+                ? `Se corrigió sola a ${p.corregida.a}: OmniVision leyó esa matrícula en la misma foto.`
+                : `Se corrigió a mano a ${p.corregida.a}.`} La lectura original queda guardada.`
+            : null,
         antes: p.antes ? `Antes de esto el evento estaba ${DECISION_DICE(p.antes.decision)}${p.antes.regla && REGLA_DICE[p.antes.regla] ? ` (${REGLA_DICE[p.antes.regla].toLowerCase()})` : ""}.` : null,
         sombra: !p.nueva ? null : p.nueva.cambia === "aviso"
             ? `Con la regla única la decisión sería la misma, pero a las reglas de aviso les llegaría «${EVENTO_DICE[p.nueva.evento || ""] || p.nueva.evento}» en lugar de «${EVENTO_DICE[p.evento || ""] || p.evento}».`

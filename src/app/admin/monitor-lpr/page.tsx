@@ -10,7 +10,8 @@ import { getAccessEvents, getEventsCountToday, getLprCounters, getLastEventPerDe
 import { buscarParecidas, sugerenciasParecidas, type DelPadron, type Vista } from "@/app/actions/matriculas-parecidas";
 import type { Parecida } from "@/lib/chapas-parecidas";
 import { ChapaMarcada, SugerenciaParecida } from "@/components/monitor/SugerenciaParecida";
-import { chapaDe, MarcaOmniVision, MarcaVerificacion, textoChapa } from "@/components/vision/ChapaReleida";
+import { chapaDe, compararLectura, MarcaOmniVision, MarcaVerificacion, textoChapa } from "@/components/vision/ChapaReleida";
+import { corregidaDe, MarcaCorregida } from "@/components/monitor/MarcaCorregida";
 import type { RelecturaEvento } from "@/lib/relectura";
 import { getDevices, getAvailableStreams, getEquiposApagados } from "@/app/actions/devices";
 import { MinInteriorButton } from "@/components/MinInteriorButton";
@@ -656,7 +657,7 @@ const VehicleCard = memo(function VehicleCard({ event, onRegister, platesWithPar
                                     {relCard && <MarcaOmniVision r={relCard} tamano="xs" soloIcono />}
                                 </div>
                             ) : (
-                                <span className="inline-flex items-center gap-1.5"><span className="font-mono text-sm font-bold text-foreground tracking-wider">{event.plateDetected}</span><MarcaFormatoChapa plate={event.plateDetected} /><MarcaVerificacion plate={event.plateDetected} r={relCard} tamano="xs" onCorregir={event.id ? (omni) => setCorregirOmni(omni) : undefined} /></span>
+                                <span className="inline-flex items-center gap-1.5"><span className="font-mono text-sm font-bold text-foreground tracking-wider">{event.plateDetected}</span><MarcaFormatoChapa plate={event.plateDetected} /><MarcaVerificacion plate={event.plateDetected} r={relCard} tamano="xs" onCorregir={event.id ? (omni) => setCorregirOmni(omni) : undefined} /><MarcaCorregida porque={event.porque} /></span>
                             )}
                             <Badge variant="outline" className={cn("text-[9px] px-1.5 py-0", event.decision === "GRANT" ? "border-emerald-500/50 text-emerald-400" : "border-red-500/50 text-red-400")}>{event.decision === "GRANT" ? "OK" : "DENY"}</Badge>
                             {watchStyle && (esRequerida(watch?.label, watch?.motivo)
@@ -669,7 +670,7 @@ const VehicleCard = memo(function VehicleCard({ event, onRegister, platesWithPar
                         {watch?.motivo && <p className={cn("text-[11px] font-semibold mt-1 truncate", watchMeta?.text)} title={watch.motivo}>{watch.motivo}</p>}
                         {watch?.contexto?.frase && <p className="text-[11px] mt-0.5 truncate text-muted-foreground" title={watch.contexto.frase}>{watch.contexto.frase}</p>}
                         {isAnomalous && relCard?.plate && <div className="mt-1"><SugerenciaRelectura r={relCard} soloContexto /></div>}
-                        {sugParecida && event.id && <SugerenciaParecida eventId={event.id} sug={sugParecida} alCorregir={(r) => parecidasCtx.alCorregir(event.id, r.plate, r.decision, sugParecida)} />}
+                        {sugParecida && event.id && <SugerenciaParecida eventId={event.id} sug={sugParecida} verificada={compararLectura(event.plateDetected, relCard)?.estado === "coincide"} alCorregir={(r) => parecidasCtx.alCorregir(event.id, r.plate, r.decision, sugParecida)} />}
                         <div className="flex items-center gap-2 mt-1">
                             {(marcaEv || meta.Tipo) && <span className="text-[10px] text-muted-foreground font-semibold">{[marcaEv?.marca, marcaEv ? (datoDeCamara(meta.Modelo) || meta.Tipo) : meta.Tipo].filter(Boolean).join(" · ")}</span>}
                             {event.user?.name && (<span className="text-[10px] text-blue-400 truncate">{event.user.name}</span>)}
@@ -1057,9 +1058,9 @@ export default function MonitorLPR() {
         // OmniVision leyó una NO_LEIDA y la chapa es de alguien del padrón (26/11, vision-relectura):
         // el evento pasa a válido. Se actualiza en su lugar —la chapa, la persona y la decisión—, sin
         // volver a contarlo: ya estaba en el total, sólo cambia de denegado a permitido.
-        newSocket.on("lectura_validada", (d: { accessEventId?: string; plate?: string; decision?: string; user?: FullAccessEvent["user"]; details?: string }) => {
+        newSocket.on("lectura_validada", (d: { accessEventId?: string; plate?: string; decision?: string; user?: FullAccessEvent["user"]; details?: string; porque?: unknown }) => {
             const id = d?.accessEventId; if (!id || !d.plate) return;
-            const aplicar = (e: FullAccessEvent): FullAccessEvent => (e.id === id ? { ...e, plateDetected: d.plate!, decision: "GRANT", user: d.user ?? e.user, details: d.details ?? e.details } as FullAccessEvent : e);
+            const aplicar = (e: FullAccessEvent): FullAccessEvent => (e.id === id ? { ...e, plateDetected: d.plate!, decision: "GRANT", user: d.user ?? e.user, details: d.details ?? e.details, ...(d.porque ? { porque: d.porque } : {}) } as FullAccessEvent : e);
             pendingRef.current = pendingRef.current.map(aplicar);
             setEvents((prev) => {
                 const ev = prev.find((e) => e.id === id); if (!ev) return prev;
@@ -1191,7 +1192,10 @@ export default function MonitorLPR() {
     }, [events]);
     const alCorregirParecida = useCallback((eventId: string, plate: string, decision: string, sug: Parecida<DelPadron>) => {
         const usuario = { id: sug.userId, name: sug.nombre, role: sug.rol, vip: sug.vip, unit: sug.unidad ? { name: sug.unidad } : null } as unknown as FullAccessEvent["user"];
-        const aplicar = <T extends { id?: string; user?: unknown }>(e: T): T => (e.id === eventId ? { ...e, plateDetected: plate, decision, user: decision === "GRANT" ? usuario : e.user } : e);
+        /* La lectura de la cámara no se pierde: queda en el porqué del evento (el servidor la guardó) y acá, para que la fila diga «Corregida» sin esperar a recargar. */
+        const aplicar = <T extends { id?: string; user?: unknown; plateDetected?: string | null; porque?: unknown }>(e: T): T => (e.id === eventId
+            ? { ...e, plateDetected: plate, decision, user: decision === "GRANT" ? usuario : e.user, porque: { ...(e.porque && typeof e.porque === "object" ? e.porque : {}), corregida: { leida: corregidaDe(e.porque)?.leida || String(e.plateDetected || ""), a: plate, por: "mano" } } }
+            : e);
         setEvents((prev) => {
             const ev = prev.find((e) => e.id === eventId);
             if (ev && ev.decision !== "GRANT" && decision === "GRANT") setStats((s) => ({ ...s, grants: s.grants + 1, denies: Math.max(0, s.denies - 1) }));

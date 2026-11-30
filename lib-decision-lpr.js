@@ -313,10 +313,19 @@ async function evaluar(prisma, { chapa, instante, camino, camara = null, sinLeer
  * sombra, como antes: sólo cuando la chapa era del padrón.
  */
 async function reevaluar(prisma, { eventoId, chapa, camino }) {
-    const ev = await prisma.accessEvent.findUnique({ where: { id: eventoId }, select: { id: true, timestamp: true, decision: true, porque: true, details: true } });
+    const ev = await prisma.accessEvent.findUnique({ where: { id: eventoId }, select: { id: true, timestamp: true, decision: true, porque: true, details: true, plateDetected: true, credentialId: true } });
     if (!ev) return null;
     const limpiaChapa = limpia(chapa);
-    const r = await evaluar(prisma, { chapa: limpiaChapa, instante: ev.timestamp, camino, antes: ev.porque && typeof ev.porque === "object" ? ev.porque : null, decisionAnterior: ev.decision });
+    const porqueAntes = ev.porque && typeof ev.porque === "object" ? ev.porque : null;
+    const r = await evaluar(prisma, { chapa: limpiaChapa, instante: ev.timestamp, camino, antes: porqueAntes, decisionAnterior: ev.decision });
+    /* Corregir no pierde lo que se leyó (30/11, Nico: «se corrigen, sí, pero indicando que fue
+       corregida, sin perder lo que leyó»). Hasta acá corregir una matrícula PISABA la lectura: el
+       evento quedaba con la nueva y de la original no quedaba ni rastro. Ahora el porqué guarda qué
+       había leído la cámara, a qué se corrigió y quién lo hizo. Si se corrige dos veces, la que se
+       conserva es la primera: lo que leyó la cámara. Completar una NO_LEIDA no es una corrección
+       (no había lectura que perder), y volver a la lectura original la deja sin marca. */
+    const original = (porqueAntes && porqueAntes.corregida && limpia(porqueAntes.corregida.leida)) || (sinLectura(ev.plateDetected) ? null : limpia(ev.plateDetected));
+    if (original && original !== limpiaChapa) r.porque.corregida = { leida: original, a: limpiaChapa, por: camino === "MANUAL" ? "mano" : "omnivision" };
     const rechazada = r.regla === "lista-negra" || r.regla === "modo-lista-negra";
     return {
         ...r, previo: ev,
@@ -329,4 +338,44 @@ async function reevaluar(prisma, { eventoId, chapa, camino }) {
     };
 }
 
-module.exports = { evaluar, reevaluar, decidir, comoAntes, hechosDe, invitadoDe, porqueDe, barreraDeLectora, barreraDeServidor, unicaPrendida, olvidarAjuste, parecidas, sinLectura, AJUSTE };
+/** Las reglas que permiten por saber de QUIÉN es la matrícula (y no porque la cámara la tenga en su lista). */
+const POR_IDENTIDAD = new Set(["padron", "proveedor", "invitado"]);
+
+/**
+ * La cámara leyó una matrícula que no es de nadie, y OmniVision, mirando la MISMA foto por su
+ * cuenta, leyó otra parecida que sí es de alguien: es una mala lectura de la cámara, y se corrige
+ * sola (30/11, Nico: «¿esto puede ser automáticamente reconocido? Que la moderación manual sea
+ * mínima»).
+ *
+ * Por qué con OmniVision de juez y no por parecido solo. Medido en el lab sobre 30 días: que una
+ * desconocida se parezca a una matrícula del padrón pasa por casualidad casi tanto como por error
+ * (con un padrón de mentira —las mismas chapas con los dígitos corridos— salen 37 a 45 parecidas
+ * «firmes», contra 44 con el de verdad). El parecido solo no prueba nada. En cambio, que un segundo
+ * lector lea EXACTAMENTE la matrícula de un residente pasó 50 veces con el padrón de verdad y 0 o 1
+ * con los de mentira: eso sí es evidencia, y no necesita que nadie mire.
+ *
+ * Las cuatro condiciones, todas necesarias:
+ *   · el evento sigue con lo que leyó la cámara, denegado y sin dueño (no se pisa a un residente,
+ *     ni lo que un guardia cargó a mano, ni un evento que la cámara permitió con su lista);
+ *   · OmniVision leyó otra cosa que la cámara (si leyó lo mismo, la cámara leyó bien);
+ *   · las dos se parecen (hasta dos letras): si no, OmniVision leyó OTRO vehículo de la foto;
+ *   · la de OmniVision se permite por identidad —padrón, proveedor en horario, invitado exacto—.
+ * No abre nada: esto corre después, sobre el registro; el vehículo ya pasó o se fue.
+ */
+async function corregirPorRelectura(prisma, { eventoId, omni }) {
+    const leida = limpia(omni);
+    if (sinLectura(leida)) return { aplicar: false, motivo: "omnivision-sin-lectura" };
+    const ev = await prisma.accessEvent.findUnique({ where: { id: eventoId }, select: { plateDetected: true, decision: true, credentialId: true } });
+    if (!ev) return { aplicar: false, motivo: "sin-evento" };
+    const camara = limpia(ev.plateDetected);
+    if (sinLectura(camara)) return { aplicar: false, motivo: "la-camara-no-leyo" };
+    if (ev.decision === "GRANT" || ev.credentialId) return { aplicar: false, motivo: "el-evento-ya-es-de-alguien" };
+    if (camara === leida) return { aplicar: false, motivo: "coinciden" };
+    if (!parecidas(camara, leida)) return { aplicar: false, motivo: "no-se-parecen" };
+    const r = await reevaluar(prisma, { eventoId, chapa: leida, camino: "RELECTURA" });
+    if (!r) return { aplicar: false, motivo: "sin-evento" };
+    if (r.decision !== "GRANT" || !POR_IDENTIDAD.has(r.regla)) return { aplicar: false, motivo: r.regla === "lista-negra" ? "lista-negra" : "no-es-de-nadie", r };
+    return { aplicar: true, motivo: r.regla, r, camara: ev.plateDetected };
+}
+
+module.exports = { evaluar, reevaluar, corregirPorRelectura, decidir, comoAntes, hechosDe, invitadoDe, porqueDe, barreraDeLectora, barreraDeServidor, unicaPrendida, olvidarAjuste, parecidas, sinLectura, AJUSTE };
