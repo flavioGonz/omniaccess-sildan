@@ -161,20 +161,27 @@ export const CLAVE_DE_RELLENO = "OmniAccess-entra-por-vos-1";
  * valor) y manda Enter; si con Enter la página no mandó el ingreso, toca el botón. Nunca las dos
  * cosas: un ingreso de más es otra sesión abierta en el equipo, o un segundo intento fallido. Una
  * sola vez por carga; si la web ya está adentro, no hay campo de clave y no hace nada.
+ *
+ * Le va contando a la pantalla de OmniAccess que la contiene cómo va («ingresando», «adentro»,
+ * «rechazado»): con eso se tapa el formulario mientras se completa solo —Nico: «queda raro cuando
+ * me pide el login, se supone que lo llevamos automáticamente»— y, si el equipo rechaza la
+ * credencial, se dice eso en vez de dejar a la vista un formulario que no va a andar.
  */
 /** Un texto como literal de JavaScript dentro de una página: sin «<», para que nada pueda cerrar el guion antes de tiempo. */
 const enGuion = (t: string) => JSON.stringify(t).replace(/</g, "\\u003c");
 export function guionDeIngreso(usuario: string): string {
-    return `<script>(function(){if(window.__omniIngreso)return;window.__omniIngreso=1;var U=${enGuion(usuario)},C=${enGuion(CLAVE_DE_RELLENO)},n=0,salio=0;
-var ES=/\\/ISAPI\\/Security\\/sessionLogin(\\?|$)/i,ab=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){if(String(m).toUpperCase()==="POST"&&ES.test(String(u)))salio=1;return ab.apply(this,arguments)};
-if(window.fetch){var f0=window.fetch;window.fetch=function(u,o){if(o&&String(o.method).toUpperCase()==="POST"&&ES.test(String(u&&u.url||u)))salio=1;return f0.apply(this,arguments)}}
+    return `<script>(function(){if(window.__omniIngreso)return;window.__omniIngreso=1;var U=${enGuion(usuario)},C=${enGuion(CLAVE_DE_RELLENO)},n=0,salio=0,visto=0;
+function di(e,s){try{if(parent!==window)parent.postMessage({omniWebEquipo:e,status:s||0},location.origin)}catch(x){}}
+function fin(st,tx){var mal=st!==200||/<statusValue>\\s*(?!200)\\d/.test(String(tx||""));di(mal?"rechazado":"adentro",st)}
+var ES=/\\/ISAPI\\/Security\\/sessionLogin(\\?|$)/i,ab=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){if(String(m).toUpperCase()==="POST"&&ES.test(String(u))){salio=1;var x=this;x.addEventListener("loadend",function(){var t="";try{t=x.responseText}catch(e){}fin(x.status,t)})}return ab.apply(this,arguments)};
+if(window.fetch){var f0=window.fetch;window.fetch=function(u,o){var r=f0.apply(this,arguments);if(o&&String(o.method).toUpperCase()==="POST"&&ES.test(String(u&&u.url||u))){salio=1;r.then(function(q){q.clone().text().then(function(t){fin(q.status,t)},function(){fin(q.status,"")})},function(){fin(0,"")})}return r}}
 function ve(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=="hidden"}
 function pon(e,v){var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value");e.focus();d.set.call(e,v);["input","change","keyup"].forEach(function(t){e.dispatchEvent(new Event(t,{bubbles:true}))});e.blur()}
 function tecla(e,t){e.dispatchEvent(new KeyboardEvent(t,{bubbles:true,cancelable:true,key:"Enter",code:"Enter",keyCode:13,which:13}))}
 var t=setInterval(function(){if(++n>150){clearInterval(t);return}
 var cs=[].slice.call(document.querySelectorAll("input")).filter(ve),i=-1;for(var k=0;k<cs.length;k++)if(cs[k].type==="password"){i=k;break}
-if(i<1)return;var u=null;for(var j=i-1;j>=0;j--)if(/^(text|email|)$/.test(cs[j].type)){u=cs[j];break}if(!u)return;
-clearInterval(t);var p=cs[i];pon(u,U);pon(p,C);
+if(i<1){if(n===50&&!visto)di("adentro",0);return}var u=null;for(var j=i-1;j>=0;j--)if(/^(text|email|)$/.test(cs[j].type)){u=cs[j];break}if(!u)return;
+clearInterval(t);visto=1;di("ingresando",0);var p=cs[i];pon(u,U);pon(p,C);
 setTimeout(function(){p.focus();tecla(p,"keydown");tecla(p,"keypress");tecla(p,"keyup");
 setTimeout(function(){if(salio||!document.body.contains(p)||!ve(p))return;var caja=p.closest("form")||p.parentElement&&p.parentElement.parentElement&&p.parentElement.parentElement.parentElement||document.body;
 var b=[].slice.call(caja.querySelectorAll("button,input[type=button],input[type=submit],.login-btn,.btn")).filter(ve)[0];if(b)b.click()},1500)},300)},200)})();</script>`;

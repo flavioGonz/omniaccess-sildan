@@ -31,7 +31,7 @@ async function manejar(req: NextRequest): Promise<Response> {
     const encabezados: Record<string, string> = {};
     req.headers.forEach((v, k) => { encabezados[k] = v; });
     const conCuerpo = !["GET", "HEAD"].includes(req.method);
-    const r = await pedirAlEquipo(d, { metodo: req.method, ruta: camino + req.nextUrl.search, encabezados, cuerpo: conCuerpo ? Buffer.from(await req.arrayBuffer()) : null });
+    const r = await pedirAlEquipo(d, { metodo: req.method, ruta: camino + req.nextUrl.search, encabezados, cuerpo: conCuerpo ? Buffer.from(await req.arrayBuffer()) : null }, { manual: pase.manual });
     const h = new Headers();
     for (const [k, v] of r.encabezados) { try { h.append(k, v); } catch { /* un encabezado que el equipo mandó mal formado no rompe la respuesta */ } }
     const sinCuerpo = req.method === "HEAD" || r.status === 204 || r.status === 304;

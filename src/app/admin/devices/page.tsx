@@ -90,6 +90,7 @@ import { Calibrador, type ModuloId } from "@/components/calibrador/Calibrador";
 import { ProvisionButton } from "@/components/ProvisionButton";
 import { HealthHistoryDialog } from "@/components/HealthHistoryDialog";
 import { ReadRateDialog } from "@/components/ReadRateDialog";
+import { AnfitrionWebEquipo, BotonWebEquipo } from "@/components/devices/WebEquipo";
 
 import {
     DropdownMenu,
@@ -869,6 +870,9 @@ export default function DevicesPage() {
                                                 </Button>
                                             )}
 
+                                            {/* La web del propio equipo, sin abrir su ficha (30/11, Nico: «un ícono en la fila, tipo internet»). */}
+                                            <BotonWebEquipo device={dev} tt="tt-grab" className="h-7 w-7 border border-border/50 bg-card/50" />
+
                                             {dev.deviceType === 'LPR_CAMERA' && dev.brand === 'HIKVISION' && (
                                                 <ProvisionButton deviceId={dev.id} deviceName={dev.name} onDone={() => handleRefreshStats(dev.id)} />
                                             )}
@@ -1042,8 +1046,14 @@ export default function DevicesPage() {
                                                 </span>
                                             </TableCell>
                                             <TableCell>
-                                                <p className="text-xs text-foreground font-mono">{dev.ip}</p>
-                                                <p className="text-[10px] text-muted-foreground font-mono">{dev.mac || h?.mac || '—'}</p>
+                                                <div className="flex items-center gap-1.5">
+                                                    <div>
+                                                        <p className="text-xs text-foreground font-mono">{dev.ip}</p>
+                                                        <p className="text-[10px] text-muted-foreground font-mono">{dev.mac || h?.mac || '—'}</p>
+                                                    </div>
+                                                    {/* La web del grabador, al lado de su dirección. */}
+                                                    <BotonWebEquipo device={dev} tt="tt-grab" className="h-7 w-7" />
+                                                </div>
                                             </TableCell>
                                             <TableCell>
                                                 {disks.length > 0 ? (
@@ -1188,6 +1198,9 @@ export default function DevicesPage() {
             {showReadRate && (
                 <ReadRateDialog onClose={() => setShowReadRate(false)} />
             )}
+
+            {/* La web de un equipo, a pantalla completa: la abren el ícono de la fila y la ficha (components/devices/WebEquipo). */}
+            <AnfitrionWebEquipo />
 
             {managingMemory && (
                 <DeviceMemoryDialog

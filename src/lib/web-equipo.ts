@@ -73,13 +73,24 @@ function texto(r: http.IncomingMessage, cuerpo: Buffer): string {
     try { return (r.headers["content-encoding"] === "gzip" ? zlib.gunzipSync(cuerpo) : cuerpo).toString("utf8"); } catch { return ""; }
 }
 
+/**
+ * Por qué rechazó, con lo que el propio equipo cuenta en la respuesta: si bloqueó al usuario y por
+ * cuánto, o cuántos intentos le quedan antes de bloquearlo.
+ */
+export function motivoDelRechazo(status: number, xml: string): string {
+    const n = (e: string) => { const m = xml.match(new RegExp(`<${e}>\\s*(\\d+)\\s*</${e}>`, "i")); return m ? Number(m[1]) : null; };
+    if (/<lockStatus>\s*lock\s*<\/lockStatus>/i.test(xml)) { const s = n("unlockTime"); return `el equipo tiene bloqueado al usuario${s ? ` por ${Math.ceil(s / 60)} min` : ""}`; }
+    const quedan = n("retryLoginTime");
+    return `no aceptó el usuario y la clave de la ficha${quedan != null ? `; ${quedan === 1 ? "le queda 1 intento" : `le quedan ${quedan} intentos`} antes de bloquear al usuario` : ""}${status !== 401 && status !== 200 ? ` (respondió ${status})` : ""}`;
+}
+
 const sinLargo = (h: [string, string][]) => h.filter(([k]) => !["content-length", "content-encoding"].includes(k.toLowerCase()));
 
 /**
  * Un pedido del navegador a la web del equipo. No tira por lo que conteste el equipo: un error de
  * red vuelve como 502 con un texto que se entiende.
  */
-export async function pedirAlEquipo(equipo: EquipoWeb, p: PedidoWeb): Promise<RespuestaWeb> {
+export async function pedirAlEquipo(equipo: EquipoWeb, p: PedidoWeb, opc: { /** Ingreso a mano: no se toca el ingreso ni la página; la clave la escribe la persona en la web del equipo. */ manual?: boolean } = {}): Promise<RespuestaWeb> {
     const metodo = p.metodo.toUpperCase();
     const usuario = equipo.username || "admin";
     const origen = `http://${equipo.ip}${equipo.httpPort && equipo.httpPort !== 80 ? `:${equipo.httpPort}` : ""}`;
@@ -93,11 +104,11 @@ export async function pedirAlEquipo(equipo: EquipoWeb, p: PedidoWeb): Promise<Re
     const m = memoria();
 
     // Paso 1 del ingreso: con el usuario del equipo, y se recuerda el desafío.
-    const esDesafio = metodo === "GET" && ES_DESAFIO.test(ruta);
+    const esDesafio = !opc.manual && metodo === "GET" && ES_DESAFIO.test(ruta);
     if (esDesafio) ruta = conUsuarioDelEquipo(ruta, usuario);
 
     // Paso 2: el resumen de la clave lo pone el servidor.
-    const esIngreso = metodo === "POST" && ES_INGRESO.test(ruta) && !ES_DESAFIO.test(ruta);
+    const esIngreso = !opc.manual && metodo === "POST" && ES_INGRESO.test(ruta) && !ES_DESAFIO.test(ruta);
     if (esIngreso) {
         const pausa = pausaDeIngreso(equipo.id);
         if (pausa) return cortar(423, `El equipo rechazó el ingreso hace poco (${pausa.motivo}). No se vuelve a intentar hasta dentro de ${Math.ceil((pausa.hasta - Date.now()) / 60_000)} min, para no bloquear a OmniAccess en el equipo. Revisá la clave en su ficha.`);
@@ -131,11 +142,14 @@ export async function pedirAlEquipo(equipo: EquipoWeb, p: PedidoWeb): Promise<Re
         }
         if (esIngreso) {
             const b = await entero(r, 200_000);
-            if (!ingresoAceptado(status, texto(r, b))) m.pausas.set(equipo.id, { hasta: Date.now() + PAUSA_MS, motivo: status === 200 ? "clave o usuario no aceptados" : `respondió ${status}` });
+            const xml = texto(r, b), bien = ingresoAceptado(status, xml);
+            if (!bien) m.pausas.set(equipo.id, { hasta: Date.now() + PAUSA_MS, motivo: motivoDelRechazo(status, xml) });
+            // Sin cuerpos ni claves: sólo qué equipo y qué contestó. Es lo que hay para mirar cuando «no entra».
+            console.log(`[web-equipo] ingreso a «${equipo.name}»: ${bien ? "aceptado" : `RECHAZADO (${motivoDelRechazo(status, xml)})`}`);
             return { status, encabezados: vuelta, cuerpo: b };
         }
         // La página de entrada: con el guion que completa el ingreso.
-        if (metodo === "GET" && status === 200 && ES_ENTRADA.test(p.ruta) && /text\/html/i.test(String(r.headers["content-type"] || ""))) {
+        if (!opc.manual && metodo === "GET" && status === 200 && ES_ENTRADA.test(p.ruta) && /text\/html/i.test(String(r.headers["content-type"] || ""))) {
             const b = await entero(r);
             const html = conGuion(texto(r, b), guionDeIngreso(usuario));
             return { status, encabezados: [...sinLargo(vuelta), ["cache-control", "no-store"]], cuerpo: Buffer.from(html, "utf8") };

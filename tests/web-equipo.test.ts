@@ -215,3 +215,42 @@ test("intermediario: un equipo que no contesta vuelve como error que se entiende
     assert.equal(r.status, 502);
     assert.match((await cuerpoDe(r.cuerpo)).toString(), /No se pudo hablar con el equipo/);
 });
+
+// ── Lo que salió de la primera prueba de Nico: decir por qué no entra, y poder ingresar a mano ──
+import { motivoDelRechazo } from "@/lib/web-equipo";
+
+test("el porqué del rechazo sale de lo que cuenta el propio equipo", () => {
+    assert.equal(motivoDelRechazo(401, "<SessionLogin><statusValue>401</statusValue><lockStatus>unlock</lockStatus><retryLoginTime>4</retryLoginTime></SessionLogin>"),
+        "no aceptó el usuario y la clave de la ficha; le quedan 4 intentos antes de bloquear al usuario");
+    assert.equal(motivoDelRechazo(401, "<x><retryLoginTime>1</retryLoginTime></x>"), "no aceptó el usuario y la clave de la ficha; le queda 1 intento antes de bloquear al usuario");
+    assert.equal(motivoDelRechazo(401, "<SessionLogin><lockStatus>lock</lockStatus><unlockTime>1500</unlockTime></SessionLogin>"), "el equipo tiene bloqueado al usuario por 25 min");
+    assert.equal(motivoDelRechazo(401, ""), "no aceptó el usuario y la clave de la ficha");
+    assert.equal(motivoDelRechazo(503, ""), "no aceptó el usuario y la clave de la ficha (respondió 503)");
+});
+
+test("el guion le cuenta a la pantalla cómo va el ingreso, sólo a su propio sitio", () => {
+    const js = guionDeIngreso("admin");
+    for (const palabra of ["ingresando", "adentro", "rechazado"]) assert.ok(js.includes(`"${palabra}"`), palabra);
+    assert.ok(js.includes("postMessage") && js.includes("location.origin"), "el mensaje va sólo al sitio que contiene el marco");
+});
+
+test("ingreso a mano: el intermediario no toca el ingreso ni la página", async () => {
+    const c = await camaraDeMentira();
+    try {
+        const p = await pedirAlEquipo(c.equipo, { metodo: "GET", ruta: "/doc/index.html", encabezados: {}, cuerpo: null }, { manual: true });
+        assert.ok(!(await cuerpoDe(p.cuerpo)).toString().includes("__omniIngreso"), "sin guion: el formulario lo completa la persona");
+        // El desafío se pide con el usuario que escribió la persona, y el ingreso viaja como lo armó su navegador.
+        const d = await pedirAlEquipo(c.equipo, { metodo: "GET", ruta: "/ISAPI/Security/sessionLogin/capabilities?username=admin", encabezados: {}, cuerpo: null }, { manual: true });
+        const des = leerDesafio((await cuerpoDe(d.cuerpo)).toString())!;
+        const resumen = claveDeSesion(CLAVE, USUARIO, des);
+        const cuerpo = Buffer.from(`<SessionLogin><userName>admin</userName><password>${resumen}</password><sessionID>${des.sessionID}</sessionID></SessionLogin>`);
+        const r = await pedirAlEquipo(c.equipo, { metodo: "POST", ruta: "/ISAPI/Security/sessionLogin?timeStamp=1", encabezados: {}, cuerpo }, { manual: true });
+        assert.equal(r.status, 200);
+        assert.equal(c.vistos.find((v) => v.metodo === "POST")!.cuerpo, cuerpo.toString(), "llegó al equipo sin tocar");
+        // Y una clave mal escrita a mano no deja a OmniAccess en pausa: el intento fue de la persona.
+        const d2 = leerDesafio((await cuerpoDe((await pedirAlEquipo(c.equipo, { metodo: "GET", ruta: "/ISAPI/Security/sessionLogin/capabilities?username=admin", encabezados: {}, cuerpo: null }, { manual: true })).cuerpo)).toString())!;
+        const mal = await pedirAlEquipo(c.equipo, { metodo: "POST", ruta: "/ISAPI/Security/sessionLogin", encabezados: {}, cuerpo: Buffer.from(`<SessionLogin><userName>admin</userName><password>mal</password><sessionID>${d2.sessionID}</sessionID></SessionLogin>`) }, { manual: true });
+        assert.equal(mal.status, 401);
+        assert.equal(pausaDeIngreso(c.equipo.id), null);
+    } finally { await c.cerrar(); }
+});

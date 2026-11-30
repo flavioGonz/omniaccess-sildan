@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { WebEquipo } from "@/components/devices/WebEquipo";
+import { abrirWebEquipo } from "@/components/devices/WebEquipo";
 import { Tooltip } from "react-tooltip";
 import {
     Camera, Radar, HardDrive, Network, MapPin, Rocket, ScanSearch, Check, X, AlertTriangle, Info,
@@ -402,8 +402,6 @@ export function CajonDispositivo({ device, groups = [], onSuccess, open, onOpenC
     const esEdicion = !!device;
     const [paso, setPaso] = useState(0);
     const [hacia, setHacia] = useState(1);
-    /** La web del propio equipo, abierta dentro de OmniAccess (components/devices/WebEquipo). */
-    const [verWeb, setVerWeb] = useState(false);
 
     const blanco = useCallback(() => ({
         deviceType: (device?.deviceType || "") as Tipo | "",
@@ -1166,10 +1164,11 @@ export function CajonDispositivo({ device, groups = [], onSuccess, open, onOpenC
                                 {bloqueBusquedaGrabacion}
                             </Bloque>
                         )}
-                        {/* La web del propio equipo, sin salir de OmniAccess (30/11, components/devices/WebEquipo). */}
+                        {/* La web del propio equipo, sin salir de OmniAccess (30/11, components/devices/WebEquipo). Se abre
+                            colgada de la página y la ficha se cierra: adentro de la ficha, un clic en la web la cerraba. */}
                         {device?.id && device.brand === "HIKVISION" && (
                             <Bloque titulo="Web del equipo" icono={Globe} ayuda="La web de configuración del propio equipo, dentro de OmniAccess. OmniAccess ingresa con la clave guardada en esta ficha; la clave no llega al navegador. En prueba.">
-                                <button type="button" onClick={() => setVerWeb(true)}
+                                <button type="button" onClick={() => { abrirWebEquipo({ id: device.id, name: device.name }); onOpenChange(false); }}
                                     className="flex w-full items-center gap-3 rounded-[10px] border border-border p-3 text-left transition-colors hover:border-[var(--accion)] hover:bg-[color-mix(in_oklab,var(--accion)_5%,transparent)]">
                                     <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground"><Globe size={15} /></span>
                                     <span className="min-w-0 flex-1">
@@ -1178,7 +1177,6 @@ export function CajonDispositivo({ device, groups = [], onSuccess, open, onOpenC
                                     </span>
                                     <span className="chip-info shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-bold">En prueba</span>
                                 </button>
-                                {verWeb && <WebEquipo device={{ id: device.id, name: device.name }} onClose={() => setVerWeb(false)} />}
                             </Bloque>
                         )}
                         {/*
