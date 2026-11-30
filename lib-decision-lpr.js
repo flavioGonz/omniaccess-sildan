@@ -373,12 +373,12 @@ async function evaluar(prisma, { chapa, instante, camino, camara = null, sinLeer
  * quien no se valida (lista negra, modo lista negra), no se prueba con las alternativas. En
  * sombra, como antes: sólo cuando la chapa era del padrón.
  */
-async function reevaluar(prisma, { eventoId, chapa, camino }) {
+async function reevaluar(prisma, { eventoId, chapa, camino, lectura = null }) {
     const ev = await prisma.accessEvent.findUnique({ where: { id: eventoId }, select: { id: true, timestamp: true, decision: true, porque: true, details: true, plateDetected: true, credentialId: true } });
     if (!ev) return null;
     const limpiaChapa = limpia(chapa);
     const porqueAntes = ev.porque && typeof ev.porque === "object" ? ev.porque : null;
-    const r = await evaluar(prisma, { chapa: limpiaChapa, instante: ev.timestamp, camino, antes: porqueAntes, decisionAnterior: ev.decision });
+    const r = await evaluar(prisma, { chapa: limpiaChapa, instante: ev.timestamp, camino, antes: porqueAntes, decisionAnterior: ev.decision, lectura });
     /* Corregir no pierde lo que se leyó (30/11, Nico: «se corrigen, sí, pero indicando que fue
        corregida, sin perder lo que leyó»). Hasta acá corregir una matrícula PISABA la lectura: el
        evento quedaba con la nueva y de la original no quedaba ni rastro. Ahora el porqué guarda qué
@@ -387,7 +387,10 @@ async function reevaluar(prisma, { eventoId, chapa, camino }) {
        (no había lectura que perder), y volver a la lectura original la deja sin marca. */
     /* Reevaluar arma un porqué nuevo: lo que ya se sabía de la lectura de la cámara y de las
        repeticiones que absorbió el evento es del MOMENTO del paso, y se conserva. */
-    if (porqueAntes && porqueAntes.lectura && !r.porque.lectura) r.porque.lectura = porqueAntes.lectura;
+    /* `lectura`: con qué leyó quien reevalúa. Sólo vale cuando la cámara no había leído nada
+       (OmniVision completa una sin lectura): si la cámara leyó, lo que se conserva es lo suyo, y la
+       confianza de quien corrige va en la corrección. */
+    if (porqueAntes && porqueAntes.lectura) r.porque.lectura = porqueAntes.lectura;
     if (porqueAntes && porqueAntes.antirrebote) r.porque.antirrebote = porqueAntes.antirrebote;
     const original = (porqueAntes && porqueAntes.corregida && limpia(porqueAntes.corregida.leida)) || (sinLectura(ev.plateDetected) ? null : limpia(ev.plateDetected));
     if (original && original !== limpiaChapa) r.porque.corregida = { leida: original, a: limpiaChapa, por: camino === "MANUAL" ? "mano" : "omnivision" };

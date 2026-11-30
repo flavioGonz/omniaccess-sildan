@@ -286,8 +286,10 @@ function iniciar({ prisma, subir, ajuste, log, vision, activa, permitidas = () =
      */
     async function validarPorPadron(id, mejor, otras) {
         const candidatas = [mejor, ...(otras || []).filter((o) => (o.confianza || 0) >= ALTERNATIVA_MIN)].filter(Boolean).map((o) => String(o.plate || "").toUpperCase().replace(/[^A-Z0-9]/g, "")).filter(Boolean);
+        // Con qué confianza leyó OmniVision cada candidata: va al porqué del evento (la cámara no leyó nada).
+        const confianzaDe = new Map([mejor, ...(otras || [])].filter(Boolean).map((o) => [String(o.plate || "").toUpperCase().replace(/[^A-Z0-9]/g, ""), o.confianza != null ? Math.round(o.confianza * 100) : null]).reverse());
         for (const plate of [...new Set(candidatas)]) {
-            const r = await reevaluar(prisma, { eventoId: id, chapa: plate, camino: "RELECTURA" });
+            const r = await reevaluar(prisma, { eventoId: id, chapa: plate, camino: "RELECTURA", lectura: { lector: "omnivision", confianza: confianzaDe.get(plate) } });
             if (!r) return null;
             if (r.noSeguir) {
                 log(`relectura: ${plate} no se valida (${r.regla})`);

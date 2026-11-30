@@ -355,6 +355,13 @@ test("la lectura queda en el porqué: quién leyó, con qué confianza y qué ca
     // Y la corrección por OmniVision lleva con qué confianza leyó la suya.
     const c = await corregirPorRelectura(conRegla(baseDeMentira({ credenciales: [CRED], eventos: [eventoSinLeer({ plateDetected: "SBA1081" })] }), false).prisma, { eventoId: "ev1", omni: "SBA1001", confianza: 91 });
     assert.deepEqual(c.r?.porque.corregida, { leida: "SBA1081", a: "SBA1001", por: "omnivision", confianza: 91 });
+    // OmniVision completa una que la cámara no leyó: ahí «con qué se leyó» es lo de OmniVision.
+    const completa = await reevaluar(conRegla(baseDeMentira({ credenciales: [CRED], eventos: [eventoSinLeer()] }), false).prisma, { eventoId: "ev1", chapa: "SBA1001", camino: "RELECTURA", lectura: { lector: "omnivision", confianza: 87 } });
+    assert.deepEqual(completa?.porque.lectura, { lector: "omnivision", confianza: 87 });
+    assert.equal(fraseDelPorque(completa?.porque).lectura, "OmniVision la leyó con 87 % de confianza.");
+    // …pero si la cámara había leído, se conserva lo de la cámara aunque quien reevalúa mande lo suyo.
+    const pisa = await reevaluar(conRegla(baseDeMentira({ credenciales: [CRED], eventos: [ev] }), false).prisma, { eventoId: "ev1", chapa: "SBA1001", camino: "RELECTURA", lectura: { lector: "omnivision", confianza: 87 } });
+    assert.deepEqual(pisa?.porque.lectura, { lector: "camara", confianza: 88 });
 });
 
 test("una lectura repetida se le anota al evento que ya estaba, con la capa de antirrebote que actuó", async () => {
