@@ -602,6 +602,7 @@ test("frase: cada regla dice por qué, de quién es, cómo llegó y qué pasó c
     // Lo que ya quedó guardado mal no se muestra mal: un 0 no es una confianza, y sin matrícula no hay lectura.
     assert.equal(fraseDelPorque(pq({ lectura: { lector: "camara", confianza: 0 } })).lectura, null);
     assert.equal(fraseDelPorque(pq({ regla: "sin-lectura", lectura: { lector: "camara", confianza: 85 } })).lectura, null);
+    assert.equal(fraseDelPorque(pq({ regla: "sin-lectura" })).camino, "La lectora de la cámara (ANPR) avisó el paso, sin matrícula.", "no dice «la leyó» de algo que no se leyó");
     assert.equal(fraseDelPorque(pq({})).lectura, null);
     // Qué carácter cambió en una corrección, y con qué confianza leyó OmniVision la suya.
     assert.match(fraseDelPorque(pq({ corregida: { leida: "SBA1081", a: "SBA1001", por: "omnivision", confianza: 91 } })).correccion || "", /con 91 % de confianza\. Cambió el 6\.º carácter \(8 → 0\)\. La lectura original queda guardada\.$/);

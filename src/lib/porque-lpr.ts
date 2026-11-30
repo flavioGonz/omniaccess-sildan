@@ -224,7 +224,9 @@ export function fraseDelPorque(crudo: unknown): FrasePorque {
         regla: REGLA_DICE[p.regla],
         frase: fraseDeRegla(p.regla, p.de || null, unica),
         // Corregida por OmniVision: la cámara SÍ había leído, así que «la cámara no la leyó» sería falso.
-        camino: p.camino === "RELECTURA" && p.corregida ? "OmniVision releyó la foto del evento." : p.camino && CAMINO_DICE[p.camino] ? CAMINO_DICE[p.camino] : null,
+        // Sin lectura: «la leyó la lectora» al lado de «no se leyó la matrícula» se contradice. La lectora avisó, no leyó.
+        camino: p.regla === "sin-lectura" ? (p.camino === "ANPR" ? "La lectora de la cámara (ANPR) avisó el paso, sin matrícula." : p.camino === "RTSP" ? "OmniVision vio el paso en el video de la cámara, sin matrícula." : null)
+            : p.camino === "RELECTURA" && p.corregida ? "OmniVision releyó la foto del evento." : p.camino && CAMINO_DICE[p.camino] ? CAMINO_DICE[p.camino] : null,
         barrera,
         avisos,
         correccion: p.corregida?.leida && p.corregida.a
