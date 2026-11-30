@@ -163,3 +163,34 @@ test("una parada de la red mientras se aceleraba (todavía sobraba mucho) se sig
     r.aceptar();
     assert.equal(r.sobraMs(fin), 0);
 });
+
+// ───────── El análisis que llega de a ráfagas ─────────
+import { sostenDeHuecos, SOSTEN_MIN_MS, SOSTEN_MAX_MS } from "@/lib/siluetas-sincronia";
+
+test("canal parejo: la silueta se sostiene una fracción de segundo, como antes", () => {
+    const s = sostenDeHuecos();
+    assert.equal(s.cuantoMs(), SOSTEN_MIN_MS, "sin llegadas no hay ritmo que medir");
+    for (let t = 0; t < 10_000; t += 100) s.llego(t);
+    assert.equal(s.cuantoMs(), SOSTEN_MIN_MS);
+});
+
+test("canal de a ráfagas: se sostiene lo que dura el hueco entre una y otra, con margen", () => {
+    const s = sostenDeHuecos();
+    // Ráfagas de 10 análisis seguidos y 2 s sin nada, como llegan las interiores del lab.
+    let t = 0;
+    for (let r = 0; r < 5; r++) { for (let i = 0; i < 10; i++) { s.llego(t); t += 80; } t += 2000; }
+    const ms = s.cuantoMs();
+    assert.ok(ms >= 2080 && ms <= SOSTEN_MAX_MS, String(ms));
+});
+
+test("un corte largo no es ritmo, hay tope, y lo viejo se olvida", () => {
+    const s = sostenDeHuecos();
+    s.llego(0); s.llego(100); s.llego(30_000); s.llego(30_100);
+    assert.equal(s.cuantoMs(), SOSTEN_MIN_MS, "treinta segundos sin análisis fue un corte, no el ritmo del canal");
+    const b = sostenDeHuecos();
+    b.llego(0); b.llego(5_000); b.llego(10_000);
+    assert.equal(b.cuantoMs(), SOSTEN_MAX_MS, "por más hueco que haya, no se sostiene más que el tope");
+    // El enlace mejoró: veinte segundos después ya no se sostiene de más.
+    for (let t = 10_100; t < 40_000; t += 100) b.llego(t);
+    assert.equal(b.cuantoMs(), SOSTEN_MIN_MS);
+});

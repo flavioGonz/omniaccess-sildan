@@ -1,6 +1,7 @@
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+import { conMismaFuente } from "@/lib/go2rtc-fuentes";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { esRequerida } from "@/lib/min-interior";
@@ -82,13 +83,18 @@ async function canalesDe(nvr: { id: string; ip: string; username: string | null;
     }, { ok: false, channels: [], pendiente: true });
 }
 
-async function streamsEnGo2rtc(): Promise<Set<string> | null> {
+/** Los nombres de los streams, y cuáles tienen la alta calidad en el mismo flujo que el subflujo (lib/go2rtc-fuentes). */
+type Streams = Set<string> & { mismaFuente?: Set<string> };
+async function streamsEnGo2rtc(): Promise<Streams | null> {
     try {
         const c = new AbortController(); const t = setTimeout(() => c.abort(), 4000);
         const r = await fetch(`${GO2RTC}/api/streams`, { cache: "no-store", signal: c.signal });
         clearTimeout(t);
         if (!r.ok) return null;
-        return new Set(Object.keys(await r.json()));
+        const j = await r.json();
+        const nombres: Streams = new Set(Object.keys(j));
+        nombres.mismaFuente = conMismaFuente(j);
+        return nombres;
     } catch { return null; }
 }
 
@@ -102,6 +108,8 @@ export type CanalPared = {
     online: boolean | null;
     /** Nombre del stream en go2rtc; el HD es `${stream}_hd`. */
     stream: string;
+    /** La alta calidad es el mismo flujo de la cámara que el subflujo: no hay otro que abrir (lib/go2rtc-fuentes). */
+    hdIgual?: boolean;
     /** Si es un equipo de OmniAccess: sus detecciones llegan con este id. */
     equipoId: string | null;
     /** El área de Dispositivos (la del equipo; un canal sin equipo toma la de su NVR). Para filtrar la pared. */
@@ -309,6 +317,7 @@ export async function GET() {
     marcar("go2rtc", tReg);
 
     // Lo que vio OmniVision en las capturas de las detecciones en curso (pocas: las de 2 minutos).
+    if (streams?.mismaFuente?.size) for (const c of canales) if (streams.mismaFuente.has(c.stream)) c.hdIgual = true;
     const enCurso = canales.map((c) => c.alerta?.id).filter(Boolean) as string[];
     if (enCurso.length) {
         const v = await verificacionesDe(enCurso, geoms).catch(() => new Map());

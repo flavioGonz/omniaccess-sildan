@@ -228,3 +228,48 @@ export function ritmoParaAtraso(sobraS: number, ritmoActual: number): number | n
     // En el medio se sigue acelerado si se venía acelerando: sin esto, el ritmo cambiaría en cada medición alrededor del borde.
     return ritmoActual > 1 ? RITMO_AL_DIA : 1;
 }
+
+/* ───────── Cuando el análisis llega de a ráfagas ───────── */
+
+/**
+ * Cuánto se sostiene la última silueta cuando para el instante que muestra el video no hay análisis
+ * (30/11, Nico, con una cámara que llega por un enlace con pérdida: «aparece y desaparece la
+ * silueta, y el menú del objeto se cierra solo»).
+ *
+ * Medido en el lab ese día: en 4 de las 6 LPR interiores el video llega de a ráfagas, con huecos de
+ * 1 a 3 segundos entre una y otra (las lectoras cableadas, ninguno de más de 0,8 s). El análisis
+ * lee ese mismo flujo: recibe los cuadros de una ráfaga todos juntos y después nada. Con la regla
+ * de siempre («sin un análisis a menos de HUECO_MS, no se dibuja») la silueta se borraba en cada
+ * hueco y volvía con la ráfaga siguiente.
+ *
+ * Qué se hace: se mira cada cuánto llegan los análisis de ESTE canal, y si viene llegando con
+ * huecos, la última silueta se sostiene lo que dura el mayor hueco reciente (más un margen). En un
+ * canal que llega parejo eso es una fracción de segundo —como antes: una silueta vieja sobre una
+ * calle vacía es peor que ninguna—; en uno que llega de a ráfagas, lo que tarda la siguiente.
+ * Nunca más de SOSTEN_MAX_MS, y un corte largo no cuenta como ritmo.
+ */
+export const SOSTEN_MIN_MS = 250;
+export const SOSTEN_MAX_MS = 2800;
+/** Sobre cuánto tiempo de llegadas se mira el ritmo, y desde cuánto un hueco ya no es ritmo sino un corte. */
+const SOSTEN_VENTANA_MS = 20_000;
+const SOSTEN_CORTE_MS = 6_000;
+const SOSTEN_MARGEN = 1.2;
+
+export function sostenDeHuecos() {
+    let llegadas: number[] = [];
+    return {
+        /** Llegó un análisis, a esta hora del navegador. */
+        llego(ahora: number) {
+            llegadas.push(ahora);
+            const viejo = ahora - SOSTEN_VENTANA_MS;
+            if (llegadas[0] < viejo) llegadas = llegadas.filter((t) => t >= viejo);
+        },
+        /** Cuánto se sostiene la última silueta en un hueco, según cómo viene llegando el canal. */
+        cuantoMs(): number {
+            let mayor = 0;
+            for (let i = 1; i < llegadas.length; i++) { const h = llegadas[i] - llegadas[i - 1]; if (h < SOSTEN_CORTE_MS && h > mayor) mayor = h; }
+            return Math.max(SOSTEN_MIN_MS, Math.min(SOSTEN_MAX_MS, Math.round(mayor * SOSTEN_MARGEN)));
+        },
+        vaciar() { llegadas = []; },
+    };
+}

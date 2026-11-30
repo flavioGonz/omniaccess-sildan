@@ -4,7 +4,7 @@ import { lineasDe, zonasDe } from "@/lib/geom-intrusion";
 import { useEffect, useRef, useState } from "react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import type { Disposicion } from "@/lib/monitor/disposiciones";
-import { colaDeSiluetas, ritmoParaAtraso, primerDatoDeVideo, relojDeAtraso } from "@/lib/siluetas-sincronia";
+import { colaDeSiluetas, ritmoParaAtraso, primerDatoDeVideo, relojDeAtraso, sostenDeHuecos } from "@/lib/siluetas-sincronia";
 import { cn } from "@/lib/utils";
 
 /** Lo que trae /api/monitor/camaras de cada canal (ver la ruta para el porqué de cada campo). */
@@ -27,6 +27,8 @@ export type Punto = { x: number; y: number };
 export type Canal = {
     clave: string; nombre: string; nvrId: string | null; nvr: string | null; ch: number | null; online: boolean | null;
     stream: string; equipoId: string | null; alerta: Alerta | null;
+    /** La alta calidad es el mismo flujo de la cámara que el subflujo (lib/go2rtc-fuentes): no se abre dos veces. */
+    hdIgual?: boolean;
     /** Área de Dispositivos (la del equipo o la de su NVR). */
     areaId?: string | null;
     funcion: "intrusion" | "lpr" | null; geom: { line: Punto[]; field: Punto[] } | null; ultima: Alerta | null; lecturas: Lectura[];
@@ -127,6 +129,9 @@ function anotarCorte(src: string, motivo: string) {
         (w.__vivoCortes ||= []).push({ t: new Date().toISOString(), stream: decodeURIComponent(stream), motivo });
         if (w.__vivoCortes.length > 100) w.__vivoCortes.shift();
         console.info(`[vivo] ${decodeURIComponent(stream)}: se reconecta (${motivo})`);
+        /* Y al servidor (30/11): los cortes quedaban sólo en la pestaña de quien miraba, y cuando Nico dijo
+           «se trancan» no había de dónde leer por qué. Un aviso suelto, sin esperar respuesta. */
+        try { navigator.sendBeacon?.("/api/monitor/camaras/corte", new Blob([JSON.stringify({ stream: decodeURIComponent(stream), motivo })], { type: "application/json" })); } catch { /* sin aviso, el video sigue */ }
     } catch { /* anotar no puede romper el video */ }
 }
 
@@ -412,6 +417,8 @@ export function useSiluetasEnVivo(stream: string | null, activo: boolean, atraso
         setAnalisis(null); setMs(null);
         setEstado("conectando");
         const cola = colaDeSiluetas<{ analisis: any; ms: number }>();
+        // Cómo viene llegando el análisis de este canal: de eso sale cuánto se sostiene una silueta en un hueco.
+        const sosten = sostenDeHuecos();
         let es: EventSource | null = null;
         const abrir = () => {
             es = new EventSource(`/api/monitor/camaras/siluetas?stream=${encodeURIComponent(stream)}${conChapas ? "&chapas=1" : ""}`);
@@ -421,6 +428,7 @@ export function useSiluetasEnVivo(stream: string | null, activo: boolean, atraso
             es.addEventListener("cuadro", (e: MessageEvent) => {
                 const d = JSON.parse(e.data);
                 cola.llegar(Number(d.t) || Date.now(), Number(d.ms) || 0, { analisis: d.analisis, ms: d.ms }, Date.now());
+                sosten.llego(Date.now());
                 setEstado("vivo");
             });
             es.onerror = () => { if (es?.readyState === EventSource.CLOSED) { setEstado("error"); } };
@@ -430,14 +438,28 @@ export function useSiluetasEnVivo(stream: string | null, activo: boolean, atraso
         // (a lo sumo diez veces por segundo, igual que antes). Con la pestaña oculta el navegador no
         // llama y no se gasta nada.
         let raf = 0, mostrado: { analisis: any; ms: number } | null = null;
+        /** El último análisis de verdad que se mostró, y hasta cuándo se lo sostiene si hay un hueco. */
+        let ultimo: { analisis: any; ms: number } | null = null, ultimoEn = 0;
+        /** «Nada a la vista», con la forma del último análisis: la capa sigue montada (y con ella el objeto tocado y su menú). */
+        let vacio: { analisis: any; ms: number } | null = null;
         const paso = () => {
-            const e = cola.elegir(Date.now(), atraso.current?.() ?? null);
-            const toca = e ? e.dato : null;
-            if (toca !== mostrado) { mostrado = toca; setAnalisis(toca ? toca.analisis : null); if (toca) setMs(toca.ms); }
+            const ahora = Date.now();
+            const e = cola.elegir(ahora, atraso.current?.() ?? null);
+            let toca = e ? e.dato : null;
+            if (toca) { ultimo = toca; ultimoEn = ahora; vacio = null; }
+            else if (ultimo) {
+                /* Un hueco (lib/siluetas-sincronia, sostenDeHuecos): el canal llega de a ráfagas, o el video se
+                   detuvo a juntar datos. La última silueta se sostiene lo que viene durando el hueco en este
+                   canal; después se borra, pero la capa no se desmonta: desmontarla soltaba el objeto tocado
+                   y le cerraba el menú. */
+                if (ahora - ultimoEn <= sosten.cuantoMs()) toca = ultimo;
+                else toca = vacio ||= { analisis: { ...ultimo.analisis, objetos: [] }, ms: ultimo.ms };
+            }
+            if (toca !== mostrado) { mostrado = toca; setAnalisis(toca ? toca.analisis : null); if (toca && toca !== vacio) setMs(toca.ms); }
             raf = requestAnimationFrame(paso);
         };
         raf = requestAnimationFrame(paso);
-        return () => { cancelAnimationFrame(raf); cola.vaciar(); es?.close(); };
+        return () => { cancelAnimationFrame(raf); cola.vaciar(); sosten.vaciar(); es?.close(); };
     }, [stream, activo, conChapas]);
     return { analisis, ms, estado };
 }

@@ -1,6 +1,7 @@
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+import { conMismaFuente } from "@/lib/go2rtc-fuentes";
 import { spawn } from "child_process";
 import { NextRequest, NextResponse } from "next/server";
 import { autorizarMonitor } from "@/lib/monitor/servidor";
@@ -74,6 +75,21 @@ const PUNTOS_SILUETA_MAX = 60;
 const NOMBRE_STREAM = /^(lpr|face)_[\w-]{1,100}$/;
 
 let sesiones = 0;
+
+/** ¿La alta calidad de este canal es el mismo flujo que su subflujo? (lib/go2rtc-fuentes). Se pregunta a go2rtc, a lo sumo una vez por minuto. */
+const GO2RTC_API = (process.env.GO2RTC_API || "http://127.0.0.1:1984").replace(/\/$/, "");
+let fuentes: { al: number; iguales: Set<string> } = { al: 0, iguales: new Set() };
+async function esUnSoloFlujo(stream: string): Promise<boolean> {
+    if (Date.now() - fuentes.al > 60_000) {
+        try {
+            const c = new AbortController(); const t = setTimeout(() => c.abort(), 3000);
+            const r = await fetch(`${GO2RTC_API}/api/streams`, { cache: "no-store", signal: c.signal });
+            clearTimeout(t);
+            fuentes = { al: Date.now(), iguales: r.ok ? conMismaFuente(await r.json()) : fuentes.iguales };
+        } catch { fuentes = { ...fuentes, al: Date.now() - 50_000 }; }
+    }
+    return fuentes.iguales.has(stream);
+}
 
 /**
  * Matrículas en el vivo (`?chapas=1`; el porqué, lo medido y las reglas: lib/chapas-en-vivo).
@@ -242,6 +258,7 @@ export async function GET(req: NextRequest) {
         return new Response(`event: ocupado\ndata: ${JSON.stringify({ max: SESIONES_MAX })}\n\n`, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" } });
     }
     sesiones++;
+    const unSoloFlujo = conChapas ? await esUnSoloFlujo(stream) : false;
 
     const enc = new TextEncoder();
     let cerrado = false;
@@ -413,7 +430,8 @@ export async function GET(req: NextRequest) {
                     finally { leyendo = false; }
                 };
                 // Sólo los cuadros clave de la alta calidad: llegan cada uno o dos segundos y son los únicos que se decodifican.
-                ffHd = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-skip_frame", "nokey", "-i", `${GO2RTC_RTSP}/${stream}_hd`,
+                // Si la alta calidad es el mismo flujo que el subflujo, se lee del que ya está abierto: no se le pide otra sesión a la cámara.
+                ffHd = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-skip_frame", "nokey", "-i", `${GO2RTC_RTSP}/${stream}${unSoloFlujo ? "" : "_hd"}`,
                     "-an", "-vsync", "vfr", "-q:v", "3", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"], { stdio: ["ignore", "pipe", "ignore"] });
                 // Sin alta calidad (el canal no la tiene, o no abre) no hay matrículas; las siluetas siguen.
                 ffHd.on("error", () => { });

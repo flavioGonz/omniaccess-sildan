@@ -630,11 +630,14 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
     const sinLectura = sinLecturaHasta > 0;
     const msSil = useRef<number | null>(null);
     // HD convertido es varias veces más caro que el subflujo: sin H.265 se ve el subflujo convertido.
-    const enHd = h265 && hd && !fallo;
+    /* Esta cámara manda un solo flujo y ya es el de alta (una LPR interior: lib/go2rtc-fuentes). Abrirle
+       «la alta calidad» era abrirle otra sesión con lo mismo, por un enlace que a veces no da para una. */
+    const unSoloFlujo = !!c?.hdIgual;
+    const enHd = h265 && hd && !fallo && !unSoloFlujo;
     const m = alerta ? metaDe(alerta.tipo) : null;
     const ult = c?.ultima ? metaDe(c.ultima.tipo) : null;
     const foto = c ? fotoDe(c, 1280) : null;
-    const calidad = c?.online === false ? "sin señal en el NVR" : enHd ? (hdListo ? "alta calidad, directo" : "subflujo · abriendo la alta calidad…")
+    const calidad = c?.online === false ? "sin señal en el NVR" : unSoloFlujo && h265 ? "alta calidad, directo (flujo único)" : enHd ? (hdListo ? "alta calidad, directo" : "subflujo · abriendo la alta calidad…")
         : h265 ? (fallo && hd ? "subflujo, directo (la alta calidad no abrió)" : "subflujo, directo") : "subflujo convertido (este equipo no reproduce H.265 en alta)";
     const alternarLleno = () => { if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); else document.documentElement.requestFullscreen?.().then(() => { entreYo.current = true; }).catch(() => { }); };
 
@@ -686,7 +689,7 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
                       */}
                     <SiluetasDelVivo key={`${c.clave}-sil`} stream={c.online !== false ? c.stream : null} activo={verSiluetas && grabacion == null} atraso={atrasoDelVideo} tam={tamVideo}
                         geom={c.geom} hayAlerta={!!alerta} verGeom={verGeom} vis={vis} opciones={opcionesDeObjeto} alEstado={setEstadoSil} msRef={msSil}
-                        leerChapas={vis.chapas && enHd && hdListo} sinLectura={sinLectura} />
+                        leerChapas={vis.chapas && (unSoloFlujo ? sdListo : enHd && hdListo)} sinLectura={sinLectura} />
 
                     {grabacion == null && <PasoVisionCanal paso={pasoVision} nombre={c.nombre} foto={foto} grande alCerrar={alCerrarPaso} capa="z-0" />}
 
@@ -730,7 +733,7 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
                             )}
                             <span className="visor-panel rounded-full p-1 flex items-center gap-0.5">
                                 {h265 && c.online !== false && grabacion == null && (
-                                    <Icono onClick={() => { HD_CAIDOS.delete(c.clave); if (hdListoRef.current) setSdListo(false); setHd((x) => !x); setFallo(false); setHdListo(false); }} activo={enHd} titulo={enHd ? "Alta calidad · cambiar al subflujo, más liviano" : "Subflujo · cambiar a alta calidad"}>
+                                    <Icono onClick={() => { if (unSoloFlujo) return; HD_CAIDOS.delete(c.clave); if (hdListoRef.current) setSdListo(false); setHd((x) => !x); setFallo(false); setHdListo(false); }} activo={enHd || (unSoloFlujo && h265)} titulo={unSoloFlujo ? "Esta cámara manda un solo flujo, y es el de alta calidad: no hay otro para cambiar" : enHd ? "Alta calidad · cambiar al subflujo, más liviano" : "Subflujo · cambiar a alta calidad"}>
                                         <span className="text-[11px] font-bold tracking-wide">{enHd ? "HD" : "SD"}</span>
                                     </Icono>
                                 )}
