@@ -95,7 +95,9 @@ export type Degradacion = {
     base: number | null; reciente: number | null; suba: number | null;
     /** La suba que hacía falta para avisar (puntos). */
     umbral: number | null;
-    /** ¿Volvió a lo suyo? Es lo que cierra un aviso abierto (con margen, para que no titile). */
+    /** Los dos umbrales con los que se midió (sostenida y golpe): es lo que se congela al abrir el aviso. */
+    umbrales: { sostenida: number; golpe: number } | null;
+    /** ¿Volvió a lo suyo? Dos días seguidos cerca de la base: es lo que cierra un aviso abierto. */
     recuperada: boolean;
     /** Sobre cuántas capturas se midió lo reciente. */
     n: number;
@@ -106,9 +108,12 @@ export type Degradacion = {
  *
  * `dias`: los bloques de la cámara en UNA franja y UNA métrica, por día (el orden no importa; un
  * día sin capturas puede faltar). `hoy`: el día del barrio en curso, que está incompleto.
- * `baseCongelada`: mientras hay un aviso abierto se compara contra la base de cuando se abrió —si
- * no, a los pocos días lo degradado pasa a ser «lo habitual» y el aviso se cierra solo sin que
- * nadie haya limpiado el lente—.
+ * `congelada`: mientras hay un aviso abierto se compara contra la base Y los umbrales de cuando se
+ * abrió —si no, a los pocos días lo degradado pasa a ser «lo habitual» y el aviso se cierra solo
+ * sin que nadie haya limpiado el lente—. Los umbrales también, y no es un detalle: visto al probar
+ * la regla sobre la historia del lab, una cámara que pasó de 15 % a 43 % cerró su aviso a los cinco
+ * días sin haber mejorado, porque con la mitad de los días en 15 y la otra en 43 su «desvío
+ * habitual» se había triplicado, y contra ese desvío 43 % ya no era noticia.
  *
  * Dos formas de degradarse, porque son dos problemas:
  *   · SOSTENIDA — ayer y anteayer, los dos, por encima de la base más el umbral. Es el lente que
@@ -121,7 +126,7 @@ export type Degradacion = {
  * sin leer en un día, con la semana en 40 %) no corre la mediana, y sí corría el promedio y el
  * desvío. El desvío también es el robusto (el de la mediana), por lo mismo.
  */
-export function evaluarDegradacion(dias: { dia: string; n: number; malas: number }[], o: { hoy: string; baseCongelada?: number | null }): Degradacion {
+export function evaluarDegradacion(dias: { dia: string; n: number; malas: number }[], o: { hoy: string; congelada?: { base: number; sostenida: number; golpe: number } | null }): Degradacion {
     const por = new Map(dias.map((d) => [d.dia, d]));
     const de = (dia: string) => por.get(dia) || { dia, n: 0, malas: 0 };
     const tasa = (b: { n: number; malas: number }) => (b.malas / b.n) * 100;
@@ -129,14 +134,17 @@ export function evaluarDegradacion(dias: { dia: string; n: number; malas: number
 
     // La base: los días anteriores a los dos que se juzgan.
     const previos = Array.from({ length: DIAS_BASE }, (_, i) => de(diaMenos(o.hoy, i + 3))).filter((b) => b.n >= MIN_BLOQUE);
-    const nada: Degradacion = { estado: "pocos-datos", como: null, base: null, reciente: null, suba: null, umbral: null, recuperada: false, n: 0 };
-    if (previos.length < MIN_DIAS_BASE) return nada;
-    const tasas = previos.map(tasa);
-    const med = mediana(tasas);
-    const base = o.baseCongelada ?? med;
-    // El desvío robusto: 1,4826 × la mediana de las distancias a la mediana.
-    const desvio = 1.4826 * mediana(tasas.map((t) => Math.abs(t - med)));
-    const umbral = Math.max(SUBA_MIN, K_DESVIO * desvio), umbralGolpe = Math.max(GOLPE_MIN, K_GOLPE * desvio);
+    const nada: Degradacion = { estado: "pocos-datos", como: null, base: null, reciente: null, suba: null, umbral: null, umbrales: null, recuperada: false, n: 0 };
+    let base: number, umbral: number, umbralGolpe: number;
+    if (o.congelada) ({ base, sostenida: umbral, golpe: umbralGolpe } = o.congelada);
+    else {
+        if (previos.length < MIN_DIAS_BASE) return nada;
+        const tasas = previos.map(tasa);
+        base = mediana(tasas);
+        // El desvío robusto: 1,4826 × la mediana de las distancias a la mediana.
+        const desvio = 1.4826 * mediana(tasas.map((t) => Math.abs(t - base)));
+        umbral = Math.max(SUBA_MIN, K_DESVIO * desvio); umbralGolpe = Math.max(GOLPE_MIN, K_GOLPE * desvio);
+    }
 
     const sostenida = ayer.n >= MIN_BLOQUE && anteayer.n >= MIN_BLOQUE && tasa(ayer) - base >= umbral && tasa(anteayer) - base >= umbral;
     // El golpe mira lo más nuevo que tenga muestra: hoy si ya la tiene, si no ayer.
@@ -146,11 +154,13 @@ export function evaluarDegradacion(dias: { dia: string; n: number; malas: number
     // Lo «reciente» que se informa: lo que disparó, o lo último que se pudo medir.
     const visto = sostenida ? { n: ayer.n + anteayer.n, malas: ayer.malas + anteayer.malas } : ultimo || (ayer.n >= MIN_BLOQUE ? ayer : null);
     const reciente = visto ? tasa(visto) : null;
-    const recuperada = !!visto && !sostenida && !golpe && tasa(visto) - base < umbral / 2;
+    // Volver a lo suyo también pide dos días seguidos, como degradarse: un día bueno suelto en una
+    // cámara que sigue mal cerraría el aviso, y al otro día habría que abrirlo de nuevo.
+    const recuperada = !sostenida && !golpe && ayer.n >= MIN_BLOQUE && anteayer.n >= MIN_BLOQUE && tasa(ayer) - base < umbral / 2 && tasa(anteayer) - base < umbral / 2;
     return {
         estado: sostenida || golpe ? "degradada" : "estable", como: golpe && !sostenida ? "golpe" : sostenida ? "sostenida" : null,
         base: r1(base), reciente: reciente == null ? null : r1(reciente), suba: reciente == null ? null : r1(reciente - base), umbral: r1(sostenida || !golpe ? umbral : umbralGolpe),
-        recuperada, n: visto ? visto.n : 0,
+        umbrales: { sostenida: r1(umbral), golpe: r1(umbralGolpe) }, recuperada, n: visto ? visto.n : 0,
     };
 }
 

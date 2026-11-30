@@ -144,7 +144,8 @@ export async function guardar(filas: FilaSalud[], hoy = diaDelBarrio()): Promise
     return filas.length;
 }
 
-type Bases = Record<string, { base: number; desde: string }>;
+/** Lo que se congela al abrir un aviso: la base y los umbrales de ese día (ver `evaluarDegradacion`). */
+type Bases = Record<string, { base: number; sostenida: number; golpe: number; desde: string }>;
 async function leerBases(): Promise<Bases> {
     try { const v = (await prisma.setting.findUnique({ where: { key: CLAVE_BASES } }))?.value; return v ? JSON.parse(v) as Bases : {}; } catch { return {}; }
 }
@@ -156,7 +157,7 @@ export function evaluarCamara(filas: DiaSalud[], hoy: string, bases: Bases = {},
     const out: Evaluada[] = [];
     for (const franja of FRANJAS) for (const metrica of METRICAS) {
         const dias = filas.filter((f) => f.franja === franja).map((f) => ({ dia: f.dia, ...bloqueDe(f, metrica) }));
-        const d = evaluarDegradacion(dias, { hoy, baseCongelada: bases[`${deviceId}|${franja}|${metrica}`]?.base });
+        const d = evaluarDegradacion(dias, { hoy, congelada: bases[`${deviceId}|${franja}|${metrica}`] || null });
         out.push({ franja, metrica, d, frase: d.estado === "degradada" ? fraseDeDegradacion(d, metrica, franja) : null });
     }
     return out;
@@ -184,8 +185,9 @@ export async function vueltaDeSalud(): Promise<{ contadas: number; primera: bool
         for (const x of ev) {
             const k = `${e.id}|${x.franja}|${x.metrica}`;
             // Se congela la base de cuando empezó: si no, en unos días lo degradado pasa a ser lo habitual.
-            if (x.d.estado === "degradada" && !bases[k] && x.d.base != null) { bases[k] = { base: x.d.base, desde: hoy }; cambio = true; }
-            else if (bases[k] && x.d.estado !== "degradada" && (x.d.recuperada || x.d.estado === "pocos-datos")) { delete bases[k]; cambio = true; }
+            if (x.d.estado === "degradada" && !bases[k] && x.d.base != null && x.d.umbrales) { bases[k] = { base: x.d.base, ...x.d.umbrales, desde: hoy }; cambio = true; }
+            // Se cierra sólo cuando volvió a lo suyo. Un día sin capturas no es volver: el aviso sigue.
+            else if (bases[k] && x.d.estado !== "degradada" && x.d.recuperada) { delete bases[k]; cambio = true; }
         }
         const abiertas = Object.keys(bases).some((k) => k.startsWith(`${e.id}|`));
         if (malas.length) {

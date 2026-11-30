@@ -58,18 +58,32 @@ test("degradación: sin base suficiente no se juzga", () => {
     assert.equal(evaluarDegradacion([], { hoy: HOY }).estado, "pocos-datos");
 });
 
-test("degradación: con el aviso abierto se compara contra la base de cuando empezó", () => {
+test("degradación: con el aviso abierto se compara contra la base y los umbrales de cuando empezó", () => {
+    const abrio = evaluarDegradacion(serie([null, 40, 41, 12, 13, 11, 12, 14, 12, 11, 13, 12, 10, 12, 13, 11, 12]), { hoy: HOY });
+    assert.deepEqual([abrio.estado, abrio.base, abrio.umbrales], ["degradada", 12, { sostenida: 10, golpe: 30 }]);
+    const congelada = { base: abrio.base!, ...abrio.umbrales! };
     // Lleva diez días en 40 %: la mediana de los 14 previos ya es 40. Sin congelar, «volvió a lo habitual».
     const largos = [null, 40, 41, ...Array(10).fill(40), 12, 13, 11, 12];
     const sin = evaluarDegradacion(serie(largos), { hoy: HOY });
-    assert.equal(sin.estado, "estable");
-    assert.equal(sin.recuperada, true, "esto es lo que cerraría el aviso sin que nadie limpie el lente");
-    const con = evaluarDegradacion(serie(largos), { hoy: HOY, baseCongelada: 12 });
+    assert.deepEqual([sin.estado, sin.recuperada], ["estable", true], "esto es lo que cerraría el aviso sin que nadie limpie el lente");
+    const con = evaluarDegradacion(serie(largos), { hoy: HOY, congelada });
     assert.deepEqual([con.estado, con.recuperada, con.base], ["degradada", false, 12]);
-    // Y se cierra cuando de verdad vuelve, con margen: 16 % contra 12 % es volver; 18 % todavía no.
-    assert.equal(evaluarDegradacion(serie([null, 16, 40, ...Array(14).fill(40)]), { hoy: HOY, baseCongelada: 12 }).recuperada, true);
-    const casi = evaluarDegradacion(serie([null, 18, 40, ...Array(14).fill(40)]), { hoy: HOY, baseCongelada: 12 });
+    // Visto en el lab: a los cinco días, con la mitad de la base en 15 y la otra en 43, el desvío de la
+    // cámara se triplica. Si el umbral no se congela también, 43 % deja de ser noticia y el aviso se cierra.
+    const mitades = [null, 43, 44, 43, 42, 44, 43, 44, 42, 43, 15, 14, 16, 15, 13, 15, 16];
+    const suelto = evaluarDegradacion(serie(mitades), { hoy: HOY });
+    assert.ok(suelto.umbrales!.sostenida > 25, `sin congelar, el umbral se infla solo (${suelto.umbrales!.sostenida})`);
+    const firme = evaluarDegradacion(serie(mitades), { hoy: HOY, congelada: { base: 15, sostenida: 10, golpe: 30 } });
+    assert.deepEqual([firme.estado, firme.como, firme.recuperada], ["degradada", "sostenida", false]);
+    // Se cierra cuando de verdad vuelve, con margen y dos días seguidos: 16 % contra 12 % es volver; 18 % todavía no.
+    assert.equal(evaluarDegradacion(serie([null, 16, 15, ...Array(14).fill(40)]), { hoy: HOY, congelada }).recuperada, true);
+    const unDia = evaluarDegradacion(serie([null, 16, 40, ...Array(14).fill(40)]), { hoy: HOY, congelada });
+    assert.deepEqual([unDia.estado, unDia.recuperada], ["estable", false], "un día bueno suelto no cierra el aviso");
+    const casi = evaluarDegradacion(serie([null, 18, 18, ...Array(14).fill(40)]), { hoy: HOY, congelada });
     assert.deepEqual([casi.estado, casi.recuperada], ["estable", false], "ni degradada ni recuperada: el aviso sigue abierto");
+    // Con el aviso abierto y la cámara sin capturas, no se cierra: no mejorar no es no pasar nadie.
+    const muda = evaluarDegradacion(serie([null, null, null, ...Array(14).fill(40)]), { hoy: HOY, congelada });
+    assert.deepEqual([muda.estado, muda.recuperada], ["estable", false]);
 });
 
 test("degradación: la frase dice qué pasó, contra qué y por dónde mirar", () => {
