@@ -1,5 +1,6 @@
 import nodemailer from "nodemailer";
 import { prisma } from "@/lib/prisma";
+import { remitenteAlineado } from "@/lib/correo-remitente";
 
 /**
  * Mandar un correo desde OmniAccess.
@@ -9,12 +10,16 @@ import { prisma } from "@/lib/prisma";
  * (18/11): un correo por lote con copia a la administración, y esa copia es la prueba de que el
  * registro se mandó.
  *
- * La configuración vive en Settings, como todo lo demás. `SMTP_PASSWORD` lleva esa palabra a
- * propósito: `lib/ajustes-secretos` marca como secreta toda clave que la tenga, así que sólo la
- * lee quien tiene permiso de Ajustes.
+ * La configuración vive en Settings, como todo lo demás, y es UNA SOLA cuenta (30/11): la de
+ * Ajustes › Notificaciones › Canales › Email SMTP, la misma con la que salen los avisos. Antes
+ * había otra pantalla (Sistema › Correo) con su propio usuario y clave (`SMTP_USUARIO`,
+ * `SMTP_PASSWORD`) pero el MISMO servidor y puerto: guardar una pisaba medio servidor de la otra, y
+ * el correo del sistema quedó con el servidor de una casilla y el usuario de otra. Las claves
+ * viejas se siguen leyendo sólo si la cuenta nueva está vacía, para que una instalación que tenía
+ * cargada la pantalla vieja no deje de mandar al actualizar.
  */
 
-export const CLAVES_SMTP = ["SMTP_HOST", "SMTP_PORT", "SMTP_SEGURO", "SMTP_USUARIO", "SMTP_PASSWORD", "SMTP_DESDE", "SMTP_COPIA"] as const;
+export const CLAVES_SMTP = ["SMTP_HOST", "SMTP_PORT", "SMTP_SEGURO", "SMTP_USER", "SMTP_PASS", "SMTP_USUARIO", "SMTP_PASSWORD", "SMTP_DESDE", "SMTP_FROM", "SMTP_COPIA"] as const;
 
 export type ConfigCorreo = {
     host: string; puerto: number; seguro: boolean;
@@ -31,14 +36,19 @@ export async function configCorreo(): Promise<ConfigCorreo | null> {
     const host = (m.SMTP_HOST || "").trim();
     if (!host) return null;
     const puerto = Number(m.SMTP_PORT) || 587;
+    // La cuenta del canal de correo; si está vacía, la de la pantalla que se retiró.
+    const nueva = !!(m.SMTP_USER || "").trim();
+    const usuario = (nueva ? m.SMTP_USER : m.SMTP_USUARIO || "").trim();
     return {
         host, puerto,
         // 465 es TLS desde el saludo; 587 arranca en claro y sube con STARTTLS. Elegirlo mal es
-        // el motivo número uno de «se queda colgado al mandar».
-        seguro: m.SMTP_SEGURO ? m.SMTP_SEGURO === "true" : puerto === 465,
-        usuario: (m.SMTP_USUARIO || "").trim(),
-        clave: m.SMTP_PASSWORD || "",
-        desde: (m.SMTP_DESDE || m.SMTP_USUARIO || "").trim(),
+        // el motivo número uno de «se queda colgado al mandar». Con la cuenta del canal lo decide
+        // el puerto, igual que en los avisos; `SMTP_SEGURO` era de la pantalla vieja.
+        seguro: !nueva && m.SMTP_SEGURO ? m.SMTP_SEGURO === "true" : puerto === 465,
+        usuario,
+        clave: (nueva ? m.SMTP_PASS : m.SMTP_PASSWORD) || "",
+        // El nombre que se le puso al remitente, con la dirección de la cuenta que manda.
+        desde: remitenteAlineado((m.SMTP_DESDE || m.SMTP_FROM || "").trim(), usuario),
         copia: (m.SMTP_COPIA || "").trim(),
     };
 }
@@ -55,7 +65,7 @@ const GMAIL = { host: "smtp.gmail.com", port: 465, secure: true } as const;
 export const limpiarClaveDeAplicacion = (c: string) => String(c || "").replace(/\s+/g, "");
 
 /**
- * La copia fija de todo lo que se manda (Ajustes › Correo › Copia), leída aparte: con cuentas por
+ * La copia fija de todo lo que se manda (Ajustes › Notificaciones › Canales › Email › Copia), leída aparte: con cuentas por
  * administración puede no haber servidor general, y la copia tiene que ir igual. Admite varias,
  * separadas por coma (25/11: María y Flavio).
  */
@@ -86,8 +96,8 @@ export async function enviarCorreo(e: Envio, o: { desde?: CuentaCorreo | null; s
         cuenta = o.desde.cuenta;
     } else {
         const cfg = await configCorreo();
-        if (!cfg) return { ok: false, error: "Falta configurar el servidor de correo (Ajustes → Correo)." };
-        if (!cfg.desde) return { ok: false, error: "Falta el remitente (SMTP_DESDE)." };
+        if (!cfg) return { ok: false, error: "Falta configurar el servidor de correo (Ajustes › Notificaciones › Canales › Email SMTP)." };
+        if (!cfg.desde) return { ok: false, error: "Falta el remitente: cargá el usuario o el remitente en Ajustes › Notificaciones › Canales › Email SMTP." };
         transporte = { host: cfg.host, port: cfg.puerto, secure: cfg.seguro, auth: cfg.usuario ? { user: cfg.usuario, pass: cfg.clave } : undefined };
         remitente = cfg.desde;
         cuenta = cfg.usuario || cfg.desde;

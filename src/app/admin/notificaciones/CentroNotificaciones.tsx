@@ -17,7 +17,9 @@ interface DispatchChannel {
     icon: React.ReactNode;
     accent: string;     // hex for accent stripe / glow
     description: string;
-    fields: { key: string; label: string; placeholder: string; secret?: boolean; span?: number }[];
+    fields: { key: string; label: string; placeholder: string; secret?: boolean; span?: number; ayuda?: string }[];
+    /** Para qué más se usa este canal, dicho arriba de sus campos. */
+    nota?: string;
 }
 
 const CHANNELS: DispatchChannel[] = [
@@ -50,13 +52,21 @@ const CHANNELS: DispatchChannel[] = [
         label: "Email SMTP",
         icon: <Mail size={18} />,
         accent: "#f59e0b",
-        description: "Envía correos electrónicos cuando se supera el umbral",
+        /* La única cuenta de correo del sistema (30/11, Nico). Había otra pantalla —Sistema › Correo
+           (SMTP)— con su propio usuario y clave pero el MISMO servidor y puerto que ésta: guardar una
+           pisaba medio servidor de la otra, y el correo del censo quedó con el servidor de una casilla
+           y el usuario de otra. Se retiró aquélla; lo que tenía de propio (el remitente y la copia)
+           son los dos últimos campos de acá. */
+        description: "La cuenta de correo del sistema: los avisos y los correos a residentes",
+        nota: "Es la única cuenta de correo del sistema. Con ella salen los avisos de las reglas y, cuando un lote no tiene una administración con casilla propia, también las invitaciones del censo y los correos del portal.",
         fields: [
             { key: "SMTP_HOST", label: "Servidor SMTP", placeholder: "smtp.gmail.com" },
-            { key: "SMTP_PORT", label: "Puerto", placeholder: "587" },
+            { key: "SMTP_PORT", label: "Puerto", placeholder: "587", ayuda: "465 con TLS desde el saludo; 587 con STARTTLS." },
             { key: "SMTP_USER", label: "Usuario", placeholder: "alertas@empresa.com" },
             { key: "SMTP_PASS", label: "Contraseña", placeholder: "••••••••", secret: true },
-            { key: "SMTP_TO", label: "Destinatarios", placeholder: "admin@empresa.com, jefe@empresa.com", span: 2 },
+            { key: "SMTP_TO", label: "Destinatarios de los avisos", placeholder: "admin@empresa.com, jefe@empresa.com", span: 2, ayuda: "A quién le llegan los avisos de las reglas cuando la regla no nombra a nadie." },
+            { key: "SMTP_DESDE", label: "Remitente de los correos a residentes", placeholder: "OmniAccess · Barrio <no-reply@empresa.com>", span: 2, ayuda: "El nombre que ve quien recibe. La dirección es la del usuario de arriba: si acá se escribe una de otro dominio, se usa la del usuario, porque un remitente de un dominio distinto al de la cuenta llega a spam." },
+            { key: "SMTP_COPIA", label: "Copia oculta de los correos a residentes", placeholder: "administracion@empresa.com", span: 2, ayuda: "Va en copia oculta de todo lo que el sistema les manda a los residentes, también lo que sale de la casilla de cada administración. Es la prueba de que el correo salió. Varias, separadas por coma." },
         ],
     },
     {
@@ -277,6 +287,7 @@ export default function CentroNotificaciones({ tab }: { tab: string }) {
                                                 {ch.key === "pwa" && (
                                                     <p className="text-xs text-muted-foreground pt-3 leading-relaxed">Envía notificaciones push a los navegadores y móviles que instalaron la PWA de Filas y activaron las notificaciones. Identificá y gestioná los suscriptores en la pestaña <b className="text-foreground">Suscriptores</b>.</p>
                                                 )}
+                                                {ch.nota && <p className="pt-3 text-xs leading-relaxed text-muted-foreground">{ch.nota}</p>}
                                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3">
                                                     {ch.fields.map((field) => (
                                                         <div key={field.key} className={field.span === 2 ? "md:col-span-2" : ""}>
@@ -288,6 +299,7 @@ export default function CentroNotificaciones({ tab }: { tab: string }) {
                                                                 placeholder={field.placeholder}
                                                                 className="bg-muted/50 border-border text-foreground text-sm h-10 font-mono"
                                                             />
+                                                            {field.ayuda && <p className="mt-1 text-[11px] leading-[1.4] text-muted-foreground">{field.ayuda}</p>}
                                                         </div>
                                                     ))}
                                                 </div>

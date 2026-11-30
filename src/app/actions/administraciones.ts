@@ -530,7 +530,7 @@ export async function quitarCorreoAdm(id: string): Promise<{ ok: boolean }> {
     return { ok: !!a };
 }
 
-/** La copia fija de todos los envíos (Ajustes › Correo), para decirla al lado de cada cuenta. */
+/** La copia fija de todos los envíos (Ajustes › Notificaciones › Canales › Email SMTP), para decirla al lado de cada cuenta. */
 export async function copiaDeLosCorreos(): Promise<string> {
     await sesion("usuarios");
     return copiaFija();

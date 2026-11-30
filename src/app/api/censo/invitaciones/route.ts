@@ -50,7 +50,7 @@ const resumida = (f: { userId: string | null; email: string; enviadoAt: Date | n
         unitId: f.unitId ?? null, lote: f.lote, nombre: f.nombre, ...(miembros ? { miembros } : {}) });
 
 /**
- * Si lo que falta mandar pasa por el servidor general (Ajustes › Correo). Desde el 25/11 cada
+ * Si lo que falta mandar pasa por el servidor general (Ajustes › Notificaciones › Canales › Email SMTP). Desde el 25/11 cada
  * administración manda desde su Gmail, y Gmail firma y autoriza lo suyo: el aviso de que el dominio
  * del servidor general (infratec.com.uy) manda a spam sólo vale para las invitaciones de lotes sin
  * administración. Con todas por las casillas de las administraciones, ese aviso en rojo asustaba

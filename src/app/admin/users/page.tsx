@@ -146,7 +146,7 @@ export default function UsersPage() {
     /** Le manda la invitación a UNA persona. Pregunta antes: un clic de más es un correo a un vecino. */
     const enviarCenso = useCallback(async (u: { id: string; name: string; email: string | null }) => {
         if (!censo) return;
-        if (!censo.correoListo) { toast.error({ title: "Falta el servidor de correo", description: "Cargalo en Ajustes → Sistema → Correo (SMTP)." }); return; }
+        if (!censo.correoListo) { toast.error({ title: "Falta el servidor de correo", description: "Cargalo en Ajustes › Notificaciones › Canales › Email SMTP, o cargá la casilla de cada administración." }); return; }
         const ya = estadoCenso(u).que !== "sin-enviar";
         const ok = await confirmar({
             titulo: `${ya ? "Volver a enviarle" : "Enviarle"} la invitación del censo a ${u.name}`,

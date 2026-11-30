@@ -50,7 +50,7 @@ import {
     ScrollText,
     Send,
     BookOpen,
-ToggleRight, Mail,
+ToggleRight,
 } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { useRouter } from "next/navigation";
@@ -70,7 +70,6 @@ const PlaybackSection = nextDynamic(() => import("./PlaybackSection"), { ssr: fa
 const AccesosSection = nextDynamic(() => import("./AccesosSection"), { ssr: false, loading: _SLoad });
 const OmniLprToggle = nextDynamic(() => import("./OmniLprToggle"), { ssr: false });
 const CaracteristicasSection = nextDynamic(() => import("./CaracteristicasSection"), { ssr: false });
-const CorreoSection = nextDynamic(() => import("./CorreoSection"), { ssr: false });
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
@@ -212,8 +211,10 @@ const NAV_GROUPS = [
         { sec: "system_status", btab: "", label: "Estado del sistema", icon: Activity },
         { grupo: "Operación", sec: "auditoria", btab: "", label: "Auditoría", icon: ScrollText },
         { grupo: "Operación", sec: "colas", btab: "", label: "Colas y envíos", icon: Send },
-        // El SMTP: nació con las invitaciones del censo (18/11) y lo va a usar todo lo que mande correo.
-        { grupo: "Operación", sec: "correo", btab: "", label: "Correo (SMTP)", icon: Mail },
+        /* «Correo (SMTP)» se retiró de acá (30/11, Nico: «está mal ubicada; la que funciona es la de
+           Notificaciones»). Eran dos pantallas para un mismo servidor de correo, con el servidor y el
+           puerto compartidos y el usuario y la clave por separado: guardar una rompía la otra. Queda
+           una sola cuenta, en Notificaciones › Canales › Email SMTP, con el remitente y la copia. */
         /* «Procesos y tareas» se retiró (25/11, Nico: «retiralo tal cual está, hoy no suma nada»). El
            estado de los procesos sigue en Estado del sistema y en la vista Salud. */
         { grupo: "Operación", sec: "webhooks", btab: "", label: "Webhooks", icon: Activity },
@@ -286,8 +287,11 @@ export default function SettingsPage() {
     useEffect(() => {
         try {
             const q = new URLSearchParams(window.location.search);
-            const sec = q.get("seccion");
+            const pedida = q.get("seccion");
+            // «correo» era Sistema › Correo (SMTP): un enlace guardado lleva a donde quedó esa cuenta.
+            const sec = pedida === "correo" ? "notificaciones" : pedida;
             if (sec) setActiveSection(sec);
+            if (pedida === "correo") setNotifTab("canales");
             if (sec === "notificaciones" && q.get("tab")) setNotifTab(q.get("tab")!);
         } catch { /* sin URL legible, queda la sección por defecto */ }
     }, []);
@@ -454,7 +458,6 @@ export default function SettingsPage() {
                     {activeSection === "branding" && <BrandingSection activeTab={brandingTab} />}
 
 
-                    {activeSection === "correo" && <CorreoSection />}
 
                     {activeSection === "caracteristicas" && (
                         <CaracteristicasSection extra={

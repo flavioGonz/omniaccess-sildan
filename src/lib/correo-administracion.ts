@@ -11,7 +11,7 @@ import type { CuentaCorreo } from "@/lib/correo";
  * La regla: un lote que pertenece a una administración se escribe desde la cuenta de ESA
  * administración, y si no tiene cuenta no se le escribe — salir desde otra casilla (la general, la de
  * otra comisión) es justo lo que no se quiere. Un lote sin administración (o una instalación sin
- * administraciones) sigue con el servidor general de Ajustes › Correo.
+ * administraciones) sigue con el servidor general de Ajustes › Notificaciones › Canales › Email SMTP.
  *
  * Quien tiene lotes en dos administraciones recibe desde la del primero de sus lotes: es el que
  * el padrón nombra primero, y una persona recibe UNA invitación.
