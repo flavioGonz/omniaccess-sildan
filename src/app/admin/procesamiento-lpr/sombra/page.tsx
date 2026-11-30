@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
-import { ArrowRight, Check, Ghost, HelpCircle, ScanSearch, X } from "lucide-react";
+import { ArrowRight, Check, Ghost, HelpCircle, ScanEye, ScanSearch, X } from "lucide-react";
 import { sileo as toast } from "sileo";
 import { correccionesSombra, veredictoSombra, type CuentasSombra, type FilaSombra, type Veredicto } from "@/app/actions/prefijos";
-import { MOTIVO_DICE, parecidoEnPalabras, LECTURAS_CONOCIDA } from "@/lib/prefijos-observados";
+import { JUICIO_DICE, MOTIVO_DICE, margenDeAcierto, parecidoEnPalabras, LECTURAS_CONOCIDA } from "@/lib/prefijos-observados";
 import { posicionesDistintas } from "@/lib/chapas-parecidas";
 import { PestaniasLpr } from "@/components/lpr/PestaniasLpr";
 import { Filtros } from "@/components/ui/filtros";
@@ -24,9 +24,16 @@ import { cn } from "@/lib/utils";
  *
  * Acá está lo que el sistema HABRÍA corregido si la corrección por prefijo estuviera prendida: una
  * lectura con un prefijo imposible, raro en este sitio o con formato extranjero, que se parece a UNA
- * matrícula conocida. No cambió ningún evento. La pantalla existe para una sola cosa: que alguien
- * mire la foto y diga si acertó. Cuando haya suficientes revisadas, los números de arriba dicen en
- * qué casos se puede prender y en cuáles no —la regla de la casa: medir antes de tocar un umbral—.
+ * matrícula conocida. No cambió ningún evento. La pantalla existe para una sola cosa: saber si
+ * acertó. Cuando haya suficientes revisadas, los números de arriba dicen en qué casos se puede
+ * prender y en cuáles no —la regla de la casa: medir antes de tocar un umbral—.
+ *
+ * QUIÉN REVISA (30/11). Pensada para que una persona mirara cada foto, juntó 402 propuestas y cero
+ * veredictos: nadie tiene tiempo para eso. Ahora el veredicto lo da primero OmniVision, que relee la
+ * misma foto por su cuenta: si leyó la conocida, acertó; si leyó lo mismo que la cámara, no. A la
+ * persona le quedan las que OmniVision no pudo decir, y puede corregirle cualquiera con un toque.
+ * Los números dicen quién juzgó cada cosa: un acierto medido por un lector automático no vale lo
+ * mismo que uno medido mirando la foto, y con pocos casos se muestra el margen, no sólo el por ciento.
  *
  * La foto abre la ficha del evento, la misma del Monitor LPR.
  */
@@ -53,14 +60,42 @@ function BotonVeredicto({ v, rotulo, icono: I, pleno, actual, ocupado, alElegir 
     );
 }
 
+/**
+ * Lo que leyó OmniVision en la misma foto. Es el dato con el que se juzga, y por eso va a la vista:
+ * cuando leyó una tercera matrícula, verla al lado de las otras dos le ahorra a la persona la mitad
+ * del trabajo. La confianza va siempre: «leyó lo mismo» al 66 % no pesa lo que al 95 %.
+ */
+function LeyoOmni({ f }: { f: FilaSombra }) {
+    const d = JUICIO_DICE[f.omni.juicio];
+    const tono = f.omni.juicio === "leyo-la-sugerida" ? "tono-bien" : f.omni.juicio === "leyo-lo-mismo" ? "tono-mal" : "text-muted-foreground";
+    return (
+        <Pista titulo={d.rotulo} texto={d.explica} ancho={270}>
+            <div className="cursor-help leading-tight">
+                {f.omni.plate
+                    ? <span className="text-[13px] font-bold tracking-[0.12em] tabular-nums">{f.omni.plate}</span>
+                    : <span className="text-[12.5px] text-muted-foreground">{f.omni.juicio === "sin-relectura" ? "No la miró" : "No leyó matrícula"}</span>}
+                {f.omni.plate && <div className={cn("text-[11px] font-semibold", tono)}>{d.rotulo}</div>}
+                {f.omni.plate && f.omni.confianza !== null && <div className="text-[11px] tabular-nums text-muted-foreground">{f.omni.confianza} %{f.omni.segura ? "" : " · con dudas"}</div>}
+            </div>
+        </Pista>
+    );
+}
+
 /** Acertó / no acertó / no se sabe: un toque, y otro toque sobre el mismo lo deja sin revisar. */
 function Veredictos({ f, alElegir, ocupado }: { f: FilaSombra; alElegir: (v: Veredicto | null) => void; ocupado: boolean }) {
     const comun = { actual: f.veredicto, ocupado, alElegir };
     return (
-        <div className="inline-flex items-center h-[32px] rounded-lg bg-muted/60 p-0.5" role="group" aria-label="Qué dice la foto">
-            <BotonVeredicto v="bien" rotulo="Acertó" icono={Check} pleno="pleno-bien" {...comun} />
-            <BotonVeredicto v="mal" rotulo="No" icono={X} pleno="pleno-mal" {...comun} />
-            <BotonVeredicto v="duda" rotulo="No se ve" icono={HelpCircle} pleno="bg-background text-foreground shadow-sm" {...comun} />
+        <div className="leading-tight">
+            <div className="inline-flex items-center h-[32px] rounded-lg bg-muted/60 p-0.5" role="group" aria-label="Acertó la corrección">
+                <BotonVeredicto v="bien" rotulo="Acertó" icono={Check} pleno="pleno-bien" {...comun} />
+                <BotonVeredicto v="mal" rotulo="No" icono={X} pleno="pleno-mal" {...comun} />
+                <BotonVeredicto v="duda" rotulo="No se ve" icono={HelpCircle} pleno="bg-background text-foreground" {...comun} />
+            </div>
+            {f.juez && (
+                <p className="mt-1 text-[11px] text-muted-foreground truncate max-w-[230px]">
+                    {f.juez === "omnivision" ? "Lo dijo OmniVision · tocá otro si no es así" : `Lo dijo ${f.revisadaPor || "una persona"}`}
+                </p>
+            )}
         </div>
     );
 }
@@ -68,24 +103,48 @@ function Veredictos({ f, alElegir, ocupado }: { f: FilaSombra; alElegir: (v: Ver
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)} %` : "—");
 
 /** Un renglón de la medición: «Prefijo raro — 12 de 14 bien · 60 en total». */
-function Renglon({ rotulo, bien, mal, total }: { rotulo: string; bien: number; mal: number; total: number }) {
+function Renglon({ rotulo, bien, mal, total, vacio = "sin revisar" }: { rotulo: string; bien: number; mal: number; total?: number; vacio?: string }) {
     return (
         <div className="flex items-baseline justify-between gap-3 text-[12px]">
             <span className="text-muted-foreground">{rotulo}</span>
-            <span className="tabular-nums"><b className={cn(bien + mal ? "" : "text-muted-foreground font-normal")}>{bien + mal ? `${bien} de ${bien + mal} bien` : "sin revisar"}</b><span className="text-muted-foreground"> · {total} en total</span></span>
+            <span className="tabular-nums"><b className={cn(bien + mal ? "" : "text-muted-foreground font-normal")}>{bien + mal ? `${bien} de ${bien + mal} bien` : vacio}</b>{total !== undefined && <span className="text-muted-foreground"> · {total} en total</span>}</span>
         </div>
     );
 }
 
+const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
+
 /** Los números que deciden: de las revisadas, cuántas estaban bien, por motivo y por parecido. */
 function Medicion({ c }: { c: CuentasSombra }) {
-    const revisadas = c.bien + c.mal;
+    const revisadas = c.bien + c.mal, margen = margenDeAcierto(c.bien, revisadas);
+    const j = c.porJuez, s = c.sinJuicio;
+    // Por qué quedan pendientes: sólo las partes que existen, para no leer «en 0 no leyó ninguna».
+    const quedan = [s.otra ? `en ${s.otra} OmniVision leyó otra matrícula` : "", s.sinChapa ? `en ${s.sinChapa} no leyó ninguna` : "", s.sinRelectura ? `${plural(s.sinRelectura, "no la miró", "no las miró")}` : ""].filter(Boolean);
     return (
-        <div className="grid gap-3 lg:grid-cols-[minmax(240px,1fr)_1fr_1fr]">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[minmax(260px,1.2fr)_1fr_1fr_1fr]">
             <div className="rounded-[10px] border border-border bg-card px-4 py-3">
                 <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Acierto</p>
-                <p className="mt-1 text-[26px] font-bold leading-none tabular-nums">{pct(c.bien, revisadas)}</p>
-                <p className="mt-1.5 text-[12px] text-muted-foreground leading-snug">{revisadas ? <>{c.bien} de {revisadas} revisadas estaban bien{c.duda ? ` · ${c.duda} donde la foto no alcanza` : ""}.</> : "Todavía no se revisó ninguna."} Quedan {c.pendientes} sin revisar de {c.total}{c.desde ? `, desde el ${fechaCorta(c.desde).replace(/\.$/, "")}` : ""}.</p>
+                <p className="mt-1 flex items-baseline gap-2">
+                    <span className="text-[26px] font-bold leading-none tabular-nums">{pct(c.bien, revisadas)}</span>
+                    {margen && (
+                        <Pista titulo="El margen" ancho={280}
+                            texto={`Con ${plural(revisadas, "revisada", "revisadas")}, el acierto de verdad puede estar en cualquier punto entre ${margen.desde} % y ${margen.hasta} %. Cuantas más se revisan, más se cierra. Para prender una corrección automática conviene que el piso —no el número grande— sea alto.`}>
+                            <span className="cursor-help text-[12px] tabular-nums text-muted-foreground underline decoration-dotted underline-offset-2">entre {margen.desde} % y {margen.hasta} %</span>
+                        </Pista>
+                    )}
+                </p>
+                <p className="mt-1.5 text-[12px] text-muted-foreground leading-snug">{revisadas ? <>{c.bien} de {revisadas} revisadas estaban bien{c.duda ? ` · ${c.duda} donde la foto no alcanza` : ""}.</> : "Todavía no se revisó ninguna."} Quedan {c.pendientes} sin revisar de {c.total}{c.desde ? `, desde el ${fechaCorta(c.desde).replace(/\.$/, "")}` : ""}{c.pendientes && quedan.length ? `: ${quedan.join(", ")}` : ""}.</p>
+            </div>
+            <div className="rounded-[10px] border border-border bg-card px-4 py-3 space-y-1.5">
+                <p className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground"><ScanEye size={11} strokeWidth={2.4} />Quién lo dijo</p>
+                <Renglon rotulo="OmniVision, segura" bien={j.omniSegura.bien} mal={j.omniSegura.mal} vacio="ninguna" />
+                <Renglon rotulo="OmniVision, con dudas" bien={j.omniDudas.bien} mal={j.omniDudas.mal} vacio="ninguna" />
+                <Renglon rotulo="Una persona" bien={j.persona.bien} mal={j.persona.mal} vacio="ninguna" />
+                <p className="pt-0.5 text-[11.5px] text-muted-foreground leading-snug">
+                    {c.acuerdo.comparadas
+                        ? <>Donde opinaron los dos, la persona coincidió con OmniVision en <b className="text-foreground tabular-nums">{c.acuerdo.coinciden} de {c.acuerdo.comparadas}</b>.</>
+                        : "Nadie controló todavía un veredicto de OmniVision: revisar unas pocas dice cuánto se le puede creer."}
+                </p>
             </div>
             <div className="rounded-[10px] border border-border bg-card px-4 py-3 space-y-1.5">
                 <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Por qué saltó</p>
@@ -165,7 +224,13 @@ export default function CorreccionEnSombra() {
             celda: (f) => (f.padron ? <Chip tono="info">Del padrón</Chip> : <span className="text-[12.5px] tabular-nums text-muted-foreground">Leída {f.lecturas} veces</span>),
         },
         {
-            clave: "veredicto", titulo: "Qué dice la foto", ancho: 250, valor: (f) => (f.veredicto === "bien" ? "Acertó" : f.veredicto === "mal" ? "No acertó" : f.veredicto === "duda" ? "No se ve" : "Sin revisar"),
+            clave: "omni", titulo: "OmniVision leyó", ancho: 190, ordenable: true, valor: (f) => `${JUICIO_DICE[f.omni.juicio].rotulo} ${f.omni.plate || ""}`.trim(),
+            tituloAyuda: "El segundo lector",
+            ayuda: "OmniVision relee la misma foto por su cuenta, sin saber qué leyó la cámara ni qué sugiere el prefijo. Si leyó la conocida, la corrección acertó; si leyó lo mismo que la cámara, no. Si leyó una tercera o no leyó nada, no alcanza: mirá la foto.",
+            celda: (f) => <LeyoOmni f={f} />,
+        },
+        {
+            clave: "veredicto", titulo: "Acertó", ancho: 250, tituloAyuda: "Si la corrección habría acertado", ayuda: "Lo marca OmniVision cuando puede, y debajo dice quién lo dijo. Un toque en otro botón lo corrige; lo que marca una persona no se vuelve a tocar solo.", valor: (f) => (f.veredicto === "bien" ? "Acertó" : f.veredicto === "mal" ? "No acertó" : f.veredicto === "duda" ? "No se ve" : "Sin revisar"),
             celda: (f) => <Veredictos f={f} ocupado={ocupado === f.id} alElegir={(v) => elegir(f, v)} />,
         },
         // eslint-disable-next-line react-hooks/exhaustive-deps -- `elegir` cierra sobre `d`, que cambia con cada veredicto
@@ -178,7 +243,7 @@ export default function CorreccionEnSombra() {
                 <span className="grid h-9 w-9 place-items-center rounded-[10px] bg-foreground text-background shrink-0"><Ghost size={18} strokeWidth={2.3} /></span>
                 <div className="min-w-0 flex-1">
                     <h1 className="text-[17px] font-bold leading-tight">Corrección en sombra</h1>
-                    <p className="text-[12px] text-muted-foreground leading-snug">Las lecturas que el sistema habría corregido por su prefijo. <b className="text-foreground">No cambió ningún evento</b>: mirá la foto y decí si acertó; con eso se decide si se prende.</p>
+                    <p className="text-[12px] text-muted-foreground leading-snug">Las lecturas que el sistema habría corregido por su prefijo. <b className="text-foreground">No cambió ningún evento</b>. OmniVision relee la foto y dice sola si acertó; a vos te quedan las que no pudo decir, y con eso se decide si se prende.</p>
                 </div>
                 <PestaniasLpr actual="sombra" pendientes={c?.pendientes} />
             </div>
@@ -208,7 +273,7 @@ export default function CorreccionEnSombra() {
                         ]} />
                 }
                 vacio={ver === "pendientes" && c && c.total > 0
-                    ? { icono: Check, titulo: "No queda ninguna sin revisar", ayuda: "Las nuevas aparecen solas: el sistema mira las lecturas cada cinco minutos." }
+                    ? { icono: Check, titulo: "No queda ninguna sin revisar", ayuda: "Las nuevas aparecen solas: el sistema mira las lecturas cada cinco minutos, y OmniVision les da el veredicto a las que puede." }
                     : { icono: ScanSearch, titulo: "Todavía no hay correcciones en sombra", ayuda: "Aparecen cuando una lectura tiene un prefijo imposible o raro y se parece a una sola matrícula conocida. El sistema mira las lecturas cada cinco minutos." }}
                 pie={<span className="tabular-nums">{filas.length} {filas.length === 1 ? "corrección" : "correcciones"}{d && d.filas.length >= 300 ? " (las 300 más nuevas)" : ""}</span>} />
 

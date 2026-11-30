@@ -653,7 +653,11 @@ setInterval(async () => {
 const vueltaPrefijos = async () => {
     const r = await getInternal("/api/lpr/prefijos/vuelta").catch(() => null);
     if (!r || !r.ok) return;
-    try { const j = JSON.parse(r.body); if (j.anotadas > 0) console.log(`[prefijos] ${j.anotadas} correcciones en sombra (${j.mirados} eventos mirados${j.alDia ? "" : ", todavía con atraso"})`); } catch { /* respuesta rara */ }
+    try {
+        const j = JSON.parse(r.body);
+        if (j.anotadas > 0) console.log(`[prefijos] ${j.anotadas} correcciones en sombra (${j.mirados} eventos mirados${j.alDia ? "" : ", todavía con atraso"})`);
+        if (j.juzgadas > 0) console.log(`[prefijos] OmniVision dio el veredicto de ${j.juzgadas} correcciones en sombra`);
+    } catch { /* respuesta rara */ }
 };
 setTimeout(vueltaPrefijos, 90_000);
 setInterval(vueltaPrefijos, 5 * 60_000);

@@ -585,6 +585,7 @@ model CorreccionSombra {
   /// Cuantas veces se habia leido la sugerida cuando se anoto.
   lecturas    Int       @default(0)
   /// bien | mal | duda: lo que dijo quien miro la foto. Nulo: sin revisar.
+  /// revisadaPor "OmniVision": lo dijo el segundo lector, que releyo la foto (30/11); si no, una persona.
   veredicto   String?
   revisadaPor String?
   revisadaAt  DateTime?

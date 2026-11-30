@@ -1,7 +1,7 @@
 /** Los prefijos observados, la corrección por prefijo en sombra y el estado de una chapa brasileña (28/11). */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { estadoDePrefijo, motivoDeSospecha, parecidoEnPalabras, resumirPrefijos, sugerirPorPrefijo, type Conocida } from "@/lib/prefijos-observados";
+import { estadoDePrefijo, juicioDeOmniVision, margenDeAcierto, motivoDeSospecha, parecidoEnPalabras, resumirPrefijos, sugerirPorPrefijo, type Conocida } from "@/lib/prefijos-observados";
 import { estadoDeBrasil, ufDeBrasil } from "@/lib/chapa-brasil";
 import { leerChapa } from "@/lib/categoria-chapa";
 
@@ -100,4 +100,26 @@ test("Brasil: las tres letras dicen el estado", () => {
     assert.equal(leerChapa("IAQ1D23")?.frase, "Matrícula de Brasil (Rio Grande do Sul)");
     assert.equal(leerChapa("ZZZ1D23")?.frase, "Matrícula de Brasil");
     assert.equal(leerChapa("AB123CD")?.frase, "Matrícula de Argentina");
+});
+
+test("sombra: OmniVision da el veredicto cuando leyó la sugerida o lo mismo que la cámara, y sólo entonces", () => {
+    const j = (r: Parameters<typeof juicioDeOmniVision>[2]) => juicioDeOmniVision("TBC1234", "SBC1234", r);
+    assert.deepEqual(j({ estado: "LEIDA", plate: "SBC 1234", confianza: 0.93 }), { juicio: "leyo-la-sugerida", veredicto: "bien", segura: true, confianza: 93 });
+    assert.deepEqual(j({ estado: "DUDOSA", plate: "tbc1234", confianza: 0.66 }), { juicio: "leyo-lo-mismo", veredicto: "mal", segura: false, confianza: 66 }, "con dudas también cuenta: el criterio es el mismo para los dos lados");
+    assert.equal(j({ estado: "DUDOSA", plate: "SBC1284", confianza: 0.5 }).veredicto, null, "una tercera matrícula no dice quién tiene razón");
+    assert.equal(j({ estado: "DUDOSA", plate: "SBC1284", confianza: 0.5 }).juicio, "leyo-otra");
+    assert.equal(j({ estado: "SIN_CHAPA", plate: null }).juicio, "sin-chapa");
+    assert.equal(j({ estado: "SIN_VEHICULO" }).juicio, "sin-chapa");
+    assert.equal(j(null).juicio, "sin-relectura");
+    assert.equal(j(undefined).veredicto, null);
+    assert.equal(j({ estado: "LEIDA", plate: "SBC1234", confianza: null }).confianza, null, "sin confianza guardada no se inventa una");
+});
+
+test("sombra: el acierto se dice con su margen", () => {
+    assert.deepEqual(margenDeAcierto(33, 42), { desde: 64, hasta: 88 });
+    assert.deepEqual(margenDeAcierto(8, 8), { desde: 68, hasta: 100 }, "ocho de ocho no es cien por ciento medido");
+    assert.equal(margenDeAcierto(0, 0), null);
+    assert.equal(margenDeAcierto(5, 3), null);
+    const m = margenDeAcierto(900, 1000)!;
+    assert.ok(m.desde >= 88 && m.hasta <= 92, "con mil casos el margen se cierra");
 });

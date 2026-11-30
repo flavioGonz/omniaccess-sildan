@@ -189,3 +189,62 @@ export const MOTIVO_DICE: Record<MotivoSombra, { rotulo: string; explica: string
     "prefijo-raro": { rotulo: "Prefijo raro", explica: "Sus dos primeras letras casi no aparecen entre las chapas que se leen seguido en este sitio." },
     "formato-extranjero": { rotulo: "Formato extranjero", explica: "Tiene forma de chapa de Brasil, Argentina o Paraguay, se leyó una sola vez y se parece a una chapa conocida." },
 };
+
+/**
+ * EL VEREDICTO DE OMNIVISION (30/11). Nico: «intentar que la moderación manual sea mínima».
+ *
+ * La corrección en sombra esperaba que una persona mirara 402 fotos, y no las miró nadie: sin
+ * veredictos no había con qué decidir si se prende. Pero las cámaras con doble verificación ya
+ * tienen un segundo lector que miró la MISMA foto por su cuenta —OmniVision—, y ese sí contesta:
+ *
+ *   · leyó la SUGERIDA: acertó. La regla del prefijo eligió una matrícula conocida sin mirar la
+ *     foto, y un lector que no sabe nada del prefijo leyó justo esa. Que coincidan por azar en una
+ *     matrícula entera no pasa (medido con un padrón de mentira: 50 contra 1 y 0).
+ *   · leyó LO MISMO que la cámara: no acertó. Dos lectores distintos vieron lo mismo; la matrícula
+ *     rara era de verdad y «corregirla» la habría roto.
+ *   · leyó una TERCERA: no dice nada. Medido en el lab: de 97, 88 las leyó con dudas y 78 no las leyó
+ *     nunca ninguna cámara: ahí OmniVision tampoco vio bien. Queda para una persona.
+ *   · no leyó matrícula, o no hay relectura: queda para una persona.
+ *
+ * El criterio es el MISMO para los dos lados (cuenta lo que leyó, con dudas o sin ellas): exigirle
+ * seguridad a un lado y no al otro habría inflado el acierto. La seguridad se guarda aparte, para
+ * poder mirar el acierto de las seguras y el de las dudosas por separado.
+ */
+export type JuicioOmni = "leyo-la-sugerida" | "leyo-lo-mismo" | "leyo-otra" | "sin-chapa" | "sin-relectura";
+export type RelecturaDeSombra = { estado?: string | null; plate?: string | null; confianza?: number | null } | null | undefined;
+/** Con quién firma OmniVision un veredicto: es lo que distingue los suyos de los de una persona. */
+export const JUEZ_OMNIVISION = "OmniVision";
+
+export function juicioDeOmniVision(leida: string, sugerida: string, r: RelecturaDeSombra): { juicio: JuicioOmni; veredicto: "bien" | "mal" | null; segura: boolean; confianza: number | null } {
+    const nada = { veredicto: null, segura: false, confianza: null } as const;
+    if (!r || !r.estado) return { juicio: "sin-relectura", ...nada };
+    const o = limpia(r.plate);
+    if (!o) return { juicio: "sin-chapa", ...nada };
+    // La relectura guarda la confianza de 0 a 1; acá sale en por ciento, como en el resto de las pantallas.
+    const confianza = typeof r.confianza === "number" && isFinite(r.confianza) ? Math.round(Math.max(0, Math.min(1, r.confianza)) * 100) : null;
+    const segura = r.estado === "LEIDA";
+    if (o === limpia(sugerida)) return { juicio: "leyo-la-sugerida", veredicto: "bien", segura, confianza };
+    if (o === limpia(leida)) return { juicio: "leyo-lo-mismo", veredicto: "mal", segura, confianza };
+    return { juicio: "leyo-otra", veredicto: null, segura, confianza };
+}
+
+export const JUICIO_DICE: Record<JuicioOmni, { rotulo: string; explica: string }> = {
+    "leyo-la-sugerida": { rotulo: "Leyó la conocida", explica: "OmniVision miró la misma foto y leyó la matrícula conocida que sugería el prefijo: la corrección acertó." },
+    "leyo-lo-mismo": { rotulo: "Leyó lo mismo", explica: "OmniVision miró la misma foto y leyó lo mismo que la cámara: la matrícula era así de verdad, y corregirla la habría roto." },
+    "leyo-otra": { rotulo: "Leyó otra", explica: "OmniVision leyó una tercera matrícula, que no es la de la cámara ni la sugerida. No alcanza para decir quién tiene razón: mirá la foto." },
+    "sin-chapa": { rotulo: "No leyó matrícula", explica: "OmniVision miró la foto y no encontró una matrícula legible. Mirá la foto." },
+    "sin-relectura": { rotulo: "Sin relectura", explica: "OmniVision no miró esta foto: es anterior a la doble verificación, o de una cámara que no la tiene." },
+};
+
+/**
+ * Entre cuánto y cuánto puede estar el acierto de verdad, con las que se revisaron (intervalo de
+ * Wilson al 95 %). «33 de 42 bien» es 79 %, pero con 42 casos el acierto real puede ser 64 % u 88 %:
+ * un porcentaje sin su margen invita a prender algo que no se midió lo suficiente.
+ */
+export function margenDeAcierto(bien: number, revisadas: number): { desde: number; hasta: number } | null {
+    if (!(revisadas > 0) || bien < 0 || bien > revisadas) return null;
+    const z = 1.96, p = bien / revisadas, d = 1 + (z * z) / revisadas;
+    const centro = (p + (z * z) / (2 * revisadas)) / d;
+    const medio = (z * Math.sqrt((p * (1 - p)) / revisadas + (z * z) / (4 * revisadas * revisadas))) / d;
+    return { desde: Math.max(0, Math.round((centro - medio) * 100)), hasta: Math.min(100, Math.round((centro + medio) * 100)) };
+}

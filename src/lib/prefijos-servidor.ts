@@ -7,10 +7,13 @@
  *   2. Guarda los prefijos observados en una clave de Setting (son unos cuatrocientos renglones).
  *   3. Mira los eventos nuevos desde la última vuelta y anota las correcciones que HABRÍA hecho.
  *
+ *   4. Les da el veredicto a las que OmniVision ya miró (30/11): la doble verificación relee la foto
+ *      a los pocos segundos, así que para la vuelta siguiente el segundo lector ya contestó.
+ *
  * No toca ningún evento: escribe sólo en `CorreccionSombra` y en dos claves de Setting.
  */
 import { prisma } from "@/lib/prisma";
-import { DIAS_OBSERVADOS, LECTURAS_CONOCIDA, resumirPrefijos, sugerirPorPrefijo, type Conocida, type ConteoChapa, type ResumenPrefijos } from "@/lib/prefijos-observados";
+import { DIAS_OBSERVADOS, JUEZ_OMNIVISION, LECTURAS_CONOCIDA, juicioDeOmniVision, resumirPrefijos, sugerirPorPrefijo, type Conocida, type ConteoChapa, type ResumenPrefijos } from "@/lib/prefijos-observados";
 
 const CLAVE_OBSERVADOS = "PREFIJOS_OBSERVADOS";
 const CLAVE_CURSOR = "PREFIJOS_SOMBRA_CURSOR";
@@ -18,6 +21,8 @@ const CLAVE_CURSOR = "PREFIJOS_SOMBRA_CURSOR";
 const PRIMERA_VUELTA_DIAS = 14;
 /** Cuántos eventos se miran por vuelta: si hay atraso, se pone al día en las siguientes. */
 const EVENTOS_POR_VUELTA = 3000;
+/** Cuántas correcciones sin veredicto se le preguntan a OmniVision por vuelta (las más nuevas primero). */
+const JUZGAR_POR_VUELTA = 2000;
 const limpia = (p: unknown) => String(p || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 export type ObservadosGuardados = ResumenPrefijos & { calculadoAt: string; dias: number; textos: number };
@@ -61,8 +66,32 @@ export async function leerObservados(): Promise<ObservadosGuardados | null> {
     try { return JSON.parse(f.value) as ObservadosGuardados; } catch { return null; }
 }
 
+/**
+ * El veredicto de OmniVision para las correcciones que nadie revisó (30/11). El criterio está en
+ * `juicioDeOmniVision`; acá sólo se junta cada corrección con la relectura de su evento.
+ *
+ * Sólo escribe donde NO hay veredicto, y lo vuelve a comprobar al escribir: lo que dijo una persona
+ * no se pisa nunca. Las que OmniVision no puede juzgar quedan como estaban y se le vuelven a
+ * preguntar en la vuelta siguiente —la relectura puede llegar después que la corrección—.
+ */
+export async function juzgarConOmniVision(): Promise<{ miradas: number; bien: number; mal: number }> {
+    const sin = await prisma.correccionSombra.findMany({ where: { veredicto: null }, orderBy: { cuando: "desc" }, take: JUZGAR_POR_VUELTA, select: { id: true, eventoId: true, leida: true, sugerida: true } });
+    if (!sin.length) return { miradas: 0, bien: 0, mal: 0 };
+    const rel = await prisma.relectura.findMany({ where: { accessEventId: { in: sin.map((c) => c.eventoId) } }, select: { accessEventId: true, estado: true, plate: true, confianza: true } });
+    const por = new Map(rel.map((r) => [r.accessEventId, r]));
+    const ids: Record<"bien" | "mal", string[]> = { bien: [], mal: [] };
+    for (const c of sin) { const v = juicioDeOmniVision(c.leida, c.sugerida, por.get(c.eventoId)).veredicto; if (v) ids[v].push(c.id); }
+    const ahora = new Date();
+    const cuenta = { miradas: sin.length, bien: 0, mal: 0 };
+    for (const v of ["bien", "mal"] as const) {
+        if (!ids[v].length) continue;
+        cuenta[v] = (await prisma.correccionSombra.updateMany({ where: { id: { in: ids[v] }, veredicto: null }, data: { veredicto: v, revisadaPor: JUEZ_OMNIVISION, revisadaAt: ahora } })).count;
+    }
+    return cuenta;
+}
+
 /** Una vuelta: recalcula los prefijos observados y anota en sombra lo que habría corregido en los eventos nuevos. */
-export async function vueltaDePrefijos(): Promise<{ prefijos: number; nuevos: number; mirados: number; anotadas: number; alDia: boolean }> {
+export async function vueltaDePrefijos(): Promise<{ prefijos: number; nuevos: number; mirados: number; anotadas: number; alDia: boolean; juzgadas: number }> {
     const { conteos, padron } = await traer();
     const resumen = resumirPrefijos(conteos);
     const guardar: ObservadosGuardados = { ...resumen, calculadoAt: new Date().toISOString(), dias: DIAS_OBSERVADOS, textos: conteos.length };
@@ -88,5 +117,7 @@ export async function vueltaDePrefijos(): Promise<{ prefijos: number; nuevos: nu
         const hasta = eventos[eventos.length - 1].timestamp.toISOString();
         await prisma.setting.upsert({ where: { key: CLAVE_CURSOR }, update: { value: hasta }, create: { key: CLAVE_CURSOR, value: hasta } });
     }
-    return { prefijos: resumen.prefijos.length, nuevos: resumen.prefijos.filter((p) => p.estado === "nuevo").length, mirados: eventos.length, anotadas: r.count, alDia: eventos.length < EVENTOS_POR_VUELTA };
+    // El veredicto no puede tirar la vuelta: si falla, las correcciones quedan sin revisar y se prueba en la siguiente.
+    const j = await juzgarConOmniVision().catch((e) => { console.error("[prefijos] OmniVision no pudo dar veredictos:", e instanceof Error ? e.message : e); return { miradas: 0, bien: 0, mal: 0 }; });
+    return { prefijos: resumen.prefijos.length, nuevos: resumen.prefijos.filter((p) => p.estado === "nuevo").length, mirados: eventos.length, anotadas: r.count, alDia: eventos.length < EVENTOS_POR_VUELTA, juzgadas: j.bien + j.mal };
 }
