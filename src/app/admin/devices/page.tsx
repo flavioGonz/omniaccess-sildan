@@ -893,7 +893,7 @@ export default function DevicesPage() {
                                                 intrusión según el tipo de la cámara (antes eran tres botones y tres pantallas). */}
                                             {['LPR_CAMERA', 'LPR_INTERIOR', 'CAMERA'].includes(dev.deviceType) && (dev.brand === 'HIKVISION' || dev.brand === 'DAHUA') && (
                                                 <Button variant="ghost" size="icon" onClick={() => setCalibrar({ d: dev })}
-                                                    data-tooltip-id="tt-grab" data-tooltip-content="Calibrar: imagen, lectura de matrículas e intrusión, en una sola pantalla"
+                                                    data-tooltip-id="tt-grab" data-tooltip-content="Calibrar: imagen, lectura de matrículas, intrusión y seguimiento visual, en una sola pantalla"
                                                     className="h-7 w-7 rounded-md bg-card/50 text-muted-foreground hover:text-amber-400 hover:bg-amber-500/10 border border-border/50 hover:border-amber-500/30 transition-all">
                                                     <Wand2 size={15} />
                                                 </Button>

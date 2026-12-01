@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { X, Image as ImageIcon, Video, RefreshCw, Aperture, ScanLine, Radar, MousePointer2, Save, RotateCcw, Camera, Keyboard, PanelRight, GalleryVerticalEnd } from "lucide-react";
+import { X, Image as ImageIcon, Video, RefreshCw, Aperture, ScanLine, Radar, Crosshair, MousePointer2, Save, RotateCcw, Camera, Keyboard, PanelRight, GalleryVerticalEnd } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { cn } from "@/lib/utils";
 import { equipoParaCalibrar } from "@/app/actions/devices";
@@ -15,6 +15,7 @@ import type { Modulo } from "@/components/calibrador/piezas";
 import { useImagen } from "@/components/calibrador/modulos/imagen";
 import { useLecturaOmni } from "@/components/calibrador/modulos/lectura-omni";
 import { useIntrusion } from "@/components/calibrador/modulos/intrusion";
+import { useVisualTrack } from "@/components/calibrador/modulos/seguimiento";
 
 /**
  * El calibrador ÚNICO (26/11). Nico: «hay como tres calibradores distintos; el de la imagen es el
@@ -37,9 +38,11 @@ import { useIntrusion } from "@/components/calibrador/modulos/intrusion";
  *  · Lectura — las que lee OmniVision (LPR interior y LPR de acceso sin ANPR): disparo, recorte,
  *    carriles, zonas y líneas de cruce, ajustes del lector.
  *  · Intrusión — cámaras de intrusión y LPR interiores Hikvision o Dahua: la analítica de la cámara.
+ *  · Visual Track — toda cámara (1/12): por dónde se sale de esta escena hacia cada cámara vecina.
+ *    Son los mismos enlaces que se editan desde el monitor; acá es donde se deja lista una cámara.
  * Cada módulo guarda lo suyo; cambiar de módulo no pierde lo que no se guardó (un punto lo marca).
  */
-export type ModuloId = "imagen" | "lectura" | "intrusion";
+export type ModuloId = "imagen" | "lectura" | "intrusion" | "seguimiento";
 type Equipo = { id: string; name: string; deviceType: string; brand: string; deviceModel: string | null; direction: string; trackAcceso: boolean; lprVerifica: boolean; intrusionModo: string | null; tieneRtsp: boolean };
 
 const ROTULO_TIPO: Record<string, string> = { LPR_CAMERA: "Cámara LPR", LPR_INTERIOR: "LPR interior", CAMERA: "Cámara de intrusión", DOOR_INTERCOM: "Portero", FACE_TERMINAL: "Terminal facial" };
@@ -72,13 +75,15 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
             // anota cuál tomó cada lectura). No necesita el video: se dibuja sobre la captura.
             lectura: { ok: anpr || (omni && eq.tieneRtsp), motivo: !omni ? "Esta cámara no lee matrículas." : "Falta el video (RTSP) de la cámara." },
             intrusion: { ok: (eq.deviceType === "CAMERA" || eq.deviceType === "LPR_INTERIOR") && (hik || dahua), motivo: "La analítica de intrusión es de cámaras de intrusión Hikvision o Dahua." },
+            // El seguimiento visual no depende de la marca ni del tipo: es un punto sobre la escena.
+            seguimiento: { ok: true, motivo: "" },
             anpr,
         };
     }, [eq]);
     useEffect(() => {
         if (!disp || (activo && disp[activo].ok)) return;
         // Una lectora ANPR sigue abriendo en Imagen, como siempre: su Lectura es un dibujo en prueba, no lo primero que se viene a tocar.
-        const primero = ((disp.anpr ? ["imagen", "lectura", "intrusion"] : ["lectura", "intrusion", "imagen"]) as ModuloId[]).find((m) => disp[m].ok);
+        const primero = ((disp.anpr ? ["imagen", "lectura", "intrusion", "seguimiento"] : ["lectura", "intrusion", "imagen", "seguimiento"]) as ModuloId[]).find((m) => disp[m].ok);
         const t = setTimeout(() => setActivo(primero || null), 0); return () => clearTimeout(t);
     }, [disp, activo]);
 
@@ -86,7 +91,8 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
     const mImagen = useImagen(device.id, !!disp?.imagen.ok && activo === "imagen", !!disp?.anpr, refrescar);
     const mLectura = useLecturaOmni(device.id, !!disp?.lectura.ok && activo === "lectura", eq ? { direction: eq.direction, trackAcceso: eq.trackAcceso, intrusionModo: eq.intrusionModo } : null, !!disp?.anpr);
     const mIntr = useIntrusion(device.id, !!disp?.intrusion.ok && activo === "intrusion", eq?.deviceType === "CAMERA");
-    const mods: Record<ModuloId, Modulo> = { imagen: mImagen, lectura: mLectura, intrusion: mIntr };
+    const mSeg = useVisualTrack(device.id, activo === "seguimiento");
+    const mods: Record<ModuloId, Modulo> = { imagen: mImagen, lectura: mLectura, intrusion: mIntr, seguimiento: mSeg };
     const m = activo ? mods[activo] : null;
     const algunoSucio = (Object.keys(mods) as ModuloId[]).some((k) => mods[k].sucio);
 
@@ -113,6 +119,8 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
         { id: "imagen", t: "Imagen", icono: Aperture },
         { id: "lectura", t: "Lectura LPR", icono: ScanLine },
         { id: "intrusion", t: "Intrusión", icono: Radar },
+        // La mira: el mismo ícono con que se edita el seguimiento visual en la cámara abierta del monitor.
+        { id: "seguimiento", t: "Visual Track", icono: Crosshair },
     ];
 
     /*
