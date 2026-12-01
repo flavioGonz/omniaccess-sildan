@@ -18,7 +18,7 @@ const crypto = require("crypto");
 const { PrismaClient } = require("@prisma/client");
 // Claves de los equipos cifradas en la base: se leen descifradas (lib-cifrado-datos, punto 5).
 const prisma = require("./lib-cifrado-datos").enPrisma(new PrismaClient());
-const { captureForDevice, captureViaNvr, captureViaGo2rtc, guardarFichaEvento } = require("./lib-intrusion-capture");
+const { captureForDevice, captureViaNvr, captureViaGo2rtc, captureViaRegistro, guardarFichaEvento } = require("./lib-intrusion-capture");
 const retencion = require("./lib-retencion-intrusion");
 
 const md5 = (s) => crypto.createHash("md5").update(s).digest("hex");
@@ -208,8 +208,10 @@ async function onEvent(nvr, code, gtype, idx, data) {
         }).catch(() => { });
         // La foto: del vivo que go2rtc ya tiene (1-2 s); si no, del grabador por canal; la cámara
         // directa (IP privada detrás del NVR) queda como último recurso.
+        // Si ninguna de las dos llega al grabador, la foto sale de su grabación por el canal de registro.
         captureViaGo2rtc(camId, det.id)
             .then((p) => p || captureViaNvr(nvr, ch, det.id))
+            .then((p) => p || captureViaRegistro(nvr, ch, det.id, det.timestamp.getTime()))
             .then((p) => p || (camDev ? captureForDevice(camDev, det.id) : null))
             .then((p) => { if (p && global.io) global.io.emit("detection_snapshot", { id: det.id, snapshotPath: p }); avisar(p); return p; })
             .catch(() => { avisar(null); return null; })

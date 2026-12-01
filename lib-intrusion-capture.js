@@ -107,6 +107,25 @@ async function captureViaNvr(nvr, canal, detId) {
 }
 
 /*
+ * La foto sacada de la GRABACIÓN del grabador por su canal de registro automático
+ * (dahua-registro.js): no necesita llegar al grabador, así que sirve también cuando el sitio no
+ * tiene puertos abiertos o el grabador no contesta el snapshot.
+ */
+const REGISTRO = `http://127.0.0.1:${process.env.DAHUA_REGISTRO_CONTROL || 8557}`;
+async function captureViaRegistro(nvr, canal, detId, instanteMs) {
+    try {
+        if (!nvr || !nvr.id || !(canal > 0)) return null;
+        const r = await fetch(`${REGISTRO}/foto`, { method: "POST", body: JSON.stringify({ deviceId: nvr.id, canal, instanteMs: instanteMs || Date.now() }), signal: AbortSignal.timeout(60000) });
+        if (!r.ok) { const j = await r.json().catch(() => null); if (j && j.error && !/canal abierto/.test(j.error)) console.log(`[captura] ${nvr.name || nvr.id} canal ${canal} por registro: ${j.error}`); return null; }
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (!(buf.length >= 1000 && buf[0] === 0xff && buf[1] === 0xd8)) return null;
+        const p = await uploadToS3(buf, claveDe(detId, "jpg"), "image/jpeg", "intrusion");
+        await prisma.detection.update({ where: { id: detId }, data: { snapshotPath: p } }).catch(() => {});
+        return p;
+    } catch (e) { return null; }
+}
+
+/*
  * La foto sacada del vivo que go2rtc ya tiene armado para la cámara (`lpr_<id>`, el subflujo): es
  * lo que usa /api/snapshot y contesta en uno o dos segundos. Va primero porque el grabador, pedido
  * por snapshot.cgi, no siempre responde (SST, 1/12: los canales 11 y 36 no dieron foto en dos
@@ -126,4 +145,4 @@ async function captureViaGo2rtc(camId, detId) {
     } catch (e) { return null; }
 }
 
-module.exports = { captureForDevice, captureViaNvr, captureViaGo2rtc, guardarFichaEvento, claveDe };
+module.exports = { captureForDevice, captureViaNvr, captureViaGo2rtc, captureViaRegistro, guardarFichaEvento, claveDe };

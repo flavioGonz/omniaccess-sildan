@@ -247,6 +247,79 @@ function guardarSubida(linea, cabeza, cuerpo, ip) {
     dice(`subida HTTP de ${ip}: ${linea} (${cuerpo.length} B)`);
 }
 
+/**
+ * Leer la grabación del grabador POR EL CANAL (1/12): el equipo deja buscar sus archivos y leerlos
+ * de a tramos por el mismo JSON-RPC. Con eso hay foto del evento —y, más adelante, clip y
+ * reproducción— sin llegar al grabador. Medido en el NVR5464-EI: tramos de hasta ~32 KB, unos
+ * 15 ms cada uno (≈2 MB/s), más que el flujo principal.
+ */
+const TRAMO = 32000;
+const pad = (n) => String(n).padStart(2, "0");
+/** La hora local del EQUIPO para un instante nuestro: sus archivos se buscan en su hora. */
+async function horaDelEquipo(c, instanteMs) {
+    if (!c.desfase || Date.now() - c.desfase.al > 10 * 60_000) {
+        const r = await c.llamar("global.getCurrentTime");
+        const t = r && r.params && r.params.time; if (!t) throw new Error("el equipo no dio su hora");
+        c.desfase = { ms: Date.parse(t.replace(" ", "T") + "Z") - Date.now(), al: Date.now() };
+    }
+    const d = new Date(instanteMs + c.desfase.ms);
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+}
+async function leerGrabacion(c, canal, instanteMs, bytesMax) {
+    const cuando = await horaDelEquipo(c, instanteMs);
+    const b = await c.llamar("mediaFileFind.factory.create"); const buscador = b && b.result; if (!buscador) throw new Error("el equipo no deja buscar grabaciones");
+    let infos = [];
+    try {
+        await c.llamar("mediaFileFind.findFile", { condition: { Channel: canal - 1, StartTime: await horaDelEquipo(c, instanteMs - 90_000), EndTime: await horaDelEquipo(c, instanteMs + 90_000), Types: ["dav"], Flags: ["*"], Events: ["*"] } }, buscador);
+        const r = await c.llamar("mediaFileFind.findNextFile", { count: 8 }, buscador); infos = (r.params && r.params.infos) || [];
+    } finally { c.llamar("mediaFileFind.destroy", null, buscador); }
+    const cubre = infos.filter((i) => i.FilePath && i.StartTime <= cuando && i.EndTime >= cuando);
+    if (!cubre.length) throw new Error(infos.length ? "la grabación todavía no llega a ese instante" : "no hay grabación de ese canal en ese momento");
+    // El subflujo, si se graba, pesa mucho menos y alcanza para una foto.
+    const info = cubre.find((i) => /extra/i.test(i.VideoStream || "")) || cubre[0];
+    const a = await c.llamar("mediaFile.factory.create"); const archivo = a && a.result; if (!archivo) throw new Error("el equipo no deja leer archivos");
+    try {
+        const ab = await c.llamar("mediaFile.open", { filename: info.FilePath }, archivo); if (!ab.result) throw new Error("no se pudo abrir la grabación");
+        const sk = await c.llamar("mediaFile.seekByTime", { time: cuando }, archivo); if (!sk.result) throw new Error("la grabación todavía no llega a ese instante");
+        const partes = []; let total = 0;
+        while (total < bytesMax) {
+            const r = await c.llamar("mediaFile.read", { count: TRAMO }, archivo);
+            if (!r.binario) break;
+            const t = Buffer.from(r.binario, "base64"); if (!t.length) break; partes.push(t); total += t.length;
+        }
+        if (!total) throw new Error("la grabación todavía no llega a ese instante");
+        return Buffer.concat(partes);
+    } finally { await c.llamar("mediaFile.close", null, archivo); c.llamar("mediaFile.destroy", null, archivo); }
+}
+/** El primer cuadro de un tramo de grabación, como JPEG (ffmpeg entiende el contenedor de Dahua). */
+function cuadroDe(dav) {
+    return new Promise((ok, mal) => {
+        const f = require("child_process").spawn("ffmpeg", ["-v", "error", "-f", "dhav", "-i", "pipe:0", "-frames:v", "1", "-vf", "scale='min(1920,iw)':-2", "-q:v", "4", "-f", "image2", "pipe:1"], { stdio: ["pipe", "pipe", "ignore"] });
+        const sal = []; const t = setTimeout(() => { f.kill("SIGKILL"); }, 20_000);
+        f.stdout.on("data", (d) => sal.push(d));
+        f.on("error", (e) => { clearTimeout(t); mal(e); });
+        f.on("close", () => { clearTimeout(t); const j = Buffer.concat(sal); j.length > 1000 && j[0] === 0xff && j[1] === 0xd8 ? ok(j) : mal(new Error("no se pudo sacar un cuadro de la grabación")); });
+        f.stdin.on("error", () => { }); f.stdin.end(dav);
+    });
+}
+const fotosEnCurso = new Map(); // por grabador: de a una, para no pisarle el disco
+async function fotoPorCanal(deviceId, canal, instanteMs) {
+    const c = canales.get(deviceId);
+    if (!c || !c.desde || c.s.destroyed) throw new Error("ese grabador no tiene el canal abierto");
+    const previa = fotosEnCurso.get(deviceId) || Promise.resolve();
+    const esta = previa.catch(() => { }).then(async () => {
+        // La grabación va unos segundos atrás del evento: si todavía no llegó, se espera y se reintenta.
+        let ultimo = null;
+        for (let i = 0; i < 4; i++) {
+            try { return await cuadroDe(await leerGrabacion(c, canal, instanteMs, 3_000_000)); }
+            catch (e) { ultimo = e; if (!/todavía no llega|sacar un cuadro/.test(e.message)) throw e; await new Promise((r) => setTimeout(r, 4000)); }
+        }
+        throw ultimo;
+    });
+    fotosEnCurso.set(deviceId, esta);
+    return esta;
+}
+
 function estado() {
     const ahora = Date.now();
     return {
@@ -279,6 +352,17 @@ http.createServer((q, r) => {
             const c = canales.get(a.deviceId);
             if (!c || !c.desde || c.s.destroyed) return fin(503, { error: "Ese grabador no tiene el canal abierto." });
             fin(200, await c.llamar(a.method, a.params, a.object));
+        });
+        return;
+    }
+    // La foto de un canal en un instante, sacada de la grabación del equipo por el canal.
+    if (q.method === "POST" && q.url === "/foto") {
+        let b = ""; q.on("data", (d) => { b += d; if (b.length > 1e4) q.destroy(); });
+        q.on("end", () => {
+            let a = null; try { a = JSON.parse(b); } catch { return fin(400, { error: "JSON inválido" }); }
+            fotoPorCanal(String(a.deviceId), Number(a.canal), Number(a.instanteMs) || Date.now())
+                .then((jpg) => { r.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": jpg.length }); r.end(jpg); })
+                .catch((e) => fin(503, { error: e.message }));
         });
         return;
     }
