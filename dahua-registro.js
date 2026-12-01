@@ -175,6 +175,7 @@ function alConectar(s) {
             latido.unref();
             return;
         }
+        if (tipo !== 0xf6 && paso === "vivo" && canal.alOtro) { canal.alOtro(tipo, h, cuerpo); return; }
         if (tipo === 0xf6) {
             let j = null; try { j = JSON.parse(cuerpo.toString("utf8").replace(/[\n\0]+$/, "")); } catch { return; }
             if (j.method === "client.notifyEventStream") { for (const e of (j.params && j.params.eventList) || []) alEvento(canal, e); return; }
@@ -275,6 +276,25 @@ http.createServer((q, r) => {
             const c = canales.get(a.deviceId);
             if (!c || !c.desde || c.s.destroyed) return fin(503, { error: "Ese grabador no tiene el canal abierto." });
             fin(200, await c.llamar(a.method, a.params, a.object));
+        });
+        return;
+    }
+    // Diagnóstico: manda una trama cruda por el canal y junta lo que el equipo conteste que no sea JSON.
+    if (q.method === "POST" && q.url === "/crudo") {
+        let b = ""; q.on("data", (d) => { b += d; if (b.length > 1e5) q.destroy(); });
+        q.on("end", () => {
+            let a = null; try { a = JSON.parse(b); } catch { return fin(400, { error: "JSON inválido" }); }
+            const c = canales.get(a.deviceId);
+            if (!c || !c.desde || c.s.destroyed) return fin(503, { error: "Ese grabador no tiene el canal abierto." });
+            const vistos = []; let bytes = 0; const partes = [];
+            c.alOtro = (tipo, h, cuerpo) => { bytes += cuerpo.length; if (vistos.length < 40) vistos.push({ tipo: tipo.toString(16), cab: h.toString("hex"), largo: cuerpo.length, ini: cuerpo.subarray(0, 48).toString("hex") }); if (a.archivo && bytes < 20e6) partes.push(cuerpo); };
+            for (const hex of [].concat(a.hex || [])) c.s.write(Buffer.from(String(hex).replace(/\s+/g, ""), "hex"));
+            setTimeout(() => {
+                c.alOtro = null;
+                for (const hex of [].concat(a.alFinal || [])) { try { c.s.write(Buffer.from(String(hex).replace(/\s+/g, ""), "hex")); } catch { } }
+                if (a.archivo && partes.length) { try { fs.writeFileSync(path.join("/tmp", path.basename(String(a.archivo))), Buffer.concat(partes)); } catch { } }
+                fin(200, { paquetes: vistos.length, bytes, vistos });
+            }, Math.min(20000, Number(a.esperaMs) || 4000));
         });
         return;
     }
