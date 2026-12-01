@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { esperarVeredicto, anotarAviso, AVISAN } from "@/lib/doble-verificacion";
 import { VEREDICTOS, type Veredicto } from "@/lib/vision-capa";
 import { enqueueDispatch } from "@/lib/dispatch-queue";
-import { fecha, hora } from "@/lib/fechas";
+import { fecha, hora, ZONA } from "@/lib/fechas";
 import { ventanaAlerta } from "@/lib/clip-instante";
 import { MARGEN_GRABACION_SEG } from "@/lib/clips";
 import { leerChapa, tipoDeChapa } from "@/lib/categoria-chapa";
@@ -150,10 +150,14 @@ function armarTexto(plantilla: string | null, ev: EventoNotificable, ahora: Date
 
 /** ¿La regla está dentro de su ventana de días y horas? */
 function enHorario(regla: any, ahora: Date) {
-    const dia = ahora.getDay() === 0 ? 7 : ahora.getDay();
+    // En la hora del SITIO, no la del servidor (1/12, SST: el servidor está en UTC y una regla
+    // «de 19 a 7» se evaluaba tres horas corrida).
+    const p = new Intl.DateTimeFormat("en-US", { timeZone: ZONA, hourCycle: "h23", weekday: "short", hour: "2-digit", minute: "2-digit" }).formatToParts(ahora);
+    const v = (t: string) => p.find((x) => x.type === t)?.value || "";
+    const dia = ({ Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 } as Record<string, number>)[v("weekday")] || 1;
     const dias = String(regla.daysOfWeek || "1,2,3,4,5,6,7").split(",").map((d: string) => Number(d.trim()));
     if (!dias.includes(dia)) return false;
-    const hhmm = `${String(ahora.getHours()).padStart(2, "0")}:${String(ahora.getMinutes()).padStart(2, "0")}`;
+    const hhmm = `${v("hour").padStart(2, "0")}:${v("minute").padStart(2, "0")}`;
     const desde = regla.startTime || "00:00";
     const hasta = regla.endTime || "23:59";
     // Una ventana que cruza la medianoche (22:00 a 06:00) también tiene que valer.

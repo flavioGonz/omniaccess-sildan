@@ -207,12 +207,16 @@ async function onEvent(nvr, code, gtype, idx, data) {
         const dibujo = { zona: pts(data && data.DetectRegion), linea: pts(data && data.DetectLine), caja: bb && bb[2] > bb[0] && bb[3] > bb[1] ? bb : null };
         if (dibujo.zona || dibujo.linea || dibujo.caja) detalles.dibujo = dibujo;
     } catch { /* sin dibujo el evento vale igual */ }
+    // Sitio desarmado (lib-armado): el evento se guarda con su foto, pero no salta ni avisa ni queda pendiente.
+    const arm = await require("./lib-armado").estado(prisma).catch(() => ({ armado: true }));
+    if (!arm.armado) detalles.desarmado = arm.motivo || "desarmado";
     try {
-        const det = await prisma.detection.create({ data: { deviceId, type: gtype, eventType: code, label: camId ? clase : (clase || `canal ${ch} sin mapear`), details: JSON.stringify(detalles), timestamp: new Date() } });
+        const det = await prisma.detection.create({ data: { deviceId, type: gtype, eventType: code, label: camId ? clase : (clase || `canal ${ch} sin mapear`), details: JSON.stringify(detalles), timestamp: new Date(),
+            ...(arm.armado ? {} : { acknowledged: true, ackKind: "desarmado", ackAt: new Date() }) } });
         prisma.device.updateMany({ where: { id: { in: [deviceId, nvr.id] } }, data: { lastOnlinePush: new Date() } }).catch(() => { });
-        if (global.io) global.io.emit("general_detection", { id: det.id, deviceId: det.deviceId, deviceName: camName || nvr.name, type: gtype, eventType: code, label: clase, timestamp: det.timestamp, source: "dahua", nvr: nvr.name, channel: ch });
-        console.log(`[dahua-events] ${gtype} ${code} nvr=${nvr.name} ch=${ch} cam=${camName || "?"}${clase ? " " + clase : ""}${detalles.regla ? " regla=" + detalles.regla : ""}`);
-        const avisar = (foto) => deps.notificarPorReglas({
+        if (global.io && arm.armado) global.io.emit("general_detection", { id: det.id, deviceId: det.deviceId, deviceName: camName || nvr.name, type: gtype, eventType: code, label: clase, timestamp: det.timestamp, source: "dahua", nvr: nvr.name, channel: ch });
+        console.log(`[dahua-events] ${gtype} ${code} nvr=${nvr.name} ch=${ch} cam=${camName || "?"}${clase ? " " + clase : ""}${detalles.regla ? " regla=" + detalles.regla : ""}${arm.armado ? "" : " (desarmado: no avisa)"}`);
+        const avisar = (foto) => !arm.armado ? Promise.resolve() : deps.notificarPorReglas({
             modulo: "INTRUSION", evento: gtype, deviceId, deviceName: camName || nvr.name,
             clase, snapshotPath: foto || null, extra: { detectionId: det.id, eventType: code },
         }).catch(() => { });

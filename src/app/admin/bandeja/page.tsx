@@ -7,6 +7,7 @@ import {
     Radar, ScanEye, Hand, RadioTower, ImageOff, CheckCheck, Siren, UserRound, CarFront, Video, VideoOff, History, Image as ImageIcon, ArrowRight, Hourglass, ShieldAlert, ShieldCheck,
 } from "lucide-react";
 import { Girando as Loader2, IsotipoAnimado } from "@/components/brand/CargaOmni";
+import { EstadoArmado } from "@/components/intrusion/EstadoArmado";
 import { cn } from "@/lib/utils";
 import { useTiempoReal } from "@/lib/tiempo-real";
 import { Button } from "@/components/ui/button";
@@ -301,6 +302,7 @@ export default function BandejaDeEventos() {
                                 className={cn("h-[30px] px-2.5 rounded-md text-[12px] font-semibold transition-colors", horas === r.h ? "bg-background text-foreground" : "text-muted-foreground hover:text-foreground")}>{r.rotulo}</button>
                         ))}
                     </div>
+                    <EstadoArmado />
                     <button type="button" onClick={alternarSonido} aria-pressed={sonido} title={sonido ? "Suena cuando entra un caso nuevo. Tocar para silenciar." : "Sin sonido. Tocar para que suene cuando entra un caso nuevo."}
                         className={cn("w-[34px] h-[34px] rounded-lg grid place-items-center bg-muted/60 hover:text-foreground", sonido ? "text-[var(--accion)]" : "text-muted-foreground")}>{sonido ? <Volume2 size={15} /> : <VolumeX size={15} />}</button>
                     <span className={cn("inline-flex items-center gap-1.5 h-[34px] px-3 rounded-lg bg-muted/60 text-[12px] font-semibold", conectado ? "tono-bien" : "text-muted-foreground")} title={conectado ? "Los eventos llegan en tiempo real" : "Sin tiempo real: se actualiza cada 20 s"}>

@@ -5,6 +5,7 @@ import { bytesDeImagen } from "@/lib/imagen-bytes";
 import { clipDeInstante } from "@/lib/clip-instante";
 import { leerAjuste, guardarAjuste } from "@/lib/ajustes-db";
 import { gestionarAlarma } from "@/lib/alarmas";
+import { estadoArmado, armarAMano } from "@/lib/armado";
 import { getWhatsAppConfig } from "@/lib/whatsapp";
 
 /**
@@ -61,7 +62,10 @@ const HORAS_ATRAS = 72;
 type Episodio = { clave: string; dets: Det[]; desde: Date; hasta: Date; camara: string; deviceId: string | null; sinAtender: number };
 
 async function episodios(donde: any = {}): Promise<{ eps: Episodio[]; n: Map<string, { name: string; tipo: string }> }> {
-    const dets = (await prisma.detection.findMany({ where: { timestamp: { gte: new Date(Date.now() - HORAS_ATRAS * 3_600_000) }, ...donde }, orderBy: { timestamp: "desc" }, take: 1500, select: CAMPOS })) as Det[];
+    // Lo que pasó con el sitio desarmado no es un evento a atender: se deja afuera salvo que se pida.
+    const sinDesarmado = donde && donde.__conDesarmado ? {} : { NOT: { ackKind: "desarmado" } };
+    if (donde && donde.__conDesarmado) { donde = { ...donde }; delete donde.__conDesarmado; }
+    const dets = (await prisma.detection.findMany({ where: { timestamp: { gte: new Date(Date.now() - HORAS_ATRAS * 3_600_000) }, ...sinDesarmado, ...donde }, orderBy: { timestamp: "desc" }, take: 1500, select: CAMPOS })) as Det[];
     const n = await nombres(dets.map((d) => d.deviceId));
     const eps: Episodio[] = []; const abierto = new Map<string, Episodio>();
     for (const d of dets) {                                   // del más nuevo al más viejo
@@ -138,6 +142,7 @@ const AYUDA = (grupo: boolean) => [
     "• *foto 2* — la foto del evento 2 de la lista",
     "• *clip 2* — el video del evento 2 (*clip 1 y 3* manda los dos)",
     "• *clip 18:07* o *clip portón* — por hora o por cámara",
+    "• *armar* / *desarmar* / *estado* — el sitio; desarmado guarda pero no avisa",
     "• *pendientes* — lo que está sin atender",
     "• *falsa* / *real* / *atendido* — cierra lo último sin atender; o respondé a un aviso, o *falsa 2*, *real 18:07*",
     "• *hoy* — resumen del día",
@@ -254,6 +259,23 @@ export async function atenderIntrusion(chat: string, texto: string, ctx: Context
     const cantidad = (def: number, max: number) => { const m = /\b(\d{1,2})\b/.exec(t); return Math.min(max, Math.max(1, m ? parseInt(m[1], 10) : def)); };
 
     if (!t || /^(menu|ayuda|help|hola|buenas|buen dia|buenos dias|buenas tardes|buenas noches|comandos)\b/.test(t)) { await sendWahaText(chat, AYUDA(grupo)); return "ayuda"; }
+
+    // Armar y desarmar el sitio desde el grupo, como una central: vale hasta el próximo cambio del horario.
+    const arma = /^(armar|armado|activar|desarmar|desarmado|desactivar|estado( del sitio)?|como esta)\b/.exec(t);
+    if (arma) {
+        const cuandoCambia = (ms: number | null) => (ms ? ` hasta ${new Date(ms).toLocaleString("es-UY", { timeZone: ZONA, weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false })}` : "");
+        if (/^(estado|como)/.test(arma[1])) {
+            const e = await estadoArmado();
+            const pend = await prisma.detection.count({ where: { acknowledged: false } });
+            await sendWahaText(chat, `${e.armado ? "🛡️ *Armado*" : "🟡 *Desarmado*"} · ${e.motivo}${cuandoCambia(e.hasta)}\n⏳ Sin atender: ${pend} detecciones`);
+            return "estado";
+        }
+        const quiere = /^(armar|armado|activar)/.test(arma[1]) ? "armado" : "desarmado";
+        const por = await quienEs(ctx.autor || "", ctx.nombre || "");
+        const r = await armarAMano(quiere, por);
+        await sendWahaText(chat, `${r.estado.armado ? "🛡️ *Sitio armado*" : "🟡 *Sitio desarmado*"}${cuandoCambia(r.estado.hasta)}\n${r.estado.armado ? "Los eventos vuelven a avisar." : "Los eventos se guardan pero no avisan."}\n👤 ${por.replace("WhatsApp · ", "")}`);
+        return `sitio ${quiere}`;
+    }
 
     const lista = /^(eventos?|ultimos?( eventos?)?|ultimo evento|lista|intrusiones|alarmas|que paso|novedades)\b(.*)$/.exec(t);
     if (lista) { await sendWahaText(chat, await listar(chat, {}, "🛡️ *Últimos eventos*", cantidad(6, 15), lista[lista.length - 1])); return "eventos"; }
