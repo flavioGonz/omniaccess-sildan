@@ -342,33 +342,61 @@ function guardarSubida(linea, cabeza, cuerpo, ip) {
  * 102 bytes cada 32 KB: los cuadros chicos salían enteros y los grandes (los cuadros clave) rotos,
  * y por eso la grabación leída por el canal se veía verde y rosa (1/12). De a 16.384 entra justo.
  */
-const TRAMO = 16384, TUBERIA = 8;
-/** Lee `total` bytes desde donde está parado el archivo, con varios pedidos en vuelo. Entrega cada pedazo en orden. */
-async function leerSeguido(c, archivo, total, alPedazo, sigue = () => true) {
-    let pedido = 0, leido = 0; const cola = [];
-    const pedir = () => { pedido += TRAMO; cola.push(c.llamar("mediaFile.read", { count: TRAMO }, archivo)); };
-    while (pedido < total && cola.length < TUBERIA) pedir();
-    while (cola.length) {
-        const r = await cola.shift(); const t = r && r.bin;
-        if (!t || !t.length) break;
-        const util = leido + t.length > total ? t.subarray(0, total - leido) : t;
-        leido += util.length; await alPedazo(util);
-        if (t.length < TRAMO || !sigue()) break;
-        if (pedido < total) pedir();
+const TRAMO = 16384, RACHA = 16 * TRAMO, HILOS = 6;
+/**
+ * Lee un rango de bytes de un archivo del equipo y lo entrega EN ORDEN, tan rápido como dé el enlace.
+ *
+ * Con varios pedidos en vuelo sobre el mismo archivo abierto el equipo los atiende desordenados
+ * (medido: 34 de 335 bloques cruzados de a pares). Entonces el archivo se abre varias veces y cada
+ * apertura lee su racha de corrido, un pedido por vez: las rachas van en paralelo y se entregan en
+ * orden, la primera a medida que llega.
+ */
+async function leerRango(c, ruta, desde, hasta, alPedazo, sigue = () => true) {
+    const total = hasta - desde; if (total <= 0) return 0;
+    let nRachas = Math.ceil(total / RACHA);
+    const abiertos = (await Promise.all(Array.from({ length: Math.min(HILOS, nRachas) }, async () => {
+        const a = await c.llamar("mediaFile.factory.create"); if (!a || !a.result) return null;
+        const ab = await c.llamar("mediaFile.open", { filename: ruta }, a.result);
+        if (!ab.result) { c.llamar("mediaFile.destroy", null, a.result); return null; }
+        return a.result;
+    }))).filter(Boolean);
+    if (!abiertos.length) throw new Error("no se pudo abrir la grabación");
+    const colas = new Map(); let sig = 0, entregando = 0, leido = 0, corte = false; const esperan = [];
+    const avisar = () => { for (const f of esperan.splice(0)) f(); };
+    const esperar = () => new Promise((ok) => esperan.push(ok));
+    const obrero = async (archivo) => {
+        while (!corte) {
+            if (sig >= nRachas) return;
+            if (sig - entregando >= abiertos.length * 2) { await esperar(); continue; }
+            const r = sig++; const q = { partes: [], fin: false }; colas.set(r, q);
+            const ini = desde + r * RACHA, tope = Math.min(RACHA, total - r * RACHA); let n = 0;
+            const s = await c.llamar("mediaFile.seekData", { offset: ini }, archivo);
+            if (!s.result) { q.fin = true; nRachas = Math.min(nRachas, r); avisar(); return; }
+            while (n < tope && !corte) {
+                const x = await c.llamar("mediaFile.read", { count: TRAMO }, archivo); const t = x && x.bin;
+                if (!t || !t.length) { nRachas = Math.min(nRachas, r + 1); break; }
+                q.partes.push(n + t.length > tope ? t.subarray(0, tope - n) : t); n += t.length; avisar();
+                if (t.length < TRAMO) { nRachas = Math.min(nRachas, r + 1); break; }
+            }
+            q.fin = true; avisar();
+        }
+    };
+    const obreros = abiertos.map(obrero);
+    try {
+        for (; entregando < nRachas && !corte; entregando++) {
+            for (;;) {
+                const q = colas.get(entregando);
+                if (q) { while (q.partes.length) { const t = q.partes.shift(); leido += t.length; await alPedazo(t); if (!sigue()) { corte = true; break; } } if (corte || q.fin) break; }
+                if (entregando >= nRachas) break;
+                await esperar();
+            }
+            colas.delete(entregando); avisar();
+        }
+    } finally {
+        corte = true; avisar(); await Promise.allSettled(obreros);
+        for (const a of abiertos) { c.llamar("mediaFile.close", null, a).then(() => c.llamar("mediaFile.destroy", null, a)); }
     }
-    await Promise.allSettled(cola);
     return leido;
-}
-const pad = (n) => String(n).padStart(2, "0");
-/** La hora local del EQUIPO para un instante nuestro: sus archivos se buscan en su hora. */
-async function horaDelEquipo(c, instanteMs) {
-    if (!c.desfase || Date.now() - c.desfase.al > 10 * 60_000) {
-        const r = await c.llamar("global.getCurrentTime");
-        const t = r && r.params && r.params.time; if (!t) throw new Error("el equipo no dio su hora");
-        c.desfase = { ms: Date.parse(t.replace(" ", "T") + "Z") - Date.now(), al: Date.now() };
-    }
-    const d = new Date(instanteMs + c.desfase.ms);
-    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
 }
 async function leerGrabacion(c, canal, instanteMs, bytesMax) {
     const cuando = await horaDelEquipo(c, instanteMs);
@@ -454,7 +482,7 @@ async function tramoDeGrabacion(c, canal, desdeMs, hastaMs) {
         const hasta = await posDe(finReal), desde = await posDe(ini);
         if (desde == null || hasta == null || hasta <= desde) throw new Error("la grabación todavía no llega a ese instante");
         const total = Math.min(hasta - desde, TRAMO_MAX_BYTES); const partes = [];
-        const leido = await leerSeguido(c, archivo, total, (t) => { partes.push(t); });
+        const leido = await leerRango(c, info.FilePath, desde, desde + total, (t) => { partes.push(t); });
         if (!leido) throw new Error("no se pudo leer la grabación");
         return { dav: Buffer.concat(partes), flujo: info.VideoStream || "Main" };
     } finally { await c.llamar("mediaFile.close", null, archivo); c.llamar("mediaFile.destroy", null, archivo); }
@@ -547,7 +575,7 @@ async function grabacionSeguida(c, canal, desdeMs, hastaMs, alPedazo, sigue) {
             const desde = await posDe(info.StartTime >= ini ? info.StartTime : ini);
             if (desde == null) continue;
             if (hasta <= desde) continue;
-            total += await leerSeguido(c, archivo, Math.min(hasta - desde, 600e6), alPedazo, sigue);
+            total += await leerRango(c, info.FilePath, desde, desde + Math.min(hasta - desde, 600e6), alPedazo, sigue);
         } finally { await c.llamar("mediaFile.close", null, archivo); c.llamar("mediaFile.destroy", null, archivo); }
     }
     if (!total) { const e = new Error("la grabación todavía no llega a ese instante"); e.sinGrabacion = true; throw e; }
