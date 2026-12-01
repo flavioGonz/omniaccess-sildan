@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { getSetting, updateSetting } from "@/app/actions/settings";
 import { toast } from "@/lib/avisos";
+import { ElegirChatWhatsApp } from "./ElegirChatWhatsApp";
 
 interface DispatchChannel {
     key: string;
@@ -44,7 +45,7 @@ const CHANNELS: DispatchChannel[] = [
             { key: "OPENWA_URL", label: "URL de OpenWA", placeholder: "http://192.168.99.22:2785", span: 2 },
             { key: "OPENWA_API_KEY", label: "API Key", placeholder: "owa_k1_...", secret: true, span: 2 },
             { key: "OPENWA_SESSION", label: "Sesión", placeholder: "omniaccess o el UUID" },
-            { key: "OPENWA_DEFAULT_CHAT", label: "Destinatario por defecto", placeholder: "59899123456 o 59899123456@c.us" },
+            { key: "OPENWA_DEFAULT_CHAT", label: "Destinatario por defecto", placeholder: "59899123456 o un grupo", span: 2, ayuda: "Una persona (su número) o un grupo. Elegilo de la lista y después Guardar." },
         ],
     },
     {
@@ -300,6 +301,9 @@ export default function CentroNotificaciones({ tab }: { tab: string }) {
                                                                 className="bg-muted/50 border-border text-foreground text-sm h-10 font-mono"
                                                             />
                                                             {field.ayuda && <p className="mt-1 text-[11px] leading-[1.4] text-muted-foreground">{field.ayuda}</p>}
+                                                            {field.key === "OPENWA_DEFAULT_CHAT" && (
+                                                                <ElegirChatWhatsApp valor={values[field.key] || ""} alElegir={(id) => setValues(prev => ({ ...prev, [field.key]: id }))} />
+                                                            )}
                                                         </div>
                                                     ))}
                                                 </div>
