@@ -350,10 +350,26 @@ async function leerGrabacion(c, canal, instanteMs, bytesMax) {
  */
 function cuadroDe(dav) {
     return new Promise((ok, mal) => {
-        const tmp = path.join(require("os").tmpdir(), `dahua-foto-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`);
-        const f = require("child_process").spawn("ffmpeg", ["-v", "error", "-y", "-f", "dhav", "-i", "pipe:0", "-vf", "scale='min(1920,iw)':-2", "-q:v", "4", "-update", "1", tmp], { stdio: ["pipe", "ignore", "ignore"] });
+        const base = path.join(require("os").tmpdir(), `dahua-foto-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+        const tmp = base + ".jpg", muestra = base + ".rgb";
+        // Dos salidas: la foto (queda el último cuadro) y una miniatura cruda de cada cuadro, para juzgar si el último es una imagen de verdad.
+        const f = require("child_process").spawn("ffmpeg", ["-v", "error", "-y", "-f", "dhav", "-i", "pipe:0",
+            "-vf", "scale='min(1920,iw)':-2", "-q:v", "4", "-update", "1", tmp,
+            "-vf", "scale=32:18", "-pix_fmt", "rgb24", "-f", "rawvideo", muestra], { stdio: ["pipe", "ignore", "pipe"] });
+        let errores = 0; f.stderr.on("data", (d) => { errores += String(d).split("\n").length - 1; });
         const t = setTimeout(() => { f.kill("SIGKILL"); }, 40_000);
-        const fin = (e) => { clearTimeout(t); let j = null; try { j = fs.readFileSync(tmp); } catch { } try { fs.unlinkSync(tmp); } catch { } j && j.length > 1000 && j[0] === 0xff && j[1] === 0xd8 ? ok(j) : mal(e || new Error("no se pudo sacar un cuadro de la grabación")); };
+        const fin = (e) => {
+            clearTimeout(t);
+            let j = null, m = null; try { j = fs.readFileSync(tmp); } catch { } try { m = fs.readFileSync(muestra); } catch { }
+            try { fs.unlinkSync(tmp); } catch { } try { fs.unlinkSync(muestra); } catch { }
+            if (!(j && j.length > 1000 && j[0] === 0xff && j[1] === 0xd8)) return mal(e || new Error("no se pudo sacar un cuadro de la grabación"));
+            // Un cuadro que el decodificador no pudo armar sale liso (verde, gris o rosa): pocos tonos distintos.
+            // Eso no es una foto del evento y no se entrega (1/12, canales 11 y 36).
+            const N = 32 * 18 * 3; const ult = m && m.length >= N ? m.subarray(m.length - N) : null;
+            const tonos = ult ? new Set(Array.from({ length: 32 * 18 }, (_, k) => (ult[k * 3] << 16) | (ult[k * 3 + 1] << 8) | ult[k * 3 + 2])).size : 0;
+            if (ult && tonos < 150) return mal(new Error(`la grabación de ese canal no se puede decodificar (cuadro liso, ${errores} errores)`));
+            ok(j);
+        };
         f.on("error", (e) => fin(e)); f.on("close", () => fin(null));
         f.stdin.on("error", () => { }); f.stdin.end(dav);
     });
