@@ -244,6 +244,7 @@ export async function middleware(request: NextRequest) {
         pathname === '/api/lpr/prefijos/vuelta' ||   // los prefijos observados y la corrección en sombra: la llama dispatch-worker con x-tracking-token; la ruta lo verifica
         pathname === '/api/censo/invitaciones/goteo' ||   // el envío de a poco del censo: lo llama dispatch-worker con x-tracking-token; la ruta lo verifica
         pathname === '/api/vision/objetos/capturas/vuelta' ||   // el reloj de vision-worker con x-tracking-token; la ruta lo verifica
+        pathname === '/api/vision/relectura/lista-negra' ||   // la relectura de OmniVision dio una chapa de la lista negra: la llama vision-worker con x-tracking-token; la ruta lo verifica
         pathname === '/api/vigilancia/bot' ||   // bot de WhatsApp → lista de vigilancia (token propio)
         pathname.startsWith('/api/invitado/') ||   // el QR del pase: lo baja el bot y el invitado
         pathname === '/api/registro' ||   // el censo del barrio: sin sesión, con balde por dirección

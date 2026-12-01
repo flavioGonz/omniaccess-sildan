@@ -63,6 +63,8 @@ export const RUTAS_API: [RegExp, ClaseApi][] = [
     // ── OmniVision ──
     // La vuelta de las capturas programadas: la llama vision-worker con el token interno, no una persona.
     [/^\/api\/vision\/objetos\/capturas\/vuelta$/, "propio"],
+    // La lista negra que leyó OmniVision y la cámara no: la llama vision-worker con el token interno.
+    [/^\/api\/vision\/relectura\/lista-negra$/, "propio"],
     [/^\/api\/vision\/(buscar|parecidos\/|vocabulario\/historial)/, P("vision")],
     [/^\/api\/vision\//, P("vision.config")],
     // ── Equipos, seguimiento ──

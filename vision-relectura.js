@@ -254,6 +254,29 @@ function iniciar({ prisma, subir, ajuste, log, vision, activa, permitidas = () =
     }
 
     /**
+     * OmniVision leyó, con confianza, una chapa que la cámara no leyó (o leyó mal) y que está en la
+     * lista negra (1/12). Hasta acá eso no le avisaba a nadie: la relectura quedaba guardada y el
+     * evento denegado. Acá no se mira la lista (este archivo no decide nada sobre una chapa: lo
+     * vigila la prueba de lib-decision-lpr): se le avisa a la aplicación cada vez que OmniVision
+     * leyó algo distinto de la cámara, y ella mira la lista, arma el aviso y no lo repite
+     * (src/lib/lista-negra-relectura). Es una llamada local por relectura distinta, no por evento.
+     * No tira: un aviso que falla no puede perder la relectura.
+     */
+    async function avisarSiEsDeListaNegra(id, plate, chapaDeLaCamara) {
+        try {
+            const limpia = (p) => String(p || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+            if (!limpia(plate) || limpia(plate) === limpia(chapaDeLaCamara)) return;
+            const token = process.env.TRACKING_TOKEN || (await prisma.setting.findUnique({ where: { key: "TRACKING_TOKEN" } }).catch(() => null))?.value || "";
+            const r = await fetch(`${APP}/api/vision/relectura/lista-negra`, {
+                method: "POST", headers: { "content-type": "application/json", "x-tracking-token": token }, body: JSON.stringify({ accessEventId: id }), signal: AbortSignal.timeout(10000),
+            });
+            const j = r.ok ? await r.json().catch(() => null) : null;
+            if (!r.ok) log(`relectura: la aplicación no aceptó la consulta de lista negra (${r.status})`);
+            else if (j && j.avisa) { contadores.listaNegra = (contadores.listaNegra || 0) + 1; log("relectura: OmniVision leyó una chapa de la lista negra que la cámara no leyó; se avisó a la guardia"); }
+        } catch (e) { log("relectura: no se pudo avisar la lista negra:", e.message); }
+    }
+
+    /**
      * La foto del evento: { jpeg }, { falta: true } si de verdad no existe (sin ruta, 404, vacía),
      * o null si no se pudo preguntar (la app reiniciando, un corte). Sólo lo primero se da por
      * perdido: con la app en pleno despliegue, todas las fotos «faltaban» y se habrían marcado
@@ -413,6 +436,7 @@ function iniciar({ prisma, subir, ajuste, log, vision, activa, permitidas = () =
             candidatos: { otras: unicas, acuerdo: mejor?.acuerdo ?? null, fina: mejor?.fina || null, caja: mejor ? cajaChapa : null },
             vehiculo, vehiculos: vehiculos.length, recorte, recorteChapa, ms: Date.now() - t0,
         }, ev.rid, esDoble(ev));
+        if (mejor && estado === "LEIDA") void avisarSiEsDeListaNegra(ev.id, mejor.plate, ev.chapa);
         if (mejor && (estado === "LEIDA" || estado === "DUDOSA")) {
             // La cámara no leyó: se valida con lo que leyó OmniVision. La cámara leyó otra cosa: se corrige, si corresponde.
             try {
