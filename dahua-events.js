@@ -259,7 +259,9 @@ async function start(d) {
     try {
         const nvrs = await prisma.device.findMany({ where: { deviceType: "NVR", brand: "DAHUA" }, select: SELECCION });
         if (!nvrs.length) { console.log("[dahua-events] sin NVR Dahua"); return; }
-        for (const n of nvrs) { console.log(`[dahua-events] iniciando ${n.ip}`); attach(n); }
+        for (const n of nvrs) {
+            // Un grabador P2P no tiene dirección a la que ir: llama él (dahua-registro.js) y sus eventos entran por ahí.
+            if (String(n.ip || "").startsWith("p2p:")) { console.log(`[dahua-events] ${n.name}: es P2P, no se lo va a buscar`); continue; } console.log(`[dahua-events] iniciando ${n.ip}`); attach(n); }
     } catch (e) { console.error("[dahua-events] start:", e.message); setTimeout(() => start(), 10000); }
 }
 

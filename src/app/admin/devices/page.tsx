@@ -733,7 +733,7 @@ export default function DevicesPage() {
             {typeFilter === "GPS" && <VistaGps lista={rastreadores} busqueda={searchTerm} alCambiar={() => { traerGps(); loadData(); }} />}
             {typeFilter === "P2P" && <VistaP2P datos={p2p} busqueda={searchTerm}
                 alAbrir={(id) => { const d = devices.find((x) => x.id === id); if (d) abrir(d); }}
-                alDarDeAlta={(idRegistro) => { setAltaInicial({ brand: "DAHUA", deviceType: "NVR", name: `Grabador ${idRegistro}` }); setAlta("nvr"); }} />}
+                alCambiar={() => { traerP2p(); loadData(); }} />}
             {typeFilter !== "NVR" && typeFilter !== "CAMERA" && typeFilter !== "ALARM_HUB" && typeFilter !== "GPS" && typeFilter !== "P2P" && (
             <div className="border border-border/60 rounded-lg overflow-hidden bg-background/50">
                 <Table>

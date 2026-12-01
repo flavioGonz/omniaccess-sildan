@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { HardDrive, Radio, Settings2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabla, type ColumnaTabla } from "@/components/ui/tabla";
 import { Chip } from "@/components/ui/estados";
 import { Momento, Nada } from "@/components/ui/celdas";
+import { AsociarP2P } from "./AsociarP2P";
 
 /**
  * Equipos P2P (SST, 1/12, Mauricio: «clasificar los dispositivos que recibimos por P2P»): los que
@@ -16,7 +17,7 @@ import { Momento, Nada } from "@/components/ui/celdas";
  * los que se presentaron sin estar cargados, para darlos de alta.
  */
 export type DatosP2P = {
-    ajuste: { activo: boolean; puerto: number };
+    ajuste: { activo: boolean; puerto: number }; host?: string;
     servicio: { corre: boolean; escuchando: boolean; puerto: number | null; error: string | null };
     grabadores: { id: string; nombre: string; idRegistro: string; conectado: boolean; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; suscrito: boolean; rechazo: boolean }[];
     desconocidos: { id: string; ip: string; visto: string }[];
@@ -26,7 +27,10 @@ type Fila = { clave: string; nombre: string; idRegistro: string; estado: "conect
 /** Cuántos equipos tiene la vista: los que tienen ID de registro más los que se presentaron sin alta. */
 export const cuentaP2P = (d: DatosP2P | null) => (d ? d.grabadores.filter((g) => g.idRegistro).length + d.desconocidos.length : 0);
 
-export function VistaP2P({ datos, busqueda, alAbrir, alDarDeAlta }: { datos: DatosP2P | null; busqueda: string; alAbrir: (deviceId: string) => void; alDarDeAlta: (idRegistro: string) => void }) {
+export function VistaP2P({ datos, busqueda, alAbrir, alCambiar }: { datos: DatosP2P | null; busqueda: string; alAbrir: (deviceId: string) => void; alCambiar: () => void }) {
+    /** El cajón de asociar: `null` cerrado, "" para uno que todavía no se presentó, o el ID con que se presentó. */
+    const [asociar, setAsociar] = useState<string | null>(null);
+    const alDarDeAlta = setAsociar;
     const filas = useMemo<Fila[]>(() => {
         if (!datos) return [];
         const t = busqueda.trim().toLowerCase();
@@ -45,7 +49,7 @@ export function VistaP2P({ datos, busqueda, alAbrir, alDarDeAlta }: { datos: Dat
         { clave: "ip", titulo: "Llama desde", ancho: 150, valor: (f) => f.ip || "", celda: (f) => (f.ip ? <span className="tabular-nums">{f.ip}</span> : <Nada />) },
         { clave: "desde", titulo: "Desde", ancho: 140, valor: (f) => f.desde || "", celda: (f) => (f.desde && f.estado !== "sin-conectar" ? <Momento t={f.desde} /> : <Nada />) },
         { clave: "eventos", titulo: "Eventos por el canal", ancho: 170, valor: (f) => f.eventos, celda: (f) => (f.deviceId ? <span className="tabular-nums">{f.eventos}{f.ultimoEvento ? <span className="text-muted-foreground"> · último <Momento t={f.ultimoEvento} /></span> : null}</span> : <Nada />) },
-        { clave: "accion", titulo: "", ancho: 130, auxiliar: true, celda: (f) => (f.deviceId ? null : <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); alDarDeAlta(f.idRegistro); }}><Plus size={14} /> Dar de alta</Button>) },
+        { clave: "accion", titulo: "", ancho: 130, auxiliar: true, celda: (f) => (f.deviceId ? null : <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); alDarDeAlta(f.idRegistro); }}><Plus size={14} /> Asociar</Button>) },
     ], [alDarDeAlta]);
 
     const s = datos?.servicio;
@@ -59,11 +63,13 @@ export function VistaP2P({ datos, busqueda, alAbrir, alDarDeAlta }: { datos: Dat
                 </div>
                 {datos && (!s?.corre ? <Chip tono="mal">El servicio no corre</Chip> : !datos.ajuste.activo ? <Chip tono="neutro">Apagado</Chip> : s.error ? <Chip tono="mal">No abrió el puerto</Chip> : <Chip tono="bien" className="tabular-nums">Escuchando en el {s.puerto}</Chip>)}
                 <Button variant="outline" size="sm" asChild><Link href="/admin/settings?seccion=drivers"><Settings2 size={14} /> Puerto e IDs</Link></Button>
+                <Button size="sm" disabled={!datos} onClick={() => setAsociar("")}><Plus size={14} /> Asociar grabador</Button>
             </div>
             <Tabla<Fila> id="equipos-p2p" seleccionCeldas={false} cargando={!datos} filas={filas} clave={(f) => f.clave} columnas={columnas}
                 alClickFila={(f) => { if (f.deviceId) alAbrir(f.deviceId); }}
-                vacio={{ titulo: busqueda.trim() ? "Ningún equipo P2P con esa búsqueda" : "Todavía no hay equipos P2P", ayuda: busqueda.trim() ? undefined : "En Ajustes → Drivers → Dahua se le da un ID a cada grabador; cuando el grabador se presenta, aparece acá." }}
+                vacio={{ titulo: busqueda.trim() ? "Ningún equipo P2P con esa búsqueda" : "Todavía no hay equipos P2P", ayuda: busqueda.trim() ? undefined : "Con «Asociar grabador» se carga uno y OmniAccess te dice qué poner en el equipo. Los que se presenten solos también aparecen acá." }}
                 pie={<span className="tabular-nums">{filas.length} {filas.length === 1 ? "equipo" : "equipos"}</span>} />
+            {asociar !== null && datos && <AsociarP2P idPresentado={asociar || null} datos={datos} host={datos.host || ""} alCerrar={() => { setAsociar(null); alCambiar(); }} alCambiar={alCambiar} />}
         </div>
     );
 }
