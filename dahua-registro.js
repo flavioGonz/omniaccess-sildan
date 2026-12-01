@@ -114,6 +114,7 @@ function alConectar(s) {
     s.once("close", () => { const n = (abiertas.get(ip) || 1) - 1; if (n > 0) abiertas.set(ip, n); else abiertas.delete(ip); });
     let buf = Buffer.alloc(0), modo = null, paso = "espera", sesion = 0, sec = 0, canal = null, cred = null;
     const espera = new Map();
+    let subDe = null; const sub = { s, alOtro: null, usada: false };
     s.setNoDelay(true);
     // Quien no se presenta enseguida no es un grabador: se corta.
     const presentacion = setTimeout(() => { if (paso === "espera" && modo !== "web") { falta(ip, "no se presentó"); s.destroy(); } }, PRESENTACION_MS);
@@ -156,7 +157,14 @@ function alConectar(s) {
         }
         // Tras entrar, el grabador abre varias conexiones más: con el canal ya vivo no se usan.
         const previo = canales.get(deviceId);
-        if (previo && !previo.s.destroyed) { paso = "quieto"; return; }
+        // Esas conexiones de más son las que el equipo ofrece para el video: quedan anotadas en el
+        // canal principal (ociosas) para atarles un flujo cuando haga falta.
+        if (previo && !previo.s.destroyed) {
+            paso = "quieto"; subDe = previo; s.setKeepAlive(true, 30_000);
+            (previo.ociosas = previo.ociosas || []).push(sub);
+            s.once("close", () => { previo.ociosas = (previo.ociosas || []).filter((x) => x !== sub); });
+            return;
+        }
         const n = await prisma.device.findUnique({ where: { id: deviceId }, select: { id: true, name: true, username: true, password: true } }).catch(() => null);
         if (!n) { paso = "quieto"; return; }
         cred = { u: n.username || "admin", p: n.password || "" };
@@ -169,6 +177,7 @@ function alConectar(s) {
 
     function alPaquete(tipo, h, cuerpo) {
         if (canal) canal.ultimo = Date.now();
+        if (subDe) { if (tipo !== 0xb4 && sub.alOtro) sub.alOtro(tipo, h, cuerpo); return; }
         if (tipo === 0xb4) { if (paso === "espera") { clearTimeout(presentacion); paso = "registro"; alRegistro(cuerpo.toString("latin1").replace(/\0+$/, "").trim()).catch((e) => dice(`registro: ${e.message}`)); } return; }
         if (tipo === 0xb0 && paso === "desafio") {
             const t = cuerpo.toString("latin1"); const realm = (t.match(/Realm:([^\r\n]*)/) || [])[1], random = (t.match(/Random:([^\r\n]*)/) || [])[1];
@@ -178,7 +187,7 @@ function alConectar(s) {
         }
         if (tipo === 0xb0 && paso === "entrada") {
             if (h[8] !== 0) { frenos.set(canal.deviceId, canal.huella); dice(`${canal.nombre}: rechazó el usuario o la clave. No se reintenta hasta que cambien en su ficha.`); canal.rechazo = true; s.destroy(); return; }
-            sesion = h.readUInt32LE(16); paso = "vivo"; canal.entrando = false; canal.desde = Date.now(); frenos.delete(canal.deviceId);
+            sesion = h.readUInt32LE(16); paso = "vivo"; canal.sesion = sesion >>> 0; canal.entrando = false; canal.desde = Date.now(); frenos.delete(canal.deviceId);
             dice(`${canal.nombre}: canal abierto desde ${canal.ip} (ID ${canal.idRegistro})`);
             suscribir().catch(() => { });
             suscribirFotos().catch(() => { });
@@ -506,13 +515,27 @@ http.createServer((q, r) => {
             const c = canales.get(a.deviceId);
             if (!c || !c.desde || c.s.destroyed) return fin(503, { error: "Ese grabador no tiene el canal abierto." });
             const vistos = []; let bytes = 0; const partes = [];
-            c.alOtro = (tipo, h, cuerpo) => { bytes += cuerpo.length; if (vistos.length < 40) vistos.push({ tipo: tipo.toString(16), cab: h.toString("hex"), largo: cuerpo.length, ini: cuerpo.subarray(0, 48).toString("hex") }); if (a.archivo && bytes < 20e6) partes.push(cuerpo); };
+            c.alOtro = (tipo, h, cuerpo) => { bytes += cuerpo.length; if (vistos.length < 40) vistos.push({ tipo: tipo.toString(16), cab: h.toString("hex"), largo: cuerpo.length, ini: cuerpo.subarray(0, 300).toString("hex") }); if (a.archivo && bytes < 20e6) partes.push(cuerpo); };
             for (const hex of [].concat(a.hex || [])) c.s.write(Buffer.from(String(hex).replace(/\s+/g, ""), "hex"));
+            const f4 = (t) => { const b = Buffer.from(String(t).replace(/\{SESION\}/g, String(c.sesion)), "latin1"); const h = Buffer.alloc(32); h[0] = 0xf4; h.writeUInt32LE(b.length, 4); return Buffer.concat([h, b]); };
+            for (const t of [].concat(a.f4 || [])) c.s.write(f4(t));
+            const libres = (c.ociosas || []).filter((x) => !x.s.destroyed);
+            const vistosSub = []; let bytesSub = 0; const partesSub = []; let su = null;
+            if (a.subF4 || a.subHex) {
+                su = libres[Number(a.subIndice) || 0];
+                if (su) {
+                    su.alOtro = (tipo, h, cuerpo) => { bytesSub += cuerpo.length; if (vistosSub.length < 12) vistosSub.push({ tipo: tipo.toString(16), cab: h.toString("hex"), largo: cuerpo.length, ini: cuerpo.subarray(0, 200).toString("latin1") }); if (a.archivoSub && bytesSub < 40e6) partesSub.push(Buffer.concat([h, cuerpo])); };
+                    setTimeout(() => { for (const t of [].concat(a.subF4 || [])) su.s.write(f4(t)); for (const hx of [].concat(a.subHex || [])) su.s.write(Buffer.from(String(hx).replace(/\{SESION8\}/g, Buffer.from(Uint32Array.of(c.sesion).buffer).toString("hex")).replace(/\s+/g, ""), "hex")); }, Number(a.subDemoraMs) || 0);
+                    setTimeout(() => { for (const t of [].concat(a.f4Despues || [])) c.s.write(f4(t)); }, Number(a.despuesMs) || 800);
+                }
+            }
             setTimeout(() => {
                 c.alOtro = null;
                 for (const hex of [].concat(a.alFinal || [])) { try { c.s.write(Buffer.from(String(hex).replace(/\s+/g, ""), "hex")); } catch { } }
                 if (a.archivo && partes.length) { try { fs.writeFileSync(path.join("/tmp", path.basename(String(a.archivo))), Buffer.concat(partes)); } catch { } }
-                fin(200, { paquetes: vistos.length, bytes, vistos });
+                for (const t of [].concat(a.f4AlFinal || [])) { try { c.s.write(f4(t)); } catch { } }
+                if (su) { su.alOtro = null; if (a.archivoSub && partesSub.length) { try { fs.writeFileSync(path.join("/tmp", path.basename(String(a.archivoSub))), Buffer.concat(partesSub)); } catch { } } }
+                fin(200, { sesion: c.sesion, ociosas: libres.length, paquetes: vistos.length, bytes, vistos: vistos.map((v) => ({ ...v, txt: Buffer.from(v.ini, "hex").toString("latin1") })), sub: su ? { paquetes: vistosSub.length, bytes: bytesSub, vistos: vistosSub } : null });
             }, Math.min(20000, Number(a.esperaMs) || 4000));
         });
         return;
