@@ -33,6 +33,7 @@ const { achicarEscena } = require("./lib-escena");
 // La decisión de acceso de una matrícula: una sola regla para la lectora, la cámara leída por el
 // servidor, la corrección a mano y la relectura (lista negra, padrón, proveedores, invitados).
 const { evaluar: evaluarDecision, anotarRepeticion } = require("./lib-decision-lpr");
+const { eventoDeRostro } = require("./lib-evento-rostro");
 // Los carriles, zonas y líneas del calibrador, para lo que lee la propia cámara (en prueba: sólo anota).
 const geometriaAnpr = require("./lib-geometria-anpr");
 const { mapaQuePersiste, esperarCarga } = require("./lib-antirrebote");
@@ -1074,7 +1075,8 @@ const handleWebhook = async (req, res, logPrefix) => {
             // Reglas de notificacion de Face, por el mismo motor que LPR y Filas.
             notificarPorReglas({
                 modulo: "FACE",
-                evento: !user ? "UNKNOWN" : (finalDecision === "GRANTED" || finalDecision === "ALLOW" ? "ALLOW" : "DENY"),
+                // Antes se comparaba con "GRANTED", que la decisión nunca vale: todo reconocido llegaba como DENY (lib-evento-rostro).
+                evento: eventoDeRostro(!!user, finalDecision),
                 deviceId: device ? device.id : null,
                 deviceName: (device && device.name) || null,
                 personName: personName || null,
