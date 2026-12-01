@@ -147,6 +147,7 @@ export function armarMenu(c: ContextoMenu): SeccionMenu[] {
         // queda a mano hasta que la bandeja lo reemplace del todo (openspec bandeja-de-eventos).
         ...grupo("intrusion", "Intrusión", "intrusion", [
             ...hoja(f.intrusion, { id: "intrusion-bandeja", rotulo: "Bandeja de eventos", href: "/admin/bandeja" }),
+            ...hoja(f.intrusion, { id: "intrusion-clientes", rotulo: "Clientes", href: "/admin/clientes" }),
             ...hoja(f.intrusion, { id: "intrusion-monitor", rotulo: "Monitor de intrusión", href: "/admin/monitor-intrusion" }),
         ]),
         ...grupo("video", "Video", "video", [

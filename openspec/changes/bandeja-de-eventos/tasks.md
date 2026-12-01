@@ -6,6 +6,8 @@
 - [x] 1.2 `/api/bandeja` GET (eventos con cliente, clientes) y POST (ficha).
 - [x] 1.3 `/admin/bandeja`: clientes, cola de casos, detalle, decisión por caso, teclado, sonido, ficha del cliente.
 - [x] 1.4 Menú y permiso (`intrusion`).
+- [x] 1.7 Clientes explícitos: `INTRUSION_CLIENTES` (ficha, color, grabadores y áreas), `/api/clientes` y pantalla Intrusión → Clientes (`/admin/clientes`) con los equipos sin cliente como sugerencias.
+- [x] 1.8 Consola v2 (enfoque de central receptora con verificación por video): cifras del turno, cola de casos con miniatura y espera, escenario con Evento / En vivo / Grabación en el mismo lugar, tira de señales, decisión fija abajo con nota, panel del sitio (contactos en orden, directivas, actividad de la cámara).
 - [ ] 1.5 Verificar con sesión en `omniaccess.sst.uy`: carga, evento nuevo en vivo, decidir, ficha del cliente.
 - [ ] 1.6 Cuando esté aprobada: `/admin/monitor-intrusion` redirige a la bandeja y sale del menú.
 

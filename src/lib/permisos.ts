@@ -115,7 +115,7 @@ const SECCIONES: Seccion[] = [
     ] },
     // ── Intrusión ──
     { modulo: "intrusion", seccion: "intrusion", nombre: "Intrusión", permisos: [
-        ["intrusion", "ver", "Monitor de intrusión", "El monitor de intrusión: cruces de línea y zonas de las perimetrales.", ["/admin/monitor-intrusion", "/admin/bandeja"]],
+        ["intrusion", "ver", "Monitor de intrusión", "El monitor de intrusión: cruces de línea y zonas de las perimetrales.", ["/admin/monitor-intrusion", "/admin/bandeja", "/admin/clientes"]],
         ["intrusion.atender", "operar", "Atender intrusiones", "Tomar, pasar, aceptar y marcar como falsa una detección."],
         ["intrusion.reglas", "configurar", "Reglas de intrusión", "Calibrar las reglas en las cámaras, los horarios y el seguimiento entre cámaras."],
     ] },

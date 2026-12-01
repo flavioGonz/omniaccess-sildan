@@ -1,50 +1,56 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
-    Inbox, Circle, RefreshCw, Volume2, VolumeX, Check, X, FileText, Building2, Phone, MapPin, ScrollText, Pencil, Plus, Trash2,
-    Radar, ScanEye, RadioTower, ImageOff, Layers, CheckCheck, Siren, UserRound, CarFront,
+    Inbox, Circle, RefreshCw, Volume2, VolumeX, Check, X, FileText, Building2, Phone, MapPin, ScrollText, Pencil,
+    Radar, ScanEye, RadioTower, ImageOff, CheckCheck, Siren, UserRound, CarFront, Video, VideoOff, History, Image as ImageIcon, ArrowRight, Hourglass, ShieldAlert, ShieldCheck,
 } from "lucide-react";
-import { Girando as Loader2 } from "@/components/brand/CargaOmni";
+import { Girando as Loader2, IsotipoAnimado } from "@/components/brand/CargaOmni";
 import { cn } from "@/lib/utils";
 import { useTiempoReal } from "@/lib/tiempo-real";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Cargando, Vacio, ErrorEstado, Chip } from "@/components/ui/estados";
 import { Pestanias, type Pestania } from "@/components/ui/pestanias";
 import { Filtros } from "@/components/ui/filtros";
-import { Momento } from "@/components/ui/celdas";
-import { Cajon, CajonContenido, CajonSeccion, CajonCampo } from "@/components/ui/cajon";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getImagePath } from "@/lib/image-path";
 import { conAncho } from "@/lib/ancho-foto";
+import { montarVivo } from "@/lib/vivo";
+import { useClipEvento } from "@/lib/clip-evento";
+import { GrabacionVisor } from "@/components/visor/GrabacionVisor";
 import { FichaDeteccion } from "@/components/intrusion/FichaDeteccion";
 import { getAnalyticsGeometryBatch, marcarDeteccion } from "@/app/actions/detections";
 import { abrirEventoCentral } from "@/lib/centrales/abrir-evento";
+import { EditarCliente, type BorradorCliente } from "@/components/clientes/EditarCliente";
 import type { Alarma } from "@/lib/alarmas";
-import type { ClienteBandeja, FichaCliente, ContactoCliente } from "@/lib/bandeja";
+import type { ClienteBandeja, ClienteGuardado, Asignables } from "@/lib/bandeja";
 
 /**
- * Bandeja de eventos (SST, 1/12, Mauricio: «esta sección tiene que cambiar sí o sí… será una
- * bandeja de eventos de varios clientes»).
+ * Bandeja de eventos: la consola del centro de eventos de intrusión (SST, 1/12, Mauricio: «será
+ * una bandeja de eventos de varios clientes… debe ser más premium… enfoque similar a otros
+ * productos como Milestone o ReGuard de Hikvision»).
  *
- * El monitor de intrusión anterior es la pantalla de un barrio: un mosaico de SUS cámaras. Un
- * centro que recibe eventos de varios sitios trabaja al revés — no mira cámaras, atiende lo que
- * llega — y lo primero que necesita saber de un evento es DE QUIÉN es. Por eso acá:
+ * Esos productos —una central receptora con verificación por video— coinciden en tres cosas, y son
+ * las que ordenan esta pantalla:
  *
- *  · a la izquierda, los clientes, con cuánto tienen sin atender;
- *  · al medio, la cola. No una fila por señal: las señales de la misma cámara que llegan juntas
- *    son UN caso («Intrusión · Fondo Depósito · 4 señales»), que es lo que se atiende;
- *  · a la derecha, el caso: la foto, de quién es y qué hay que hacer (la ficha del cliente: a
- *    quién llamar y sus directivas), y la decisión — real o falsa — para todas sus señales.
+ *  1. LA COLA manda. Lo que espera está siempre a la vista, lo más nuevo arriba, con cuánto hace
+ *     que espera. Las señales de una misma cámara que llegan juntas son UN caso, no veinte filas.
+ *  2. EL VIDEO es el centro. Se decide mirando: la foto del evento con los segundos de antes, el
+ *     vivo de esa cámara y la grabación, en el mismo lugar y sin abrir otra ventana.
+ *  3. EL SITIO al costado. De qué cliente es, dónde queda, a quién llamar y en qué orden, y qué
+ *     dijo el cliente que hay que hacer. Y cómo viene esa cámara hoy: una que disparó cuarenta
+ *     veces no se mira igual que una que no avisa nunca.
  *
- * No inventa cómo se atiende: decide por /api/alarmas, igual que Gestión de alarmas (la misma
- * bitácora y el mismo «real / falsa»), y «Ver ficha» abre la ventana de la detección, con su
- * grabación y su vivo. De quién es cada equipo lo resuelve lib/bandeja.
+ * La decisión (real / falsa) es para todas las señales del caso, va por /api/alarmas —la misma
+ * bitácora que Gestión de alarmas— y deja elegido el caso siguiente: se atiende de corrido, con el
+ * teclado. Los clientes se cargan en Intrusión → Clientes (lib/bandeja).
  */
 type Evento = Alarma & { cliente: string };
 type Datos = { horas: number; eventos: Evento[]; clientes: ClienteBandeja[]; ahora: string };
 type Caso = { clave: string; cliente: string; deviceId: string | null; estado: "pendiente" | "atendida"; senales: Evento[] };
+type Modo = "evento" | "vivo" | "grabacion";
 
 /** Cada cuánto se vuelve a pedir, además de con cada evento que avisa el servidor. */
 const REFRESCO_MS = 20_000;
@@ -52,13 +58,15 @@ const REFRESCO_MS = 20_000;
 const VENTANA_CASO_MS = 10 * 60_000;
 /** Un caso con menos que esto de vida se resalta: acaba de llegar. */
 const RECIEN_MS = 60_000;
+/** Pasado esto sin atender, la espera se marca: nadie lo miró a tiempo. */
+const ESPERA_LARGA_MS = 5 * 60_000;
 const RANGOS: { h: number; rotulo: string }[] = [{ h: 24, rotulo: "24 h" }, { h: 72, rotulo: "3 días" }, { h: 168, rotulo: "7 días" }];
 const TODOS = "__todos";
 
 const ICONO_FUENTE = { intrusion: Radar, vision: ScanEye, central: RadioTower } as const;
 const origenDe = (e: Evento): keyof typeof ICONO_FUENTE => (e.tipo === "CENTRAL" ? "central" : e.fuente === "vision" ? "vision" : "intrusion");
-const tonoTexto = (t: string) => (t === "mal" ? "tono-mal" : t === "aviso" ? "tono-aviso" : t === "info" ? "tono-info" : "text-muted-foreground");
 const fotoDe = (f: string | null, ancho: number) => (!f ? null : f.startsWith("/api/") ? conAncho(f, ancho) : conAncho(getImagePath(f), ancho));
+const hora = (t: string | number, conSegundos = true) => new Date(t).toLocaleTimeString("es-UY", { hour12: false, hour: "2-digit", minute: "2-digit", ...(conSegundos ? { second: "2-digit" } : {}) });
 
 /** Las señales, ya ordenadas de la más nueva a la más vieja, juntadas en casos. */
 function armarCasos(eventos: Evento[]): Caso[] {
@@ -88,6 +96,19 @@ function sonar() {
     } catch { /* sin sonido la bandeja sigue */ }
 }
 
+/** Un reloj compartido: todas las esperas de la pantalla avanzan con el mismo segundo. */
+function useAhora(cadaMs = 1000) {
+    const [ahora, setAhora] = useState(() => Date.now());
+    useEffect(() => { const iv = setInterval(() => setAhora(Date.now()), cadaMs); return () => clearInterval(iv); }, [cadaMs]);
+    return ahora;
+}
+function duracion(ms: number) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    if (s < 3600) return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+    const h = Math.floor(s / 3600);
+    return h < 24 ? `${h} h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")} min` : `${Math.floor(h / 24)} d ${h % 24} h`;
+}
+
 export default function BandejaDeEventos() {
     const [horas, setHoras] = useState(24);
     const [datos, setDatos] = useState<Datos | null>(null);
@@ -114,24 +135,31 @@ export default function BandejaDeEventos() {
     const [estado, setEstado] = useState<"pendiente" | "atendida">("pendiente");
     const [busqueda, setBusqueda] = useState("");
     const [sel, setSel] = useState<string | null>(null);
+    const ahora = useAhora();
 
     const clientes = datos?.clientes || [];
-    const nombreCliente = useMemo(() => new Map(clientes.map((c) => [c.id, c])), [clientes]);
+    const clientePorId = useMemo(() => new Map(clientes.map((c) => [c.id, c])), [clientes]);
     const eventos = datos?.eventos || [];
-    const pendientesDe = useMemo(() => { const m = new Map<string, number>(); for (const e of eventos) if (e.estado === "pendiente") m.set(e.cliente, (m.get(e.cliente) || 0) + 1); return m; }, [eventos]);
-    const totalPendientes = useMemo(() => eventos.filter((e) => e.estado === "pendiente").length, [eventos]);
-
     const t = busqueda.trim().toLowerCase();
     const delCliente = useMemo(() => eventos.filter((e) => cliente === TODOS || e.cliente === cliente), [eventos, cliente]);
     const casosTodos = useMemo(() => armarCasos(delCliente), [delCliente]);
     const casos = useMemo(() => casosTodos
         .filter((c) => c.estado === estado)
-        .filter((c) => !t || c.senales.some((e) => `${e.titulo} ${e.camara || ""} ${e.detalle || ""} ${nombreCliente.get(e.cliente)?.nombre || ""}`.toLowerCase().includes(t))),
-        [casosTodos, estado, t, nombreCliente]);
-    const cuenta = (e: "pendiente" | "atendida") => casosTodos.filter((c) => c.estado === e).length;
+        .filter((c) => !t || c.senales.some((e) => `${e.titulo} ${e.camara || ""} ${e.detalle || ""} ${clientePorId.get(e.cliente)?.nombre || ""}`.toLowerCase().includes(t))),
+        [casosTodos, estado, t, clientePorId]);
     const caso = useMemo(() => casos.find((c) => c.clave === sel) || null, [casos, sel]);
     // Sin nada elegido (o con lo elegido ya atendido y fuera de la lista), el primero de la cola.
     useEffect(() => { if (!caso && casos.length) setSel(casos[0].clave); }, [caso, casos]);
+
+    // ── Los números de arriba: cómo viene el turno ──
+    const resumen = useMemo(() => {
+        const pendientes = casosTodos.filter((c) => c.estado === "pendiente");
+        const inicioDia = new Date(); inicioDia.setHours(0, 0, 0, 0);
+        const hoy = delCliente.filter((e) => e.estado === "atendida" && e.atendidaAt && new Date(e.atendidaAt) >= inicioDia);
+        const masViejo = pendientes.length ? pendientes[pendientes.length - 1].senales[pendientes[pendientes.length - 1].senales.length - 1].ts : null;
+        return { pendientes: pendientes.length, masViejo, atendidosHoy: hoy.length, realesHoy: hoy.filter((e) => e.resultado === "real").length };
+    }, [casosTodos, delCliente]);
+    const pendientesDe = useMemo(() => { const m = new Map<string, number>(); for (const e of eventos) if (e.estado === "pendiente") m.set(e.cliente, (m.get(e.cliente) || 0) + 1); return m; }, [eventos]);
 
     // ── El sonido de un caso nuevo ──
     const [sonido, setSonido] = useState(false);
@@ -147,6 +175,8 @@ export default function BandejaDeEventos() {
 
     // ── Decidir ──
     const [ocupado, setOcupado] = useState(false);
+    const [nota, setNota] = useState("");
+    useEffect(() => { setNota(""); }, [sel]);
     const [aviso, setAviso] = useState<{ texto: string; mal?: boolean } | null>(null);
     useEffect(() => { if (!aviso || aviso.mal) return; const x = setTimeout(() => setAviso(null), 5000); return () => clearTimeout(x); }, [aviso]);
     const decidir = useCallback(async (c: Caso, resultado: "real" | "falsa") => {
@@ -154,8 +184,11 @@ export default function BandejaDeEventos() {
         if (!pendientes.length || ocupado) return;
         setOcupado(true);
         let fallaron = 0;
-        for (const e of pendientes) {
-            const r = await fetch("/api/alarmas", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: e.id, atender: true, resultado }) }).catch(() => null);
+        const texto = nota.trim();
+        for (const [n, e] of pendientes.entries()) {
+            // La nota va en la señal más nueva del caso: es la que queda arriba en la bitácora.
+            const cuerpo = { id: e.id, atender: true, resultado, ...(n === 0 && texto ? { nota: texto } : {}) };
+            const r = await fetch("/api/alarmas", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(cuerpo) }).catch(() => null);
             if (!r || !r.ok) fallaron++;
         }
         setOcupado(false);
@@ -165,9 +198,9 @@ export default function BandejaDeEventos() {
         const i = casos.findIndex((x) => x.clave === c.clave);
         setSel(casos[i + 1]?.clave || casos[i - 1]?.clave || null);
         traer();
-    }, [ocupado, casos, traer]);
+    }, [ocupado, nota, casos, traer]);
 
-    // ── La ficha de la detección (la ventana con la grabación y el vivo) ──
+    // ── La ficha completa de la detección (verificación, parecidos, clip) ──
     const [ficha, setFicha] = useState<Evento | null>(null);
     const [geom, setGeom] = useState<any>(undefined);
     useEffect(() => { setGeom(undefined); const id = ficha?.deviceId; if (id) getAnalyticsGeometryBatch([id]).then((g) => setGeom((g as any)?.[id])).catch(() => { }); }, [ficha]);
@@ -176,44 +209,81 @@ export default function BandejaDeEventos() {
         if (e.fuente === "vision") { window.location.href = `/admin/alarmas?ver=intrusion&id=${encodeURIComponent(e.id)}`; return; }
         setFicha(e);
     };
-    const [editando, setEditando] = useState<ClienteBandeja | null>(null);
+
+    // ── El cliente, editable desde acá con la misma pieza que la pantalla Clientes ──
+    const [editar, setEditar] = useState<{ borrador: BorradorCliente; asignables: Asignables; nombres: Record<string, string> } | null>(null);
+    const abrirCliente = useCallback(async (c: ClienteBandeja) => {
+        try {
+            const r = await fetch("/api/clientes", { cache: "no-store" });
+            const j = await r.json();
+            if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
+            const guardados: ClienteGuardado[] = j.guardados || [];
+            const borrador: BorradorCliente | undefined = c.origen === "cargado" ? guardados.find((g) => g.id === c.id)
+                : { nombre: c.nombre, grabadores: c.sugerencia?.grabador ? [c.sugerencia.grabador] : [], areas: c.sugerencia?.area ? [c.sugerencia.area] : [] };
+            if (!borrador) throw new Error("Ese cliente ya no existe.");
+            setEditar({ borrador, asignables: j.asignables, nombres: Object.fromEntries(guardados.map((g) => [g.id, g.nombre])) });
+        } catch (e: any) { setAviso({ texto: e?.message || "No se pudo abrir el cliente.", mal: true }); }
+    }, []);
 
     // ── Teclado: la cola se recorre y se decide sin soltar las manos ──
+    const [modo, setModo] = useState<Modo>("evento");
+    useEffect(() => { setModo("evento"); }, [sel]);
     useEffect(() => {
         const alTecla = (ev: KeyboardEvent) => {
-            if (ficha || editando) return;
+            if (ficha || editar) return;
             const el = ev.target as HTMLElement | null;
-            if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+            if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable || el.closest("[role='listbox']"))) return;
             if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
             const i = casos.findIndex((c) => c.clave === sel);
+            const k = ev.key.toLowerCase();
             if (ev.key === "ArrowDown") { ev.preventDefault(); const n = casos[Math.min(casos.length - 1, i + 1)]; if (n) setSel(n.clave); }
             else if (ev.key === "ArrowUp") { ev.preventDefault(); const n = casos[Math.max(0, i - 1)]; if (n) setSel(n.clave); }
             else if (ev.key === "Enter" && caso) { ev.preventDefault(); abrirFicha(caso.senales[0]); }
-            else if ((ev.key === "r" || ev.key === "R") && caso?.estado === "pendiente") { ev.preventDefault(); void decidir(caso, "real"); }
-            else if ((ev.key === "f" || ev.key === "F") && caso?.estado === "pendiente") { ev.preventDefault(); void decidir(caso, "falsa"); }
+            else if (k === "r" && caso?.estado === "pendiente") { ev.preventDefault(); void decidir(caso, "real"); }
+            else if (k === "f" && caso?.estado === "pendiente") { ev.preventDefault(); void decidir(caso, "falsa"); }
+            else if (k === "1") setModo("evento");
+            else if (k === "2" && caso?.deviceId) setModo("vivo");
+            else if (k === "3" && caso?.deviceId) setModo("grabacion");
         };
         window.addEventListener("keydown", alTecla);
         return () => window.removeEventListener("keydown", alTecla);
-    }, [casos, sel, caso, ficha, editando, decidir]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [casos, sel, caso, ficha, editar, decidir]); // eslint-disable-line react-hooks/exhaustive-deps
 
+    const cuenta = (e: "pendiente" | "atendida") => casosTodos.filter((c) => c.estado === e).length;
     const pestanias: Pestania<"pendiente" | "atendida">[] = [
         { valor: "pendiente", rotulo: "Sin atender", icono: Siren, cuenta: cuenta("pendiente"), tono: "mal", ayuda: "Los casos que esperan una decisión" },
         { valor: "atendida", rotulo: "Atendidos", icono: CheckCheck, cuenta: cuenta("atendida"), ayuda: "Lo que ya se decidió en este rango" },
     ];
+    const esperaLarga = !!resumen.masViejo && ahora - new Date(resumen.masViejo).getTime() > ESPERA_LARGA_MS;
 
     return (
         <div className="h-full flex flex-col">
-            {/* Cabecera */}
-            <div className="shrink-0 px-6 pt-4 pb-3 border-b border-border flex items-center justify-between gap-4">
+            {/* ── Cabecera: qué pantalla es, cómo viene el turno y los mandos ── */}
+            <header className="shrink-0 px-5 py-3 border-b border-border flex items-center gap-4">
                 <div className="flex items-center gap-3 min-w-0">
                     <span className="grid place-items-center w-10 h-10 rounded-[10px] bg-muted/60 text-[var(--accion)] shrink-0"><Inbox size={20} /></span>
-                    <div className="min-w-0">
-                        <h1 className="text-lg font-bold tracking-tight">Bandeja de eventos</h1>
-                        <p className="text-xs text-muted-foreground truncate">Los eventos de intrusión de todos los clientes, por sitio y por cámara</p>
+                    <div className="min-w-0 hidden md:block">
+                        <h1 className="text-lg font-bold tracking-tight leading-tight">Bandeja de eventos</h1>
+                        <p className="text-xs text-muted-foreground truncate">Centro de eventos de intrusión</p>
                     </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                    <div className="inline-flex h-[34px] items-center rounded-lg bg-muted/60 p-0.5" role="group" aria-label="Rango">
+
+                <dl className="hidden lg:flex items-stretch gap-2 ml-2">
+                    <Cifra rotulo="Sin atender" icono={Siren} tono={resumen.pendientes ? "mal" : "quieto"}>{resumen.pendientes}</Cifra>
+                    <Cifra rotulo="El más viejo espera" icono={Hourglass} tono={esperaLarga ? "aviso" : "quieto"}>{resumen.masViejo ? duracion(ahora - new Date(resumen.masViejo).getTime()) : "—"}</Cifra>
+                    <Cifra rotulo="Atendidos hoy" icono={ShieldCheck} tono="quieto">{resumen.atendidosHoy}</Cifra>
+                    <Cifra rotulo="Reales hoy" icono={ShieldAlert} tono={resumen.realesHoy ? "mal" : "quieto"}>{resumen.realesHoy}</Cifra>
+                </dl>
+
+                <div className="ml-auto flex items-center gap-2 shrink-0">
+                    <Select value={cliente} onValueChange={(v) => { setCliente(v); setSel(null); }}>
+                        <SelectTrigger className="h-[34px] w-[200px] text-[12.5px]" aria-label="Cliente"><SelectValue placeholder="Todos los clientes" /></SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value={TODOS}>Todos los clientes</SelectItem>
+                            {clientes.map((c) => <SelectItem key={c.id} value={c.id}>{c.nombre}{pendientesDe.get(c.id) ? ` · ${pendientesDe.get(c.id)}` : ""}</SelectItem>)}
+                        </SelectContent>
+                    </Select>
+                    <div className="hidden sm:inline-flex h-[34px] items-center rounded-lg bg-muted/60 p-0.5" role="group" aria-label="Rango">
                         {RANGOS.map((r) => (
                             <button key={r.h} type="button" onClick={() => setHoras(r.h)} aria-pressed={horas === r.h}
                                 className={cn("h-[30px] px-2.5 rounded-md text-[12px] font-semibold transition-colors", horas === r.h ? "bg-background text-foreground" : "text-muted-foreground hover:text-foreground")}>{r.rotulo}</button>
@@ -226,37 +296,18 @@ export default function BandejaDeEventos() {
                     </span>
                     <button type="button" onClick={traer} title="Volver a pedir" className="w-[34px] h-[34px] rounded-lg grid place-items-center bg-muted/60 text-muted-foreground hover:text-foreground"><RefreshCw size={15} className={cn(cargando && "animate-spin")} /></button>
                 </div>
-            </div>
+            </header>
 
             {!datos && cargando ? <Cargando texto="Trayendo los eventos…" className="flex-1" />
                 : !datos && error ? <ErrorEstado mensaje={error} alReintentar={traer} className="flex-1" />
                     : (
-                        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[232px_minmax(0,1fr)] xl:grid-cols-[232px_minmax(0,1fr)_420px] lg:divide-x divide-border">
-                            {/* ── Clientes ── */}
-                            <nav aria-label="Clientes" className="min-h-0 overflow-y-auto p-3 hidden lg:block">
-                                <div className="px-2 pb-2 text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Clientes</div>
-                                <FilaCliente activo={cliente === TODOS} alElegir={() => setCliente(TODOS)} nombre="Todos" icono={<Layers size={14} />} pendientes={totalPendientes} />
-                                {clientes.map((c) => (
-                                    <FilaCliente key={c.id} activo={cliente === c.id} alElegir={() => setCliente(c.id)} nombre={c.nombre} sub={`${c.equipos} ${c.equipos === 1 ? "equipo" : "equipos"}`}
-                                        icono={<span className="h-2.5 w-2.5 rounded-full bg-muted-foreground/50" style={c.color ? { backgroundColor: c.color } : undefined} />} pendientes={pendientesDe.get(c.id) || 0} />
-                                ))}
-                                {!clientes.length && <p className="px-2 pt-2 text-[11.5px] text-muted-foreground">Todavía no hay equipos cargados.</p>}
-                            </nav>
-
+                        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[360px_minmax(0,1fr)] 2xl:grid-cols-[380px_minmax(0,1fr)_340px] lg:divide-x divide-border">
                             {/* ── La cola ── */}
-                            <section className="min-h-0 flex flex-col">
-                                <div className="shrink-0 px-4 pt-3 pb-2 flex flex-col gap-2">
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                        <Pestanias valor={estado} opciones={pestanias} alElegir={(v) => { setEstado(v); setSel(null); }} />
-                                        {error && <span className="chip-mal inline-flex items-center h-7 px-2.5 rounded-md text-[11.5px]">No se pudo actualizar: {error}</span>}
-                                    </div>
-                                    <Filtros busqueda={busqueda} alBuscar={setBusqueda} placeholder="Cámara, cliente o tipo de evento" />
-                                    {aviso && (
-                                        <div role="status" className={cn("flex items-center gap-2 h-9 px-3 rounded-md text-[12.5px]", aviso.mal ? "chip-mal" : "bg-muted/60")}>
-                                            <span className="flex-1 truncate">{aviso.texto}</span>
-                                            <button type="button" onClick={() => setAviso(null)} aria-label="Cerrar" className="text-muted-foreground hover:text-foreground"><X size={14} /></button>
-                                        </div>
-                                    )}
+                            <section aria-label="Cola de casos" className="min-h-0 flex flex-col">
+                                <div className="shrink-0 px-3 pt-3 pb-2 flex flex-col gap-2">
+                                    <Pestanias valor={estado} opciones={pestanias} alElegir={(v) => { setEstado(v); setSel(null); }} />
+                                    <Filtros busqueda={busqueda} alBuscar={setBusqueda} placeholder="Cámara, cliente o tipo" />
+                                    {error && <span className="chip-mal inline-flex items-center min-h-7 px-2.5 py-1 rounded-md text-[11.5px]">No se pudo actualizar: {error}</span>}
                                 </div>
                                 <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3">
                                     {!casos.length ? (
@@ -264,22 +315,33 @@ export default function BandejaDeEventos() {
                                             titulo={t ? "Nada coincide con la búsqueda" : estado === "pendiente" ? "No hay eventos sin atender" : "Nada atendido en este rango"}
                                             ayuda={t ? "Probá con el nombre de la cámara o del cliente." : estado === "pendiente" ? `La bandeja está al día${cliente !== TODOS ? " para este cliente" : ""}. Lo que llegue aparece acá solo.` : "Los casos que se decidan van a quedar acá."} />
                                     ) : (
-                                        <ul className="flex flex-col gap-0.5">
-                                            {casos.map((c) => <FilaCaso key={c.clave} c={c} activo={c.clave === sel} cliente={cliente === TODOS ? nombreCliente.get(c.cliente) || null : null} alElegir={() => setSel(c.clave)} alAbrir={() => abrirFicha(c.senales[0])} />)}
+                                        <ul className="flex flex-col gap-1">
+                                            {casos.map((c) => <TarjetaCaso key={c.clave} c={c} activo={c.clave === sel} cliente={clientePorId.get(c.cliente) || null} ahora={ahora} alElegir={() => setSel(c.clave)} alAbrir={() => abrirFicha(c.senales[0])} />)}
                                         </ul>
                                     )}
                                 </div>
-                                <div className="shrink-0 px-4 py-2 border-t border-border text-[11px] text-muted-foreground flex items-center gap-3">
-                                    <span className="tabular-nums">{casos.length} {casos.length === 1 ? "caso" : "casos"} · {delCliente.length} señales en {RANGOS.find((r) => r.h === horas)?.rotulo}</span>
-                                    <span className="ml-auto hidden md:inline">↑ ↓ recorrer · Enter ficha · R real · F falsa</span>
+                                <div className="shrink-0 px-3 py-2 border-t border-border text-[11px] text-muted-foreground tabular-nums">
+                                    {casos.length} {casos.length === 1 ? "caso" : "casos"} · {delCliente.length} señales en {RANGOS.find((r) => r.h === horas)?.rotulo}
                                 </div>
                             </section>
 
-                            {/* ── El caso ── */}
-                            <aside className="min-h-0 overflow-y-auto hidden xl:block">
-                                {caso ? <DetalleCaso key={caso.clave} c={caso} cliente={nombreCliente.get(caso.cliente) || null} ocupado={ocupado}
-                                    alDecidir={(r) => void decidir(caso, r)} alAbrir={abrirFicha} alEditar={setEditando} />
-                                    : <Vacio icono={Inbox} titulo="Elegí un caso de la cola" ayuda="Acá se ve la foto, de qué cliente es, a quién llamar y la decisión." className="h-full" />}
+                            {/* ── El escenario: se decide mirando ── */}
+                            <main className="min-h-0 hidden lg:flex flex-col">
+                                {caso ? (
+                                    <Escenario key={caso.clave} c={caso} modo={modo} setModo={setModo} cliente={clientePorId.get(caso.cliente) || null} ocupado={ocupado} ahora={ahora}
+                                        nota={nota} setNota={setNota} aviso={aviso} alCerrarAviso={() => setAviso(null)} alDecidir={(r) => void decidir(caso, r)} alAbrir={abrirFicha} />
+                                ) : (
+                                    <div className="flex-1 grid place-items-center">
+                                        {aviso ? <div role="status" className={cn("flex items-center gap-2 h-9 px-3 rounded-md text-[12.5px]", aviso.mal ? "chip-mal" : "bg-muted/60")}>{aviso.texto}</div>
+                                            : <Vacio icono={ShieldCheck} titulo={estado === "pendiente" ? "Todo atendido" : "Elegí un caso de la cola"} ayuda={estado === "pendiente" ? "Cuando entre un evento se abre acá, con su foto y su video." : "Acá se ve el evento, el vivo y la grabación de su cámara."} />}
+                                    </div>
+                                )}
+                            </main>
+
+                            {/* ── El sitio ── */}
+                            <aside aria-label="El sitio" className="min-h-0 overflow-y-auto hidden 2xl:block">
+                                {caso ? <Sitio c={caso} cliente={clientePorId.get(caso.cliente) || null} eventos={eventos} alEditar={(c) => void abrirCliente(c)} />
+                                    : <Vacio icono={Building2} titulo="El cliente y sus contactos" ayuda="Al elegir un caso se ve de quién es, a quién llamar y qué hacer." className="h-full" />}
                             </aside>
                         </div>
                     )}
@@ -292,207 +354,288 @@ export default function BandejaDeEventos() {
                     label: ficha.detalle === "Persona" ? "human" : ficha.detalle === "Vehículo" ? "vehicle" : null,
                 }} geom={geom} onClose={() => { setFicha(null); traer(); }} onMarcar={async (id, k) => marcarDeteccion(id, k)} />
             )}
-            {editando && <EditarFicha cliente={editando} alCerrar={() => setEditando(null)} alGuardado={() => { setEditando(null); traer(); }} />}
+            {editar && <EditarCliente inicial={editar.borrador} asignables={editar.asignables} nombres={editar.nombres} alCerrar={() => setEditar(null)}
+                alGuardado={(c) => { setEditar(null); setAviso({ texto: `Cliente «${c.nombre}» guardado` }); traer(); }} />}
         </div>
     );
 }
 
-function FilaCliente({ activo, alElegir, nombre, sub, icono, pendientes }: { activo: boolean; alElegir: () => void; nombre: string; sub?: string; icono: React.ReactNode; pendientes: number }) {
+/** Un número del turno, con su nombre. El tono dice estado: rojo si hay algo esperando, ámbar si espera de más. */
+function Cifra({ rotulo, icono: I, tono, children }: { rotulo: string; icono: React.ComponentType<{ size?: number; className?: string }>; tono: "mal" | "aviso" | "quieto"; children: React.ReactNode }) {
     return (
-        <button type="button" onClick={alElegir} aria-current={activo ? "true" : undefined}
-            className={cn("w-full flex items-center gap-2.5 px-2 py-2 rounded-[10px] text-left transition-colors", activo ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/50")}>
-            <span className="grid h-5 w-5 place-items-center shrink-0 text-muted-foreground">{icono}</span>
-            <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] font-semibold">{nombre}</span>
-                {sub && <span className="block truncate text-[11px] text-muted-foreground">{sub}</span>}
-            </span>
-            {pendientes > 0 && <Chip tono="mal" pleno className="tabular-nums">{pendientes}</Chip>}
-        </button>
+        <div className="flex items-center gap-2.5 h-[46px] pl-3 pr-4 rounded-[10px] bg-muted/40">
+            <I size={15} className={cn("shrink-0", tono === "mal" ? "tono-mal" : tono === "aviso" ? "tono-aviso" : "text-muted-foreground")} />
+            <div className="leading-tight">
+                <dd className={cn("text-[17px] font-bold tabular-nums tracking-tight", tono === "mal" ? "tono-mal" : tono === "aviso" ? "tono-aviso" : "text-foreground")}>{children}</dd>
+                <dt className="text-[10.5px] font-medium text-muted-foreground whitespace-nowrap">{rotulo}</dt>
+            </div>
+        </div>
     );
 }
 
-function Captura({ src, ancho, alto, className }: { src: string | null; ancho: number; alto: number; className?: string }) {
-    if (!src) return <span style={{ width: ancho, height: alto }} className={cn("shrink-0 rounded-md border border-dashed border-border grid place-items-center text-muted-foreground/40", className)}><ImageOff size={15} /></span>;
+function Captura({ src, className }: { src: string | null; className?: string }) {
+    const [ok, setOk] = useState(true);
+    useEffect(() => { setOk(true); }, [src]);
+    if (!src || !ok) return <span className={cn("grid place-items-center bg-muted/50 text-muted-foreground/50", className)}><ImageOff size={15} /></span>;
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={src} alt="" loading="lazy" style={{ width: ancho, height: alto }} className={cn("shrink-0 rounded-md object-cover border border-border bg-black", className)} />;
+    return <img src={src} alt="" loading="lazy" onError={() => setOk(false)} className={cn("object-cover bg-black", className)} />;
 }
 
-function FilaCaso({ c, activo, cliente, alElegir, alAbrir }: { c: Caso; activo: boolean; cliente: ClienteBandeja | null; alElegir: () => void; alAbrir: () => void }) {
+function TarjetaCaso({ c, activo, cliente, ahora, alElegir, alAbrir }: { c: Caso; activo: boolean; cliente: ClienteBandeja | null; ahora: number; alElegir: () => void; alAbrir: () => void }) {
     const e = c.senales[0];
     const I = ICONO_FUENTE[origenDe(e)];
-    const recien = c.estado === "pendiente" && Date.now() - new Date(e.ts).getTime() < RECIEN_MS;
+    const pendiente = c.estado === "pendiente";
+    const espera = ahora - new Date(e.ts).getTime();
+    const recien = pendiente && espera < RECIEN_MS;
     const ref = useRef<HTMLLIElement>(null);
     useEffect(() => { if (activo) ref.current?.scrollIntoView({ block: "nearest" }); }, [activo]);
     const conFoto = c.senales.find((s) => s.foto)?.foto || null;
     return (
         <li ref={ref}>
             <button type="button" onClick={alElegir} onDoubleClick={alAbrir} aria-current={activo ? "true" : undefined}
-                className={cn("w-full flex items-center gap-3 px-2 py-2 rounded-[10px] text-left transition-colors", activo ? "bg-muted" : "hover:bg-muted/50", recien && !activo && "bg-[var(--mal-suave)]")}>
-                <Captura src={fotoDe(conFoto, 320)} ancho={104} alto={58} />
-                <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5 min-w-0">
-                        <I size={14} className={cn("shrink-0", c.estado === "pendiente" ? tonoTexto(e.tono) : "text-muted-foreground")} />
-                        <span className="truncate text-[13.5px] font-semibold">{e.titulo}</span>
-                        {e.detalle && <span className="shrink-0 inline-flex items-center gap-1 text-[12px] text-muted-foreground">{e.detalle === "Persona" ? <UserRound size={12} /> : e.detalle === "Vehículo" ? <CarFront size={12} /> : null}{e.detalle}</span>}
-                    </span>
-                    <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">{e.camara || "Sin cámara"}{cliente ? ` · ${cliente.nombre}` : ""}</span>
+                className={cn("group relative w-full flex items-stretch gap-3 p-2 pl-3 rounded-[10px] text-left transition-colors overflow-hidden",
+                    activo ? "bg-muted" : "hover:bg-muted/50", recien && !activo && "bg-[var(--mal-suave)]")}>
+                {/* De quién es, de un vistazo: el color del cliente en el borde. */}
+                <span aria-hidden className={cn("absolute left-0 inset-y-2 w-[3px] rounded-full", !cliente?.color && "bg-muted-foreground/30")} style={cliente?.color ? { backgroundColor: cliente.color } : undefined} />
+                <span className="relative shrink-0">
+                    <Captura src={fotoDe(conFoto, 320)} className="h-[62px] w-[110px] rounded-md" />
+                    {c.senales.length > 1 && <span className="absolute right-1 bottom-1 h-[18px] min-w-[18px] px-1 rounded bg-black/70 text-white text-[10.5px] font-bold tabular-nums grid place-items-center">{c.senales.length}</span>}
                 </span>
-                <span className="shrink-0 flex flex-col items-end gap-1">
-                    <span className="text-[12px] tabular-nums text-muted-foreground"><Momento t={e.ts} /></span>
-                    {c.senales.length > 1 ? <Chip tono={c.estado === "pendiente" ? "aviso" : "neutro"} className="tabular-nums">{c.senales.length} señales</Chip>
-                        : c.estado === "atendida" ? <Chip tono={e.resultado === "real" ? "mal" : "neutro"}>{e.resultado === "real" ? "Real" : e.resultado === "falsa" ? "Falsa" : "Atendida"}</Chip> : null}
+                <span className="min-w-0 flex-1 flex flex-col justify-between py-0.5">
+                    <span className="flex items-center gap-1.5 min-w-0">
+                        <I size={13} className={cn("shrink-0", pendiente ? (e.tono === "mal" ? "tono-mal" : e.tono === "aviso" ? "tono-aviso" : "tono-info") : "text-muted-foreground")} />
+                        <span className="truncate text-[13px] font-semibold leading-tight">{e.titulo}</span>
+                        {e.detalle === "Persona" ? <UserRound size={12} className="shrink-0 text-muted-foreground" aria-label="Persona" /> : e.detalle === "Vehículo" ? <CarFront size={12} className="shrink-0 text-muted-foreground" aria-label="Vehículo" /> : null}
+                    </span>
+                    <span className="truncate text-[12px] text-foreground/80">{e.camara || "Sin cámara"}</span>
+                    <span className="flex items-center gap-2 min-w-0 text-[11px] text-muted-foreground">
+                        <span className="truncate">{cliente?.nombre || "Sin cliente"}</span>
+                        <span className="ml-auto shrink-0 tabular-nums">
+                            {pendiente ? <span className={cn(espera > ESPERA_LARGA_MS && "tono-aviso font-semibold")}>hace {duracion(espera)}</span>
+                                : <span className={cn(e.resultado === "real" && "tono-mal font-semibold")}>{e.resultado === "real" ? "Real" : e.resultado === "falsa" ? "Falsa" : "Atendida"} · {hora(e.ts, false)}</span>}
+                        </span>
+                    </span>
                 </span>
             </button>
         </li>
     );
 }
 
-function Dato({ rotulo, children }: { rotulo: string; children: React.ReactNode }) {
-    return <div className="flex items-baseline justify-between gap-3 py-1.5 border-b border-border last:border-0"><span className="text-[12px] text-muted-foreground shrink-0">{rotulo}</span><span className="text-[13px] font-semibold text-right min-w-0 truncate">{children}</span></div>;
-}
-
-function DetalleCaso({ c, cliente, ocupado, alDecidir, alAbrir, alEditar }: {
-    c: Caso; cliente: ClienteBandeja | null; ocupado: boolean;
-    alDecidir: (r: "real" | "falsa") => void; alAbrir: (e: Evento) => void; alEditar: (c: ClienteBandeja) => void;
+/** El centro de la pantalla: el evento, el vivo y la grabación en el mismo lugar, y la decisión abajo. */
+function Escenario({ c, modo, setModo, cliente, ocupado, ahora, nota, setNota, aviso, alCerrarAviso, alDecidir, alAbrir }: {
+    c: Caso; modo: Modo; setModo: (m: Modo) => void; cliente: ClienteBandeja | null; ocupado: boolean; ahora: number;
+    nota: string; setNota: (s: string) => void; aviso: { texto: string; mal?: boolean } | null; alCerrarAviso: () => void;
+    alDecidir: (r: "real" | "falsa") => void; alAbrir: (e: Evento) => void;
 }) {
     const [i, setI] = useState(() => Math.max(0, c.senales.findIndex((s) => s.foto)));
     const e = c.senales[i] || c.senales[0];
     const I = ICONO_FUENTE[origenDe(e)];
-    const foto = fotoDe(e.foto, 960);
     const esCentral = e.tipo === "CENTRAL";
+    const pendiente = c.estado === "pendiente";
     const pendientes = c.senales.filter((s) => s.estado === "pendiente").length;
-    const primera = c.senales[c.senales.length - 1], ultima = c.senales[0];
-    const t = new Date(e.ts);
-    const f = cliente?.ficha;
-    const conFicha = !!f && !!(f.direccion || f.telefono || f.directivas || f.contactos.length);
+    const conCamara = !!e.deviceId && !esCentral;
+    const modos: { v: Modo; rotulo: string; icono: typeof Video; tecla: string; si: boolean }[] = [
+        { v: "evento", rotulo: "Evento", icono: ImageIcon, tecla: "1", si: true },
+        { v: "vivo", rotulo: "En vivo", icono: Video, tecla: "2", si: conCamara },
+        { v: "grabacion", rotulo: "Grabación", icono: History, tecla: "3", si: conCamara },
+    ];
     return (
-        <div className="min-h-full flex flex-col gap-4 p-5">
-            <button type="button" onClick={() => alAbrir(e)} className="group relative block w-full text-left" aria-label="Abrir la ficha de la detección, con la grabación y el vivo">
-                {foto
-                    // eslint-disable-next-line @next/next/no-img-element
-                    ? <img src={foto} alt="" className="sombra-captura w-full aspect-video rounded-[10px] object-cover bg-black" />
-                    : <span className="w-full aspect-video rounded-[10px] border border-dashed border-border grid place-items-center text-muted-foreground"><span className="flex flex-col items-center gap-1.5 text-[12px]"><ImageOff size={20} className="opacity-50" />Este evento llegó sin foto</span></span>}
-                <span className="pointer-events-none absolute right-2 bottom-2 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/65 text-white text-[11.5px] font-semibold opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity"><FileText size={13} /> Ver ficha</span>
-            </button>
-
-            {c.senales.length > 1 && (
-                <div className="flex gap-1.5 overflow-x-auto pb-1" aria-label="Las señales del caso">
-                    {c.senales.map((s, n) => (
-                        <button key={s.id} type="button" onClick={() => setI(n)} aria-current={n === i ? "true" : undefined} title={new Date(s.ts).toLocaleTimeString("es-UY", { hour12: false })}
-                            className={cn("shrink-0 rounded-md outline-offset-2", n === i ? "outline outline-2 outline-[var(--accion)]" : "opacity-70 hover:opacity-100")}>
-                            <Captura src={fotoDe(s.foto, 200)} ancho={72} alto={40} />
+        <div className="flex-1 min-h-0 flex flex-col">
+            <div className="shrink-0 px-5 pt-3 pb-2.5 flex items-center gap-3">
+                <span className={cn("grid place-items-center h-9 w-9 rounded-[10px] shrink-0", pendiente ? "pleno-mal" : "bg-muted/60 text-muted-foreground")}><I size={17} /></span>
+                <div className="min-w-0">
+                    <h2 className="truncate text-[16px] font-bold tracking-tight leading-tight">{e.titulo}{e.detalle ? <span className="font-medium text-muted-foreground"> · {e.detalle}</span> : null}</h2>
+                    <p className="truncate text-[12.5px] text-muted-foreground">{e.camara || "Sin cámara"}{cliente ? ` · ${cliente.nombre}` : ""} · <span className="tabular-nums">{hora(e.ts)}</span>{pendiente ? <span className="tabular-nums"> · espera hace {duracion(ahora - new Date(c.senales[0].ts).getTime())}</span> : null}</p>
+                </div>
+                <div className="ml-auto inline-flex h-[34px] items-center rounded-lg bg-muted/60 p-0.5 shrink-0" role="tablist" aria-label="Qué se mira">
+                    {modos.filter((m) => m.si).map((m) => (
+                        <button key={m.v} type="button" role="tab" aria-selected={modo === m.v} onClick={() => setModo(m.v)} title={`${m.rotulo} (${m.tecla})`}
+                            className={cn("h-[30px] px-3 rounded-md text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors", modo === m.v ? "bg-background text-foreground" : "text-muted-foreground hover:text-foreground")}>
+                            <m.icono size={13} /> {m.rotulo}
                         </button>
                     ))}
                 </div>
+            </div>
+
+            {/* La imagen ocupa todo lo que queda: es lo que hay que mirar. */}
+            <div className="flex-1 min-h-0 px-5">
+                <div className="sombra-captura relative h-full w-full rounded-[14px] overflow-hidden bg-black">
+                    {modo === "evento" && <VistaEvento e={e} alAbrir={() => alAbrir(e)} />}
+                    {modo === "vivo" && e.deviceId && <VistaVivo deviceId={e.deviceId} />}
+                    {modo === "grabacion" && e.deviceId && <GrabacionVisor deviceId={e.deviceId} camara={e.camara} instanteMs={new Date(e.ts).getTime()} poster={fotoDe(e.foto, 960)} />}
+                </div>
+            </div>
+
+            {c.senales.length > 1 && (
+                <div className="shrink-0 px-5 pt-2.5 flex items-center gap-2">
+                    <span className="shrink-0 text-[11px] font-semibold text-muted-foreground tabular-nums">{c.senales.length} señales</span>
+                    <div className="flex gap-1.5 overflow-x-auto py-0.5" aria-label="Las señales del caso">
+                        {c.senales.map((s, n) => (
+                            <button key={s.id} type="button" onClick={() => { setI(n); setModo("evento"); }} aria-current={n === i ? "true" : undefined}
+                                className={cn("relative shrink-0 rounded-md overflow-hidden outline-offset-1 transition-opacity", n === i ? "outline outline-2 outline-[var(--accion)]" : "opacity-60 hover:opacity-100")}>
+                                <Captura src={fotoDe(s.foto, 200)} className="h-[42px] w-[75px]" />
+                                <span className="absolute inset-x-0 bottom-0 bg-black/65 text-white text-[9.5px] font-semibold tabular-nums text-center leading-[14px]">{hora(s.ts)}</span>
+                            </button>
+                        ))}
+                    </div>
+                </div>
             )}
 
-            <div>
-                <div className="flex items-center gap-2 min-w-0">
-                    <I size={16} className={cn("shrink-0", c.estado === "pendiente" ? tonoTexto(e.tono) : "text-muted-foreground")} />
-                    <h2 className="truncate text-[15px] font-bold tracking-tight">{e.titulo}{e.detalle ? ` · ${e.detalle}` : ""}</h2>
-                </div>
-                <div className="mt-2">
-                    <Dato rotulo="Cliente">{cliente?.nombre || "Sin cliente"}</Dato>
-                    <Dato rotulo="Cámara">{e.camara || "—"}</Dato>
-                    <Dato rotulo="Cuándo"><span className="tabular-nums">{t.toLocaleDateString("es-UY", { weekday: "short", day: "2-digit", month: "2-digit" })} · {t.toLocaleTimeString("es-UY", { hour12: false })}</span></Dato>
-                    {c.senales.length > 1 && <Dato rotulo="Señales"><span className="tabular-nums">{c.senales.length} entre {new Date(primera.ts).toLocaleTimeString("es-UY", { hour12: false, hour: "2-digit", minute: "2-digit" })} y {new Date(ultima.ts).toLocaleTimeString("es-UY", { hour12: false, hour: "2-digit", minute: "2-digit" })}</span></Dato>}
-                    <Dato rotulo="Estado">{c.estado === "pendiente" ? <span className="tono-mal">Sin atender</span> : <span>{e.resultado === "falsa" ? "Falsa alarma" : e.resultado === "real" ? "Real" : "Atendida"}{e.atendidaPor ? ` · ${e.atendidaPor}` : ""}</span>}</Dato>
-                </div>
-            </div>
-
-            {/* De quién es y qué hay que hacer: lo que el operador necesita antes de decidir. */}
-            <div className="rounded-[10px] border border-border p-3.5">
-                <div className="flex items-center gap-2">
-                    <Building2 size={14} className="text-muted-foreground shrink-0" />
-                    <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Ficha del cliente</span>
-                    {cliente && cliente.origen !== "ninguno" && <Button size="sm" variant="ghost" className="ml-auto h-7 px-2" onClick={() => alEditar(cliente)}><Pencil size={13} /> Editar</Button>}
-                </div>
-                {!cliente || cliente.origen === "ninguno" ? (
-                    <p className="mt-2 text-[12px] text-muted-foreground">Esta cámara no es de ningún cliente todavía. Ponela en un área de Dispositivos, o importala desde su grabador.</p>
-                ) : !conFicha ? (
-                    <p className="mt-2 text-[12px] text-muted-foreground">Sin datos cargados. Con «Editar» se anotan la dirección, a quién llamar y qué hacer ante un evento.</p>
-                ) : (
-                    <div className="mt-2 flex flex-col gap-2 text-[12.5px]">
-                        {f!.direccion && <span className="flex items-start gap-2"><MapPin size={13} className="mt-0.5 shrink-0 text-muted-foreground" /><span>{f!.direccion}</span></span>}
-                        {f!.telefono && <span className="flex items-center gap-2"><Phone size={13} className="shrink-0 text-muted-foreground" /><a href={`tel:${f!.telefono.replace(/[^\d+]/g, "")}`} className="font-semibold text-[var(--accion)]">{f!.telefono}</a></span>}
-                        {f!.contactos.length > 0 && (
-                            <ol className="flex flex-col gap-1 border-t border-border pt-2">
-                                {f!.contactos.map((k, n) => (
-                                    <li key={n} className="flex items-baseline gap-2">
-                                        <span className="w-4 shrink-0 text-right text-[11px] tabular-nums text-muted-foreground">{n + 1}.</span>
-                                        <span className="min-w-0 flex-1 truncate"><span className="font-semibold">{k.nombre || "Sin nombre"}</span>{k.rol ? <span className="text-muted-foreground"> · {k.rol}</span> : null}</span>
-                                        {k.telefono && <a href={`tel:${k.telefono.replace(/[^\d+]/g, "")}`} className="shrink-0 tabular-nums font-semibold text-[var(--accion)]">{k.telefono}</a>}
-                                    </li>
-                                ))}
-                            </ol>
-                        )}
-                        {f!.directivas && <span className="flex items-start gap-2 border-t border-border pt-2"><ScrollText size={13} className="mt-0.5 shrink-0 text-muted-foreground" /><span className="whitespace-pre-wrap">{f!.directivas}</span></span>}
+            {/* La decisión, siempre en el mismo lugar. */}
+            <div className="shrink-0 px-5 py-3 flex items-end gap-3">
+                {aviso ? (
+                    <div role="status" className={cn("flex-1 min-w-0 flex items-center gap-2 h-10 px-3 rounded-md text-[12.5px]", aviso.mal ? "chip-mal" : "bg-muted/60")}>
+                        <span className="flex-1 truncate">{aviso.texto}</span>
+                        <button type="button" onClick={alCerrarAviso} aria-label="Cerrar" className="text-muted-foreground hover:text-foreground"><X size={14} /></button>
                     </div>
+                ) : pendiente && !esCentral ? (
+                    <Textarea value={nota} onChange={(ev) => setNota(ev.target.value)} maxLength={1000} rows={1} placeholder="Nota para la bitácora (opcional)" aria-label="Nota para la bitácora" className="flex-1 min-h-10 h-10 resize-none py-2.5 text-[12.5px]" />
+                ) : (
+                    <p className="flex-1 min-w-0 truncate text-[12.5px] text-muted-foreground">{esCentral ? "Un evento de central se trata en su ficha, con cierre y texto." : `${e.resultado === "real" ? "Marcado real" : e.resultado === "falsa" ? "Marcado falsa alarma" : "Atendido"}${e.atendidaPor ? ` por ${e.atendidaPor}` : ""}${e.nota ? ` · «${e.nota}»` : ""}`}</p>
                 )}
-            </div>
-
-            <div className="sticky bottom-0 z-10 -mx-5 -mb-5 mt-auto px-5 py-3 bg-background/95 backdrop-blur border-t border-border flex flex-wrap items-center gap-2">
-                <Button size="sm" variant="outline" onClick={() => alAbrir(e)}><FileText size={14} /> Ver ficha</Button>
-                {esCentral ? (
-                    c.estado === "pendiente" && <Button size="sm" className="ml-auto pleno-mal hover:brightness-110" onClick={() => alAbrir(e)}><Check size={14} /> Tratar evento</Button>
-                ) : c.estado === "pendiente" ? (
-                    <span className="ml-auto flex items-center gap-2">
-                        <Button size="sm" variant="outline" disabled={ocupado} onClick={() => alDecidir("falsa")}>{ocupado ? <Loader2 size={14} /> : <X size={14} />} Falsa alarma</Button>
-                        <Button size="sm" disabled={ocupado} onClick={() => alDecidir("real")} className="pleno-mal hover:brightness-110"><Check size={14} /> Es real{pendientes > 1 ? ` (${pendientes})` : ""}</Button>
-                    </span>
-                ) : null}
+                <Button variant="outline" className="h-10" onClick={() => alAbrir(e)} title="La ficha completa de la detección (Enter)"><FileText size={15} /> Ficha</Button>
+                {esCentral ? (pendiente && <Button className="h-10 pleno-mal hover:brightness-110" onClick={() => alAbrir(e)}><Check size={15} /> Tratar evento</Button>)
+                    : pendiente ? (<>
+                        <Button variant="outline" className="h-10 min-w-[150px]" disabled={ocupado} onClick={() => alDecidir("falsa")}>{ocupado ? <Loader2 size={15} /> : <X size={15} />} Falsa alarma <Tecla>F</Tecla></Button>
+                        <Button className="h-10 min-w-[150px] pleno-mal hover:brightness-110" disabled={ocupado} onClick={() => alDecidir("real")}><Check size={15} /> Es real{pendientes > 1 ? ` (${pendientes})` : ""} <Tecla claro>R</Tecla></Button>
+                    </>) : null}
             </div>
         </div>
     );
 }
 
-/** La ficha de un cliente: cómo se llama, dónde queda, a quién llamar y qué hacer. */
-function EditarFicha({ cliente, alCerrar, alGuardado }: { cliente: ClienteBandeja; alCerrar: () => void; alGuardado: () => void }) {
-    const [f, setF] = useState<FichaCliente>(() => ({ ...cliente.ficha, nombre: cliente.ficha.nombre || cliente.nombre, contactos: cliente.ficha.contactos.map((k) => ({ ...k })) }));
-    const [guardando, setGuardando] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const poner = (cambio: Partial<FichaCliente>) => setF((x) => ({ ...x, ...cambio }));
-    const ponerContacto = (n: number, cambio: Partial<ContactoCliente>) => setF((x) => ({ ...x, contactos: x.contactos.map((k, j) => (j === n ? { ...k, ...cambio } : k)) }));
-    const guardar = async () => {
-        setGuardando(true); setError(null);
-        try {
-            const r = await fetch("/api/bandeja", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cliente: cliente.id, ficha: f }) });
-            const j = await r.json().catch(() => null);
-            if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
-            alGuardado();
-        } catch (e: any) { setError(e?.message || "No se pudo guardar la ficha."); }
-        finally { setGuardando(false); }
-    };
+function Tecla({ children, claro }: { children: React.ReactNode; claro?: boolean }) {
+    return <kbd className={cn("ml-1 h-[18px] min-w-[18px] px-1 rounded text-[10px] font-bold grid place-items-center", claro ? "bg-white/20 text-white" : "bg-muted text-muted-foreground")}>{children}</kbd>;
+}
+
+/** La foto del evento y, encima cuando llega, los segundos de antes en loop (lib/clip-evento). */
+function VistaEvento({ e, alAbrir }: { e: Evento; alAbrir: () => void }) {
+    const foto = fotoDe(e.foto, 1280);
+    const [ok, setOk] = useState(true);
+    useEffect(() => { setOk(true); }, [foto]);
+    const conClip = !!e.deviceId && e.tipo !== "CENTRAL";
+    const c = useClipEvento({ id: e.id, deviceId: e.deviceId, instante: e.ts, activo: conClip });
+    const enVideo = c.clipOn && c.clip.estado === "listo" && c.clipVisible;
     return (
-        <Cajon open onOpenChange={(o) => { if (!o && !guardando) alCerrar(); }}>
-            <CajonContenido ancho="medio" titulo="Ficha del cliente" descripcion="Lo que ve el operador al atender un evento de este cliente."
-                pie={<div className="flex w-full items-center gap-2">
-                    {error && <span className="chip-mal inline-flex items-center h-8 px-2.5 rounded-md text-[12px] min-w-0 truncate">{error}</span>}
-                    <Button variant="outline" className="ml-auto" disabled={guardando} onClick={alCerrar}>Cancelar</Button>
-                    <Button disabled={guardando} onClick={() => void guardar()}>{guardando && <Loader2 size={14} />} Guardar</Button>
-                </div>}>
-                <CajonSeccion titulo="El cliente" icono={Building2}>
-                    <CajonCampo etiqueta="Nombre" ayuda="Como lo va a ver el operador en la bandeja."><Input value={f.nombre} maxLength={80} onChange={(e) => poner({ nombre: e.target.value })} /></CajonCampo>
-                    <CajonCampo etiqueta="Dirección"><Input value={f.direccion} maxLength={160} onChange={(e) => poner({ direccion: e.target.value })} /></CajonCampo>
-                    <CajonCampo etiqueta="Teléfono del sitio"><Input value={f.telefono} maxLength={40} inputMode="tel" onChange={(e) => poner({ telefono: e.target.value })} /></CajonCampo>
-                </CajonSeccion>
-                <CajonSeccion titulo="A quién llamar" icono={Phone} ayuda="En el orden en que hay que llamarlos.">
-                    <div className="flex flex-col gap-2">
-                        {f.contactos.map((k, n) => (
-                            <div key={n} className="grid grid-cols-[1fr_1fr_auto] gap-2 items-center">
-                                <Input value={k.nombre} placeholder="Nombre" maxLength={80} aria-label={`Nombre del contacto ${n + 1}`} onChange={(e) => ponerContacto(n, { nombre: e.target.value })} />
-                                <Input value={k.telefono} placeholder="Teléfono" maxLength={40} inputMode="tel" aria-label={`Teléfono del contacto ${n + 1}`} onChange={(e) => ponerContacto(n, { telefono: e.target.value })} />
-                                <Button variant="ghost" size="sm" aria-label={`Quitar el contacto ${n + 1}`} onClick={() => setF((x) => ({ ...x, contactos: x.contactos.filter((_, j) => j !== n) }))}><Trash2 size={14} /></Button>
-                                <Input value={k.rol} placeholder="Quién es (dueño, encargado, sereno…)" maxLength={60} className="col-span-2" aria-label={`Rol del contacto ${n + 1}`} onChange={(e) => ponerContacto(n, { rol: e.target.value })} />
-                            </div>
-                        ))}
-                        {f.contactos.length < 12 && <Button variant="outline" size="sm" className="self-start" onClick={() => setF((x) => ({ ...x, contactos: [...x.contactos, { nombre: "", telefono: "", rol: "" }] }))}><Plus size={14} /> Agregar contacto</Button>}
+        <button type="button" onClick={alAbrir} className="group absolute inset-0 block w-full" aria-label="Abrir la ficha de la detección">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {foto && ok ? <img key={foto} src={foto} alt="" className="absolute inset-0 h-full w-full object-contain" onError={() => setOk(false)} />
+                : !enVideo && <span className="absolute inset-0 grid place-items-center text-white/45"><span className="flex flex-col items-center gap-2 text-[12.5px]"><ImageOff size={24} />Este evento llegó sin foto{conClip ? ". Probá con «En vivo» o «Grabación»." : "."}</span></span>}
+            {c.clipOn && c.clip.estado === "listo" && c.clip.url && (
+                <video key={c.clip.url} src={c.clip.url} autoPlay muted loop playsInline onPlaying={() => c.setClipVisible(true)} onError={() => c.setClipVisible(false)}
+                    className={cn("absolute inset-0 h-full w-full object-contain transition-opacity duration-500", c.clipVisible ? "opacity-100" : "opacity-0")} />
+            )}
+            {conClip && (
+                <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold">
+                    {enVideo ? <><Circle size={7} className="fill-current tono-mal" /> Video del evento</> : c.clipOn && c.clip.estado === "cargando" ? <><Loader2 size={12} /> Trayendo el video…</> : <><ImageIcon size={12} /> Foto del evento</>}
+                </span>
+            )}
+            <span className="pointer-events-none absolute right-3 bottom-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white text-[11.5px] font-semibold opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity"><FileText size={13} /> Ver ficha completa</span>
+        </button>
+    );
+}
+
+/** El vivo de la cámara del evento, con el mismo montaje que el resto de la aplicación (lib/vivo). */
+function VistaVivo({ deviceId }: { deviceId: string }) {
+    const video = useRef<HTMLVideoElement>(null);
+    const [estado, setEstado] = useState<"cargando" | "listo" | "error">("cargando");
+    useEffect(() => {
+        const v = video.current; if (!v) return;
+        setEstado("cargando");
+        const listo = () => setEstado("listo"), mal = () => setEstado("error");
+        v.addEventListener("playing", listo); v.addEventListener("error", mal);
+        const cortar = montarVivo(v, deviceId);
+        const espera = setTimeout(() => setEstado((s) => (s === "cargando" ? "error" : s)), 25_000);
+        return () => { clearTimeout(espera); v.removeEventListener("playing", listo); v.removeEventListener("error", mal); cortar(); };
+    }, [deviceId]);
+    return (
+        <>
+            <video ref={video} muted playsInline autoPlay className={cn("absolute inset-0 h-full w-full object-contain", estado !== "listo" && "invisible")} />
+            {estado === "listo" && <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold"><Circle size={7} className="fill-current tono-mal animate-pulse" /> En vivo</span>}
+            {estado === "cargando" && (
+                <div role="status" className="oa-carga-asoma absolute inset-0 grid place-items-center"><div className="flex flex-col items-center gap-3 text-white/85"><IsotipoAnimado size={44} titulo="Conectando el vivo" /><span className="text-[12.5px] font-medium text-white/70">Conectando el vivo…</span></div></div>
+            )}
+            {estado === "error" && (
+                <div className="absolute inset-0 grid place-items-center"><div className="flex max-w-[320px] flex-col items-center gap-2 text-center"><VideoOff size={22} className="text-white/45" /><span className="text-[13px] font-semibold text-white/85">No llega video de esta cámara</span><span className="text-[11.5px] text-white/50">Puede estar sin señal en el sitio. Mirá la foto del evento o probá con la grabación.</span></div></div>
+            )}
+        </>
+    );
+}
+
+function Rotulo({ icono: I, children, accion }: { icono: React.ComponentType<{ size?: number; className?: string }>; children: React.ReactNode; accion?: React.ReactNode }) {
+    return <div className="flex items-center gap-2 mb-2"><I size={13} className="text-muted-foreground shrink-0" /><span className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">{children}</span>{accion && <span className="ml-auto">{accion}</span>}</div>;
+}
+
+/** Al costado: de quién es, a quién llamar, qué hacer, y cómo viene esa cámara hoy. */
+function Sitio({ c, cliente, eventos, alEditar }: { c: Caso; cliente: ClienteBandeja | null; eventos: Evento[]; alEditar: (c: ClienteBandeja) => void }) {
+    const f = cliente?.ficha;
+    const cargado = cliente?.origen === "cargado";
+    const tel = (t: string) => `tel:${t.replace(/[^\d+]/g, "")}`;
+    // La actividad de ESTA cámara en las últimas 24 h, por hora: una cámara que avisa todo el día no se mira igual.
+    const actividad = useMemo(() => {
+        const desde = Date.now() - 24 * 3600_000;
+        const suyos = eventos.filter((e) => e.deviceId && e.deviceId === c.deviceId && new Date(e.ts).getTime() >= desde);
+        const porHora = Array.from({ length: 24 }, () => 0);
+        for (const e of suyos) { const h = Math.min(23, Math.floor((new Date(e.ts).getTime() - desde) / 3600_000)); porHora[h]++; }
+        return { total: suyos.length, reales: suyos.filter((e) => e.resultado === "real").length, falsas: suyos.filter((e) => e.resultado === "falsa").length, porHora, max: Math.max(1, ...porHora) };
+    }, [eventos, c.deviceId]);
+    return (
+        <div className="flex flex-col gap-5 p-4">
+            <section>
+                <Rotulo icono={Building2} accion={cliente && cliente.origen !== "ninguno" ? <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => alEditar(cliente)}><Pencil size={13} /> {cargado ? "Editar" : "Crear cliente"}</Button> : undefined}>Cliente</Rotulo>
+                <div className="flex items-center gap-2.5">
+                    <span className={cn("h-3 w-3 rounded-full shrink-0", !cliente?.color && "bg-muted-foreground/40")} style={cliente?.color ? { backgroundColor: cliente.color } : undefined} />
+                    <span className="truncate text-[15px] font-bold tracking-tight">{cliente?.nombre || "Sin cliente"}</span>
+                </div>
+                {!cliente || cliente.origen === "ninguno" ? (
+                    <p className="mt-2 text-[12px] text-muted-foreground">Esta cámara no está en ningún área ni llega por un grabador: asignala en Dispositivos para que sea de un cliente.</p>
+                ) : !cargado ? (
+                    <p className="mt-2 text-[12px] text-muted-foreground">Estos equipos todavía no son de un cliente cargado. Con «Crear cliente» se anotan la dirección, a quién llamar y qué hacer.</p>
+                ) : (
+                    <div className="mt-2.5 flex flex-col gap-1.5 text-[12.5px]">
+                        {f!.direccion && <span className="flex items-start gap-2"><MapPin size={13} className="mt-0.5 shrink-0 text-muted-foreground" /><span>{f!.direccion}</span></span>}
+                        {f!.telefono && <span className="flex items-center gap-2"><Phone size={13} className="shrink-0 text-muted-foreground" /><a href={tel(f!.telefono)} className="font-semibold tabular-nums text-[var(--accion)]">{f!.telefono}</a></span>}
+                        {!f!.direccion && !f!.telefono && <span className="text-[12px] text-muted-foreground">Sin dirección ni teléfono cargados.</span>}
                     </div>
-                </CajonSeccion>
-                <CajonSeccion titulo="Qué hacer ante un evento" icono={ScrollText} ayuda="Las directivas de este cliente: horarios en que hay gente, a quién no molestar, cuándo mandar móvil.">
-                    <Textarea value={f.directivas} maxLength={2000} rows={6} onChange={(e) => poner({ directivas: e.target.value })} />
-                </CajonSeccion>
-            </CajonContenido>
-        </Cajon>
+                )}
+            </section>
+
+            {cargado && (
+                <section>
+                    <Rotulo icono={Phone}>A quién llamar</Rotulo>
+                    {f!.contactos.length ? (
+                        <ol className="flex flex-col gap-1">
+                            {f!.contactos.map((k, n) => (
+                                <li key={n} className="flex items-center gap-2.5 rounded-[10px] bg-muted/40 px-2.5 py-2">
+                                    <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-background text-[11px] font-bold tabular-nums text-muted-foreground">{n + 1}</span>
+                                    <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-semibold">{k.nombre || "Sin nombre"}</span>{k.rol && <span className="block truncate text-[11px] text-muted-foreground">{k.rol}</span>}</span>
+                                    {k.telefono && <a href={tel(k.telefono)} className="shrink-0 text-[12.5px] font-semibold tabular-nums text-[var(--accion)]">{k.telefono}</a>}
+                                </li>
+                            ))}
+                        </ol>
+                    ) : <p className="text-[12px] text-muted-foreground">Sin contactos cargados.</p>}
+                </section>
+            )}
+
+            {cargado && f!.directivas && (
+                <section>
+                    <Rotulo icono={ScrollText}>Qué hacer</Rotulo>
+                    <p className="whitespace-pre-wrap rounded-[10px] bg-muted/40 px-3 py-2.5 text-[12.5px] leading-relaxed">{f!.directivas}</p>
+                </section>
+            )}
+
+            {c.deviceId && (
+                <section>
+                    <Rotulo icono={Radar}>Esta cámara, últimas 24 h</Rotulo>
+                    <div className="flex items-end gap-[3px] h-10" aria-hidden>
+                        {actividad.porHora.map((n, h) => <span key={h} className={cn("flex-1 rounded-sm", n ? "bg-[var(--accion)]" : "bg-muted")} style={{ height: n ? `${Math.max(14, Math.round((n / actividad.max) * 100))}%` : 3, opacity: n ? 0.45 + 0.55 * (n / actividad.max) : 1 }} />)}
+                    </div>
+                    <div className="mt-1 flex justify-between text-[10px] tabular-nums text-muted-foreground"><span>hace 24 h</span><span>ahora</span></div>
+                    <p className="mt-2 text-[12.5px] tabular-nums"><span className="font-semibold">{actividad.total}</span> <span className="text-muted-foreground">{actividad.total === 1 ? "evento" : "eventos"}</span>{actividad.reales ? <> · <span className="tono-mal font-semibold">{actividad.reales} reales</span></> : null}{actividad.falsas ? <span className="text-muted-foreground"> · {actividad.falsas} falsas</span> : null}</p>
+                </section>
+            )}
+
+            <Link href="/admin/clientes" className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--accion)]">Todos los clientes <ArrowRight size={13} /></Link>
+        </div>
     );
 }
