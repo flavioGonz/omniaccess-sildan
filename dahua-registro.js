@@ -177,7 +177,10 @@ function alConectar(s) {
         }
         if (tipo !== 0xf6 && paso === "vivo" && canal.alOtro) { canal.alOtro(tipo, h, cuerpo); return; }
         if (tipo === 0xf6) {
-            let j = null; try { j = JSON.parse(cuerpo.toString("utf8").replace(/[\n\0]+$/, "")); } catch { return; }
+            // La trama puede traer, después del JSON, datos binarios (la lectura de un archivo): van aparte, en base64.
+            const largoJson = h.readUInt32LE(16); const hayBin = largoJson > 0 && largoJson < cuerpo.length;
+            let j = null; try { j = JSON.parse((hayBin ? cuerpo.subarray(0, largoJson) : cuerpo).toString("utf8").replace(/[\n\0]+$/, "")); } catch { return; }
+            if (hayBin) j.binario = cuerpo.subarray(largoJson).toString("base64");
             if (j.method === "client.notifyEventStream") { for (const e of (j.params && j.params.eventList) || []) alEvento(canal, e); return; }
             const f = j.id != null ? espera.get(j.id) : null; if (f) { espera.delete(j.id); f(j); }
         }
