@@ -6,8 +6,8 @@
 //    un reinicio del grabador no siempre llega como "end") y nadie miraba el latido que se le pide
 //    al equipo. El historial de intrusión estuvo vacío del 9/11 al 1/12 con el proceso "en línea".
 //    Ahora hay un vigía: sin datos ni latido en 3 latidos, se corta y se vuelve a conectar.
-//  · La foto se le pedía a la cámara por su IP privada (inalcanzable): 0 fotos. Ahora se le pide al
-//    grabador por canal, y a la cámara sólo como respaldo.
+//  · La foto se le pedía a la cámara por su IP privada (inalcanzable): 0 fotos. Ahora sale del vivo
+//    de go2rtc; si no, del grabador por canal, y de la cámara sólo como último recurso.
 //  · Del evento se leía el código y el canal, y se tiraba el resto: ahora se guarda qué fue lo que
 //    cruzó (persona / vehículo), la regla del equipo y el sentido.
 //  · Puerto 80 fijo: ahora el de la ficha del equipo.
@@ -18,7 +18,7 @@ const crypto = require("crypto");
 const { PrismaClient } = require("@prisma/client");
 // Claves de los equipos cifradas en la base: se leen descifradas (lib-cifrado-datos, punto 5).
 const prisma = require("./lib-cifrado-datos").enPrisma(new PrismaClient());
-const { captureForDevice, captureViaNvr } = require("./lib-intrusion-capture");
+const { captureForDevice, captureViaNvr, captureViaGo2rtc } = require("./lib-intrusion-capture");
 
 const md5 = (s) => crypto.createHash("md5").update(s).digest("hex");
 function parseWWW(h) {
@@ -204,8 +204,10 @@ async function onEvent(nvr, code, gtype, idx, data) {
             modulo: "INTRUSION", evento: gtype, deviceId, deviceName: camName || nvr.name,
             clase, snapshotPath: foto || null, extra: { detectionId: det.id, eventType: code },
         }).catch(() => { });
-        // La foto: primero el grabador (alcanzable); la cámara directa sólo si aquél no la da.
-        captureViaNvr(nvr, ch, det.id)
+        // La foto: del vivo que go2rtc ya tiene (1-2 s); si no, del grabador por canal; la cámara
+        // directa (IP privada detrás del NVR) queda como último recurso.
+        captureViaGo2rtc(camId, det.id)
+            .then((p) => p || captureViaNvr(nvr, ch, det.id))
             .then((p) => p || (camDev ? captureForDevice(camDev, det.id) : null))
             .then((p) => { if (p && global.io) global.io.emit("detection_snapshot", { id: det.id, snapshotPath: p }); avisar(p); })
             .catch(() => avisar(null));

@@ -78,4 +78,24 @@ async function captureViaNvr(nvr, canal, detId) {
     } catch (e) { console.log(`[captura] canal ${canal}: ${e && e.message}`); return null; }
 }
 
-module.exports = { captureForDevice, captureViaNvr };
+/*
+ * La foto sacada del vivo que go2rtc ya tiene armado para la cámara (`lpr_<id>`, el subflujo): es
+ * lo que usa /api/snapshot y contesta en uno o dos segundos. Va primero porque el grabador, pedido
+ * por snapshot.cgi, no siempre responde (SST, 1/12: los canales 11 y 36 no dieron foto en dos
+ * intentos de 15 s mientras otros tardaban 2 a 7 s).
+ */
+const GO2RTC = (process.env.GO2RTC_API || "http://127.0.0.1:1984").replace(/\/$/, "");
+async function captureViaGo2rtc(camId, detId) {
+    try {
+        if (!camId) return null;
+        const r = await fetch(`${GO2RTC}/api/frame.jpeg?src=lpr_${encodeURIComponent(camId)}`, { cache: "no-store", signal: AbortSignal.timeout(8000) });
+        if (!r.ok) return null;
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (buf.length < 1000 || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+        const p = await uploadToS3(buf, `${detId}.jpg`, "image/jpeg", "intrusion");
+        await prisma.detection.update({ where: { id: detId }, data: { snapshotPath: p } }).catch(() => {});
+        return p;
+    } catch (e) { return null; }
+}
+
+module.exports = { captureForDevice, captureViaNvr, captureViaGo2rtc };
