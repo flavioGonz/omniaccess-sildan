@@ -370,12 +370,13 @@ async function tramoDeGrabacion(c, canal, desdeMs, hastaMs) {
     const cubre = infos.filter((i) => i.FilePath && i.StartTime <= ini && i.EndTime > ini);
     if (!cubre.length) throw new Error(infos.length ? "la grabación todavía no llega a ese instante" : "no hay grabación de ese canal en ese momento");
     const info = cubre.find((i) => /extra/i.test(i.VideoStream || "")) || cubre[0];
-    if (info.EndTime < fin) throw new Error("la grabación todavía no llega a ese instante");
+    // Si el archivo termina antes (grabación por evento, o el corte de la hora), se entrega hasta donde hay.
+    const finReal = info.EndTime < fin ? info.EndTime : fin;
     const a = await c.llamar("mediaFile.factory.create"); const archivo = a && a.result; if (!archivo) throw new Error("el equipo no deja leer archivos");
     try {
         const ab = await c.llamar("mediaFile.open", { filename: info.FilePath }, archivo); if (!ab.result) throw new Error("no se pudo abrir la grabación");
         const posDe = async (t) => { const s = await c.llamar("mediaFile.seekByTime", { time: t }, archivo); if (!s.result) return null; const p = await c.llamar("mediaFile.getPosition", null, archivo); return p.params && Number.isFinite(p.params.position) ? p.params.position : null; };
-        const hasta = await posDe(fin), desde = await posDe(ini);
+        const hasta = await posDe(finReal), desde = await posDe(ini);
         if (desde == null || hasta == null || hasta <= desde) throw new Error("la grabación todavía no llega a ese instante");
         const total = Math.min(hasta - desde, TRAMO_MAX_BYTES); const partes = []; let leido = 0;
         while (leido < total) {
