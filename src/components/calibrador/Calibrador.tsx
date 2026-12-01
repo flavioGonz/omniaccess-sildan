@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { X, Image as ImageIcon, Video, RefreshCw, Aperture, ScanLine, Radar, MousePointer2, Save, RotateCcw, Camera, Keyboard, PanelRight, GalleryVerticalEnd } from "lucide-react";
+import { X, Image as ImageIcon, Video, RefreshCw, Aperture, ScanLine, Radar, MousePointer2, Save, RotateCcw, Camera, Keyboard, PanelRight, GalleryVerticalEnd, Waypoints } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { cn } from "@/lib/utils";
 import { equipoParaCalibrar } from "@/app/actions/devices";
@@ -15,6 +15,7 @@ import type { Modulo } from "@/components/calibrador/piezas";
 import { useImagen } from "@/components/calibrador/modulos/imagen";
 import { useLecturaOmni } from "@/components/calibrador/modulos/lectura-omni";
 import { useIntrusion } from "@/components/calibrador/modulos/intrusion";
+import { useSeguimientoCalib } from "@/components/calibrador/modulos/seguimiento";
 
 /**
  * El calibrador ÚNICO (26/11). Nico: «hay como tres calibradores distintos; el de la imagen es el
@@ -49,7 +50,8 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
     const [fondo, setFondo] = useState<Fondo>("imagen");
     const [nonce, setNonce] = useState(() => Date.now());
     const [lupa, setLupa] = useState<string | null>(null);
-    const [activo, setActivo] = useState<ModuloId | null>(inicial || null);
+    /** La pestaña abierta: uno de los módulos de la cámara, o el seguimiento visual (que no es de la cámara: es de OmniAccess). */
+    const [activo, setActivo] = useState<ModuloId | "seguimiento" | null>(inicial || null);
     const [salir, setSalir] = useState(false);
     const [atajos, setAtajos] = useState(false);
     const [verPanel, setVerPanel] = useState(true);
@@ -76,7 +78,7 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
         };
     }, [eq]);
     useEffect(() => {
-        if (!disp || (activo && disp[activo].ok)) return;
+        if (!disp || activo === "seguimiento" || (activo && disp[activo].ok)) return;
         // Una lectora ANPR sigue abriendo en Imagen, como siempre: su Lectura es un dibujo en prueba, no lo primero que se viene a tocar.
         const primero = ((disp.anpr ? ["imagen", "lectura", "intrusion"] : ["lectura", "intrusion", "imagen"]) as ModuloId[]).find((m) => disp[m].ok);
         const t = setTimeout(() => setActivo(primero || null), 0); return () => clearTimeout(t);
@@ -87,8 +89,9 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
     const mLectura = useLecturaOmni(device.id, !!disp?.lectura.ok && activo === "lectura", eq ? { direction: eq.direction, trackAcceso: eq.trackAcceso, intrusionModo: eq.intrusionModo } : null, !!disp?.anpr);
     const mIntr = useIntrusion(device.id, !!disp?.intrusion.ok && activo === "intrusion", eq?.deviceType === "CAMERA");
     const mods: Record<ModuloId, Modulo> = { imagen: mImagen, lectura: mLectura, intrusion: mIntr };
-    const m = activo ? mods[activo] : null;
-    const algunoSucio = (Object.keys(mods) as ModuloId[]).some((k) => mods[k].sucio);
+    const m = activo && activo !== "seguimiento" ? mods[activo] : null;
+    const seg = useSeguimientoCalib(device.id, activo === "seguimiento");
+    const algunoSucio = (Object.keys(mods) as ModuloId[]).some((k) => mods[k].sucio) || seg.sucio;
 
     const cerrar = useCallback(() => { if (algunoSucio) setSalir(true); else onClose(); }, [algunoSucio, onClose]);
     // Teclado: 1–9 eligen herramienta, V vuelve a elegir, F alterna foto/vivo, Esc cierra (si nada lo tomó antes).
@@ -128,6 +131,7 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
             {/* ── La escena, a pantalla completa ── */}
             <div className="absolute inset-0">
                 <Escenario deviceId={device.id} fondo={fondo} nonce={nonce} alCargarFoto={setLupa} aSangre>
+                    {activo === "seguimiento" && seg.capa}
                     {m?.capa}
                     {m && <Lienzo formas={m.formas} seleccion={m.seleccion} herramienta={herramienta} lupa={lupa}
                         alSeleccionar={m.setSeleccion} alCambiar={m.alCambiar} alCrear={m.alCrear} alCancelar={() => m.setHerramienta(null)} alBorrar={m.alBorrar} />}
@@ -157,6 +161,13 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
                             </button>
                         );
                     })}
+                    {/* El seguimiento visual: no es de la cámara sino de OmniAccess, así que está para cualquiera. */}
+                    <button type="button" onClick={() => setActivo("seguimiento")} title="Seguimiento visual: a qué cámaras vecinas se pasa desde esta escena"
+                        className={cn("relative inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-semibold transition-colors", activo === "seguimiento" ? "text-background" : "text-foreground/70 hover:text-foreground")}>
+                        {activo === "seguimiento" && <motion.span layoutId="calib-modulo" className="absolute inset-0 rounded-full bg-foreground" transition={{ type: "spring", stiffness: 500, damping: 38 }} />}
+                        <Waypoints size={14} className="relative" /><span className="relative">Seguimiento</span>
+                        {seg.sucio && <span className={cn("relative h-1.5 w-1.5 rounded-full", activo === "seguimiento" ? "bg-amber-600" : "bg-amber-400")} title="Cambios sin guardar" />}
+                    </button>
                 </nav>
 
                 <div className={cn("pointer-events-auto flex h-12 items-center gap-1 rounded-full p-1.5", vidrio)}>
@@ -192,6 +203,7 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
                         className={cn("absolute bottom-3 right-3 top-[72px] z-30 flex w-[372px] flex-col overflow-hidden rounded-[14px]", vidrio)}>
                         <div className="min-h-0 flex-1 overflow-y-auto">
                             {!eq || !disp ? <div className="flex items-center gap-2 p-5 text-[12.5px] text-foreground/60"><Loader2 size={14} className="animate-spin" /> Leyendo el equipo…</div>
+                                : activo === "seguimiento" ? seg.panel
                                 : !m ? <div className="p-5 text-[12.5px] text-foreground/60">Esta cámara no tiene nada para calibrar desde acá.</div>
                                     : <AnimatePresence mode="wait"><motion.div key={activo} initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }} transition={{ duration: 0.16 }}>{m.panel}</motion.div></AnimatePresence>}
                         </div>
@@ -245,7 +257,7 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
                     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="absolute inset-0 z-50 grid place-items-center bg-black/60 backdrop-blur-sm">
                         <motion.div initial={{ scale: 0.95, y: 8 }} animate={{ scale: 1, y: 0 }} className="w-[380px] rounded-[14px] border border-foreground/10 bg-popover p-5">
                             <p className="text-[14px] font-bold">Hay cambios sin guardar</p>
-                            <p className="mt-1 text-[12.5px] text-foreground/60">En {(Object.keys(mods) as ModuloId[]).filter((k) => mods[k].sucio).map((k) => MODULOS.find((x) => x.id === k)!.t).join(" y ")}. Si salís, se pierden.</p>
+                            <p className="mt-1 text-[12.5px] text-foreground/60">En {[...(Object.keys(mods) as ModuloId[]).filter((k) => mods[k].sucio).map((k) => MODULOS.find((x) => x.id === k)!.t), ...(seg.sucio ? ["Seguimiento"] : [])].join(" y ")}. Si salís, se pierden.</p>
                             <div className="mt-4 flex justify-end gap-2">
                                 <button type="button" onClick={() => setSalir(false)} className="h-9 rounded-[6px] px-3 text-[12.5px] font-semibold text-foreground/80 hover:bg-foreground/[0.07]">Seguir calibrando</button>
                                 <button type="button" onClick={onClose} className="h-9 rounded-[6px] bg-red-500/90 px-3 text-[12.5px] font-bold text-white hover:bg-red-500">Salir sin guardar</button>
