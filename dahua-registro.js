@@ -213,7 +213,7 @@ function alConectar(s) {
             const t = cuerpo.toString("latin1"); const f = esperaF4.get(+((t.match(/TransactionID:(\d+)/) || [])[1] || 0));
             if (f) { esperaF4.delete(+((t.match(/TransactionID:(\d+)/) || [])[1])); f(t); return; }
         }
-        if (subDe) { if (tipo === 0xbc && sub.alVideo) sub.alVideo(cuerpo); else if (tipo !== 0xb4 && sub.alOtro) sub.alOtro(tipo, h, cuerpo); return; }
+        if (subDe) { if (tipo === 0xbc) { if (sub.alVideo) sub.alVideo(cuerpo, h); else sub.sobrante = (sub.sobrante || 0) + cuerpo.length; } else if (tipo !== 0xb4 && sub.alOtro) sub.alOtro(tipo, h, cuerpo); return; }
         if (tipo === 0xb4) { if (paso === "espera") { clearTimeout(presentacion); paso = "registro"; alRegistro(cuerpo.toString("latin1").replace(/\0+$/, "").trim()).catch((e) => dice(`registro: ${e.message}`)); } return; }
         if (tipo === 0xb0 && paso === "desafio") {
             const t = cuerpo.toString("latin1"); const realm = (t.match(/Realm:([^\r\n]*)/) || [])[1], random = (t.match(/Random:([^\r\n]*)/) || [])[1];
@@ -639,7 +639,7 @@ function estado() {
                 ultimoContacto: vivo ? new Date(c.ultimo).toISOString() : (historial.get(deviceId) && historial.get(deviceId).ultimo ? new Date(historial.get(deviceId).ultimo).toISOString() : null),
                 cortes: (historial.get(deviceId) || { cortes: 0 }).cortes,
                 suscrito: vivo ? c.suscrito : false, fotos: vivo ? !!c.fotos : false, eventos: c ? c.eventos : 0, ultimoEvento: c && c.ultimoEvento ? new Date(c.ultimoEvento).toISOString() : null,
-                rechazo: frenos.has(deviceId), paraVideo: vivo ? (c.ociosas || []).filter((x) => !x.s.destroyed && x.conexion).length : 0, sinAtar: vivo ? (c.ociosas || []).filter((x) => !x.s.destroyed && !x.conexion).length : 0,
+                rechazo: frenos.has(deviceId), paraVideo: vivo ? (c.ociosas || []).filter((x) => !x.s.destroyed && x.conexion).length : 0, sobrante: vivo ? (c.ociosas || []).reduce((n, x) => n + (x.sobrante || 0), 0) : 0, sinAtar: vivo ? (c.ociosas || []).filter((x) => !x.s.destroyed && !x.conexion).length : 0,
             };
         }),
         desconocidos: [...desconocidos.values()].filter((d) => ahora - d.visto < 15 * 60_000 && !grabadorDe(d.id)).map((d) => ({ id: d.id, ip: d.ip, visto: new Date(d.visto).toISOString() })),
