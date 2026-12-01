@@ -128,6 +128,8 @@ import { grabacionesDe, detectarGrabaciones, calcularRetencion, type FilaGrabaci
 import { CeldaGrabacion } from "@/components/devices/CeldaGrabacion";
 import { SyncToDevicesDialog } from "@/components/SyncToDevicesDialog";
 import { VistaArea } from "@/components/devices/VistaArea";
+import { GrillaEquipos } from "@/components/devices/GrillaEquipos";
+import { LayoutGrid as IcoGrilla, Rows3 as IcoLista } from "lucide-react";
 import { BotonCuentas } from "@/components/devices/usuarios/CuentasEquipos";
 import { ArbolAreas, arrastrarEquipos, enArea, IconoTipo, SIN_AREA, TODAS, TODOS_LOS_TIPOS } from "@/components/devices/ArbolAreas";
 
@@ -328,6 +330,12 @@ export default function DevicesPage() {
     const setAreaSel = (v: string) => { setAreaSelState(v); try { localStorage.setItem("devices.area", v); } catch { } };
     useEffect(() => { leerAreas().then(setAreas).catch(() => { }); try { const v = localStorage.getItem("devices.area"); if (v) setAreaSelState(v); } catch { } }, []);
     const buscador = useRef<HTMLInputElement>(null);
+    /* Lista o grilla (1/12, Nico: «un tipo de vista más similar a grilla bento, además de la lista… para
+       ver las imágenes de las cámaras e identificarlas rápido»). La lista sigue siendo la de siempre y
+       la que abre por defecto; lo elegido se recuerda en este navegador. */
+    const [vista, setVistaState] = useState<"lista" | "grilla">("lista");
+    useEffect(() => { try { if (localStorage.getItem("devices.vista") === "grilla") setTimeout(() => setVistaState("grilla"), 0); } catch { } }, []);
+    const setVista = (v: "lista" | "grilla") => { setVistaState(v); try { localStorage.setItem("devices.vista", v); } catch { } };
     const [panelCerrado, setPanelCerrado] = useState(false);
     useEffect(() => { try { setPanelCerrado(localStorage.getItem("devices.panel") === "0"); } catch { } }, []);
     const colapsarPanel = (v: boolean) => { setPanelCerrado(v); try { localStorage.setItem("devices.panel", v ? "0" : "1"); } catch { } };
@@ -427,6 +435,14 @@ export default function DevicesPage() {
         return matchesType && matchesSearch && matchesArea;
     });
 
+    // La grilla muestra lo mismo que se está mirando en la lista: el área elegida entera, o el tipo con sus filtros.
+    const enVistaDeArea = areaSel !== TODAS && !tipoFijo;
+    const equiposDeGrilla = enVistaDeArea
+        ? devices.filter((d) => { const q = searchTerm.toLowerCase(); return allowedTypes.includes(vistaDe(d)) && enArea(areas, d.id, areaSel) && (!q || d.name.toLowerCase().includes(q) || (d.ip || "").toLowerCase().includes(q) || (d.location || "").toLowerCase().includes(q)); })
+        : filteredDevices;
+    // Centrales y GPS tienen su propia vista (no salen de la lista de equipos): ahí no hay grilla.
+    const grillaDisponible = enVistaDeArea || !["GPS", "ALARM_HUB"].includes(typeFilter);
+    const enGrilla = vista === "grilla" && grillaDisponible;
     // El NVR va en su propia tabla de salud debajo; el resto en la tabla principal
     const cameraDevices = filteredDevices.filter(d => d.deviceType !== 'NVR');
     const nvrDevices = filteredDevices.filter(d => d.deviceType === 'NVR');
@@ -632,6 +648,14 @@ export default function DevicesPage() {
                     </div>
                 </div>
                 <div className="flex items-center gap-1.5 justify-end">
+                    {/* Lista o grilla: la misma vista, con la última foto de cada cámara. */}
+                    <div role="group" aria-label="Cómo ver los equipos" className={cn("h-10 p-1 rounded-xl flex items-center gap-0.5 border border-border/60 bg-background/70", !grillaDisponible && "opacity-50")}>
+                        <button type="button" onClick={() => setVista("lista")} aria-pressed={!enGrilla} data-tooltip-id="tt-grab" data-tooltip-content="Lista: una fila por equipo, con todos sus datos y acciones."
+                            className={cn("h-8 w-8 rounded-lg grid place-items-center transition-colors", !enGrilla ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground")}><IcoLista size={16} /></button>
+                        <button type="button" onClick={() => setVista("grilla")} aria-pressed={enGrilla} disabled={!grillaDisponible} data-tooltip-id="tt-grab"
+                            data-tooltip-content={grillaDisponible ? "Grilla: la última foto de cada cámara, para reconocerlas de un vistazo. No es el vivo." : "Esta vista no tiene cámaras para mostrar en grilla."}
+                            className={cn("h-8 w-8 rounded-lg grid place-items-center transition-colors", enGrilla ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground")}><IcoGrilla size={16} /></button>
+                    </div>
                     {(typeFilter === "LPR_CAMERA" || typeFilter === "CAMERA") && (
                         <button onClick={() => detectar(filteredDevices.map((d) => d.id))} disabled={!!detectando}
                             data-tooltip-id="tt-grab" data-tooltip-content={`Detectar grabaciones: busca cada cámara de esta vista (${filteredDevices.length}) en los canales de todos los NVR, por su IP, y vincula dónde graba. No borra vínculos existentes.`}
@@ -679,7 +703,11 @@ export default function DevicesPage() {
                     colapsado={panelCerrado} onColapsar={colapsarPanel} onTipo={(t) => { if (t === typeFilter && tipoFijo && areaSel !== TODAS) { setTipoFijo(false); return; } setTipoFijo(true); setFilter(t); }}
                     tipos={allowedTypes.map((t) => ({ tipo: t, rotulo: TYPE_META[t]?.label || t, cuenta: t === "GPS" ? Math.max(cuantosGps, devices.filter((d) => vistaDe(d) === t).length) : devices.filter((d) => vistaDe(d) === t).length, alertas: devices.filter((d) => vistaDe(d) === t && alertasDe[d.id]?.length).length }))} />
                 <div className="flex-1 min-w-0 space-y-4">
-            {areaSel !== TODAS && !tipoFijo ? (
+            {enGrilla ? (
+                <GrillaEquipos devices={equiposDeGrilla} areas={areas} health={health} alertasDe={alertasDe} alAbrir={abrir}
+                    // Con un área elegida ya se sabe de dónde son; con todas, se separan por área.
+                    agrupar={areaSel === TODAS} />
+            ) : areaSel !== TODAS && !tipoFijo ? (
                 <VistaArea estado={areas} areaId={areaSel} busqueda={searchTerm}
                     // vistaDe y no deviceType: con todas las LPR_INTERIOR mirando un acceso, LPR_INTERIOR no está
                     // en allowedTypes y las cámaras de lectura OmniVision desaparecían de la vista del área.

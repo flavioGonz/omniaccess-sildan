@@ -52,6 +52,8 @@ export const RUTAS_API: [RegExp, ClaseApi][] = [
     [/^\/api\/grabador\/buscar$/, P("grabaciones")],
     [/^\/api\/grabador\//, P("dispositivos.editar")],
     [/^\/api\/nvr\/canal-vivo$/, P("video", "dispositivos.editar")],
+    // La grilla de Dispositivos pregunta de cuándo es la foto guardada de cada equipo: una lectura que viaja por POST.
+    [/^\/api\/devices\/fotos$/, "sesion"],
     [/^\/api\/devices\/(ptz|stream)$/, P("video", "dispositivos.editar")],
     // ── Intrusión ──
     [/^\/api\/intrusion\//, P("intrusion.reglas")],

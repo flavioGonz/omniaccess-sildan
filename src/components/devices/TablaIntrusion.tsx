@@ -1,5 +1,6 @@
 "use client";
 
+import { MiniaturaGuardada, useFotosDeEquipos } from "@/components/devices/fotos-guardadas";
 import { ChipModo } from "@/components/devices/ModoCamara";
 import { BotonWebEquipo } from "@/components/devices/WebEquipo";
 import { modoIntrusionDe } from "@/lib/modo-camara";
@@ -27,6 +28,8 @@ export function TablaIntrusion({ devices, health, analyticsIds, groups, onReload
     devices: any[]; health: Record<string, any>; analyticsIds: Set<string>; groups: any[]; onReload: () => void; onEditar?: (d: any) => void; alertasDe?: Record<string, AlertaEquipo[]>; onVerSalud?: (d: any) => void;
     grab?: Record<string, FilaGrabacion>; detectando?: string | null; calculando?: string | null; onDetectar?: (ids: string[]) => void; onRetencion?: (id: string) => void;
 }) {
+    const idsConFoto = useMemo(() => devices.map((d) => d.id as string).sort(), [devices]);
+    const { fotos } = useFotosDeEquipos(idsConFoto);
     const [cams, setCams] = useState<Record<string, IntrusionCam>>({});
     const [cargando, setCargando] = useState(true);
     const [q, setQ] = useState("");
@@ -87,7 +90,8 @@ export function TablaIntrusion({ devices, health, analyticsIds, groups, onReload
                                         <div className="flex items-center gap-3">
                                             {/* eslint-disable-next-line @next/next/no-img-element */}
                                             <span className="relative shrink-0">
-                                                <img src={`/api/snapshot/${d.id}?w=160`} alt="" loading="lazy" className="w-20 h-11 rounded-md object-cover bg-black border border-border/40" onError={(e) => { (e.target as HTMLImageElement).style.visibility = "hidden"; }} />
+                                                {/* La foto guardada (components/devices/fotos-guardadas): antes cada fila le pedía la suya a su cámara. */}
+                                                <MiniaturaGuardada id={d.id} t={fotos[d.id]} className="w-20 h-11 rounded-md object-cover bg-black border border-border/40" />
                                                 <span className="absolute -top-1.5 -left-1.5 h-5 w-5 rounded-md bg-red-500 text-white grid place-items-center shadow ring-2 ring-background" data-tooltip-id="tt-intr" data-tooltip-content="Cámara de intrusión"><Radar size={11} /></span>
                                             </span>
                                             <div className="min-w-0">

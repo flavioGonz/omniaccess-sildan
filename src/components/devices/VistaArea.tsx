@@ -1,5 +1,7 @@
 "use client";
 
+import { MiniaturaGuardada, useFotosDeEquipos } from "@/components/devices/fotos-guardadas";
+import { SIN_FOTO } from "@/lib/fotos-equipos-reglas";
 import { useMemo, useState } from "react";
 import { BotonWebEquipo } from "@/components/devices/WebEquipo";
 import { ChevronRight, Folder, FolderOpen, Eye, Settings2, Crosshair, Wand2, Inbox, Layers, GripVertical, Activity, PowerOff, BellRing } from "lucide-react";
@@ -44,6 +46,8 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
     for (let cur = area, i = 0; cur && i < 50; i++) { camino.unshift(cur); cur = estado.areas.find((a) => a.id === cur!.padre) || null; }
 
     const lista = todos(areaId);
+    // Las miniaturas salen de la foto guardada (components/devices/fotos-guardadas), no de un pedido a cada cámara.
+    const { fotos } = useFotosDeEquipos(lista.filter((d) => !SIN_FOTO.has(d.deviceType)).map((d) => d.id as string).sort());
     const porTipo = useMemo(() => {
         const base = (function sinFiltro(id: string): any[] {
             const dir = devices.filter((d) => (id === SIN_AREA ? !estado.equipos[d.id] || !estado.areas.some((a) => a.id === estado.equipos[d.id]) : estado.equipos[d.id] === id));
@@ -77,7 +81,7 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
                     ) : (
                         <span className="relative shrink-0">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={`/api/snapshot/${d.id}?w=160`} alt="" loading="lazy" className="w-14 h-9 rounded-md object-cover bg-black border border-border/40" onError={(e) => { (e.target as HTMLImageElement).style.visibility = "hidden"; }} />
+                            <MiniaturaGuardada id={d.id} t={fotos[d.id]} className="w-14 h-9 rounded-md object-cover bg-black border border-border/40" />
                             <span className={cn("absolute -top-1 -left-1 h-4 w-4 rounded grid place-items-center ring-2 ring-background", d.deviceType === "LPR_CAMERA" ? "bg-amber-500 text-black" : d.deviceType === "CAMERA" ? "bg-red-500 text-white" : "bg-muted")}><IconoTipo tipo={d.deviceType} size={9} className="!text-current" /></span>
                         </span>
                     )}
