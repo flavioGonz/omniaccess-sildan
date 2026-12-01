@@ -143,7 +143,12 @@ export async function POST(req: Request) {
                 await logToHistory(from, messageBody, 'ignored', 'Intrusión: en el grupo, sin arrobar al bot');
                 return NextResponse.json({ status: 'ignored', reason: 'sin_mencion' });
             }
-            const hecho = await atenderIntrusion(chat, messageBody);
+            const cita: any = msg.quotedMessage || msg.quotedMsg || msg.quoted || msg._data?.quotedMsg || null;
+            const hecho = await atenderIntrusion(chat, messageBody, {
+                autor: String(msg.author || msg.participant || msg.sender || (chat.endsWith('@g.us') ? '' : from) || ''),
+                nombre: String(msg.contact?.pushName || msg.pushName || msg.notifyName || msg.senderName || msg.sender?.pushname || msg._data?.notifyName || '').trim(),
+                citado: cita ? String(typeof cita === 'string' ? cita : cita.body || cita.caption || cita.text || '') : '',
+            });
             await logToHistory(from, messageBody, hecho ? 'replied' : 'ignored', hecho ? `Intrusión: ${hecho}` : 'No es un comando');
             return NextResponse.json({ status: hecho ? 'ok' : 'ignored' });
         }

@@ -4,6 +4,7 @@ import { sendWahaText, sendWahaImage, enviarVideoWaha } from "@/lib/whatsapp";
 import { bytesDeImagen } from "@/lib/imagen-bytes";
 import { clipDeInstante } from "@/lib/clip-instante";
 import { leerAjuste, guardarAjuste } from "@/lib/ajustes-db";
+import { gestionarAlarma } from "@/lib/alarmas";
 import { getWhatsAppConfig } from "@/lib/whatsapp";
 
 /**
@@ -138,6 +139,7 @@ const AYUDA = (grupo: boolean) => [
     "• *clip 2* — el video del evento 2 (*clip 1 y 3* manda los dos)",
     "• *clip 18:07* o *clip portón* — por hora o por cámara",
     "• *pendientes* — lo que está sin atender",
+    "• *falsa* / *real* / *atendido* — cierra lo último sin atender; o respondé a un aviso, o *falsa 2*, *real 18:07*",
     "• *hoy* — resumen del día",
     "", "Sin más datos, *foto* y *clip* traen lo más reciente.",
     grupo ? "En el grupo, arrobame para que te conteste." : "",
@@ -219,7 +221,34 @@ export async function loArroban(grupo: string, texto: string, mencionados: unkno
  * Atiende un mensaje. Devuelve qué hizo, para el historial del webhook; null = no era para el bot.
  * En un grupo, quien llama ya comprobó que lo arrobaron.
  */
-export async function atenderIntrusion(chat: string, texto: string): Promise<string | null> {
+/**
+ * Quién escribe, para la bitácora: el usuario del panel con ese teléfono si lo hay; si no, el nombre
+ * que muestra WhatsApp o el número. Siempre con «WhatsApp» adelante: se decidió desde el grupo.
+ */
+async function quienEs(autor: string, nombreWa: string): Promise<string> {
+    const d = autor.endsWith("@lid") ? "" : autor.split("@")[0].replace(/\D/g, "");
+    let nombre = "";
+    if (d.length >= 8) {
+        const u = await prisma.user.findFirst({ where: { phone: { endsWith: d.slice(-8) } }, select: { name: true } }).catch(() => null);
+        nombre = u?.name || "";
+    }
+    return `WhatsApp · ${(nombre || nombreWa || (d ? "+" + d : "alguien del grupo")).slice(0, 60)}`;
+}
+
+/** El episodio del que habla un mensaje citado (un aviso o una respuesta del bot): por cámara y hora. */
+function episodioCitado(citado: string, todos: Episodio[]): Episodio | null {
+    const c = sinTildes(citado); const h = /\b([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?\b/.exec(citado);
+    if (!h) return null;
+    const objetivo = parseInt(h[1], 10) * 3600 + parseInt(h[2], 10) * 60 + parseInt(h[3] || "0", 10);
+    const seg = (d: Date) => { const [a, b, s] = d.toLocaleTimeString("es-UY", { timeZone: ZONA, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).split(":").map(Number); return a * 3600 + b * 60 + s; };
+    const margen = h[3] ? 20 : 90;
+    const enHora = todos.filter((e) => seg(e.desde) - margen <= objetivo && objetivo <= seg(e.hasta) + margen);
+    return enHora.find((e) => c.includes(sinTildes(e.camara))) || (enHora.length === 1 ? enHora[0] : null);
+}
+
+export type Contexto = { autor?: string; nombre?: string; citado?: string };
+
+export async function atenderIntrusion(chat: string, texto: string, ctx: Contexto = {}): Promise<string | null> {
     const grupo = chat.endsWith("@g.us");
     const t = sinTildes(texto).replace(/@\d{5,}/g, " ").replace(/[¿?¡!,;]+/g, " ").replace(/\s+/g, " ").trim();
     const cantidad = (def: number, max: number) => { const m = /\b(\d{1,2})\b/.exec(t); return Math.min(max, Math.max(1, m ? parseInt(m[1], 10) : def)); };
@@ -243,6 +272,41 @@ export async function atenderIntrusion(chat: string, texto: string): Promise<str
             "*Por tipo*", ...orden(porTipo).map(([k, v]) => `${ICONO[k] || "📹"} ${NOMBRE[k] || k}: ${v}`), "", "*Por cámara*", ...orden(porCam).slice(0, 12).map(([k, v]) => `• ${k}: ${v}`)].join("\n"));
         return "hoy";
     }
+    /*
+     * Atender desde WhatsApp (1/12): «falsa», «real» o «atendido», sobre el aviso que se cita, un
+     * número de la lista, una hora o una cámara; sin nada, lo último sin atender. Cierra TODAS las
+     * detecciones del episodio y queda en la bitácora con quién lo dijo, igual que desde el panel.
+     */
+    const cierra = /^(falsas?( alarmas?)?|es falsa|era falsa|real(es)?|es real|confirmad[oa]|atendid[oa]s?|atender|visto|ok)\b(.*)$/.exec(t);
+    if (cierra) {
+        const resultado: "real" | "falsa" | null = /^(falsa|es falsa|era falsa)/.test(cierra[1]) ? "falsa" : /^(real|es real|confirmad)/.test(cierra[1]) ? "real" : null;
+        const resto = (cierra[cierra.length - 1] || "").trim();
+        // Lo que sigue a dos puntos o a «nota» es el comentario del operador, no un filtro.
+        const corte = /(?:^|\s)(?:nota|porque|:)\s*(.+)$/.exec(resto);
+        const nota = corte ? corte[1].trim().slice(0, 300) : null;
+        const filtro = corte ? resto.slice(0, corte.index) : resto;
+        const { eps: todos } = await episodios();
+        let eps: Episodio[] = [];
+        const citado = ctx.citado ? episodioCitado(ctx.citado, todos) : null;
+        if (citado) eps = [citado];
+        else if (filtro.trim()) eps = (await elegir(chat, filtro)).eps;
+        else eps = todos.filter((e) => e.sinAtender).slice(0, 1);
+        if (!eps.length) { await sendWahaText(chat, ctx.citado || filtro.trim() ? "No encontré ese evento. Escribí *pendientes* para ver la lista." : "No hay nada sin atender. 👌"); return "cierre: sin evento"; }
+        const por = await quienEs(ctx.autor || "", ctx.nombre || "");
+        const hechos: string[] = [];
+        for (const e of eps) {
+            // Si ya estaba atendido, corregirlo también vale («era falsa» después de confirmarla).
+            const cuales = e.sinAtender ? e.dets.filter((d) => !d.acknowledged) : e.dets;
+            let n = 0;
+            for (const d of cuales) if (await gestionarAlarma(`d:${d.id}`, { atender: true, resultado, nota: n === 0 ? nota : null }, por).catch(() => false)) n++;
+            if (n) hechos.push(`${e.camara} · ${hora(e.desde)}${n > 1 ? ` (${n} detecciones)` : ""}`);
+        }
+        if (!hechos.length) { await sendWahaText(chat, "No pude cerrar ese evento (una alarma de central se trata desde su ficha)."); return "cierre: no se pudo"; }
+        const que = resultado === "falsa" ? "❎ *Falsa alarma*" : resultado === "real" ? "🚨 *Confirmada real*" : "✅ *Atendido*";
+        await sendWahaText(chat, `${que}\n${hechos.map((h) => `📍 ${h}`).join("\n")}${nota ? `\n📝 ${nota}` : ""}\n👤 ${por.replace("WhatsApp · ", "")}`);
+        return `cierre ${resultado || "atendido"} (${hechos.length})`;
+    }
+
     const pide = /^(fotos?|imagen|captura|evento|clips?|videos?|grabacion)\b(.*)$/.exec(t);
     if (pide) {
         const { eps } = await elegir(chat, pide[2] || "");
