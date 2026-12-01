@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { Girando as Loader2, IsotipoAnimado } from "@/components/brand/CargaOmni";
 import { CapaAnalitica, hayDibujo } from "@/components/intrusion/CapaAnalitica";
+import { InstanteDelVideo } from "@/components/intrusion/InstanteDelVideo";
 import { useZoomFoto } from "@/components/visor/useZoomFoto";
 import { CapaEscena } from "@/components/vision/CapaEscena";
 // El menú flotante de la pared de cámaras: el mismo para lo que se toca sobre una foto.
@@ -354,6 +355,7 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
         id: cur.id, deviceId: camId, instante: cur.timestamp, nvrId: cam?.nvrId ?? null, ch: cur.ch ?? cam?.ch ?? null, activo: real && !!camId,
     });
     const enVideo = clipOn && clip.estado === "listo" && clipVisible && !enPropio;
+    const clipRef = useRef<HTMLVideoElement>(null);
     /** Con la grabación o el vivo en la ventana, lo de encima se oculta como en la imagen limpia. */
     const oculto = limpio || modo !== "foto";
 
@@ -420,9 +422,17 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
                         )}
                         {/* El clip en loop, sobre la foto: entra cuando ya corre, así no hay un cuadro negro. */}
                         {clipOn && clip.estado === "listo" && clip.url && !enPropio && (
-                            <video key={clip.url} src={clip.url} autoPlay muted loop playsInline onPlaying={() => setClipVisible(true)} onError={() => setClipVisible(false)}
+                            <video key={clip.url} ref={clipRef} src={clip.url} autoPlay muted loop playsInline onPlaying={() => setClipVisible(true)} onError={() => setClipVisible(false)}
                                 className={cn("absolute inset-0 w-full h-full object-cover transition-opacity duration-500", clipVisible ? "opacity-100" : "opacity-0")} />
                         )}
+                        {/* La hora de cada cuadro del video y la marca del instante del evento. */}
+                        {/* Mientras el video no corre, se dice en qué está: antes no había cómo saber si iba a venir o por qué no vino. */}
+                        {!enVideo && !oculto && !enVivo && !enPropio && clipOn && real && !!camId && (clip.estado === "cargando" || clip.estado === "sin") && (
+                            <span className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-4 z-[8] inline-flex max-w-[60%] items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/65 text-white/90 text-[11.5px] font-semibold">
+                                <span className="truncate">{clip.estado === "cargando" ? "Trayendo el video del evento…" : `Sin video del evento: ${clip.motivo || "no se pudo traer"}`}</span>
+                            </span>
+                        )}
+                        {enVideo && !oculto && <InstanteDelVideo video={clipRef} antes={ventanaFicha.antes} eventoMs={momento.getTime()} className="absolute left-1/2 -translate-x-1/2 top-4 z-[8] w-[min(460px,42%)]" />}
                         {/* Las reglas de la CÁMARA no van sobre un aviso de OmniVision: dibujaban líneas que no tenían nada que ver. */}
                         {/* Si ya se dibuja la regla que disparó (con su nombre y el recuadro), no se dibujan encima todas las del canal. */}
                         {!oculto && !vision && !hallazgo && !(src && estadoFoto === "lista" && modo === "foto" && !enVivo && !enPropio && hayDibujo(cur.dibujo)) && <GeomOverlay geom={geom} alert={alarmaPendiente || atencionAbierta} />}

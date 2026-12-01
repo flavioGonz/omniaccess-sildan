@@ -581,7 +581,7 @@ function VistaEvento({ e, alAbrir }: { e: Evento; alAbrir: () => void }) {
             )}
             {conClip && (
                 <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold">
-                    {enVideo ? <><Circle size={7} className="fill-current tono-mal" /> Video del evento</> : c.clipOn && c.clip.estado === "cargando" ? <><Loader2 size={12} /> Trayendo el video…</> : <><ImageIcon size={12} /> Foto del evento</>}
+                    {enVideo ? <><Circle size={7} className="fill-current tono-mal" /> Video del evento</> : c.clipOn && c.clip.estado === "cargando" ? <><Loader2 size={12} /> Trayendo el video…</> : <><ImageIcon size={12} /> Foto del evento{c.clipOn && c.clip.estado === "sin" ? ` · sin video: ${c.clip.motivo || "no se pudo traer"}` : ""}</>}
                 </span>
             )}
             {enVideo && horaCuadro && pos.dur > 0 && (

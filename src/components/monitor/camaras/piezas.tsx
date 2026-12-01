@@ -77,7 +77,13 @@ export function usaHls(): boolean {
 }
 export const vivoDe = (stream: string, convertido: boolean, hls = false) => hls
     ? `/go2rtc/api/stream.m3u8?src=${encodeURIComponent(stream)}${convertido ? `&video=${codecsVivo()}` : "&mp4"}`
-    : `/go2rtc/api/stream.mp4?src=${encodeURIComponent(stream)}${convertido ? `&video=${codecsVivo()}` : ""}`;
+    /*
+     * «&video» a secas = el video tal cual, sin pedir audio (1/12). Sin ningún filtro go2rtc sale a
+     * buscar también audio en las otras fuentes del flujo (la conversión por ffmpeg) y recién
+     * contesta cuando esa búsqueda vence. Medido sobre un subflujo ya abierto: 2,4 a 2,6 s al primer
+     * dato sin filtro, 0,12 s con «&video». Era la espera de cada baldosa y de cada alta calidad.
+     */
+    : `/go2rtc/api/stream.mp4?src=${encodeURIComponent(stream)}${convertido ? `&video=${codecsVivo()}` : "&video"}`;
 /** Por dónde llega el video de un canal, en palabras (1/12: «indicar en cada canal si es directa o vía NVR por P2P»). */
 export const VIA_ROTULO: Record<NonNullable<Canal["via"]>, { corto: string; largo: string }> = {
     p2p: { corto: "P2P", largo: "Por P2P: el grabador abre la conexión hacia el centro y manda el video por ahí. No hay puertos abiertos en el sitio." },
