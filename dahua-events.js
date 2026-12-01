@@ -18,7 +18,7 @@ const crypto = require("crypto");
 const { PrismaClient } = require("@prisma/client");
 // Claves de los equipos cifradas en la base: se leen descifradas (lib-cifrado-datos, punto 5).
 const prisma = require("./lib-cifrado-datos").enPrisma(new PrismaClient());
-const { captureForDevice, captureViaNvr, captureViaGo2rtc, captureViaRegistro, guardarFichaEvento } = require("./lib-intrusion-capture");
+const { captureForDevice, captureViaNvr, captureViaGo2rtc, captureViaRegistro, guardarFotoDe, guardarFichaEvento } = require("./lib-intrusion-capture");
 const retencion = require("./lib-retencion-intrusion");
 
 const md5 = (s) => crypto.createHash("md5").update(s).digest("hex");
@@ -209,10 +209,15 @@ async function onEvent(nvr, code, gtype, idx, data) {
         // La foto: del vivo que go2rtc ya tiene (1-2 s); si no, del grabador por canal; la cámara
         // directa (IP privada detrás del NVR) queda como último recurso.
         // Si ninguna de las dos llega al grabador, la foto sale de su grabación por el canal de registro.
+        // Antes de cada intento se mira si ya llegó la foto que manda el propio grabador (recibirFoto):
+        // esa es la del instante del evento y no se pisa con una sacada después.
+        recientes.push({ id: det.id, nvrId: nvr.id, ch, gtype, t: Date.now() }); if (recientes.length > 200) recientes.shift();
+        const nativa = (p) => p || (fotosNativas.has(det.id) ? fotosNativas.get(det.id) : null);
         captureViaGo2rtc(camId, det.id)
-            .then((p) => p || captureViaNvr(nvr, ch, det.id))
-            .then((p) => p || captureViaRegistro(nvr, ch, det.id, det.timestamp.getTime()))
-            .then((p) => p || (camDev ? captureForDevice(camDev, det.id) : null))
+            .then((p) => nativa(p) || captureViaNvr(nvr, ch, det.id))
+            .then((p) => nativa(p) || captureViaRegistro(nvr, ch, det.id, det.timestamp.getTime()))
+            .then((p) => nativa(p) || (camDev ? captureForDevice(camDev, det.id) : null))
+            .then((p) => nativa(p))
             .then((p) => { if (p && global.io) global.io.emit("detection_snapshot", { id: det.id, snapshotPath: p }); avisar(p); return p; })
             .catch(() => { avisar(null); return null; })
             // La ficha del evento va al almacén, al lado de su foto (o sola, si no hubo foto).
@@ -287,6 +292,32 @@ function estadoDeEscucha() {
  * escucha HTTP. Sigue el mismo camino: si las dos vías traen el mismo evento, la repetición por
  * canal y tipo (REPETICION_MS) deja una sola detección.
  */
+/** Las últimas detecciones, para ponerle a cada una la foto que el grabador manda unos segundos después. */
+const recientes = [];
+const fotosNativas = new Map(); // id de detección → ruta de la foto que mandó el grabador
+let fotosRecibidas = 0;
+/**
+ * La foto que el propio grabador sube con el evento (dahua-registro.js la recibe por HTTP). Es la
+ * del instante del evento, sacada por el equipo: pasa a ser LA foto de esa detección, aunque ya
+ * tuviera una tomada del vivo. Si la detección todavía no existe (la foto llegó antes), se espera.
+ */
+async function recibirFoto({ nvrId, canal, code }, jpg) {
+    const gtype = CODE_MAP[code]; const ch = Number(canal) + 1;
+    if (!nvrId || !gtype || !(ch > 0)) return false;
+    for (let i = 0; i < 6; i++) {
+        const d = [...recientes].reverse().find((r) => r.nvrId === nvrId && r.ch === ch && r.gtype === gtype && Date.now() - r.t < 60_000 && !fotosNativas.has(r.id));
+        if (d) {
+            const p = await guardarFotoDe(d.id, jpg); if (!p) return false;
+            fotosNativas.set(d.id, p); if (fotosNativas.size > 400) fotosNativas.delete(fotosNativas.keys().next().value);
+            fotosRecibidas++;
+            if (global.io) global.io.emit("detection_snapshot", { id: d.id, snapshotPath: p, origen: "grabador" });
+            console.log(`[dahua-events] foto del grabador para el evento de ch=${ch} (${gtype}) · ${jpg.length} B`);
+            return true;
+        }
+        await new Promise((r) => setTimeout(r, 1500));
+    }
+    return false;
+}
 const porRegistro = {}; // por NVR: { eventos, ultimo }
 async function recibirDeRegistro({ nvrId, code, action, index, data }) {
     if (!nvrId || action === "Stop") return false;
@@ -300,4 +331,4 @@ async function recibirDeRegistro({ nvrId, code, action, index, data }) {
     return true;
 }
 
-module.exports = { start, estadoDeEscucha, recibirDeRegistro };
+module.exports = { start, estadoDeEscucha, recibirDeRegistro, recibirFoto };

@@ -145,4 +145,12 @@ async function captureViaGo2rtc(camId, detId) {
     } catch (e) { return null; }
 }
 
-module.exports = { captureForDevice, captureViaNvr, captureViaGo2rtc, captureViaRegistro, guardarFichaEvento, claveDe };
+/** Guardar como foto del evento una imagen que ya se tiene (la que mandó el propio grabador). */
+async function guardarFotoDe(detId, buf) {
+    if (!(buf && buf.length >= 1000 && buf[0] === 0xff && buf[1] === 0xd8)) return null;
+    const p = await uploadToS3(buf, claveDe(detId, "jpg"), "image/jpeg", "intrusion");
+    await prisma.detection.update({ where: { id: detId }, data: { snapshotPath: p } }).catch(() => {});
+    return p;
+}
+
+module.exports = { captureForDevice, captureViaNvr, captureViaGo2rtc, captureViaRegistro, guardarFotoDe, guardarFichaEvento, claveDe };

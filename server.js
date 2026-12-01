@@ -2527,6 +2527,19 @@ const requestHandler = async (req, res) => {
         return;
     }
 
+    // INTERNO: la foto que un grabador Dahua subió con su evento (dahua-registro.js). El cuerpo es el JPEG.
+    if (url.startsWith('/internal/dahua-foto') && req.method === 'POST') {
+        const de = String(req.socket.remoteAddress || "");
+        if (!(de === "127.0.0.1" || de === "::1" || de === "::ffff:127.0.0.1")) { res.writeHead(403); res.end("{}"); return; }
+        const q = new URL(req.url, "http://x").searchParams; const partes = []; let total = 0;
+        req.on('data', (d) => { total += d.length; if (total > 12e6) req.destroy(); else partes.push(d); });
+        req.on('end', () => {
+            res.writeHead(200, { "Content-Type": "application/json" }); res.end('{"ok":true}');
+            require("./dahua-events").recibirFoto({ nvrId: q.get("nvrId"), canal: q.get("canal"), code: q.get("code") }, Buffer.concat(partes)).catch((e) => console.error("[dahua-registro] foto:", e && e.message));
+        });
+        return;
+    }
+
     // INTERNAL: Socket event emitter (called by Next.js onvif-polling)
     if (url === '/internal/emit' && req.method === 'POST') {
         let body = '';

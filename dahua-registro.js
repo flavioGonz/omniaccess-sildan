@@ -232,7 +232,7 @@ function alConectar(s) {
             const linea = cabeza.split("\r\n")[0];
             // Sólo sube quien ya tiene su canal abierto: si no, cualquiera llenaría el disco.
             if (!esDeUnGrabador(ip)) { falta(ip, "subida HTTP de una IP que no es de un grabador"); s.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return; }
-            if (/^(POST|PUT) /.test(linea)) guardarSubida(linea, cabeza, cuerpo, ip);
+            if (/^(POST|PUT) /.test(linea)) { guardarSubida(linea, cabeza, cuerpo, ip); pasarFoto(cuerpo, ip); }
             s.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nOK");
             if (!buf.length) return;
         }
@@ -266,6 +266,25 @@ function alAviso(canal, j) {
         try { fs.mkdirSync(DIR_SUBIDAS, { recursive: true }); const jpg = bin.indexOf(Buffer.from([0xff, 0xd8, 0xff])); a.archivo = `aviso-${Date.now()}.${jpg >= 0 ? "jpg" : "bin"}`; fs.writeFileSync(path.join(DIR_SUBIDAS, a.archivo), jpg > 0 ? bin.subarray(jpg) : bin); } catch { }
     }
     avisos.push(a); if (avisos.length > 60) avisos.shift();
+}
+
+/**
+ * La subida con foto: una parte con el JSON del evento (canal y código) y otra con el JPEG. Se le
+ * pasa a webhooks para que sea la foto de esa detección.
+ */
+function pasarFoto(cuerpo, ip) {
+    const ini = cuerpo.indexOf(Buffer.from([0xff, 0xd8, 0xff])); if (ini < 0) return;
+    const fin = cuerpo.lastIndexOf(Buffer.from([0xff, 0xd9])); if (fin <= ini) return;
+    const texto = cuerpo.subarray(0, ini).toString("utf8"); const a = texto.indexOf("{"), b = texto.lastIndexOf("}");
+    let j = null; try { j = JSON.parse(texto.slice(a, b + 1)); } catch { return; }
+    const ev = (j.Events && j.Events[0]) || {}; const code = ev.Code || (ev.Data && ev.Data.Code);
+    let deviceId = null; for (const c of canales.values()) if (c.ip === ip && c.desde && !c.s.destroyed) { deviceId = c.deviceId; break; }
+    if (!deviceId || j.Channel == null || !code) return;
+    subidas.fotos = (subidas.fotos || 0) + 1;
+    const jpg = cuerpo.subarray(ini, fin + 2);
+    const r = http.request(`${WEBHOOKS}/internal/dahua-foto?nvrId=${encodeURIComponent(deviceId)}&canal=${Number(j.Channel)}&code=${encodeURIComponent(code)}`, { method: "POST", headers: { "Content-Type": "image/jpeg", "Content-Length": jpg.length }, timeout: 15000 }, (x) => x.resume());
+    r.on("error", (e) => dice(`no se pudo pasar la foto a webhooks: ${e.message}`)); r.on("timeout", () => r.destroy());
+    r.end(jpg);
 }
 
 function guardarSubida(linea, cabeza, cuerpo, ip) {
