@@ -424,7 +424,8 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
                                 className={cn("absolute inset-0 w-full h-full object-cover transition-opacity duration-500", clipVisible ? "opacity-100" : "opacity-0")} />
                         )}
                         {/* Las reglas de la CÁMARA no van sobre un aviso de OmniVision: dibujaban líneas que no tenían nada que ver. */}
-                        {!oculto && !vision && !hallazgo && <GeomOverlay geom={geom} alert={alarmaPendiente || atencionAbierta} />}
+                        {/* Si ya se dibuja la regla que disparó (con su nombre y el recuadro), no se dibujan encima todas las del canal. */}
+                        {!oculto && !vision && !hallazgo && !(src && estadoFoto === "lista" && modo === "foto" && !enVivo && !enPropio && hayDibujo(cur.dibujo)) && <GeomOverlay geom={geom} alert={alarmaPendiente || atencionAbierta} />}
                         {/* Dónde está lo encontrado. */}
                         {!oculto && hallazgo?.caja && !enVideo && (
                             <span className="absolute z-[7] rounded-[4px] ring-2 ring-[var(--quieto)] shadow-[0_0_0_9999px_rgba(0,0,0,0.25)] pointer-events-none"

@@ -1,7 +1,7 @@
 "use client";
 
 import { lineasDe, zonasDe } from "@/lib/geom-intrusion";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import type { Disposicion } from "@/lib/monitor/disposiciones";
 import { colaDeSiluetas, ritmoParaAtraso, primerDatoDeVideo, relojDeAtraso, sostenDeHuecos } from "@/lib/siluetas-sincronia";
@@ -350,12 +350,57 @@ export function Foto({ src, ms, className }: { src: string; ms: number; classNam
  * object-cover y `meet` es object-contain — así la línea cae donde la cámara la tiene.
  */
 export function Geometria({ geom, alerta, ajuste }: { geom: { line: Punto[]; field: Punto[]; lines?: Punto[][]; fields?: Punto[][] }; alerta: boolean; ajuste: "cover" | "contain" }) {
-    const p = (q: Punto[]) => q.map((x) => `${(x.x * 1.6).toFixed(1)},${(x.y * 0.9).toFixed(1)}`).join(" ");
-    const linea = alerta ? "#f87171" : "#38bdf8";
+    /*
+     * El mismo lenguaje que la analítica de la bandeja (1/12, Mauricio: «esas líneas y zonas deben
+     * ser más premium»): la zona con un velo y un rayado fino, su borde caminando; la línea con su
+     * halo y sus extremos marcados; todo con un filete oscuro debajo para leerse sobre cualquier
+     * escena. El color dice qué es (zona = el de alarma, línea = el de aviso) y con una detección
+     * en curso sube de intensidad y late. Los rótulos van sólo en la ficha: en la baldosa tapan.
+     */
+    const id = useId().replace(/[^a-zA-Z0-9]/g, "");
+    const P = (x: Punto) => [x.x * 1.6, x.y * 0.9] as const;
+    const p = (q: Punto[]) => q.map((x) => P(x).map((n) => n.toFixed(1)).join(",")).join(" ");
+    const zonas = zonasDe(geom), lineas = lineasDe(geom);
+    const grande = ajuste === "contain";
+    const rotulo = (texto: string, x: number, y: number, color: string) => {
+        const ancho = texto.length * 1.25 + 2.4;
+        const rx = Math.max(0.6, Math.min(160 - ancho - 0.6, x)), ry = Math.max(0.6, Math.min(90 - 4.2, y));
+        return (
+            <g transform={`translate(${rx.toFixed(1)},${ry.toFixed(1)})`}>
+                <rect width={ancho} height={3.6} rx={0.9} fill={color} />
+                <text x={1.2} y={2.62} fontSize={2.1} fontWeight={700} fill="#fff" style={{ fontFamily: "inherit" }}>{texto}</text>
+            </g>
+        );
+    };
     return (
-        <svg viewBox="0 0 160 90" preserveAspectRatio={ajuste === "cover" ? "xMidYMid slice" : "xMidYMid meet"} className="absolute inset-0 w-full h-full pointer-events-none">
-            {zonasDe(geom).map((z, i) => <polygon key={`z${i}`} points={p(z)} fill={alerta ? "rgba(239,68,68,0.28)" : "rgba(244,63,94,0.12)"} stroke={alerta ? "#ef4444" : "#f43f5e"} strokeWidth={0.5} vectorEffect="non-scaling-stroke" />)}
-            {lineasDe(geom).map((l, i) => <polyline key={`l${i}`} points={p(l)} fill="none" stroke={linea} strokeWidth={2} strokeLinecap="round" vectorEffect="non-scaling-stroke" />)}
+        <svg viewBox="0 0 160 90" preserveAspectRatio={ajuste === "cover" ? "xMidYMid slice" : "xMidYMid meet"} className={cn("absolute inset-0 w-full h-full pointer-events-none", alerta && "oa-geom-alerta")} aria-hidden="true">
+            <defs>
+                <pattern id={`r${id}`} width="2.4" height="2.4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                    <line x1="0" y1="0" x2="0" y2="2.4" stroke="var(--mal)" strokeWidth="0.5" strokeOpacity={alerta ? 0.55 : 0.3} />
+                </pattern>
+            </defs>
+            {zonas.map((z, i) => (
+                <g key={`z${i}`}>
+                    <polygon points={p(z)} fill="var(--mal)" fillOpacity={alerta ? 0.2 : 0.07} className="oa-geom-velo" />
+                    <polygon points={p(z)} fill={`url(#r${id})`} />
+                    <polygon points={p(z)} fill="none" stroke="#000" strokeOpacity="0.5" strokeWidth={grande ? 5 : 3.5} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                    <polygon points={p(z)} fill="none" stroke="var(--mal)" strokeWidth={grande ? 2.5 : 1.75} strokeLinejoin="round" strokeDasharray="10 7" vectorEffect="non-scaling-stroke" className={grande || alerta ? "oa-analitica-trazo" : undefined} />
+                    {grande && z.map((v, n) => { const [x, y] = P(v); return <circle key={n} cx={x} cy={y} r={0.75} fill="#fff" stroke="var(--mal)" strokeWidth={2} vectorEffect="non-scaling-stroke" />; })}
+                    {grande && (() => { const arriba = z.reduce((a, b) => (b.y < a.y ? b : a)); const [x, y] = P(arriba); return rotulo(zonas.length > 1 ? `Zona ${i + 1}` : "Zona de intrusión", x - 2, y - 4.6, "var(--mal)"); })()}
+                </g>
+            ))}
+            {lineas.map((l, i) => {
+                const a = P(l[0]), b = P(l[l.length - 1]);
+                return (
+                    <g key={`l${i}`}>
+                        <polyline points={p(l)} fill="none" stroke="var(--aviso)" strokeOpacity={alerta ? 0.45 : 0.22} strokeWidth={grande ? 12 : 8} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" className="oa-geom-velo" />
+                        <polyline points={p(l)} fill="none" stroke="#000" strokeOpacity="0.55" strokeWidth={grande ? 6 : 4.5} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                        <polyline points={p(l)} fill="none" stroke="var(--aviso)" strokeWidth={grande ? 3 : 2.25} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                        {[a, b].map(([x, y], n) => <circle key={n} cx={x} cy={y} r={grande ? 1 : 0.9} fill="var(--aviso)" stroke="#000" strokeOpacity="0.6" strokeWidth={2} vectorEffect="non-scaling-stroke" />)}
+                        {grande && rotulo(lineas.length > 1 ? `Línea ${i + 1}` : "Línea de cruce", (a[0] + b[0]) / 2 - 8, (a[1] + b[1]) / 2 - 5.4, "color-mix(in oklab, var(--aviso) 78%, #000)")}
+                    </g>
+                );
+            })}
         </svg>
     );
 }

@@ -684,7 +684,13 @@ http.createServer((q, r) => {
         const mandar = (b) => { if (!cabeza) { cabeza = true; r.writeHead(200, { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" }); } if (r.writableLength < 8e6) r.write(b); };
         const partir = partidorDhav((tipo, carga, cuadro) => {
             if (tipo !== 0xfd && tipo !== 0xfc && tipo !== 0xfe) { if (entero && arranco) mandar(cuadro); return; }
-            if (!arranco) { if (tipo !== 0xfd) return; arranco = true; }
+            if (!arranco) {
+                if (tipo !== 0xfd) return; arranco = true;
+                // El primer cuadro clave va dos veces: go2rtc gasta el primero en reconocer el video y
+                // recién arranca con el siguiente, que en una cámara de pocos cuadros tarda segundos
+                // (y el navegador recibía un 500 por la espera).
+                if (!entero) mandar(carga);
+            }
             mandar(entero ? cuadro : carga);
         });
         const cerrar = () => { if (cerrado) return; cerrado = true; if (v) v.cortar(); try { r.end(); } catch { } };

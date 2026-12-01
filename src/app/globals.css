@@ -2656,6 +2656,10 @@ tr.omni-fila-p1-viva > td { animation-duration: .9s; }
 @keyframes oa-analitica-camina { to { stroke-dashoffset: -34; } }
 .oa-analitica-trazo { animation: oa-analitica-camina 2.4s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .oa-analitica-trazo { animation: none; } }
+/* La línea y la zona de la cámara con una detección en curso: el velo late (sólo opacidad). */
+@keyframes oa-geom-late { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+.oa-geom-alerta .oa-geom-velo { animation: oa-geom-late 1.1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .oa-geom-alerta .oa-geom-velo { animation: none; } }
 
 /* Bandeja de eventos: un caso nuevo entra arriba deslizándose y con un destello corto. Rápido a
    propósito: llegan muchos y la animación no puede frenar la lectura. Sólo opacidad y transformación. */

@@ -1,6 +1,7 @@
 "use client";
 
 import { Radar, ShieldAlert, Activity, LogIn, LogOut, Siren } from "lucide-react";
+import { useId } from "react";
 import { cn } from "@/lib/utils";
 import { lineasDe, zonasDe, tieneGeom } from "@/lib/geom-intrusion";
 
@@ -25,20 +26,38 @@ export const META_DETECCION: Record<string, { label: string; cls: string; ring: 
 export const metaDe = (tipo: string | null | undefined) => META_DETECCION[tipo || ""] || META_DETECCION.OTHER;
 
 export function GeomOverlay({ geom, alert }: { geom?: Geom | null; alert?: boolean }) {
+    /*
+     * El mismo dibujo que el monitor de cámaras y la bandeja (1/12, Mauricio: «más premium… lo mismo
+     * para la ventana de eventos»): la zona con un velo y un rayado fino y su borde caminando, la
+     * línea con su halo, y un filete oscuro debajo de todo para que se lea sobre cualquier escena.
+     * Zona = color de alarma, línea = color de aviso. Con una detección en curso sube de
+     * intensidad y el velo late (antes parpadeaba el dibujo entero). El dibujo va estirado sobre la
+     * imagen, así que no lleva texto ni círculos: se deformarían.
+     */
+    const id = useId().replace(/[^a-zA-Z0-9]/g, "");
     if (!tieneGeom(geom)) return null;
-    const lineC = alert ? "#f87171" : "#38bdf8";
-    const zoneStroke = alert ? "#ef4444" : "#f43f5e";
-    const zoneFill = alert ? "rgba(239,68,68,0.30)" : "rgba(244,63,94,0.16)";
+    const pts = (q: { x: number; y: number }[]) => q.map((p) => `${p.x},${p.y}`).join(" ");
     return (
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={cn("absolute inset-0 w-full h-full pointer-events-none", alert && "animate-pulse")}>
-            {alert && (
-                <defs><filter id="detglow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="1.1" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs>
-            )}
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className={cn("absolute inset-0 w-full h-full pointer-events-none", alert && "oa-geom-alerta")} aria-hidden="true">
+            <defs>
+                <pattern id={`g${id}`} width="1.6" height="1.6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                    <line x1="0" y1="0" x2="0" y2="1.6" stroke="var(--mal)" strokeWidth="0.32" strokeOpacity={alert ? 0.55 : 0.3} />
+                </pattern>
+            </defs>
             {zonasDe(geom).map((z, i) => (
-                <polygon key={`z${i}`} points={z.map((p) => `${p.x},${p.y}`).join(" ")} fill={zoneFill} stroke={zoneStroke} strokeWidth={alert ? 2.2 : 1.4} strokeLinejoin="round" vectorEffect="non-scaling-stroke" filter={alert ? "url(#detglow)" : undefined} />
+                <g key={`z${i}`}>
+                    <polygon points={pts(z)} fill="var(--mal)" fillOpacity={alert ? 0.2 : 0.07} className="oa-geom-velo" />
+                    <polygon points={pts(z)} fill={`url(#g${id})`} />
+                    <polygon points={pts(z)} fill="none" stroke="#000" strokeOpacity="0.5" strokeWidth={5} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                    <polygon points={pts(z)} fill="none" stroke="var(--mal)" strokeWidth={2.5} strokeLinejoin="round" strokeDasharray="10 7" vectorEffect="non-scaling-stroke" className="oa-analitica-trazo" />
+                </g>
             ))}
             {lineasDe(geom).map((l, i) => (
-                <line key={`l${i}`} x1={l[0].x} y1={l[0].y} x2={l[1].x} y2={l[1].y} stroke={lineC} strokeWidth={alert ? 3 : 2} strokeLinecap="round" vectorEffect="non-scaling-stroke" filter={alert ? "url(#detglow)" : undefined} />
+                <g key={`l${i}`}>
+                    <polyline points={pts(l)} fill="none" stroke="var(--aviso)" strokeOpacity={alert ? 0.45 : 0.22} strokeWidth={12} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" className="oa-geom-velo" />
+                    <polyline points={pts(l)} fill="none" stroke="#000" strokeOpacity="0.55" strokeWidth={6} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                    <polyline points={pts(l)} fill="none" stroke="var(--aviso)" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                </g>
             ))}
         </svg>
     );
