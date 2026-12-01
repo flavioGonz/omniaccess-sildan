@@ -543,9 +543,9 @@ async function grabacionSeguida(c, canal, desdeMs, hastaMs, alPedazo, sigue) {
             const posDe = async (t) => { const s = await c.llamar("mediaFile.seekByTime", { time: t }, archivo); if (!s.result) return null; const p = await c.llamar("mediaFile.getPosition", null, archivo); return p.params && Number.isFinite(p.params.position) ? p.params.position : null; };
             let hasta = info.EndTime <= fin ? null : await posDe(fin);
             if (hasta == null) { const l = await c.llamar("mediaFile.getLength", null, archivo); hasta = (l.params && l.params.length) || 0; }
-            let desde = info.StartTime >= ini ? 0 : await posDe(ini);
+            // El último movimiento deja el archivo parado en el arranque: de ahí se lee.
+            const desde = await posDe(info.StartTime >= ini ? info.StartTime : ini);
             if (desde == null) continue;
-            if (info.StartTime >= ini) await c.llamar("mediaFile.seek", { offset: 0, whence: 0 }, archivo).catch(() => { });
             if (hasta <= desde) continue;
             total += await leerSeguido(c, archivo, Math.min(hasta - desde, 600e6), alPedazo, sigue);
         } finally { await c.llamar("mediaFile.close", null, archivo); c.llamar("mediaFile.destroy", null, archivo); }
