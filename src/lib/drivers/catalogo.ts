@@ -67,7 +67,14 @@ export type Soporte = {
      * lo dice en vez de esconder la sección.
      */
     documento?: { titulo: string; archivo: string; fecha: string; paginas: number };
+    /**
+     * Lo que se puede hacer por cada vía, cuando el driver tiene más de una (Dahua: OmniAccess va al
+     * grabador, o el grabador llama al centro). Es lo medido contra el equipo real, no lo que promete
+     * el protocolo. `nota`: el dato que lo respalda o lo que falta.
+     */
+    porVia?: { que: string; directa: Alcance; p2p: Alcance; nota?: string }[];
 };
+export type Alcance = "si" | "parcial" | "no" | "sin probar";
 
 export const SOPORTE: Soporte[] = [
     {
@@ -127,6 +134,22 @@ export const SOPORTE: Soporte[] = [
         hace: ["video", "analiticas"],
         hook: null,
         documento: { titulo: "Driver Dahua y registro P2P", archivo: "/drivers/docs/dahua.pdf", fecha: "1/12/2026", paginas: 6 },
+        porVia: [
+            { que: "Eventos de cruce de línea e intrusión", directa: "si", p2p: "si", nota: "Si llegan por las dos vías queda una sola detección." },
+            { que: "Persona o vehículo, y qué regla disparó", directa: "si", p2p: "si" },
+            { que: "Video en vivo", directa: "si", p2p: "si", nota: "Por P2P: principal y secundario, primer dato en menos de un segundo con el canal abierto." },
+            { que: "Reproducción de lo grabado", directa: "si", p2p: "si", nota: "Por P2P se lee del disco del grabador: 60 s de 1440p en 3,6 s." },
+            { que: "Clip y foto del evento en calidad de cámara", directa: "si", p2p: "si", nota: "Salen de la grabación. Un canal que no grabó ese instante queda con la foto chica." },
+            { que: "Foto que sube el propio grabador", directa: "no", p2p: "parcial", nota: "Llega en una parte de los eventos y a veces tarde." },
+            { que: "Línea de tiempo de lo grabado", directa: "no", p2p: "si" },
+            { que: "Leer las reglas de la cámara (líneas y zonas)", directa: "parcial", p2p: "si", nota: "Por la vía directa sólo se ven las reglas del grabador, no las de la cámara." },
+            { que: "Cambiar líneas y zonas desde el calibrador", directa: "parcial", p2p: "sin probar", nota: "Escrito el 1/12 contra las reglas de la cámara; falta probar un guardado." },
+            { que: "Leer y escribir la configuración del equipo", directa: "si", p2p: "si" },
+            { que: "Audio del video", directa: "no", p2p: "no", nota: "Llega pero se descarta." },
+            { que: "Horarios por analítica, salidas de alarma, sirenas", directa: "no", p2p: "no" },
+            { que: "Cargar usuarios o abrir puertas", directa: "no", p2p: "no", nota: "El driver no lo hace: avisa en vez de simular." },
+            { que: "Lectura de matrículas con cámara Dahua", directa: "no", p2p: "no" },
+        ],
         nota: "Los eventos de intrusión de un grabador Dahua llegan por dos vías. La de siempre: OmniAccess le deja una conexión HTTP abierta y él manda por ahí (dahua-events.js), que necesita llegar al grabador. Y la nueva (1/12): el registro automático, donde es el grabador el que llama al centro y por esa conexión llegan los eventos y se le lee y escribe la configuración, sin abrir puertos en el sitio (dahua-registro.js; se prende y se le cambia el puerto acá abajo). Si las dos están activas queda una sola detección. Con «Video por P2P» prendido, el vivo y la grabación viajan por ahí también (1/12): el vivo por las conexiones de más que el grabador abre al entrar, y la grabación leída de su disco, más rápido que en tiempo real. Lo que NO hace el driver: cargarle credenciales ni abrirle la puerta; esas funciones siguen vacías y avisan en vez de simular.",
     },
     {

@@ -20,10 +20,10 @@ import { Cajon, CajonContenido, CajonSeccion } from "@/components/ui/cajon";
 import { Pista } from "@/components/ui/pista";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { sileo as toast } from "sileo";
-import { ProtocoloAnimado } from "./ProtocoloAnimado";
+import { ProtocoloAnimado, DIALOGOS_DAHUA } from "./ProtocoloAnimado";
 import { RegistroDahua } from "./RegistroDahua";
 import { getDriverLogos, saveDriverLogo, deleteDriverLogo } from "@/app/actions/devices";
-import { SOPORTE, QUE_ES, NECESITA, evaluar, type Soporte, type Capacidad } from "@/lib/drivers/catalogo";
+import { SOPORTE, QUE_ES, NECESITA, evaluar, type Soporte, type Capacidad, type Alcance } from "@/lib/drivers/catalogo";
 import { cn } from "@/lib/utils";
 
 // Logos por defecto; el usuario puede subir el suyo por driver (se guarda en Settings).
@@ -135,12 +135,40 @@ function DriverDrawer({ soporte, onClose, logo, onLogoChange }: { soporte: Sopor
             <CajonContenido ancho="intermedio" titulo={soporte ? `Driver ${soporte.rotulo}` : "Driver"}>
                 {soporte && (
                     <div className="space-y-5">
-                        {/* El protocolo, animado, arriba de todo y sin marco */}
-                        <ProtocoloAnimado soporte={soporte} />
+                        {/* Arriba de todo y centrado, el logo: de quién es este driver (1/12, Mauricio). */}
+                        <div className="flex flex-col items-center gap-2.5 pt-1 text-center">
+                            <div className={cn("grid h-[84px] w-[84px] place-items-center overflow-hidden rounded-[18px] border border-border", logo ? "bg-white p-2.5" : "bg-muted")}>
+                                {logo
+                                    /* eslint-disable-next-line @next/next/no-img-element */
+                                    ? <img src={logo} alt={soporte.rotulo} className="h-full w-full object-contain" />
+                                    : <span className="text-[26px] font-bold text-muted-foreground">{soporte.rotulo.slice(0, 2)}</span>}
+                            </div>
+                            <div>
+                                <p className="text-[19px] font-bold leading-tight tracking-tight">{soporte.rotulo}</p>
+                                <p className={cn("mt-1 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold", soporte.estado === "andando" ? "chip-bien" : soporte.estado === "parcial" ? "chip-aviso" : "chip-quieto")}>
+                                    {soporte.estado === "andando" ? "Andando" : soporte.estado === "parcial" ? "A medias" : "Sin driver"}
+                                </p>
+                            </div>
+                        </div>
 
-                        <CajonSeccion titulo="Logo del fabricante" icono={ImageIcon}>
-                            <LogoUploader soporte={soporte} logo={logo} onChange={onLogoChange} />
-                        </CajonSeccion>
+                        {/* Cómo se habla con el equipo, y quién inicia. Con dos vías (Dahua), se elige cuál mirar. */}
+                        {soporte.marca === "DAHUA" ? <ViasDahua soporte={soporte} /> : <ProtocoloAnimado soporte={soporte} />}
+
+                        {soporte.porVia && (
+                            <CajonSeccion titulo="Qué se puede hacer, por cada vía" icono={Blocks}>
+                                <div className="overflow-hidden rounded-[8px] border border-border">
+                                    <div className="grid grid-cols-[1fr_78px_78px] items-center gap-2 border-b border-border bg-muted/40 px-3 py-1.5 text-[10.5px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
+                                        <span>Capacidad</span><span className="text-center">Directa</span><span className="text-center">P2P</span>
+                                    </div>
+                                    {soporte.porVia.map((f) => (
+                                        <div key={f.que} className="grid grid-cols-[1fr_78px_78px] items-start gap-2 border-b border-border px-3 py-2 last:border-b-0">
+                                            <div className="min-w-0"><p className="text-[12.5px] font-semibold leading-snug text-foreground">{f.que}</p>{f.nota && <p className="mt-0.5 text-[11.5px] leading-snug text-muted-foreground">{f.nota}</p>}</div>
+                                            <ChipAlcance a={f.directa} /><ChipAlcance a={f.p2p} />
+                                        </div>
+                                    ))}
+                                </div>
+                            </CajonSeccion>
+                        )}
 
                         <CajonSeccion titulo="Documento del driver" icono={FileText}>
                             <DocumentoDriver soporte={soporte} />
@@ -176,7 +204,7 @@ function DriverDrawer({ soporte, onClose, logo, onLogoChange }: { soporte: Sopor
                             </CajonSeccion>
                         )}
 
-                        <CajonSeccion titulo="Qué sabe hacer" icono={Blocks}>
+                        {!soporte.porVia && <CajonSeccion titulo="Qué sabe hacer" icono={Blocks}>
                             <ul className="space-y-1.5">
                                 {TODAS_CAP.map((c) => {
                                     const hace = soporte.hace.includes(c);
@@ -193,7 +221,7 @@ function DriverDrawer({ soporte, onClose, logo, onLogoChange }: { soporte: Sopor
                                     );
                                 })}
                             </ul>
-                        </CajonSeccion>
+                        </CajonSeccion>}
 
                         <CajonSeccion titulo="Para qué tipo de equipo sirve" icono={Blocks}>
                             <ul className="space-y-1.5">
@@ -208,6 +236,10 @@ function DriverDrawer({ soporte, onClose, logo, onLogoChange }: { soporte: Sopor
                                     </li>
                                 ))}
                             </ul>
+                        </CajonSeccion>
+
+                        <CajonSeccion titulo="Logo del fabricante" icono={ImageIcon}>
+                            <LogoUploader soporte={soporte} logo={logo} onChange={onLogoChange} />
                         </CajonSeccion>
                     </div>
                 )}
@@ -253,6 +285,32 @@ function DocumentoDriver({ soporte }: { soporte: Soporte }) {
                 </DialogContent>
             </Dialog>
         </>
+    );
+}
+
+/** Lo que se puede por una vía: sí, a medias, no, o todavía sin probar. Con texto, no sólo color. */
+function ChipAlcance({ a }: { a: Alcance }) {
+    const m = { si: ["chip-bien", "Sí"], parcial: ["chip-aviso", "Parcial"], no: ["chip-mal", "No"], "sin probar": ["chip-quieto", "Sin probar"] }[a];
+    return <span className={cn("mt-0.5 inline-flex h-[22px] items-center justify-center whitespace-nowrap rounded-full px-2 text-[11px] font-semibold", m[0])}>{m[1]}</span>;
+}
+
+/** Las dos vías de un grabador Dahua: se elige cuál mirar, y cada una dice quién inicia la conexión. */
+function ViasDahua({ soporte }: { soporte: Soporte }) {
+    const [via, setVia] = useState<"p2p" | "directa">("p2p");
+    return (
+        <div>
+            <div className="mx-auto mb-2 flex w-fit items-center rounded-full bg-muted/60 p-0.5" role="group" aria-label="Vía">
+                {([["p2p", "Registro P2P"], ["directa", "Escucha directa"]] as const).map(([k, t]) => (
+                    <button key={k} type="button" onClick={() => setVia(k)} aria-pressed={via === k}
+                        className={cn("h-8 rounded-full px-3.5 text-[12.5px] font-semibold transition-colors", via === k ? "bg-background text-foreground" : "text-muted-foreground hover:text-foreground")}>{t}</button>
+                ))}
+            </div>
+            <ProtocoloAnimado key={via} soporte={soporte} dialogo={DIALOGOS_DAHUA[via]} />
+            <p className="mt-1 text-center text-[12px] leading-snug text-muted-foreground">
+                {via === "p2p" ? "Inicia el grabador: llama al centro y por esa llamada viajan los eventos, el video y la configuración. En el sitio no hay puertos abiertos."
+                    : "Inicia OmniAccess: va al grabador y deja una conexión abierta por donde llegan los eventos. Necesita llegar al sitio (puerto abierto o VPN)."}
+            </p>
+        </div>
     );
 }
 

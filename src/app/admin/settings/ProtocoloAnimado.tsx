@@ -7,11 +7,12 @@
 // portero o cámara según el protocolo). Los mensajes disparan en secuencia y el ciclo se
 // repite. Respeta prefers-reduced-motion.
 
+import { useId } from "react";
 import type { Soporte } from "@/lib/drivers/catalogo";
 
 type Lado = "oa" | "eq";
 type Msg = { de: Lado; txt: string };
-type Dialogo = { protocolo: string; pasos: Msg[] };
+export type Dialogo = { protocolo: string; pasos: Msg[]; /** Cómo se llama el otro extremo (por defecto «Equipo»). */ equipo?: string };
 
 const FAMILIA: Record<string, string> = {
     HIKVISION: "isapi", GRANDSTREAM: "gds", BOSCH: "onvif", GENERICA: "rtsp",
@@ -46,14 +47,35 @@ const DIALOGOS: Record<string, Dialogo> = {
     http: { protocolo: "HTTP", pasos: [{ de: "oa", txt: "GET /api" }, { de: "eq", txt: "200 · JSON" }] },
 };
 
-const OA_X = 72, EQ_X = 300, TOP = 64, ROW = 30;
-const HEAD_Y = 28, LIFE_TOP = 52;
+const OA_X = 72, EQ_X = 300, TOP = 74, ROW = 30;
+const HEAD_Y = 28, LIFE_TOP = 66;
 const COLOR_OA = "var(--accion)";
 const COLOR_EQ = "var(--quieto,#7c3aed)";
 
-export function ProtocoloAnimado({ soporte }: { soporte: Soporte }) {
+/**
+ * Las dos vías de un grabador Dahua (1/12, Mauricio: «debe reflejar bien cómo recibe los eventos,
+ * quién inicia»). La diferencia entre las dos es justamente esa: en la escucha directa OmniAccess va
+ * al grabador; en el registro P2P el grabador llama al centro y todo lo demás viaja por esa llamada.
+ */
+export const DIALOGOS_DAHUA: Record<"directa" | "p2p", Dialogo> = {
+    directa: { protocolo: "Escucha directa · OmniAccess va al grabador (HTTP)", equipo: "Grabador", pasos: [
+        { de: "oa", txt: "abre la conexión · eventManager attach" }, { de: "eq", txt: "401 · desafío digest" },
+        { de: "oa", txt: "repite con la firma" }, { de: "eq", txt: "conexión abierta (queda viva)" },
+        { de: "eq", txt: "⚡ evento · cruce de línea / intrusión" }, { de: "oa", txt: "va a buscar foto y video" },
+        { de: "eq", txt: "video →→→" }] },
+    p2p: { protocolo: "Registro P2P · el grabador llama al centro (TCP 7000)", equipo: "Grabador", pasos: [
+        { de: "eq", txt: "llama y se presenta con su ID" }, { de: "oa", txt: "inicio de sesión (desafío, sin mandar la clave)" },
+        { de: "eq", txt: "sesión abierta ↔ (queda viva)" }, { de: "oa", txt: "se suscribe a los eventos" },
+        { de: "eq", txt: "⚡ evento · cruce de línea / intrusión" }, { de: "eq", txt: "abre conexiones para el video" },
+        { de: "oa", txt: "pide el vivo · lee la grabación" }, { de: "eq", txt: "video →→→" }] },
+};
+
+export function ProtocoloAnimado({ soporte, dialogo }: { soporte: Soporte; /** Un diálogo propio, en vez del de la familia del protocolo. */ dialogo?: Dialogo }) {
     const fam = FAMILIA[soporte.marca] || "http";
-    const d = DIALOGOS[fam];
+    const d = dialogo || DIALOGOS[fam];
+    // Cada diagrama con sus propias animaciones: dos en la misma pantalla con distinta cantidad de pasos se pisaban.
+    const k = useId().replace(/[^a-zA-Z0-9]/g, "");
+    const inicia = d.pasos[0]?.de || "oa";
     const esPortero = PORTERO.has(fam);
     const N = d.pasos.length;
     const H = TOP + N * ROW + 14;
@@ -61,26 +83,26 @@ export function ProtocoloAnimado({ soporte }: { soporte: Soporte }) {
 
     const DUR = (N * 0.95).toFixed(2);
     const css = `
-.seq { --dur: ${DUR}s; }
-.seq .msg { opacity: .22; animation: seqMsg var(--dur) linear infinite; }
-.seq .pkt { opacity: 0; animation: seqPkt var(--dur) cubic-bezier(.4,0,.6,1) infinite; }
-.seq .vida { stroke-dasharray: 3 5; animation: seqVida 1s linear infinite; }
-@keyframes seqVida { to { stroke-dashoffset: -8; } }
-@keyframes seqMsg { 0%{opacity:.22} 2%{opacity:1} ${slotPct.toFixed(2)}%{opacity:1} ${(slotPct + 6).toFixed(2)}%{opacity:.22} 100%{opacity:.22} }
-@keyframes seqPkt { 0%{transform:translateX(0);opacity:0} 1%{opacity:1} ${slotPct.toFixed(2)}%{transform:translateX(var(--dx));opacity:1} ${(slotPct + 0.5).toFixed(2)}%{opacity:0} 100%{transform:translateX(var(--dx));opacity:0} }
-@media (prefers-reduced-motion: reduce){ .seq .msg{opacity:1;animation:none} .seq .pkt{display:none} .seq .vida{animation:none} }`;
+.seq${k} { --dur: ${DUR}s; }
+.seq${k} .msg { opacity: .22; animation: seqMsg${k} var(--dur) linear infinite; }
+.seq${k} .pkt { opacity: 0; animation: seqPkt${k} var(--dur) cubic-bezier(.4,0,.6,1) infinite; }
+.seq${k} .vida { stroke-dasharray: 3 5; animation: seqVida${k} 1s linear infinite; }
+@keyframes seqVida${k} { to { stroke-dashoffset: -8; } }
+@keyframes seqMsg${k} { 0%{opacity:.22} 2%{opacity:1} ${slotPct.toFixed(2)}%{opacity:1} ${(slotPct + 6).toFixed(2)}%{opacity:.22} 100%{opacity:.22} }
+@keyframes seqPkt${k} { 0%{transform:translateX(0);opacity:0} 1%{opacity:1} ${slotPct.toFixed(2)}%{transform:translateX(var(--dx));opacity:1} ${(slotPct + 0.5).toFixed(2)}%{opacity:0} 100%{transform:translateX(var(--dx));opacity:0} }
+@media (prefers-reduced-motion: reduce){ .seq${k} .msg{opacity:1;animation:none} .seq${k} .pkt{display:none} .seq${k} .vida{animation:none} }`;
 
     return (
         <div className="-mt-1">
             <style dangerouslySetInnerHTML={{ __html: css }} />
-            <svg viewBox={`0 0 366 ${H}`} className="w-full h-auto block seq" role="img"
+            <svg viewBox={`0 0 366 ${H}`} className={`w-full h-auto block seq${k}`} role="img"
                 aria-label={`Protocolo ${d.protocolo}. Diálogo entre OmniAccess (azul) y el equipo (violeta): ${d.pasos.map(p => p.txt).join("; ")}.`}>
                 {/* protocolo */}
                 <text x={183} y={15} textAnchor="middle" fontSize="10.5" fontWeight="700" fill="var(--foreground,#111)" letterSpacing="0.02em">{d.protocolo}</text>
 
                 {/* carriles con ícono y color por interlocutor */}
-                <LaneHead x={OA_X} label="OmniAccess" color={COLOR_OA} glifo="oa" />
-                <LaneHead x={EQ_X} label="Equipo" color={COLOR_EQ} glifo={esPortero ? "portero" : "camara"} />
+                <LaneHead x={OA_X} label="OmniAccess" color={COLOR_OA} glifo="oa" inicia={inicia === "oa"} />
+                <LaneHead x={EQ_X} label={d.equipo || "Equipo"} color={COLOR_EQ} glifo={esPortero ? "portero" : "camara"} inicia={inicia === "eq"} />
                 <line x1={OA_X} y1={LIFE_TOP} x2={OA_X} y2={H - 6} stroke={COLOR_OA} strokeWidth="1.5" opacity="0.35" className="vida" />
                 <line x1={EQ_X} y1={LIFE_TOP} x2={EQ_X} y2={H - 6} stroke={COLOR_EQ} strokeWidth="1.5" opacity="0.35" className="vida" />
 
@@ -107,13 +129,15 @@ export function ProtocoloAnimado({ soporte }: { soporte: Soporte }) {
     );
 }
 
-function LaneHead({ x, label, color, glifo }: { x: number; label: string; color: string; glifo: "oa" | "portero" | "camara" }) {
+/** El que INICIA la conexión va lleno y lo dice: es lo que distingue una vía de la otra. */
+function LaneHead({ x, label, color, glifo, inicia }: { x: number; label: string; color: string; glifo: "oa" | "portero" | "camara"; inicia?: boolean }) {
     const bw = 112;
     return (
         <g>
-            <rect x={x - bw / 2} y={HEAD_Y} width={bw} height="22" rx="7" fill="var(--card,#fff)" stroke={color} strokeOpacity="0.4" />
-            <g transform={`translate(${x - bw / 2 + 10}, ${HEAD_Y + 4})`} style={{ color }}><Glifo tipo={glifo} /></g>
-            <text x={x + 8} y={HEAD_Y + 15} textAnchor="middle" fontSize="10.5" fontWeight="700" fill={color}>{label}</text>
+            <rect x={x - bw / 2} y={HEAD_Y} width={bw} height="22" rx="7" fill={inicia ? color : "var(--card,#fff)"} stroke={color} strokeOpacity={inicia ? 1 : 0.4} />
+            <g transform={`translate(${x - bw / 2 + 10}, ${HEAD_Y + 4})`} style={{ color: inicia ? "#fff" : color }}><Glifo tipo={glifo} /></g>
+            <text x={x + 8} y={HEAD_Y + 15} textAnchor="middle" fontSize="10.5" fontWeight="700" fill={inicia ? "#fff" : color}>{label}</text>
+            {inicia && <text x={x} y={HEAD_Y + 33} textAnchor="middle" fontSize="8" fontWeight="700" fill={color} letterSpacing="0.08em">INICIA</text>}
         </g>
     );
 }
