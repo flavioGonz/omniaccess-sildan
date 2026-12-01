@@ -197,6 +197,16 @@ async function onEvent(nvr, code, gtype, idx, data) {
     if (await deps.estaApagado(deviceId).catch(() => false)) return;
     const clase = claseDe(data);
     const detalles = { origen: "dahua", nvr: nvr.name, canal: ch, regla: (data && data.Name) || null, accion: (data && data.Action) || null, sentido: (data && data.Direction) || null };
+    // Lo que la analítica vio, para dibujarlo sobre la foto: zona o línea de la regla y el recuadro
+    // del objeto. El equipo da las coordenadas de 0 a 8191; se guardan de 0 a 1.
+    try {
+        const n = (v) => Math.min(1, Math.max(0, Number(v) / 8191));
+        const pts = (a) => (Array.isArray(a) && a.length >= 2 && a.length <= 40 ? a.filter((p) => Array.isArray(p) && p.length >= 2).map((p) => [+n(p[0]).toFixed(4), +n(p[1]).toFixed(4)]) : null);
+        const o = (data && (data.Object || (Array.isArray(data.Objects) ? data.Objects[0] : null))) || null;
+        const bb = o && Array.isArray(o.BoundingBox) && o.BoundingBox.length === 4 ? o.BoundingBox.map((v) => +n(v).toFixed(4)) : null;
+        const dibujo = { zona: pts(data && data.DetectRegion), linea: pts(data && data.DetectLine), caja: bb && bb[2] > bb[0] && bb[3] > bb[1] ? bb : null };
+        if (dibujo.zona || dibujo.linea || dibujo.caja) detalles.dibujo = dibujo;
+    } catch { /* sin dibujo el evento vale igual */ }
     try {
         const det = await prisma.detection.create({ data: { deviceId, type: gtype, eventType: code, label: camId ? clase : (clase || `canal ${ch} sin mapear`), details: JSON.stringify(detalles), timestamp: new Date() } });
         prisma.device.updateMany({ where: { id: { in: [deviceId, nvr.id] } }, data: { lastOnlinePush: new Date() } }).catch(() => { });

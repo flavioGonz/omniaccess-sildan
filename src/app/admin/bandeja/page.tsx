@@ -24,6 +24,7 @@ import { FichaDeteccion } from "@/components/intrusion/FichaDeteccion";
 import { getAnalyticsGeometryBatch, marcarDeteccion } from "@/app/actions/detections";
 import { abrirEventoCentral } from "@/lib/centrales/abrir-evento";
 import { EditarCliente, type BorradorCliente } from "@/components/clientes/EditarCliente";
+import { CapaAnalitica, hayDibujo, type DibujoAnalitica } from "@/components/intrusion/CapaAnalitica";
 import type { Alarma } from "@/lib/alarmas";
 import type { ClienteBandeja, ClienteGuardado, Asignables } from "@/lib/bandeja";
 
@@ -47,7 +48,7 @@ import type { ClienteBandeja, ClienteGuardado, Asignables } from "@/lib/bandeja"
  * bitácora que Gestión de alarmas— y deja elegido el caso siguiente: se atiende de corrido, con el
  * teclado. Los clientes se cargan en Intrusión → Clientes (lib/bandeja).
  */
-type Evento = Alarma & { cliente: string };
+type Evento = Alarma & { cliente: string; dibujo?: DibujoAnalitica | null };
 type Datos = { horas: number; eventos: Evento[]; clientes: ClienteBandeja[]; ahora: string };
 type Caso = { clave: string; cliente: string; deviceId: string | null; estado: "pendiente" | "atendida"; senales: Evento[] };
 type Modo = "evento" | "vivo" | "grabacion";
@@ -352,6 +353,7 @@ export default function BandejaDeEventos() {
                     snapshotPath: ficha.foto && !ficha.foto.startsWith("/api/snapshot/") ? ficha.foto : null,
                     acknowledged: ficha.estado === "atendida", ackKind: ficha.resultado === "falsa" ? "false" : ficha.resultado === "real" ? "real" : null,
                     label: ficha.detalle === "Persona" ? "human" : ficha.detalle === "Vehículo" ? "vehicle" : null,
+                    dibujo: ficha.dibujo || null,
                 }} geom={geom} onClose={() => { setFicha(null); traer(); }} onMarcar={async (id, k) => marcarDeteccion(id, k)} />
             )}
             {editar && <EditarCliente inicial={editar.borrador} asignables={editar.asignables} nombres={editar.nombres} alCerrar={() => setEditar(null)}
@@ -516,14 +518,32 @@ function VistaEvento({ e, alAbrir }: { e: Evento; alAbrir: () => void }) {
     const conClip = !!e.deviceId && e.tipo !== "CENTRAL";
     const c = useClipEvento({ id: e.id, deviceId: e.deviceId, instante: e.ts, activo: conClip });
     const enVideo = c.clipOn && c.clip.estado === "listo" && c.clipVisible;
+    // La analítica se dibuja sobre una caja que mide lo mismo que la imagen: por eso hace falta su proporción.
+    const [proporcion, setProporcion] = useState(16 / 9);
+    const [capa, setCapa] = useState(true);
+    const conDibujo = hayDibujo(e.dibujo);
     return (
         <button type="button" onClick={alAbrir} className="group absolute inset-0 block w-full" aria-label="Abrir la ficha de la detección">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            {foto && ok ? <img key={foto} src={foto} alt="" className="absolute inset-0 h-full w-full object-contain" onError={() => setOk(false)} />
+            {foto && ok ? <img key={foto} src={foto} alt="" className="absolute inset-0 h-full w-full object-contain" onError={() => setOk(false)} onLoad={(ev) => { const i = ev.currentTarget; if (i.naturalWidth) setProporcion(i.naturalWidth / i.naturalHeight); }} />
                 : !enVideo && <span className="absolute inset-0 grid place-items-center text-white/45"><span className="flex flex-col items-center gap-2 text-[12.5px]"><ImageOff size={24} />Este evento llegó sin foto{conClip ? ". Probá con «En vivo» o «Grabación»." : "."}</span></span>}
             {c.clipOn && c.clip.estado === "listo" && c.clip.url && (
                 <video key={c.clip.url} src={c.clip.url} autoPlay muted loop playsInline onPlaying={() => c.setClipVisible(true)} onError={() => c.setClipVisible(false)}
                     className={cn("absolute inset-0 h-full w-full object-contain transition-opacity duration-500", c.clipVisible ? "opacity-100" : "opacity-0")} />
+            )}
+            {conDibujo && capa && (foto && ok || enVideo) && (
+                /* Una caja del tamaño exacto de la imagen (que va «contenida»): el ancho o el alto que entre, según la proporción. */
+                <span className="pointer-events-none absolute inset-0 grid place-items-center" style={{ containerType: "size" }}>
+                    <span className="relative block" style={{ width: `min(100cqw, calc(100cqh * ${proporcion}))`, height: `min(100cqh, calc(100cqw / ${proporcion}))` }}>
+                        <CapaAnalitica dibujo={e.dibujo!} conCaja={!enVideo} />
+                    </span>
+                </span>
+            )}
+            {conDibujo && (
+                <span role="switch" aria-checked={capa} tabIndex={0} onClick={(ev) => { ev.stopPropagation(); setCapa((v) => !v); }} onKeyDown={(ev) => { if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); ev.stopPropagation(); setCapa((v) => !v); } }}
+                    className={cn("absolute right-3 top-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-[11.5px] font-semibold cursor-pointer", capa ? "bg-white text-black" : "bg-black/60 text-white/85")} title="Mostrar u ocultar lo que detectó la analítica">
+                    <ScanEye size={13} /> Analítica
+                </span>
             )}
             {conClip && (
                 <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold">

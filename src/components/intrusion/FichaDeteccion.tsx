@@ -11,6 +11,7 @@ import {
     History, Images, ThumbsUp, ThumbsDown, SlidersHorizontal,
 } from "lucide-react";
 import { Girando as Loader2, IsotipoAnimado } from "@/components/brand/CargaOmni";
+import { CapaAnalitica, hayDibujo } from "@/components/intrusion/CapaAnalitica";
 import { useZoomFoto } from "@/components/visor/useZoomFoto";
 import { CapaEscena } from "@/components/vision/CapaEscena";
 // El menú flotante de la pared de cámaras: el mismo para lo que se toca sobre una foto.
@@ -396,17 +397,24 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
                                 onError={() => setEstadoFoto("falla")}
                                 className={cn("block w-full h-full object-cover select-none", estadoFoto !== "lista" && "invisible")} />
                         ) : <div className="absolute inset-0 grid place-items-center text-white/30"><ImageOff size={32} /></div>}
+                        {/* Lo que la analítica del equipo vio, sobre su foto (no sobre el cuadro de ahora ni sobre el propio de OmniVision). */}
+                        {src && estadoFoto === "lista" && modo === "foto" && !oculto && !enVivo && !enPropio && hayDibujo(cur.dibujo) && <CapaAnalitica dibujo={cur.dibujo} conCaja={!(clipOn && clip.estado === "listo" && clipVisible)} className="z-[4]" />}
+                        {/* El cargador usa los colores del tema: en claro la ventana es clara y el blanco no se leía (1/12). */}
                         {src && estadoFoto === "cargando" && (
                             <div role="status" className="oa-carga-asoma absolute inset-0 grid place-items-center">
-                                <div className="flex flex-col items-center gap-3"><IsotipoAnimado size={44} titulo="Trayendo la imagen" /><span className="text-[12.5px] font-medium text-white/65">{enVivo ? "Pidiendo un cuadro a la cámara…" : "Trayendo la imagen…"}</span></div>
+                                <div className="flex flex-col items-center gap-3 text-foreground">
+                                    <IsotipoAnimado size={56} className="text-[var(--accion)]" titulo="Trayendo la imagen" />
+                                    <span className="text-[11px] font-bold tracking-[0.32em] pl-[0.32em]">OMNIACCESS</span>
+                                    <span className="text-[12.5px] font-medium text-muted-foreground">{enVivo ? "Pidiendo un cuadro a la cámara…" : "Trayendo la imagen del evento…"}</span>
+                                </div>
                             </div>
                         )}
                         {src && estadoFoto === "falla" && (
                             <div className="absolute inset-0 grid place-items-center">
                                 <div className="flex max-w-[340px] flex-col items-center gap-2 text-center">
-                                    <ImageOff size={26} className="text-white/40" />
-                                    <span className="text-[14px] font-semibold text-white/85">{enVivo ? "La cámara no entrega imagen" : "No se pudo traer la foto del evento"}</span>
-                                    <span className="text-[12px] text-white/55">{enVivo ? "El evento llegó sin captura y la cámara tampoco responde ahora. Probá con la grabación del grabador." : "Probá con la grabación o con el vivo de la cámara."}</span>
+                                    <ImageOff size={26} className="text-muted-foreground" />
+                                    <span className="text-[14px] font-semibold text-foreground">{enVivo ? "La cámara no entrega imagen" : "No se pudo traer la foto del evento"}</span>
+                                    <span className="text-[12px] text-muted-foreground">{enVivo ? "El evento llegó sin captura y la cámara tampoco responde ahora. Probá con la grabación del grabador." : "Probá con la grabación o con el vivo de la cámara."}</span>
                                 </div>
                             </div>
                         )}

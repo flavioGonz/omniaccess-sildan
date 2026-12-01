@@ -2651,3 +2651,8 @@ tr.omni-fila-p1-viva > td { animation-duration: .9s; }
   padding: 1px 6px; border-radius: 999px; font: 700 10.5px/1.5 var(--font-outfit, system-ui), sans-serif; font-variant-numeric: tabular-nums;
   color: #fff; background: rgb(15 23 42 / 0.72); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.25);
 }
+
+/* La zona de una analítica, sobre la foto del evento: el trazo camina despacio para leerse como «zona vigilada». */
+@keyframes oa-analitica-camina { to { stroke-dashoffset: -34; } }
+.oa-analitica-trazo { animation: oa-analitica-camina 2.4s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .oa-analitica-trazo { animation: none; } }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyApiAuth, unauthorizedResponse, forbiddenResponse } from "@/lib/api-auth";
 import { listarAlarmas, RANGOS_ALARMAS_H } from "@/lib/alarmas";
 import { clientesDeLaBandeja, SIN_CLIENTE } from "@/lib/bandeja";
+import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 const SIN_CACHE = { "Cache-Control": "no-store" } as const;
@@ -20,9 +21,15 @@ export async function GET(req: NextRequest) {
     const h = (RANGOS_ALARMAS_H as readonly number[]).includes(pedido) ? pedido : 24;
     try {
         const [alarmas, { clientes, clienteDe }] = await Promise.all([listarAlarmas(h), clientesDeLaBandeja()]);
-        const eventos = alarmas
-            .filter((a) => a.fuente === "intrusion" || a.fuente === "vision")
-            .map((a) => ({ ...a, cliente: (a.deviceId && clienteDe[a.deviceId]) || SIN_CLIENTE }));
+        const propios = alarmas.filter((a) => a.fuente === "intrusion" || a.fuente === "vision");
+        // Lo que la analítica del equipo vio en cada evento (zona, línea, recuadro): viene en los detalles de la detección.
+        const ids = propios.filter((a) => a.id.startsWith("d:")).map((a) => a.id.slice(2));
+        const dibujos = new Map<string, any>();
+        for (let i = 0; i < ids.length; i += 500) {
+            const filas = await prisma.detection.findMany({ where: { id: { in: ids.slice(i, i + 500) }, details: { contains: "dibujo" } }, select: { id: true, details: true, label: true } }).catch(() => []);
+            for (const f of filas) { try { const j = JSON.parse(f.details || "{}"); if (j?.dibujo) dibujos.set(f.id, { ...j.dibujo, regla: j.regla || null, clase: f.label === "human" || f.label === "vehicle" ? f.label : null }); } catch { /* detalle ilegible */ } }
+        }
+        const eventos = propios.map((a) => ({ ...a, cliente: (a.deviceId && clienteDe[a.deviceId]) || SIN_CLIENTE, dibujo: a.id.startsWith("d:") ? dibujos.get(a.id.slice(2)) || null : null }));
         return NextResponse.json({ horas: h, eventos, clientes, ahora: new Date().toISOString() }, { headers: SIN_CACHE });
     } catch (e: any) {
         console.error("[bandeja]", e?.message || e);
