@@ -33,6 +33,18 @@ export async function getWhatsAppConfig() {
     };
 }
 
+/**
+ * ¿La pasarela es OpenWA? (1/12, SST.) Varias partes de esta rama le hablaban en el dialecto de WAHA
+ * —otra pasarela, con otras rutas—: el QR no aparecía y los envíos daban 404. OpenWA escucha en el
+ * 2785; también se puede decir con el ajuste o la variable WHATSAPP_MOTOR.
+ */
+export const esOpenWA = (url: string) => /^openwa$/i.test(process.env.WHATSAPP_MOTOR || "") || /:2785(\/|$)/.test(url || "");
+/** El estado de la sesión, en las palabras que usa el panel (las de WAHA), venga de la pasarela que venga. */
+export function estadoComun(crudo: unknown): string {
+    const e = String(crudo || "").toLowerCase();
+    return ({ ready: "WORKING", connected: "WORKING", working: "WORKING", authenticated: "STARTING", qr_ready: "SCAN_QR_CODE", scan_qr_code: "SCAN_QR_CODE", initializing: "STARTING", connecting: "STARTING", starting: "STARTING", created: "STOPPED", stopped: "STOPPED", disconnected: "STOPPED", logged_out: "STOPPED", failed: "FAILED", error: "FAILED" } as Record<string, string>)[e] || String(crudo || "DESCONOCIDO").toUpperCase();
+}
+
 // Backwards-compatible alias (older imports use getWahaConfig)
 export const getWahaConfig = getWhatsAppConfig;
 
@@ -108,6 +120,15 @@ export async function enviarVideoWaha(p: { telefono: string; urlRelativa: string
     const session = cfg.session;
     const headers = authHeaders(cfg.apiKey);
     const archivo = (extra: any) => ({ mimetype: "video/mp4", filename: "clip.mp4", ...extra });
+    // OpenWA: el clip va en el cuerpo (no sale a buscar archivos a direcciones internas) y por su propia ruta.
+    if (esOpenWA(cfg.url)) {
+        try {
+            let data = p.base64 ? await p.base64() : null;
+            if (!data) { const r = await axios.get(interna + p.urlRelativa, { responseType: "arraybuffer", timeout: 30000 }); data = Buffer.from(r.data).toString("base64"); }
+            await axios.post(`${cfg.url}/api/sessions/${encodeURIComponent(session)}/messages/send-video`, { chatId, base64: data, mimetype: "video/mp4", filename: "clip.mp4", caption: p.leyenda }, { headers, timeout: 120000, maxBodyLength: Infinity, maxContentLength: Infinity });
+            return { ok: true };
+        } catch (e: any) { return { ok: false, error: e?.response?.data?.message || e?.message || String(e) }; }
+    }
     try {
         await axios.post(`${cfg.url}/api/sendVideo`, { session, chatId, file: archivo({ url: interna + p.urlRelativa }), caption: p.leyenda }, { headers, timeout: 60000 });
         return { ok: true };
@@ -154,7 +175,7 @@ export async function estadoSesionWhatsApp(forzar = false): Promise<EstadoWhatsA
         else if (r.status === 401 || r.status === 403) v = { ok: false, estado: "SIN_PERMISO", motivo: "La pasarela de WhatsApp rechazó la clave de acceso (Centro de Notificaciones → WhatsApp)." };
         else if (r.status >= 400) v = { ok: false, estado: `HTTP_${r.status}`, motivo: `La pasarela de WhatsApp respondió ${r.status}.` };
         else {
-            const estado = String(r.data?.status || "DESCONOCIDO").toUpperCase();
+            const estado = estadoComun(r.data?.status ?? r.data?.data?.status);
             v = estado === "WORKING" ? { ok: true, estado } : { ok: false, estado, motivo: MOTIVO_WA[estado] || `La sesión de WhatsApp no está activa (${estado}).` };
         }
     } catch (e: any) {

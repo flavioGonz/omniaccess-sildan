@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import crypto from "crypto";
 import QRCode from "qrcode";
 import { qrPasePng, qrPaseSvg } from "@/lib/qr-pase";
-import { getWhatsAppConfig } from "@/lib/whatsapp";
+import { getWhatsAppConfig, esOpenWA } from "@/lib/whatsapp";
 
 // ══════════════════════════════════════════════════════════════════
 //  Invitaciones y visitas temporales — F1 (núcleo + guardia)
@@ -454,8 +454,14 @@ async function sendGuestQrToHostInternal(hostUserId: string, g: any, inv: any): 
     const cfg = await getWhatsAppConfig();
     const headers: any = { "Content-Type": "application/json" };
     if (cfg.apiKey) headers["X-Api-Key"] = cfg.apiKey;
-    await fetch(`${cfg.url}/api/sendImage`, { method: "POST", headers, body: JSON.stringify({ session: cfg.session, chatId: `${digits}@c.us`, file: { mimetype: "image/png", filename: "pase.png", data: b64 }, caption }) }).catch(() => { });
+    await fetch(rutaImagenWa(cfg), { method: "POST", headers, body: JSON.stringify(cuerpoImagenWa(cfg, `${digits}@c.us`, b64, caption)) }).catch(() => { });
 }
+
+// El QR del pase, por la pasarela que sea: OpenWA y WAHA piden la imagen por rutas y con cuerpos distintos.
+const rutaImagenWa = (cfg: { url: string; session: string }) => (esOpenWA(cfg.url) ? `${cfg.url}/api/sessions/${encodeURIComponent(cfg.session)}/messages/send-image` : `${cfg.url}/api/sendImage`);
+const cuerpoImagenWa = (cfg: { url: string; session: string }, chatId: string, b64: string, caption: string) => (esOpenWA(cfg.url)
+    ? { chatId, base64: b64, mimetype: "image/png", filename: "pase.png", caption }
+    : { session: cfg.session, chatId, file: { mimetype: "image/png", filename: "pase.png", data: b64 }, caption });
 
 function tokenShort(): string { const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; const b = crypto.randomBytes(6); let s = ""; for (let i = 0; i < 6; i++) s += abc[b[i] % abc.length]; return s; }
 
@@ -520,7 +526,7 @@ export async function sendPassToHost(token: string, qrToken: string): Promise<{ 
         const cfg = await getWhatsAppConfig();
         const headers: any = { "Content-Type": "application/json" };
         if (cfg.apiKey) headers["X-Api-Key"] = cfg.apiKey;
-        const r = await fetch(`${cfg.url}/api/sendImage`, { method: "POST", headers, body: JSON.stringify({ session: cfg.session, chatId: `${digits}@c.us`, file: { mimetype: "image/png", filename: "pase.png", data: b64 }, caption }) });
+        const r = await fetch(rutaImagenWa(cfg), { method: "POST", headers, body: JSON.stringify(cuerpoImagenWa(cfg, `${digits}@c.us`, b64, caption)) });
         if (!r.ok) return { ok: false, error: `WhatsApp no disponible (${r.status})` };
         return { ok: true };
     } catch (e: any) { return { ok: false, error: e?.message || "error" }; }

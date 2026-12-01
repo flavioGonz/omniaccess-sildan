@@ -3064,7 +3064,7 @@ async function notifyHostGuest(gm, plate, device, direction){
         const dir=direction==="EXIT"?"salió":"entró";
         const hora=new Date().toLocaleTimeString("es-UY",{ hour:"2-digit", minute:"2-digit" });
         const text=`✅ Tu invitado ${gm.name||plate} ${dir} ${hora} por ${(device&&device.name)||"un acceso"} (${plate}).`;
-        await fetch(`${url}/api/sendText`, { method:"POST", headers, body:JSON.stringify({ session:(ws&&ws.value)||"default", chatId:`${phone}@c.us`, text }) }).catch(()=>{});
+        await require("./lib-whatsapp-motor").postWhatsApp(url, headers["X-Api-Key"] || headers["x-api-key"] || "", "/api/sendText", { session:(ws&&ws.value)||"default", chatId:`${phone}@c.us`, text }, 15000);
     }catch(e){}
 }
 

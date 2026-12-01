@@ -254,20 +254,9 @@ function pedirClip(deviceId, instante) {
 // cabecera X-Api-Key. Estas funciones hablaban el dialecto de OpenWA
 // (/api/sessions/<s>/messages/send-image, {base64}) que ya no corre en ningún barrio:
 // cada despacho por WhatsApp moría con 404 "Cannot POST .../send-image".
+// La pasarela puede ser WAHA u OpenWA (SST): lib-whatsapp-motor traduce el pedido si hace falta.
 function wahaPost(baseUrl, apiKey, ruta, cuerpo, timeout) {
-    return new Promise((resolve) => {
-        let u;
-        try { u = new URL(`${baseUrl.replace(/\/+$/, "")}${ruta}`); }
-        catch (e) { return resolve({ ok: false, body: "bad OPENWA_URL: " + e.message }); }
-        const lib = u.protocol === "https:" ? https : http;
-        const body = JSON.stringify(cuerpo);
-        const req = lib.request({ hostname: u.hostname, port: u.port || (u.protocol === "https:" ? 443 : 80), path: u.pathname, method: "POST",
-            headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body), "X-Api-Key": apiKey || "" }, timeout: timeout || 25000 },
-            (res) => { let d = ""; res.on("data", c => d += c); res.on("end", () => resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, body: d, status: res.statusCode })); });
-        req.on("error", (e) => resolve({ ok: false, body: e.message }));
-        req.on("timeout", () => { req.destroy(); resolve({ ok: false, body: "timeout" }); });
-        req.write(body); req.end();
-    });
+    return require("./lib-whatsapp-motor").postWhatsApp(baseUrl, apiKey, ruta, cuerpo, timeout || 25000);
 }
 function openwaSend(baseUrl, apiKey, session, chatId, text) {
     return wahaPost(baseUrl, apiKey, "/api/sendText", { session, chatId, text }, 15000);

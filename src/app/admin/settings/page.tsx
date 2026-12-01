@@ -1853,10 +1853,10 @@ function WhatsAppSection() {
         } catch (err) { toast.error({ title: "Error al guardar la configuración" }); } finally { setSaving(false); }
     };
     const handleTest = async () => {
-        if (!config.url) { toast.error({ title: "Por favor ingresa la URL de WAHA" }); return; }
+        if (!config.url) { toast.error({ title: "Falta la URL de la pasarela de WhatsApp" }); return; }
         setTesting(true);
         try { const result = await testWahaConnection(config.url, config.apiKey); if (result.success) toast.success({ title: result.message }); else toast.error({ title: result.message }); }
-        catch (err) { toast.error({ title: "Error crítico al conectar con WAHA" }); } finally { setTesting(false); }
+        catch (err) { toast.error({ title: "No se pudo conectar con la pasarela de WhatsApp" }); } finally { setTesting(false); }
     };
     const toggleCommand = (id: string) => setCommands(prev => prev.map(c => c.id === id ? { ...c, active: !c.active } : c));
 
@@ -1917,7 +1917,7 @@ function WhatsAppSection() {
             </div>
 
             {/* ── Drawers ── */}
-            <SideDrawer open={drawer === "conn"} onClose={() => setDrawer(null)} icon={<Settings size={18} />} title="Conexión a WAHA">
+            <SideDrawer open={drawer === "conn"} onClose={() => setDrawer(null)} icon={<Settings size={18} />} title="Conexión a la pasarela de WhatsApp">
                 <div className="space-y-4">
                     <div className="space-y-1.5">
                         <Label className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">URL del Servidor</Label>
@@ -2164,7 +2164,7 @@ function WhatsAppLink() {
     const working = status === "WORKING";
     const scanning = status === "SCAN_QR_CODE";
     const problem = ["UNREACHABLE", "BADKEY", "ERROR", "FAILED"].includes(status);
-    const LABEL: Record<string, string> = { WORKING: "Conectado", SCAN_QR_CODE: "Escaneá el QR", STARTING: "Iniciando…", STOPPED: "Detenido", FAILED: "Falló", UNREACHABLE: "WAHA no responde", BADKEY: "API key incorrecta", ERROR: "Error" };
+    const LABEL: Record<string, string> = { WORKING: "Conectado", SCAN_QR_CODE: "Escaneá el QR", STARTING: "Iniciando…", STOPPED: "Detenido", FAILED: "Falló", UNREACHABLE: "La pasarela no responde", BADKEY: "API key incorrecta", ERROR: "Error" };
 
     return (
         <div className={cn("rounded-2xl border p-6 h-full flex flex-col transition-colors",
@@ -2205,7 +2205,7 @@ function WhatsAppLink() {
                             <p className="text-xs text-muted-foreground mb-3 max-w-[260px]">WhatsApp → Dispositivos vinculados → <b>Vincular un dispositivo</b> → apuntá acá</p>
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img src={`/api/wa/qr?t=${qrNonce}`} alt="QR de WhatsApp" width={260} height={260} className="rounded-2xl bg-white p-3 shadow-lg ring-1 ring-border" onError={(e) => { (e.target as HTMLImageElement).style.opacity = "0.15"; }} />
-                            <p className="text-[10px] text-muted-foreground mt-2.5">Se renueva solo cada 15 s · no hace falta entrar a WAHA</p>
+                            <p className="text-[10px] text-muted-foreground mt-2.5">Se renueva solo cada 15 s · no hace falta entrar a la pasarela</p>
                         </>
                     ) : (
                         <div className="py-8 grid place-items-center text-muted-foreground"><QrCode size={40} className="opacity-30 mb-3" /><p className="text-xs font-semibold">{problem ? "No se puede mostrar el QR ahora." : "Preparando la sesión…"}</p></div>
