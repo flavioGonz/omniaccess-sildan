@@ -398,6 +398,17 @@ async function leerRango(c, ruta, desde, hasta, alPedazo, sigue = () => true) {
     }
     return leido;
 }
+const pad = (n) => String(n).padStart(2, "0");
+/** La hora local del EQUIPO para un instante nuestro: sus archivos se buscan en su hora. */
+async function horaDelEquipo(c, instanteMs) {
+    if (!c.desfase || Date.now() - c.desfase.al > 10 * 60_000) {
+        const r = await c.llamar("global.getCurrentTime");
+        const t = r && r.params && r.params.time; if (!t) throw new Error("el equipo no dio su hora");
+        c.desfase = { ms: Date.parse(t.replace(" ", "T") + "Z") - Date.now(), al: Date.now() };
+    }
+    const d = new Date(instanteMs + c.desfase.ms);
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+}
 async function leerGrabacion(c, canal, instanteMs, bytesMax) {
     const cuando = await horaDelEquipo(c, instanteMs);
     const b = await c.llamar("mediaFileFind.factory.create"); const buscador = b && b.result; if (!buscador) throw new Error("el equipo no deja buscar grabaciones");
