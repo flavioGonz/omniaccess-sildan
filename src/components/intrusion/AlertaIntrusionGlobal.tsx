@@ -98,6 +98,9 @@ function VideoDelEvento({ deviceId, ts }: { deviceId: string; ts: string }) {
  * alguien la resuelve en el panel. Los datos llegan por /api/monitor/alarmas y no por
  * server actions, porque un enlace de pantalla no puede invocarlas.
  */
+/** Lo pendiente más viejo que esto, al cargar la página, no salta como ventana: arranca postergado. */
+const RECIEN_MS = 90_000;
+
 export default function AlertaIntrusionGlobal({ soloLectura = false, decide = false }: {
     soloLectura?: boolean;
     /**
@@ -153,6 +156,7 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
     const [ficha, setFicha] = useState<null | { det: any; confirmada: boolean }>(null);
     const [geomFicha, setGeomFicha] = useState<Geom | undefined>(undefined);
 
+    const primeraLectura = useRef(false);
     const releer = useCallback(() => {
         const juntar = (rows: ActiveAlarm[]) => setAlarmas((prev) => {
             // Conservar lo que ya se sabía de cada alarma (nombre, foto) y quedarse con las vigentes.
@@ -169,7 +173,21 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
             }).catch(() => { });
             return;
         }
-        getActiveAlarms().then(juntar).catch(() => { });
+        getActiveAlarms().then((rows) => {
+            /*
+             * Al cargar la página, lo que ya estaba pendiente NO salta como ventana (1/12, Mauricio:
+             * «cada vez que recargo la página se me llena de popups viejos»). Eran decenas, una atrás
+             * de la otra. Lo viejo arranca postergado: queda en la barra de arriba y en la bandeja,
+             * con «Ver evento». La ventana salta sólo por lo que llega con la página abierta, o por
+             * lo de los últimos segundos (que pudo llegar mientras cargaba).
+             */
+            if (!primeraLectura.current) {
+                primeraLectura.current = true;
+                const viejas = rows.filter((r) => r.type !== "CENTRAL" && Date.now() - new Date(r.ts).getTime() > RECIEN_MS).map((r) => `d:${r.id}`);
+                if (viejas.length) setPostergadas((p) => new Set([...p, ...viejas]));
+            }
+            juntar(rows);
+        }).catch(() => { });
         // Las confirmadas como reales y sin resolver: la barra roja de todo el panel.
         getIntrusionesConfirmadas().then((c) => setConfirmadas(c)).catch(() => { });
     }, [soloLectura]);
