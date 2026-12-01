@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { filtroDeAreas } from "@/lib/filtro-areas";
 import { leerAreasHistorial } from "@/lib/areas-historial";
-import { TIPOS_CHAPA, prefijosDeTipo } from "@/lib/categoria-chapa";
+import { TIPOS_CHAPA, patronesDeTipo } from "@/lib/categoria-chapa";
 import { prisma } from "@/lib/prisma";
 import { verifyApiAuth, unauthorizedResponse } from "@/lib/api-auth";
 import { limiteDeFiltro } from "@/lib/fechas";
@@ -384,7 +384,9 @@ export async function GET(req: NextRequest) {
      * empieza la matrícula. Taxi suma además lo que OmniVision reconoce como taxi por su aspecto.
      */
     const tiposChapa = (sp.get("chapa") || "").split(",").map((t) => t.trim()).filter((t) => TIPOS_CHAPA.some((x) => x.id === t));
-    const prefijosChapa = [...new Set(tiposChapa.flatMap(prefijosDeTipo))];
+    // Patrones y no prefijos pelados (1/12): «SMZ____» pide los siete caracteres de un auto, así
+    // «Carga» no trae las motos particulares SMZ123. Ver `patronesDeTipo`.
+    const prefijosChapa = [...new Set(tiposChapa.flatMap(patronesDeTipo))];
     const tipoChapa = tiposChapa.length ? { prefijos: prefijosChapa, taxiAspecto: tiposChapa.includes("taxi") } : null;
     const porChapa = (campo: string) => (tipoChapa ? { OR: prefijosChapa.map((x) => ({ [campo]: { startsWith: x } })) } : null);
 

@@ -325,12 +325,54 @@ export function prefijosDeTipo(id: string): string[] {
     const t = TIPOS_CHAPA.find((x) => x.id === id);
     if (!t) return [];
     const out = new Set<string>(t.series || []);
-    /* Un prefijo no dice si la chapa es de auto o de moto: se toma la regla de los autos, que son
-       casi todo lo que se filtra. (Las motos SMZ/SMT de la serie SM quedan adentro de «carga» y
-       «transporte»; `leerChapa`, que sí ve el largo, las dice «Moto particular».) */
-    for (const c of t.codigos) for (const d of Object.keys(DEPARTAMENTO)) if (categoriaVale(d, c, false)) out.add(`${d}${c}`);
+    /* Un prefijo no dice si la chapa es de auto o de moto: acá va la regla de los autos. Para
+       filtrar sin traer las motos particulares que empiezan igual, ver `patronesDeTipo`. */
+    const ajenas = seriesDeOtros(id);
+    for (const c of t.codigos) for (const d of Object.keys(DEPARTAMENTO)) if (categoriaVale(d, c, false) && !ajenas.has(`${d}${c}`)) out.add(`${d}${c}`);
     return [...out];
 }
+/**
+ * Las series fijas de los otros tipos. Una serie de tres letras gana sobre el código de dos: GTC es
+ * «camión de carga de Artigas» (serie), no G + TC «transporte colectivo». `leerChapa` ya lo resolvía
+ * así; el filtro por «Transporte» traía igual los GTC (encontrado el 1/12 al probar que los dos
+ * dijeran lo mismo).
+ */
+const seriesDeOtros = (id: string) => new Set(TIPOS_CHAPA.filter((x) => x.id !== id).flatMap((x) => x.series || []));
+
+/**
+ * Lo mismo que `prefijosDeTipo`, pero como patrón de LIKE que no trae las motos particulares (1/12).
+ *
+ * El filtro del historial por «Carga» o «Transporte» traía las motos SMZ y SMT de Montevideo: la
+ * serie particular de motos es SM, SN, SO, SP, y SMZ123 es una moto cualquiera, no un remolque.
+ * `leerChapa` no se equivoca porque ve el largo (auto LLLNNNN, moto LLLNNN); el filtro, que sólo
+ * miraba cómo empieza, sí.
+ *
+ * Cuando un código vale para autos y NO para motos, el patrón pide los siete caracteres:
+ * `SMZ____` (cuatro guiones bajos = cuatro caracteres cualesquiera). Si vale para los dos, o es
+ * una serie fija de tres letras, queda el prefijo solo: las series especiales también usan tres
+ * números sin ser motos (SCD 150).
+ *
+ * Se usa con `LIKE '<patrón>%'`, y con `startsWith` de Prisma, que en PostgreSQL NO escapa el
+ * guión bajo (comprobado con la 5.22: `startsWith: "SMZ____"` trae SMZ1234 y no SMZ123). Si una
+ * versión futura lo escapara, estos filtros dejarían de traer resultados: la prueba de
+ * `coincideConPatron` no lo vería, hay que mirarlo contra la base al actualizar Prisma.
+ */
+export function patronesDeTipo(id: string): string[] {
+    const t = TIPOS_CHAPA.find((x) => x.id === id);
+    if (!t) return [];
+    const out = new Set<string>(t.series || []);
+    const ajenas = seriesDeOtros(id);
+    for (const c of t.codigos) for (const d of Object.keys(DEPARTAMENTO)) {
+        if (!categoriaVale(d, c, false) || ajenas.has(`${d}${c}`)) continue;
+        out.add(categoriaVale(d, c, true) ? `${d}${c}` : `${d}${c}${SOLO_AUTO}`);
+    }
+    return [...out];
+}
+/** Los cuatro caracteres que le faltan a un prefijo de tres para ser una chapa de auto. */
+const SOLO_AUTO = "____";
+/** Lo que haría la base con `LIKE '<patrón>%'`: para las pruebas y para filtrar en memoria. */
+export const coincideConPatron = (chapa: string, patron: string) =>
+    chapa.length >= patron.length && [...patron].every((ch, i) => ch === "_" || ch === chapa[i]);
 
 /**
  * El tipo (id de TIPOS_CHAPA) de una chapa leída, con la misma regla de confianza que

@@ -131,3 +131,34 @@ test("los códigos y series que faltaban", () => {
     assert.equal(leerChapa("SPE1234")?.categoria?.corto, "Presidencia");
     assert.equal(leerChapa("BCC1234")?.categoria, null, "BC es Pan de Azúcar: no se afirma «consular»");
 });
+
+/* ── 1/12: el filtro por tipo no trae las motos particulares que empiezan igual ── */
+import { coincideConPatron, patronesDeTipo } from "@/lib/categoria-chapa";
+
+test("el filtro «Carga» y «Transporte» no trae las motos SMZ y SMT", () => {
+    const trae = (tipo: string, chapa: string) => patronesDeTipo(tipo).some((p) => coincideConPatron(chapa, p));
+    // Un remolque de Montevideo, auto (siete caracteres): entra.
+    assert.equal(tipoDeChapa("SMZ1234"), "carga"); assert.ok(trae("carga", "SMZ1234"));
+    assert.equal(tipoDeChapa("SMT1234"), "transporte"); assert.ok(trae("transporte", "SMT1234"));
+    // La moto particular de la serie SM (seis caracteres): no es de ningún tipo, y el filtro ya no la trae.
+    assert.equal(tipoDeChapa("SMZ123"), null); assert.ok(!trae("carga", "SMZ123"));
+    assert.equal(tipoDeChapa("SMT123"), null); assert.ok(!trae("transporte", "SMT123"));
+    // El prefijo pelado de antes sí la traía: era el error.
+    assert.ok(prefijosDeTipo("carga").includes("SMZ") && "SMZ123".startsWith("SMZ"));
+});
+test("el filtro y `tipoDeChapa` dicen lo mismo, en auto y en moto, para todos los prefijos", () => {
+    for (const t of TIPOS_CHAPA) for (const p of patronesDeTipo(t.id)) {
+        const pre = p.replace(/_/g, "");
+        for (const chapa of [`${pre}1234`, `${pre}123`]) {
+            const filtro = patronesDeTipo(t.id).some((x) => coincideConPatron(chapa, x));
+            // Lo que el filtro trae, `tipoDeChapa` lo reconoce como de ese tipo: no hay falsos de más.
+            if (filtro) assert.equal(tipoDeChapa(chapa), t.id, `${t.id} ${chapa}`);
+        }
+    }
+});
+test("las series fijas y los códigos que valen también en moto quedan con el prefijo solo", () => {
+    assert.ok(patronesDeTipo("policia").includes("SMP"), "moto del Ministerio del Interior: serie fija");
+    assert.ok(patronesDeTipo("taxi").includes("STX"), "T no es serie particular ni de autos ni de motos");
+    assert.ok(patronesDeTipo("carga").includes("SMZ____") && !patronesDeTipo("carga").includes("SMZ"));
+    assert.equal(coincideConPatron("STX12", "STX"), true); assert.equal(coincideConPatron("ST", "STX"), false);
+});
