@@ -440,6 +440,7 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
      * Los dos ven lo mismo; cambia cómo está estirado.
      */
     const [tamVideo, setTamVideo] = useState<{ w: number; h: number } | null>(null);
+    const [sdApretado, setSdApretado] = useState(false);
     // Dónde cae el cuadro del video en la pantalla («contain»): ahí se ubican los enlaces.
     const [pantallaTam, setPantallaTam] = useState(() => (typeof window === "undefined" ? { w: 1920, h: 1080 } : { w: window.innerWidth, h: window.innerHeight }));
     useEffect(() => { const r = () => setPantallaTam({ w: window.innerWidth, h: window.innerHeight }); window.addEventListener("resize", r); return () => window.removeEventListener("resize", r); }, []);
@@ -666,9 +667,18 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
                             {!sdListo && !hdListo && foto && <Foto src={foto} ms={FOTO_MS} className="absolute inset-0 w-full h-full object-contain" />}
                             {!(enHd && hdListo) && (
                                 <Vivo key={`${c.clave}-sd`} src={vivoDe(c.stream, !h265, hls)}
-                                    alResultado={(ok) => { if (ok) setSdListo(true); }} alMedir={(w, h) => { if (!hdListoRef.current) setTamVideo({ w, h }); }}
+                                    alResultado={(ok) => { if (ok) setSdListo(true); }}
+                                    alMedir={(w, h) => {
+                                        // El subflujo de muchos grabadores es 704×576 o 352×288: la misma escena panorámica
+                                        // apretada en un cuadro casi cuadrado. Mostrado tal cual salía chico y con otra forma,
+                                        // y al llegar la alta calidad la imagen pegaba un salto (1/12). Se estira a 16:9, que
+                                        // es como lo muestra el propio grabador.
+                                        const apretado = h > 0 && w / h > 1.1 && w / h < 1.34;
+                                        setSdApretado(apretado);
+                                        if (!hdListoRef.current) setTamVideo(apretado ? { w: Math.round(h * 16 / 9), h } : { w, h });
+                                    }}
                                     alAtraso={(m) => { atrasoSd.current = m; }}
-                                    className={cn("absolute inset-0 w-full h-full object-contain", !sdListo && "opacity-0")} />
+                                    className={cn(sdApretado ? "absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 object-fill w-[min(100vw,177.78vh)] h-[min(100vh,56.25vw)]" : "absolute inset-0 w-full h-full object-contain", !sdListo && "opacity-0")} />
                             )}
                             {enHd && (
                                 <Vivo key={`${c.clave}-hd`} src={vivoDe(`${c.stream}_hd`, false, hls)}

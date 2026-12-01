@@ -271,15 +271,16 @@ export default function BandejaDeEventos() {
         <div className="h-full flex flex-col">
             {/* ── Cabecera: qué pantalla es, cómo viene el turno y los mandos ── */}
             <header className="shrink-0 px-5 py-3 border-b border-border flex items-center gap-4">
-                <div className="flex items-center gap-3 min-w-0">
+                {/* El título no se achica ni se parte: con la ventana angosta se va él, no se monta sobre las cifras (1/12). */}
+                <div className="flex items-center gap-3 shrink-0">
                     <span className="grid place-items-center w-10 h-10 rounded-[10px] bg-muted/60 text-[var(--accion)] shrink-0"><Inbox size={20} /></span>
-                    <div className="min-w-0 hidden md:block">
-                        <h1 className="text-lg font-bold tracking-tight leading-tight">Bandeja de eventos</h1>
+                    <div className="hidden 2xl:block">
+                        <h1 className="text-lg font-bold tracking-tight leading-tight whitespace-nowrap">Bandeja de eventos</h1>
                         <p className="text-xs text-muted-foreground truncate">Centro de eventos de intrusión</p>
                     </div>
                 </div>
 
-                <dl className="hidden lg:flex items-stretch gap-2 ml-2">
+                <dl className="hidden lg:flex items-stretch gap-2 ml-2 min-w-0 overflow-hidden">
                     <Cifra rotulo="Sin atender" icono={Siren} tono={resumen.pendientes ? "mal" : "quieto"}>{resumen.pendientes}</Cifra>
                     <Cifra rotulo="El más viejo espera" icono={Hourglass} tono={esperaLarga ? "aviso" : "quieto"}>{resumen.masViejo ? duracion(ahora - new Date(resumen.masViejo).getTime()) : "—"}</Cifra>
                     <Cifra rotulo="Atendidos hoy" icono={ShieldCheck} tono="quieto">{resumen.atendidosHoy}</Cifra>
@@ -375,7 +376,7 @@ export default function BandejaDeEventos() {
 /** Un número del turno, con su nombre. El tono dice estado: rojo si hay algo esperando, ámbar si espera de más. */
 function Cifra({ rotulo, icono: I, tono, children }: { rotulo: string; icono: React.ComponentType<{ size?: number; className?: string }>; tono: "mal" | "aviso" | "quieto"; children: React.ReactNode }) {
     return (
-        <div className="flex items-center gap-2.5 h-[46px] pl-3 pr-4 rounded-[10px] bg-muted/40">
+        <div className="flex shrink-0 items-center gap-2.5 h-[46px] pl-3 pr-4 rounded-[10px] bg-muted/40">
             <I size={15} className={cn("shrink-0", tono === "mal" ? "tono-mal" : tono === "aviso" ? "tono-aviso" : "text-muted-foreground")} />
             <div className="leading-tight">
                 <dd className={cn("text-[17px] font-bold tabular-nums tracking-tight", tono === "mal" ? "tono-mal" : tono === "aviso" ? "tono-aviso" : "text-foreground")}>{children}</dd>
@@ -534,20 +535,41 @@ function VistaEvento({ e, alAbrir }: { e: Evento; alAbrir: () => void }) {
     const [proporcion, setProporcion] = useState(16 / 9);
     const [capa, setCapa] = useState(true);
     const conDibujo = hayDibujo(e.dibujo);
+    /*
+     * El video del evento, en bucle y un poco acelerado, diciendo en qué instante está (1/12,
+     * Mauricio: «que las fotos pasen rápido y se vea qué parte toca de la intrusión; quiero saber en
+     * qué momento fue capturado»). El clip arranca `antes` segundos antes del evento: con eso se sabe
+     * la hora de cada cuadro, se marca el instante del evento en la barra, y el recuadro del objeto
+     * se dibuja sólo al pasar por ese instante, que es cuando el equipo lo midió.
+     */
+    const peli = useRef<HTMLVideoElement>(null);
+    const [pos, setPos] = useState({ t: 0, dur: 0 });
+    const antes = c.ventana.antes;
+    useEffect(() => {
+        if (!enVideo) return;
+        let cuadro = 0;
+        const paso = () => { const v = peli.current; if (v) setPos((p) => (Math.abs(p.t - v.currentTime) > 0.04 || p.dur !== (v.duration || 0) ? { t: v.currentTime, dur: Number.isFinite(v.duration) ? v.duration : 0 } : p)); cuadro = requestAnimationFrame(paso); };
+        cuadro = requestAnimationFrame(paso);
+        return () => cancelAnimationFrame(cuadro);
+    }, [enVideo]);
+    const enElEvento = enVideo && Math.abs(pos.t - antes) < 0.45;
+    const horaCuadro = enVideo ? new Date(new Date(e.ts).getTime() + (pos.t - antes) * 1000) : null;
+    const cajaVideo = e.dibujo?.cajaEvento || e.dibujo?.caja || null;
     return (
         <button type="button" onClick={alAbrir} className="group absolute inset-0 block w-full" aria-label="Abrir la ficha de la detección">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {foto && ok ? <img key={foto} src={foto} alt="" className="absolute inset-0 h-full w-full object-contain" onError={() => setOk(false)} onLoad={(ev) => { const i = ev.currentTarget; if (i.naturalWidth) setProporcion(i.naturalWidth / i.naturalHeight); }} />
                 : !enVideo && <span className="absolute inset-0 grid place-items-center text-muted-foreground"><span className="flex flex-col items-center gap-2 text-[12.5px]"><ImageOff size={24} />Este evento llegó sin foto{conClip ? ". Probá con «En vivo» o «Grabación»." : "."}</span></span>}
             {c.clipOn && c.clip.estado === "listo" && c.clip.url && (
-                <video key={c.clip.url} src={c.clip.url} autoPlay muted loop playsInline onPlaying={() => c.setClipVisible(true)} onError={() => c.setClipVisible(false)}
+                <video key={c.clip.url} ref={peli} src={c.clip.url} autoPlay muted loop playsInline onPlaying={() => c.setClipVisible(true)} onError={() => c.setClipVisible(false)}
+                    onLoadedData={(ev) => { try { ev.currentTarget.playbackRate = 1.5; } catch { } }}
                     className={cn("absolute inset-0 h-full w-full object-contain transition-opacity duration-500", c.clipVisible ? "opacity-100" : "opacity-0")} />
             )}
             {conDibujo && capa && (foto && ok || enVideo) && (
                 /* Una caja del tamaño exacto de la imagen (que va «contenida»): el ancho o el alto que entre, según la proporción. */
                 <span className="pointer-events-none absolute inset-0 grid place-items-center" style={{ containerType: "size" }}>
                     <span className="relative block" style={{ width: `min(100cqw, calc(100cqh * ${proporcion}))`, height: `min(100cqh, calc(100cqw / ${proporcion}))` }}>
-                        <CapaAnalitica dibujo={e.dibujo!} conCaja={!enVideo} />
+                        <CapaAnalitica dibujo={enVideo ? { ...e.dibujo!, caja: enElEvento ? cajaVideo : null } : e.dibujo!} conCaja={!enVideo || enElEvento} />
                     </span>
                 </span>
             )}
@@ -562,7 +584,18 @@ function VistaEvento({ e, alAbrir }: { e: Evento; alAbrir: () => void }) {
                     {enVideo ? <><Circle size={7} className="fill-current tono-mal" /> Video del evento</> : c.clipOn && c.clip.estado === "cargando" ? <><Loader2 size={12} /> Trayendo el video…</> : <><ImageIcon size={12} /> Foto del evento</>}
                 </span>
             )}
-            <span className="pointer-events-none absolute right-3 bottom-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white text-[11.5px] font-semibold opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity"><FileText size={13} /> Ver ficha completa</span>
+            {enVideo && horaCuadro && pos.dur > 0 && (
+                <span className="pointer-events-none absolute inset-x-3 bottom-3 flex items-center gap-2.5 h-8 pl-2.5 pr-3 rounded-md bg-black/65 text-white">
+                    <span className={cn("shrink-0 text-[12.5px] font-bold tabular-nums", enElEvento && "tono-mal")}>{horaCuadro.toLocaleTimeString("es-UY", { hour12: false })}<span className="opacity-70">.{Math.floor(horaCuadro.getMilliseconds() / 100)}</span></span>
+                    <span className="relative flex-1 h-1 rounded-full bg-white/25">
+                        <span className="absolute inset-y-0 left-0 rounded-full bg-white/85" style={{ width: `${Math.min(100, (pos.t / pos.dur) * 100)}%` }} />
+                        {/* El instante del evento: la marca roja. */}
+                        <span className="absolute -top-1.5 h-4 w-[3px] -translate-x-1/2 rounded-full pleno-mal" style={{ left: `${Math.min(100, (antes / pos.dur) * 100)}%` }} />
+                    </span>
+                    <span className={cn("shrink-0 text-[11px] font-semibold", enElEvento ? "tono-mal" : "text-white/70")}>{enElEvento ? "Instante del evento" : pos.t < antes ? `${(antes - pos.t).toFixed(1)} s antes` : `${(pos.t - antes).toFixed(1)} s después`}</span>
+                </span>
+            )}
+            <span className={cn("pointer-events-none absolute right-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white text-[11.5px] font-semibold opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity", enVideo ? "bottom-14" : "bottom-3")}><FileText size={13} /> Ver ficha completa</span>
         </button>
     );
 }
@@ -573,23 +606,38 @@ function VistaVivo({ deviceId, via }: { deviceId: string; via: Via | null }) {
     const soloP2P = via?.via === "p2p";
     const video = useRef<HTMLVideoElement>(null);
     const [estado, setEstado] = useState<"cargando" | "listo" | "error">("cargando");
+    /*
+     * Abre por el subflujo, que arranca en un segundo; la alta calidad se elige con el botón. Medido
+     * el 1/12 en este grabador: hay cámaras cuyo flujo principal entrega un cuadro cada varios
+     * segundos (por cualquier camino, y así quedan grabadas), y abrir por ahí era lo que se veía
+     * «robótico». El subflujo de esas mismas cámaras anda a 10 por segundo.
+     */
+    const [hd, setHd] = useState(false);
+    const [apretado, setApretado] = useState(false);
+    useEffect(() => { setHd(false); }, [deviceId]);
     useEffect(() => {
         const v = video.current; if (!v) return;
         setEstado("cargando");
-        const listo = () => setEstado("listo"), mal = () => setEstado("error");
-        v.addEventListener("playing", listo); v.addEventListener("error", mal);
-        // La calidad alta: el subflujo del grabador viene a pocos cuadros por segundo y se ve entrecortado (1/12).
-        const cortar = montarVivo(v, deviceId, 4, "hd");
+        // Un subflujo 704×576 es la escena panorámica apretada: se estira a 16:9, como lo muestra el grabador.
+        const medir = () => { const r = v.videoHeight ? v.videoWidth / v.videoHeight : 0; setApretado(r > 1.1 && r < 1.34); };
+        const listo = () => { medir(); setEstado("listo"); }, mal = () => setEstado("error");
+        v.addEventListener("playing", listo); v.addEventListener("error", mal); v.addEventListener("resize", medir);
+        const cortar = montarVivo(v, deviceId, 4, hd ? "hd" : "sd");
         const espera = setTimeout(() => setEstado((s) => (s === "cargando" ? "error" : s)), 25_000);
-        return () => { clearTimeout(espera); v.removeEventListener("playing", listo); v.removeEventListener("error", mal); cortar(); };
-    }, [deviceId]);
+        return () => { clearTimeout(espera); v.removeEventListener("playing", listo); v.removeEventListener("error", mal); v.removeEventListener("resize", medir); cortar(); };
+    }, [deviceId, hd]);
     return (
         <>
-            <video ref={video} muted playsInline autoPlay className={cn("absolute inset-0 h-full w-full object-contain", estado !== "listo" && "invisible")} />
+            <div className="absolute inset-0 grid place-items-center" style={{ containerType: "size" }}>
+                <video ref={video} muted playsInline autoPlay className={cn(apretado ? "object-fill" : "h-full w-full object-contain", estado !== "listo" && "invisible")}
+                    style={apretado ? { width: "min(100cqw, calc(100cqh * 16 / 9))", height: "min(100cqh, calc(100cqw * 9 / 16))" } : undefined} />
+            </div>
             {estado === "listo" && <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold"><Circle size={7} className="fill-current tono-mal animate-pulse" /> En vivo</span>}
             <span className="absolute right-3 top-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold" title={soloP2P ? "El video viaja por el canal que el grabador abrió hacia el centro (P2P), sin llegar al sitio." : "OmniAccess va a buscar el video al sitio (RTSP por el grabador)."}>
                 <RadioTower size={12} /> {soloP2P ? "Vía P2P" : "Vía directa"}{via?.respaldoP2P ? " · P2P de respaldo para eventos" : ""}
             </span>
+            <button type="button" onClick={() => setHd((x) => !x)} aria-pressed={hd} title={hd ? "Volver al subflujo (más fluido)" : "Pasar a la alta calidad"}
+                className={cn("absolute right-3 top-12 h-7 px-2.5 rounded-md text-[11.5px] font-bold tracking-wide transition-colors", hd ? "bg-white text-black" : "bg-black/60 text-white/90 hover:bg-black/75")}>{hd ? "HD" : "SD"}</button>
             {estado === "cargando" && (
                 <div role="status" className="oa-carga-asoma absolute inset-0 grid place-items-center bg-background"><div className="flex flex-col items-center gap-3 text-foreground"><IsotipoAnimado size={56} className="text-[var(--accion)]" titulo="Conectando el vivo" /><span className="text-[11px] font-bold tracking-[0.32em] pl-[0.32em]">OMNIACCESS</span><span className="text-[12.5px] font-medium text-muted-foreground">Conectando el vivo…</span></div></div>
             )}

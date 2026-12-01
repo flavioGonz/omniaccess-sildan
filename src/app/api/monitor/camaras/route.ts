@@ -84,7 +84,7 @@ async function canalesDe(nvr: { id: string; ip: string; username: string | null;
 }
 
 /** Los nombres de los streams, y cuáles tienen la alta calidad en el mismo flujo que el subflujo (lib/go2rtc-fuentes). */
-type Streams = Set<string> & { mismaFuente?: Set<string> };
+type Streams = Set<string> & { mismaFuente?: Set<string>; fuente?: Map<string, string> };
 async function streamsEnGo2rtc(): Promise<Streams | null> {
     try {
         const c = new AbortController(); const t = setTimeout(() => c.abort(), 4000);
@@ -94,6 +94,8 @@ async function streamsEnGo2rtc(): Promise<Streams | null> {
         const j = await r.json();
         const nombres: Streams = new Set(Object.keys(j));
         nombres.mismaFuente = conMismaFuente(j);
+        // De dónde saca go2rtc cada flujo: con eso se dice por dónde llega el video de cada canal.
+        nombres.fuente = new Map(Object.entries<any>(j).map(([k, v]) => [k, String(v?.producers?.find((p: any) => !/^ffmpeg:/.test(String(p?.url || "")))?.url || "")]));
         return nombres;
     } catch { return null; }
 }
@@ -108,6 +110,8 @@ export type CanalPared = {
     online: boolean | null;
     /** Nombre del stream en go2rtc; el HD es `${stream}_hd`. */
     stream: string;
+    /** Por dónde llega el video: P2P (el grabador llama al centro), por el NVR (su RTSP o su puerto web) o directo a la cámara. */
+    via?: "p2p" | "nvr-web" | "nvr" | "directo";
     /** La alta calidad es el mismo flujo de la cámara que el subflujo: no hay otro que abrir (lib/go2rtc-fuentes). */
     hdIgual?: boolean;
     /** Si es un equipo de OmniAccess: sus detecciones llegan con este id. */
@@ -318,6 +322,14 @@ export async function GET() {
 
     // Lo que vio OmniVision en las capturas de las detecciones en curso (pocas: las de 2 minutos).
     if (streams?.mismaFuente?.size) for (const c of canales) if (streams.mismaFuente.has(c.stream)) c.hdIgual = true;
+    if (streams?.fuente) {
+        const ipsNvr = new Set(nvrs.map((n) => String(n.ip || "")).filter(Boolean));
+        for (const c of canales) {
+            const u = streams.fuente.get(c.stream) || ""; if (!u) continue;
+            const host = (u.match(/^[a-z]+:\/\/(?:[^@/]*@)?([^:/?#]+)/i) || [])[1] || "";
+            c.via = /:8557\/vivo\//.test(u) ? "p2p" : /^rtsp:\/\/127\.0\.0\.1:8556\//.test(u) ? "nvr-web" : ipsNvr.has(host) ? "nvr" : "directo";
+        }
+    }
     const enCurso = canales.map((c) => c.alerta?.id).filter(Boolean) as string[];
     if (enCurso.length) {
         const v = await verificacionesDe(enCurso, geoms).catch(() => new Map());

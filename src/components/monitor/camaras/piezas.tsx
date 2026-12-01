@@ -30,6 +30,8 @@ export type Canal = {
     stream: string; equipoId: string | null; alerta: Alerta | null;
     /** La alta calidad es el mismo flujo de la cámara que el subflujo (lib/go2rtc-fuentes): no se abre dos veces. */
     hdIgual?: boolean;
+    /** Por dónde llega el video (lo dice la API mirando la fuente del flujo). */
+    via?: "p2p" | "nvr-web" | "nvr" | "directo";
     /** Área de Dispositivos (la del equipo o la de su NVR). */
     areaId?: string | null;
     funcion: "intrusion" | "lpr" | null; geom: { line: Punto[]; field: Punto[] } | null; ultima: Alerta | null; lecturas: Lectura[];
@@ -76,7 +78,14 @@ export function usaHls(): boolean {
 export const vivoDe = (stream: string, convertido: boolean, hls = false) => hls
     ? `/go2rtc/api/stream.m3u8?src=${encodeURIComponent(stream)}${convertido ? `&video=${codecsVivo()}` : "&mp4"}`
     : `/go2rtc/api/stream.mp4?src=${encodeURIComponent(stream)}${convertido ? `&video=${codecsVivo()}` : ""}`;
-export const ubicacion = (c: Canal) => [c.nvr, c.ch != null ? `CH ${c.ch}` : null].filter(Boolean).join(" · ") || "Cámara";
+/** Por dónde llega el video de un canal, en palabras (1/12: «indicar en cada canal si es directa o vía NVR por P2P»). */
+export const VIA_ROTULO: Record<NonNullable<Canal["via"]>, { corto: string; largo: string }> = {
+    p2p: { corto: "P2P", largo: "Por P2P: el grabador abre la conexión hacia el centro y manda el video por ahí. No hay puertos abiertos en el sitio." },
+    "nvr-web": { corto: "NVR · web", largo: "Por el grabador, entrando a su puerto web: OmniAccess va al sitio." },
+    nvr: { corto: "NVR", largo: "Por el grabador (RTSP): OmniAccess va al sitio." },
+    directo: { corto: "Directa", largo: "Directo a la cámara (RTSP), sin pasar por el grabador." },
+};
+export const ubicacion = (c: Canal) => [c.nvr, c.ch != null ? `CH ${c.ch}` : null, c.via ? `vía ${VIA_ROTULO[c.via].corto}` : null].filter(Boolean).join(" · ") || "Cámara";
 export const grupoDe = (c: Canal) => c.nvr || "Cámaras sueltas";
 /**
  * El id de la cámara para todo lo que se guarda por cámara (seguimiento visual, OmniVision): el

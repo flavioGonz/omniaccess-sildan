@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
             const filas = await prisma.detection.findMany({ where: { id: { in: ids.slice(i, i + 500) }, details: { contains: "dibujo" } }, select: { id: true, details: true, label: true } }).catch(() => []);
             for (const f of filas) { try { const j = JSON.parse(f.details || "{}"); // El recuadro del objeto es del instante exacto del evento: sólo calza sobre la foto que mandó el
                 // propio grabador. Sobre una foto tomada un segundo después quedaba corrido (1/12), así que ahí no va.
-                if (j?.dibujo) dibujos.set(f.id, { ...j.dibujo, caja: j.fotoNativa ? j.dibujo.caja || null : null, regla: j.regla || null, clase: f.label === "human" || f.label === "vehicle" ? f.label : null }); } catch { /* detalle ilegible */ } }
+                if (j?.dibujo) dibujos.set(f.id, { ...j.dibujo, caja: j.fotoNativa ? j.dibujo.caja || null : null, cajaEvento: j.dibujo.caja || null, regla: j.regla || null, clase: f.label === "human" || f.label === "vehicle" ? f.label : null }); } catch { /* detalle ilegible */ } }
         }
         const eventos = propios.map((a) => ({ ...a, cliente: (a.deviceId && clienteDe[a.deviceId]) || SIN_CLIENTE, dibujo: a.id.startsWith("d:") ? dibujos.get(a.id.slice(2)) || null : null }));
         // Por dónde llega el video de cada cámara: directo (OmniAccess va al sitio) o sólo P2P (el grabador llama y no hay a dónde ir).

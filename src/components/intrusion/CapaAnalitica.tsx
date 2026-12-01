@@ -19,6 +19,8 @@ export type DibujoAnalitica = {
     linea?: [number, number][] | null;
     /** El recuadro de lo que disparó: x1, y1, x2, y2. */
     caja?: [number, number, number, number] | null;
+    /** El mismo recuadro, valga o no para la foto: es dónde estaba el objeto EN EL INSTANTE del evento (para el video). */
+    cajaEvento?: [number, number, number, number] | null;
     /** Persona o vehículo, como lo clasificó el equipo. */
     clase?: "human" | "vehicle" | null;
     regla?: string | null;

@@ -727,7 +727,13 @@ http.createServer((q, r) => {
                 // El códec va en la cabecera (se mira el primer cuadro): quien arma el MP4 sabe si puede pasarlo tal cual.
                 cabeza = true; const i = b.indexOf(Buffer.from([0, 0, 0, 1])); const n = i >= 0 && i < 400 ? b[i + 4] : -1;
                 const codec = n < 0 ? "" : ((n >> 1) & 0x3f) >= 32 && ((n >> 1) & 0x3f) <= 34 ? "hevc" : (n & 0x1f) === 7 || (n & 0x1f) === 9 ? "h264" : "";
-                r.writeHead(200, { "Content-Type": "application/octet-stream", "Cache-Control": "no-store", "X-Codec": codec });
+                // Y la hora del primer cuadro (el envoltorio la trae, al segundo): el corte arranca en un cuadro clave, no donde se pidió.
+                let inicio = "";
+                if (b.length >= 24 && b.toString("latin1", 0, 4) === "DHAV" && c.desfase) {
+                    const v = b.readUInt32LE(16), t = Date.UTC((v >>> 26) + 2000, ((v >>> 22) & 15) - 1, (v >>> 17) & 31, (v >>> 12) & 31, (v >>> 6) & 63, v & 63);
+                    if (Number.isFinite(t)) inicio = String(t - c.desfase.ms);
+                }
+                r.writeHead(200, { "Content-Type": "application/octet-stream", "Cache-Control": "no-store", "X-Codec": codec, "X-Inicio-Ms": inicio });
             }
             if (!r.write(b) && vivo) await new Promise((ok) => { const f = () => { r.off("drain", f); r.off("close", f); ok(); }; r.once("drain", f); r.once("close", f); });
         }, () => vivo).then(() => { try { r.end(); } catch { } })
