@@ -116,7 +116,8 @@ const BASE_INTERNA_POR_DEFECTO = "http://127.0.0.1:10001";
 export async function enviarVideoWaha(p: { telefono: string; urlRelativa: string; base64?: () => Promise<string | null>; leyenda: string }): Promise<{ ok: boolean; error?: string }> {
     const cfg = await getWhatsAppConfig();
     const interna = ((await getSetting("INTERNAL_BASE_URL"))?.value || BASE_INTERNA_POR_DEFECTO).replace(/\/+$/, "");
-    const chatId = `${telefonoWhatsApp(p.telefono)}@c.us`;
+    // Un chat ya nombrado (un grupo …@g.us, o quien le escribió al bot) va tal cual.
+    const chatId = p.telefono.includes("@") ? p.telefono : `${telefonoWhatsApp(p.telefono)}@c.us`;
     const session = cfg.session;
     const headers = authHeaders(cfg.apiKey);
     const archivo = (extra: any) => ({ mimetype: "video/mp4", filename: "clip.mp4", ...extra });

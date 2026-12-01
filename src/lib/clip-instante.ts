@@ -7,7 +7,8 @@ import { getChannelMap, resolveNvrById, type NvrConn } from "@/lib/nvr-resolve";
 import { configClips, nombreDeClip, type ConfigClip } from "@/lib/clips";
 import { cortarDesdeNvr } from "@/lib/clip-nvr";
 import { tramosHik, diaLocal } from "@/lib/nvr-tramos";
-import { editarClip, cuandoLargo, unirEscenas, type EscenaDeClip } from "@/lib/clip-editado";
+import { editarClip, cuandoLargo, unirEscenas, medidasDe, type EscenaDeClip } from "@/lib/clip-editado";
+import { MARCA_AGUA_ANCHO, MARCA_AGUA_MARGEN, marcaEnEsquina } from "@/lib/clips";
 import { ventanaPlayback } from "@/lib/ventana-playback";
 import { cortarDesdeRegistro } from "@/lib/clip-registro";
 import { relojDelGrabador } from "@/lib/reloj-grabador";
@@ -162,6 +163,19 @@ function ffmpeg(args: string[], topeMs: number): Promise<boolean> {
     });
 }
 
+/** Le dibuja el logo en la esquina a un clip ya cortado (sin apertura ni cierre). */
+async function soloMarca(archivo: string, marca: string): Promise<boolean> {
+    const m = await medidasDe(archivo).catch(() => null);
+    if (!m || !m.ancho) return false;
+    const tmp = archivo.replace(/\.mp4$/, ".logo.mp4");
+    const logo = Math.max(2, Math.round(m.ancho * MARCA_AGUA_ANCHO / 2) * 2), margen = Math.max(4, Math.round(m.ancho * MARCA_AGUA_MARGEN));
+    const ok = await ffmpeg(["-y", "-i", archivo, "-i", marca, "-filter_complex", `[1:v]scale=${logo}:-1[m];[0:v][m]overlay=${marcaEnEsquina(margen)},format=yuv420p`,
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-c:a", "copy", "-movflags", "+faststart", tmp], 60_000);
+    try { if (ok && fs.statSync(tmp).size > 1500) { fs.renameSync(tmp, archivo); return true; } } catch { }
+    try { fs.unlinkSync(tmp); } catch { }
+    return false;
+}
+
 /**
  * Corta [inicioMs, finMs] del anillo. Los segmentos son de SEG_ANILLO_SEG y su mtime es su fin,
  * así que el primero que sirve arranca en (fin − SEG). Se reencodea (sub-stream chico, barato)
@@ -225,12 +239,16 @@ export async function clipDeInstante(p: { deviceId: string; instante: number; an
     let motivo = "";
     // El clip que se manda a mano (WhatsApp o Telegram) lleva el logo y la intro; el de una alerta
     // sigue su ajuste aparte. Con el logo apagado en Ajustes, ninguna de las dos cosas.
-    const marca = p.para === "envio" ? await marcaAgua() : null;
+    // SST (1/12): TODO clip que sale lleva el logo, también el de una alerta automática; la apertura
+    // sigue siendo sólo de lo que se manda a mano. `logoEnCorte` dice si el corte ya lo dibujó.
+    const marca = await marcaAgua();
+    let logoEnCorte = false;
     if (fuente.tipo === "nvr") {
         const cfgCorte: ConfigClip = p.para === "alerta" ? { ...cfg, altura: ALTURA_ALERTA } : cfg;
         // Un grabador sólo P2P no tiene a dónde ir a buscarlo: su grabación se lee por el canal que abrió él.
         const soloP2P = String(fuente.conn.ip || "").startsWith("p2p:");
         if (!soloP2P) ok = await cortarDesdeNvr(fuente.conn, String(fuente.ch), inicioMs, (finMs - inicioMs) / 1000, destino, { cfg: cfgCorte, marcaAgua: marca, topeMs: marca ? 75_000 : undefined });
+        logoEnCorte = ok && !!marca;
         if (!ok) motivo = "el grabador no entregó grabación de ese horario";
         // Dahua: si no salió por RTSP (o no se puede ir), se lee de su grabación por el canal de registro.
         if (!ok && fuente.nvrId && String(fuente.conn.brand).toUpperCase() === "DAHUA") {
@@ -252,9 +270,14 @@ export async function clipDeInstante(p: { deviceId: string; instante: number; an
     // La intro de OmniAccess (y el logo, si el corte no lo trae: el del anillo no lo dibuja). Si la
     // edición falla, va el clip como salió del grabador: mejor sin intro que sin clip.
     let edicion: { editado?: boolean; ancho?: number; alto?: number; segundos?: number } = {};
-    if (marca) {
+    if (marca && p.para === "alerta" && !logoEnCorte) {
+        // El corte por el canal de registro y el del anillo no dibujan el logo: se le pone acá.
+        if (await soloMarca(destino, marca)) { try { bytes = fs.statSync(destino).size; } catch { } }
+        else console.warn(`[clip] la alerta salió sin logo (${dev?.name || p.deviceId})`);
+    }
+    if (marca && p.para === "envio") {
         const d = new Date(p.instante);
-        const e = await editarClip(destino, { titulo: dev?.name || "Cámara", lineas: [cuandoLargo(d), p.matricula ? `Matrícula ${p.matricula}` : ""], conMarca: fuente.tipo === "anillo" });
+        const e = await editarClip(destino, { titulo: dev?.name || "Cámara", lineas: [cuandoLargo(d), p.matricula ? `Matrícula ${p.matricula}` : ""], conMarca: !logoEnCorte });
         if (e.ok) { edicion = { editado: true, ancho: e.ancho, alto: e.alto, segundos: e.segundos }; try { bytes = fs.statSync(destino).size; } catch { } }
         else console.warn(`[clip] sin intro (${dev?.name || p.deviceId}): ${e.motivo}`);
     }
