@@ -840,7 +840,7 @@ export async function testWahaConnection(url: string, apiKey?: string) {
         return {
             success: true,
             sessions: response.data,
-            message: "Conexión exitosa con WAHA"
+            message: "Conexión exitosa con la pasarela de WhatsApp"
         };
     } catch (error: any) {
         console.error("WAHA Test Connection Failed:", error);
