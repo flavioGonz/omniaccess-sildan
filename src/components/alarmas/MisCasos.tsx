@@ -37,6 +37,31 @@ export function MisCasos() {
     useTiempoReal("alarma_gestion", traer);
     useTiempoReal("alarma_atendida", traer);
     useEffect(() => { if (!abierto) return; const iv = setInterval(() => setAhora(Date.now()), 1000); return () => clearInterval(iv); }, [abierto]);
+    /*
+     * No tapar lo que se abre (1/12, Mauricio: quedaba encima del cajón de compartir, sobre el botón
+     * de enviar). Los cajones del panel no comparten una sola capa, así que no alcanza con bajar la
+     * de ésta: se mira si algún diálogo abierto ocupa esta esquina y, si es así, la bandeja se aparta.
+     */
+    const [tapa, setTapa] = useState(false);
+    useEffect(() => {
+        let cuadro = 0;
+        const mirar = () => {
+            cuadro = 0;
+            const x = window.innerWidth - 90, y = window.innerHeight - 40;
+            let hay = false;
+            for (const el of Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'))) {
+                const r = el.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0 && r.left <= x && r.right >= x && r.top <= y && r.bottom >= y) { hay = true; break; }
+            }
+            setTapa(hay);
+        };
+        const pedir = () => { if (!cuadro) cuadro = requestAnimationFrame(mirar); };
+        const ob = new MutationObserver(pedir);
+        ob.observe(document.body, { childList: true, subtree: true });
+        window.addEventListener("resize", pedir);
+        pedir();
+        return () => { ob.disconnect(); window.removeEventListener("resize", pedir); if (cuadro) cancelAnimationFrame(cuadro); };
+    }, []);
 
     const resolver = async (c: MiCaso, resultado: "real" | "falsa") => {
         setOcupado(c.clave);
@@ -45,7 +70,7 @@ export function MisCasos() {
     };
     const soltar = async (c: MiCaso) => { setOcupado(c.clave); await pasarGestion(c.clave, null, c.deviceId).catch(() => null); setOcupado(null); traer(); };
 
-    if (!casos.length) return null;
+    if (!casos.length || tapa) return null;
     return (
         <div className="fixed bottom-4 right-4 z-[60] flex flex-col items-end gap-2">
             {abierto && (
