@@ -79,24 +79,28 @@ export type Alcance = "si" | "parcial" | "no" | "sin probar";
 export const SOPORTE: Soporte[] = [
     {
         marca: "HIKVISION", rotulo: "Hikvision", estado: "andando",
+        documento: { titulo: "Driver Hikvision", archivo: "/drivers/docs/hikvision.pdf", fecha: "1/12/2026", paginas: 4 },
         hace: ["lpr", "rostro", "rfid", "bitacora", "relé", "video", "usuarios", "sesiones"],
         hook: { ruta: "POST /api/webhooks/hikvision", como: "En el equipo: Red › Servicios avanzados › HTTP listening (o Event › Notificación por HTTP). Es lo que hay que apuntar a OmniAccess para que sus pasadas lleguen solas." },
         nota: "Es la marca sobre la que se construyó el sistema y la que más cosas tiene probadas. Hoy es la única que sabe cargarle matrículas a un equipo. Sus controles de acceso y porteros (medidos el 18/11 contra un DS-K1T343MFWX y un DS-KV9503-WBE1) manejan tarjetas y rostros por ISAPI, y la bitácora del terminal se trae al historial. El portero NO tiene bitácora para consultar: avisa en el momento y hay que escucharlo.",
     },
     {
         marca: "AKUVOX", rotulo: "Akuvox", estado: "andando",
+        documento: { titulo: "Driver Akuvox", archivo: "/drivers/docs/akuvox.pdf", fecha: "1/12/2026", paginas: 4 },
         hace: ["rostro", "rfid", "bitacora", "relé"],
         hook: { ruta: "POST /api/webhooks/akuvox", como: "En el portero: Intercom › Action URL / HTTP Event." },
         nota: "Porteros y terminales de rostro andando. No lee matrículas.",
     },
     {
         marca: "GRANDSTREAM", rotulo: "Grandstream (portero GDS)", estado: "parcial",
+        documento: { titulo: "Driver Grandstream (portero GDS)", archivo: "/drivers/docs/grandstream.pdf", fecha: "1/12/2026", paginas: 4 },
         hace: ["video"],
         hook: { ruta: "POST /api/webhooks/grandstream", como: "En el portero: Alarm Action › HTTP." },
         nota: "Portero IP GDS (GDS3710/37xx). Hoy anda su video por RTSP, y el reconocimiento facial lo hace OmniVision+CompreFace sobre ese stream (modo face). El driver tiene la autenticación challenge/response VERIFICADA contra el equipo real (login con credenciales: ResCode 0) y lee su configuración. El manejo de tarjetas usa /goform/config según la API; falta una tarjeta cargada para confirmar el formato de la lista. Falta probar: abrir la puerta (hay que habilitar «HTTP API Remote Open Door» en el equipo y hacer una prueba controlada), su base de rostros nativa y la bitácora. No simula lo que no probó: esas acciones avisan en vez de hacer de cuenta que funcionaron.",
     },
     {
         marca: "BOSCH", rotulo: "Bosch", estado: "parcial",
+        documento: { titulo: "Driver Bosch", archivo: "/drivers/docs/bosch.pdf", fecha: "1/12/2026", paginas: 4 },
         hace: ["conteo", "video", "analiticas"],
         hook: { ruta: "POST /api/webhooks/bosch", como: "En la cámara: Alarm Task Script / HTTP, o el envío de eventos ONVIF." },
         nota: "Cuenta gente de verdad: el aforo y los cruces salen de SUS analíticas por ONVIF (perfil M, el de metadatos/analítica), no de mirarle el video. Eso es lo que la hace distinta de una cámara genérica: la cámara ya hizo la cuenta y nosotros la leemos. No maneja credenciales ni abre nada.",
@@ -115,16 +119,19 @@ export const SOPORTE: Soporte[] = [
          * resolución, códec y cuadros por segundo. Eso lo mide la prueba del canal.
          */
         marca: "GENERICA", rotulo: "Genérica · RTSP", estado: "parcial",
+        documento: { titulo: "Driver Genérica · RTSP", archivo: "/drivers/docs/generica.pdf", fecha: "1/12/2026", paginas: 3 },
         hace: ["video"],
         hook: null,
         nota: "No tiene driver: OmniAccess no le manda nada ni le abre nada, y sólo le lee el video por RTSP — que es todo lo que necesita una cámara interior de seguimiento. (18/11: se llamaba «Genérica / ONVIF», y eso confundía. ONVIF no es una sola cosa: el perfil S es video, y el M es analítica. De una cámara acá no se usa ONVIF para nada; donde sí se usa es en Bosch, para leerle sus analíticas.) Probá el canal antes de darla de alta: lo que decide si sirve es la resolución y no la marca.",
     },
     {
         marca: "AXIS", rotulo: "Axis", estado: "sin hacer", hace: [], hook: null,
+        documento: { titulo: "Driver Axis", archivo: "/drivers/docs/axis.pdf", fecha: "1/12/2026", paginas: 3 },
         nota: "No tiene driver escrito. Si sólo hace falta su video, cargála como genérica.",
     },
     {
         marca: "AVICAM", rotulo: "Avicam", estado: "sin hacer",
+        documento: { titulo: "Driver Avicam", archivo: "/drivers/docs/avicam.pdf", fecha: "1/12/2026", paginas: 4 },
         hace: [],
         hook: { ruta: "POST /api/webhooks/avicam", como: "La ruta existe y recibe; el driver no le manda nada al equipo." },
         nota: "El driver está empezado pero sus funciones están vacías: no le va a llegar nada al equipo.",
@@ -154,22 +161,27 @@ export const SOPORTE: Soporte[] = [
     },
     {
         marca: "INTELBRAS", rotulo: "Intelbras", estado: "sin hacer", hace: [], hook: null,
+        documento: { titulo: "Driver Intelbras", archivo: "/drivers/docs/intelbras.pdf", fecha: "1/12/2026", paginas: 4 },
         nota: "El driver existe pero sus funciones están vacías: no le va a llegar nada al equipo.",
     },
     {
         marca: "MILESIGHT", rotulo: "Milesight", estado: "sin hacer", hace: [], hook: null,
+        documento: { titulo: "Driver Milesight", archivo: "/drivers/docs/milesight.pdf", fecha: "1/12/2026", paginas: 4 },
         nota: "El driver existe pero sus funciones están vacías: no le va a llegar nada al equipo.",
     },
     {
         marca: "UNIFI", rotulo: "Ubiquiti UniFi", estado: "sin hacer", hace: [], hook: null,
+        documento: { titulo: "Driver Ubiquiti UniFi", archivo: "/drivers/docs/unifi.pdf", fecha: "1/12/2026", paginas: 4 },
         nota: "El driver existe pero sus funciones están vacías: no le va a llegar nada al equipo.",
     },
     {
         marca: "UNIVIEW", rotulo: "Uniview", estado: "sin hacer", hace: [], hook: null,
+        documento: { titulo: "Driver Uniview", archivo: "/drivers/docs/uniview.pdf", fecha: "1/12/2026", paginas: 4 },
         nota: "El driver existe pero sus funciones están vacías: no le va a llegar nada al equipo.",
     },
     {
         marca: "ZKTECO", rotulo: "ZKTeco", estado: "sin hacer", hace: [], hook: null,
+        documento: { titulo: "Driver ZKTeco", archivo: "/drivers/docs/zkteco.pdf", fecha: "1/12/2026", paginas: 4 },
         nota: "El driver existe pero sus funciones están vacías: no le va a llegar nada al equipo.",
     },
     {
@@ -179,6 +191,7 @@ export const SOPORTE: Soporte[] = [
          * no hay un equipo al que hablarle: es un RECEPTOR que nos habla a nosotros.
          */
         marca: "PARADOX", rotulo: "Paradox (central de alarma)", estado: "andando",
+        documento: { titulo: "Driver Paradox (central de alarma)", archivo: "/drivers/docs/paradox.pdf", fecha: "1/12/2026", paginas: 3 },
         hace: ["alarmas"],
         hook: { ruta: "TCP :10011 (ALARMAS_PUERTO_CMS)", como: "En el receptor IPC10: salida a automatización / CMS, apuntada a la IP de OmniAccess. También escucha SIA DC-09 en TCP y UDP :10010 para las centrales que lo hablan." },
         nota: "Las centrales Paradox con comunicador PCS/IP no hablan SIA DC-09: reportan a su receptor IPC10, y ese receptor le pasa los eventos al software de monitoreo. OmniAccess hace de software de monitoreo: escucha el puerto, contesta ACK a cada trama y traduce el Contact ID (lib-cms-salida). Entiende los tres formatos que saca el IPC10 —Sur-Gard MLR2-DG, Ademco CID-TCP y Ademco 685— y el lector es tolerante a propósito: Paradox no publica la trama exacta, así que se busca el bloque de cuenta, calificador, evento, grupo y zona esté donde esté, y cada trama cruda queda anotada para ajustarlo con la primera real. A la central NO se le manda nada: esto es de una sola mano.",
@@ -191,6 +204,7 @@ export const SOPORTE: Soporte[] = [
          * equipo al que ir a buscar: es el rastreador el que se conecta a nosotros.
          */
         marca: "GT06", rotulo: "Rastreadores GPS · GT06 (Concox y clones)", estado: "parcial",
+        documento: { titulo: "Driver Rastreadores GPS · GT06 (Concox y clones)", archivo: "/drivers/docs/gt06.pdf", fecha: "1/12/2026", paginas: 3 },
         hace: ["posicion", "comandos", "relé"],
         hook: {
             ruta: "TCP :1341 (GPS_PUERTO) — no es HTTP",
@@ -207,6 +221,7 @@ export const SOPORTE: Soporte[] = [
          * un equipo de verdad lo habló.
          */
         marca: "TELTONIKA", rotulo: "Rastreadores GPS · Teltonika (Codec 8 y 8E) — sin probar con un equipo", estado: "parcial",
+        documento: { titulo: "Driver Rastreadores GPS · Teltonika (Codec 8 y 8E)", archivo: "/drivers/docs/teltonika.pdf", fecha: "1/12/2026", paginas: 3 },
         hace: ["posicion"],
         hook: {
             ruta: "TCP :1341 (GPS_PUERTO) — el mismo que GT06",
@@ -222,6 +237,7 @@ export const SOPORTE: Soporte[] = [
          * visto, se vio en sus tramas; lo demás está marcado.
          */
         marca: "TOPFLY", rotulo: "Rastreadores GPS · TOPFLYtech OBD (TorchX, TLD)", estado: "parcial",
+        documento: { titulo: "Driver Rastreadores GPS · TOPFLYtech OBD (TorchX, TLD)", archivo: "/drivers/docs/topfly.pdf", fecha: "1/12/2026", paginas: 3 },
         hace: ["posicion"],
         hook: {
             ruta: "TCP :1341 (GPS_PUERTO) — el mismo que GT06",
