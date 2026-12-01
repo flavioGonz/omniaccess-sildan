@@ -551,9 +551,12 @@ const vivos = new Set();
  */
 async function abrirVivo(c, canal, flujo, alVideo, extra) {
     const orden = (estado, id) => `Method:GetParameterNames\r\nParameterName:Dahua.Device.Network.Monitor.${(extra && (extra.match(/^pn=(\w+);/) || [])[1]) || "General"}\r\nchannel:${canal - 1}\r\nstate:${estado}\r\nConnectionID:${id}\r\n${extra ? extra.replace(/^pn=\w+;/, "") : `stream:${flujo}`}\r\n`;
-    const su = (c.ociosas || []).find((x) => !x.s.destroyed && !x.ocupada && x.conexion);
+    // Cada conexión queda con el flujo (principal o secundario) del primer pedido que llevó: pedirle
+    // después el otro entrega el mismo de antes (medido el 1/12). Se reparten por flujo.
+    const libres = (c.ociosas || []).filter((x) => !x.s.destroyed && !x.ocupada && x.conexion);
+    const su = libres.find((x) => x.flujo === flujo) || libres.find((x) => x.flujo == null);
     if (!su) throw new Error("no le quedan conexiones libres para el video");
-    su.ocupada = true;
+    su.ocupada = true; su.flujo = flujo;
     try {
         su.alVideo = alVideo;
         const r = await c.f4(orden(1, su.conexion));
