@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Copy, Check, HardDrive, PlugZap, Radio } from "lucide-react";
+import { Copy, Check, HardDrive, PlugZap, Radio, Building2 } from "lucide-react";
 import { Girando as Loader2, IsotipoAnimado } from "@/components/brand/CargaOmni";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,7 +17,7 @@ import type { DatosP2P } from "./VistaP2P";
  *  · todavía no: se carga el grabador, OmniAccess le genera el ID y muestra qué poner en el equipo.
  * Después de guardar, el cajón se queda mirando hasta que el grabador llama y entra.
  */
-const NUEVO = "__nuevo";
+const NUEVO = "__nuevo", SIN = "__sin";
 
 export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
     /** El ID con el que el grabador se presentó; sin él, se genera uno al guardar. */
@@ -26,6 +26,10 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
     const libres = datos.grabadores.filter((g) => !g.idRegistro);
     const [quien, setQuien] = useState<string>(NUEVO);
     const [f, setF] = useState({ nombre: "", usuario: "admin", clave: "" });
+    /** El cliente de Intrusión: ninguno, uno que ya existe (su id) o uno nuevo (con nombre). */
+    const [cliente, setCliente] = useState<string>(SIN);
+    const [clienteNombre, setClienteNombre] = useState("");
+    const [avisoCliente, setAvisoCliente] = useState<string | null>(null);
     const [guardando, setGuardando] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [hecho, setHecho] = useState<{ deviceId: string; idRegistro: string } | null>(null);
@@ -35,11 +39,12 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
     const guardar = async () => {
         setGuardando(true); setError(null);
         try {
-            const cuerpo = quien === NUEVO ? { idRegistro: idPresentado || undefined, nombre: f.nombre, usuario: f.usuario, clave: f.clave } : { idRegistro: idPresentado || undefined, deviceId: quien };
+            const deCliente = cliente === NUEVO ? { clienteNuevo: clienteNombre.trim() } : cliente !== SIN ? { clienteId: cliente } : {};
+            const cuerpo = quien === NUEVO ? { idRegistro: idPresentado || undefined, nombre: f.nombre, usuario: f.usuario, clave: f.clave, ...deCliente } : { idRegistro: idPresentado || undefined, deviceId: quien, ...deCliente };
             const r = await fetch("/api/dahua/registro/alta", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(cuerpo) });
             const j = await r.json().catch(() => null);
             if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
-            setHecho({ deviceId: j.deviceId, idRegistro: j.idRegistro }); alCambiar();
+            setHecho({ deviceId: j.deviceId, idRegistro: j.idRegistro }); setAvisoCliente(j.avisoCliente || null); alCambiar();
         } catch (e: any) { setError(e?.message || "No se pudo asociar el grabador."); }
         finally { setGuardando(false); }
     };
@@ -56,7 +61,7 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
             {copiado === valor ? <Check size={14} className="tono-bien shrink-0" /> : <Copy size={13} className="shrink-0 text-muted-foreground" />}
         </button>
     );
-    const puedeGuardar = quien !== NUEVO || (!!f.nombre.trim() && !!f.usuario.trim() && !!f.clave);
+    const puedeGuardar = (quien !== NUEVO || (!!f.nombre.trim() && !!f.usuario.trim() && !!f.clave)) && (cliente !== NUEVO || !!clienteNombre.trim());
 
     return (
         <Cajon open onOpenChange={(o) => { if (!o && !guardando) alCerrar(); }}>
@@ -90,6 +95,19 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
                             <CajonCampo etiqueta="Clave del grabador" ayuda="Con ese usuario se entra por el canal. Si es incorrecta no se reintenta, para no bloquearlo."><Input type="password" value={f.clave} maxLength={128} autoComplete="new-password" onChange={(e) => setF({ ...f, clave: e.target.value })} /></CajonCampo>
                         </>) : <p className="text-[12.5px] text-muted-foreground">Se usan el usuario y la clave que ya tiene en su ficha.</p>}
                     </CajonSeccion>
+                    <CajonSeccion titulo="De qué cliente es" icono={Building2} ayuda="Para que sus eventos entren a la bandeja con su ficha y sus contactos.">
+                        <CajonCampo etiqueta="Cliente de Intrusión">
+                            <Select value={cliente} onValueChange={setCliente}>
+                                <SelectTrigger aria-label="Cliente"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value={SIN}>Lo asigno después</SelectItem>
+                                    {(datos.clientes || []).map((c) => <SelectItem key={c.id} value={c.id}>{c.nombre}</SelectItem>)}
+                                    <SelectItem value={NUEVO}>Un cliente nuevo…</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </CajonCampo>
+                        {cliente === NUEVO && <CajonCampo etiqueta="Nombre del cliente" ayuda="La dirección, los contactos y las directivas se completan en Intrusión → Clientes."><Input value={clienteNombre} maxLength={80} onChange={(e) => setClienteNombre(e.target.value)} /></CajonCampo>}
+                    </CajonSeccion>
                     {!idPresentado && <p className="text-[12.5px] text-muted-foreground leading-snug">Al asociar, OmniAccess le genera un ID y te muestra qué cargar en el grabador.</p>}
                 </>) : (<>
                     <CajonSeccion titulo="Cargá esto en el grabador" icono={PlugZap} ayuda="Red → Registro automático (Auto Register). Tocá un dato para copiarlo.">
@@ -99,6 +117,7 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
                             <Dato rotulo="ID del dispositivo" valor={hecho.idRegistro} />
                         </div>
                     </CajonSeccion>
+                    {avisoCliente && <p role="alert" className="chip-aviso rounded-md px-2.5 py-1.5 text-[12px]">El grabador quedó asociado, pero el cliente no: {avisoCliente}</p>}
                     <div role="status" className={cn("flex items-center gap-3 rounded-[10px] px-3 py-3", estado === "conectado" ? "chip-bien" : estado === "rechazo" ? "chip-mal" : "bg-muted/40")}>
                         {estado === "conectado" ? <Check size={18} className="shrink-0" /> : estado === "rechazo" ? <PlugZap size={18} className="shrink-0" /> : <IsotipoAnimado size={26} titulo="Esperando al grabador" />}
                         <div className="text-[13px] leading-snug">

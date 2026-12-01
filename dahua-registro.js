@@ -49,6 +49,9 @@ const desconocidos = new Map();
 /** Un inicio de sesión rechazado no se repite con la misma clave: el equipo bloquea al usuario. */
 const frenos = new Map();
 const subidas = { total: 0, ultima: null };
+/** Por grabador, aunque hoy no esté conectado: cuándo fue su último contacto y cuántas veces se cortó. */
+const historial = new Map();
+const anotarContacto = (deviceId, cortes = 0) => { const h = historial.get(deviceId) || { ultimo: null, cortes: 0 }; h.ultimo = Date.now(); h.cortes += cortes; historial.set(deviceId, h); };
 /**
  * El puerto está abierto a internet. Quien manda basura (no se presenta como grabador, o sube por
  * HTTP sin ser la IP de un grabador conectado) suma faltas; pasadas FALTAS_MAX en VENTANA_MS, esa
@@ -171,6 +174,10 @@ function alConectar(s) {
                 if (s.destroyed) return clearInterval(latido);
                 if (Date.now() - canal.ultimo > SILENCIO_MAX_MS) { dice(`${canal.nombre}: sin respuesta, se corta para que reconecte`); return s.destroy(); }
                 llamar("global.keepAlive", { timeout: 60 });
+                anotarContacto(canal.deviceId);
+                // La suscripción que no entró se vuelve a pedir; y el último contacto queda en la ficha del equipo.
+                if (!canal.suscrito) suscribir().catch(() => { });
+                if (!canal.guardado || Date.now() - canal.guardado > 60_000) { canal.guardado = Date.now(); prisma.device.updateMany({ where: { id: canal.deviceId }, data: { lastOnlinePush: new Date() } }).catch(() => { }); }
             }, LATIDO_MS);
             latido.unref();
             return;
@@ -221,7 +228,7 @@ function alConectar(s) {
     s.on("close", () => {
         clearTimeout(presentacion);
         for (const f of espera.values()) f({ result: false, error: { message: "se cortó el canal" } });
-        if (canal && canales.get(canal.deviceId) === canal) { canales.delete(canal.deviceId); if (canal.desde) dice(`${canal.nombre}: se cortó el canal`); }
+        if (canal && canales.get(canal.deviceId) === canal) { canales.delete(canal.deviceId); if (canal.desde) { anotarContacto(canal.deviceId, 1); dice(`${canal.nombre}: se cortó el canal`); } }
     });
     s.on("error", () => { });
 }
@@ -340,6 +347,8 @@ function estado() {
             const c = canales.get(deviceId); const vivo = !!c && !!c.desde && !c.s.destroyed;
             return {
                 deviceId, idRegistro, conectado: vivo, ip: c ? c.ip : null, desde: vivo ? new Date(c.desde).toISOString() : null,
+                ultimoContacto: vivo ? new Date(c.ultimo).toISOString() : (historial.get(deviceId) && historial.get(deviceId).ultimo ? new Date(historial.get(deviceId).ultimo).toISOString() : null),
+                cortes: (historial.get(deviceId) || { cortes: 0 }).cortes,
                 suscrito: vivo ? c.suscrito : false, eventos: c ? c.eventos : 0, ultimoEvento: c && c.ultimoEvento ? new Date(c.ultimoEvento).toISOString() : null,
                 rechazo: frenos.has(deviceId),
             };

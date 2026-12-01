@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyApiAuth, unauthorizedResponse, forbiddenResponse } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
+import { leerClientes } from "@/lib/bandeja";
 
 export const dynamic = "force-dynamic";
 const SIN_CACHE = { "Cache-Control": "no-store" } as const;
@@ -32,15 +33,22 @@ export async function GET(req: NextRequest) {
     const auth = await verifyApiAuth();
     if (!auth.authenticated) return unauthorizedResponse();
     if (auth.pantalla) return forbiddenResponse();
-    const [ajuste, estado, grabadores] = await Promise.all([
+    const [ajuste, estado, grabadores, clientes] = await Promise.all([
         leer(), servicio(),
-        prisma.device.findMany({ where: { deviceType: "NVR", brand: "DAHUA" }, select: { id: true, name: true }, orderBy: { name: "asc" } }).catch(() => []),
+        prisma.device.findMany({ where: { deviceType: "NVR", brand: "DAHUA" }, select: { id: true, name: true, ip: true, lastOnlinePush: true }, orderBy: { name: "asc" } }).catch(() => []),
+        leerClientes().catch(() => []),
     ]);
+    const clienteDe = new Map<string, { id: string; nombre: string; color: string }>();
+    for (const c of clientes) for (const g of c.grabadores) clienteDe.set(g, { id: c.id, nombre: c.nombre, color: c.color });
     const vivos = new Map<string, any>((estado?.equipos || []).map((e: any) => [e.deviceId, e]));
     const host = String(req.headers.get("x-forwarded-host") || req.headers.get("host") || "").split(":")[0];
     return NextResponse.json({
         ajuste, host, servicio: estado ? { corre: true, escuchando: !!estado.escuchando, puerto: estado.puerto, error: estado.error || null, subidas: estado.subidas?.total || 0 } : { corre: false, escuchando: false, puerto: null, error: null, subidas: 0 },
-        grabadores: grabadores.map((g) => { const v = vivos.get(g.id); return { id: g.id, nombre: g.name, idRegistro: ajuste.equipos[g.id] || "", sugerido: idSugerido(g.id), conectado: !!v?.conectado, ip: v?.ip || null, desde: v?.desde || null, eventos: v?.eventos || 0, ultimoEvento: v?.ultimoEvento || null, suscrito: !!v?.suscrito, rechazo: !!v?.rechazo }; }),
+        grabadores: grabadores.map((g) => { const v = vivos.get(g.id); return { id: g.id, nombre: g.name, idRegistro: ajuste.equipos[g.id] || "", sugerido: idSugerido(g.id), conectado: !!v?.conectado, ip: v?.ip || null, desde: v?.desde || null, eventos: v?.eventos || 0, ultimoEvento: v?.ultimoEvento || null, suscrito: !!v?.suscrito, rechazo: !!v?.rechazo,
+            // El último contacto: el del canal si el servicio lo tiene; si no, el que quedó en la ficha del equipo.
+            ultimoContacto: v?.ultimoContacto || (ajuste.equipos[g.id] && g.lastOnlinePush ? g.lastOnlinePush.toISOString() : null), cortes: v?.cortes || 0,
+            soloP2P: String(g.ip || "").startsWith("p2p:"), cliente: clienteDe.get(g.id) || null }; }),
+        clientes: clientes.map((c) => ({ id: c.id, nombre: c.nombre })),
         desconocidos: estado?.desconocidos || [],
         seguridad: { rechazadas: estado?.seguridad?.rechazadas || 0, bloqueadas: estado?.seguridad?.bloqueadas || [] },
     }, { headers: SIN_CACHE });

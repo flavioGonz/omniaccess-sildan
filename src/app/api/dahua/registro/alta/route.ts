@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "crypto";
 import { verifyApiAuth, unauthorizedResponse, forbiddenResponse } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
+import { leerClientes, guardarCliente } from "@/lib/bandeja";
 
 export const dynamic = "force-dynamic";
 const CLAVE = "DAHUA_REGISTRO";
@@ -49,5 +50,15 @@ export async function POST(req: NextRequest) {
     const valor = JSON.stringify({ activo: aj.activo !== false, puerto: Number(aj.puerto) >= 1024 ? Number(aj.puerto) : 7000, equipos });
     await prisma.setting.upsert({ where: { key: CLAVE }, update: { value: valor }, create: { key: CLAVE, value: valor } });
     await fetch(`${CONTROL}/releer`, { method: "POST", signal: AbortSignal.timeout(4000) }).catch(() => null);
-    return NextResponse.json({ ok: true, deviceId, idRegistro });
+    // El cliente de Intrusión, en el mismo paso: uno que ya existe, o uno nuevo con ese nombre.
+    let avisoCliente: string | null = null;
+    const clienteId = String(b?.clienteId ?? "").trim(), clienteNuevo = String(b?.clienteNuevo ?? "").trim().slice(0, 80);
+    if (clienteId || clienteNuevo) {
+        try {
+            const previo = clienteId ? (await leerClientes()).find((c) => c.id === clienteId) : null;
+            const r = previo ? await guardarCliente({ ...previo, grabadores: [...new Set([...previo.grabadores, deviceId])] }) : clienteNuevo ? await guardarCliente({ nombre: clienteNuevo, grabadores: [deviceId] }) : { ok: false, motivo: "Ese cliente ya no existe." };
+            if (!(r as any).ok) avisoCliente = (r as any).motivo || "No se pudo asignar el cliente.";
+        } catch { avisoCliente = "No se pudo asignar el cliente."; }
+    }
+    return NextResponse.json({ ok: true, deviceId, idRegistro, avisoCliente });
 }
