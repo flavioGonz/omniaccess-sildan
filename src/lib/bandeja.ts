@@ -24,7 +24,7 @@ import { getChannelMap } from "@/lib/nvr-resolve";
  * consulta por partes.
  */
 export type ContactoCliente = { nombre: string; telefono: string; rol: string };
-export type FichaCliente = { nombre: string; direccion: string; telefono: string; directivas: string; contactos: ContactoCliente[] };
+export type FichaCliente = { nombre: string; direccion: string; telefono: string; directivas: string; contactos: ContactoCliente[]; /** Dónde queda, para verlo en el mapa y mandar a alguien. */ geo?: { lat: number; lng: number } | null };
 export type ClienteGuardado = FichaCliente & { id: string; color: string; grabadores: string[]; areas: string[]; creado: string };
 export type ClienteBandeja = {
     id: string; nombre: string; color: string | null;
@@ -48,7 +48,9 @@ const ids = (v: unknown, max = 200) => (Array.isArray(v) ? [...new Set(v.filter(
 /** Lo que entra de afuera, recortado: nunca se guarda lo que mandó el navegador tal cual. */
 export function limpiarFicha(f: any): FichaCliente {
     const contactos = Array.isArray(f?.contactos) ? f.contactos.slice(0, 12).map((c: any) => ({ nombre: texto(c?.nombre, 80), telefono: texto(c?.telefono, 40), rol: texto(c?.rol, 60) })).filter((c: ContactoCliente) => c.nombre || c.telefono) : [];
-    return { nombre: texto(f?.nombre, 80), direccion: texto(f?.direccion, 160), telefono: texto(f?.telefono, 40), directivas: texto(f?.directivas, 2000), contactos };
+    const lat = Number(f?.geo?.lat), lng = Number(f?.geo?.lng);
+    const geo = f?.geo && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat: +lat.toFixed(6), lng: +lng.toFixed(6) } : null;
+    return { nombre: texto(f?.nombre, 80), direccion: texto(f?.direccion, 160), telefono: texto(f?.telefono, 40), directivas: texto(f?.directivas, 2000), contactos, geo };
 }
 export function limpiarCliente(c: any, id: string, creado: string): ClienteGuardado {
     const color = (COLORES_CLIENTE as readonly string[]).includes(c?.color) ? c.color : COLORES_CLIENTE[0];
@@ -119,7 +121,7 @@ export async function clientesDeLaBandeja(): Promise<{ clientes: ClienteBandeja[
         cuenta.set(cliente, (cuenta.get(cliente) || 0) + 1);
     }
     const clientes: ClienteBandeja[] = [
-        ...guardados.map((c) => ({ id: c.id, nombre: c.nombre, color: c.color, origen: "cargado" as const, sugerencia: null, equipos: cuenta.get(c.id) || 0, ficha: { nombre: c.nombre, direccion: c.direccion, telefono: c.telefono, directivas: c.directivas, contactos: c.contactos } })),
+        ...guardados.map((c) => ({ id: c.id, nombre: c.nombre, color: c.color, origen: "cargado" as const, sugerencia: null, equipos: cuenta.get(c.id) || 0, ficha: { nombre: c.nombre, direccion: c.direccion, telefono: c.telefono, directivas: c.directivas, contactos: c.contactos, geo: c.geo || null } })),
         ...[...cuenta.entries()].filter(([id]) => id.startsWith("auto:") || id === SIN_CLIENTE).map(([id, n]) => {
             if (id.startsWith("auto:area:")) { const a = areaPorId.get(id.slice(10)); return { id, nombre: a?.nombre || "Área", color: null, origen: "sugerido" as const, sugerencia: { area: id.slice(10) }, equipos: n, ficha: FICHA_VACIA }; }
             if (id.startsWith("auto:nvr:")) return { id, nombre: porId.get(id.slice(9))?.name || "Grabador", color: null, origen: "sugerido" as const, sugerencia: { grabador: id.slice(9) }, equipos: n, ficha: FICHA_VACIA };

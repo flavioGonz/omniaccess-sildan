@@ -45,7 +45,9 @@ function Seguir({ punto }: { punto: [number, number] | null }) {
     return null;
 }
 
-export default function MapaPunto({ punto, centro, alElegir, soloVer, alto = 280 }: {
+export default function MapaPunto({ punto, centro, alElegir, soloVer, alto = 280, leyenda = "Movelo hasta tu casa" }: {
+    /** Lo que se le dice a quien elige el punto. */
+    leyenda?: string;
     punto: [number, number] | null;
     /** Dónde abrir cuando todavía no hay punto: el centro del mapa del barrio. */
     centro: [number, number];
@@ -89,7 +91,7 @@ export default function MapaPunto({ punto, centro, alElegir, soloVer, alto = 280
 
             {!soloVer && (
                 <p className="pointer-events-none absolute inset-x-0 bottom-0 z-[1000] bg-gradient-to-t from-black/70 to-transparent px-3 pb-2 pt-6 text-center text-[12px] font-semibold text-white">
-                    Movelo hasta tu casa
+                    {leyenda}
                 </p>
             )}
         </div>

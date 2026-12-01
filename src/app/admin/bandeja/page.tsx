@@ -594,8 +594,9 @@ function Sitio({ c, cliente, eventos, alEditar }: { c: Caso; cliente: ClienteBan
                 ) : (
                     <div className="mt-2.5 flex flex-col gap-1.5 text-[12.5px]">
                         {f!.direccion && <span className="flex items-start gap-2"><MapPin size={13} className="mt-0.5 shrink-0 text-muted-foreground" /><span>{f!.direccion}</span></span>}
+                        {f!.geo && <a href={`https://www.google.com/maps/dir/?api=1&destination=${f!.geo.lat},${f!.geo.lng}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 font-semibold text-[var(--accion)]"><ArrowRight size={13} className="shrink-0" /> Cómo llegar</a>}
                         {f!.telefono && <span className="flex items-center gap-2"><Phone size={13} className="shrink-0 text-muted-foreground" /><a href={tel(f!.telefono)} className="font-semibold tabular-nums text-[var(--accion)]">{f!.telefono}</a></span>}
-                        {!f!.direccion && !f!.telefono && <span className="text-[12px] text-muted-foreground">Sin dirección ni teléfono cargados.</span>}
+                        {!f!.direccion && !f!.telefono && !f!.geo && <span className="text-[12px] text-muted-foreground">Sin dirección ni teléfono cargados.</span>}
                     </div>
                 )}
             </section>
