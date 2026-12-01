@@ -18,7 +18,8 @@ const crypto = require("crypto");
 const { PrismaClient } = require("@prisma/client");
 // Claves de los equipos cifradas en la base: se leen descifradas (lib-cifrado-datos, punto 5).
 const prisma = require("./lib-cifrado-datos").enPrisma(new PrismaClient());
-const { captureForDevice, captureViaNvr, captureViaGo2rtc } = require("./lib-intrusion-capture");
+const { captureForDevice, captureViaNvr, captureViaGo2rtc, guardarFichaEvento } = require("./lib-intrusion-capture");
+const retencion = require("./lib-retencion-intrusion");
 
 const md5 = (s) => crypto.createHash("md5").update(s).digest("hex");
 function parseWWW(h) {
@@ -210,8 +211,14 @@ async function onEvent(nvr, code, gtype, idx, data) {
         captureViaGo2rtc(camId, det.id)
             .then((p) => p || captureViaNvr(nvr, ch, det.id))
             .then((p) => p || (camDev ? captureForDevice(camDev, det.id) : null))
-            .then((p) => { if (p && global.io) global.io.emit("detection_snapshot", { id: det.id, snapshotPath: p }); avisar(p); })
-            .catch(() => avisar(null));
+            .then((p) => { if (p && global.io) global.io.emit("detection_snapshot", { id: det.id, snapshotPath: p }); avisar(p); return p; })
+            .catch(() => { avisar(null); return null; })
+            // La ficha del evento va al almacén, al lado de su foto (o sola, si no hubo foto).
+            .then((p) => guardarFichaEvento({
+                id: det.id, timestamp: det.timestamp, tipo: gtype, evento: code, clase,
+                camara: camName || null, deviceId: camId || null, grabador: nvr.name, grabadorId: nvr.id, canal: ch,
+                regla: detalles.regla, accion: detalles.accion, sentido: detalles.sentido, foto: p || null,
+            }));
     } catch (e) { console.error("[dahua-events] create:", e.message); }
 }
 
@@ -234,8 +241,19 @@ function retry(nvr) {
 
 const SELECCION = { id: true, ip: true, name: true, username: true, password: true, httpPort: true };
 
+/** El almacén de los eventos: que tenga su regla de días y no pase su tope (lib-retencion-intrusion). */
+async function cuidarAlmacen() {
+    try {
+        const r = await retencion.cuidarAlmacen(prisma);
+        for (const x of r.dicho) console.log(`[dahua-events] almacén: ${x}`);
+        console.log(`[dahua-events] almacén «${r.bucket}»: ${r.objetos} archivos, ${(r.bytes / 1e6).toFixed(1)} MB · se guarda ${r.dias} días, tope ${r.topeGb} GB`);
+    } catch (e) { console.log("[dahua-events] almacén: no se pudo revisar la retención:", e && e.message); }
+}
+let almacenCuidado = false;
+
 async function start(d) {
     if (d) deps = { ...deps, ...d };
+    if (!almacenCuidado) { almacenCuidado = true; setTimeout(cuidarAlmacen, 30_000).unref(); setInterval(cuidarAlmacen, 6 * 3600_000).unref(); }
     try {
         const nvrs = await prisma.device.findMany({ where: { deviceType: "NVR", brand: "DAHUA" }, select: SELECCION });
         if (!nvrs.length) { console.log("[dahua-events] sin NVR Dahua"); return; }
