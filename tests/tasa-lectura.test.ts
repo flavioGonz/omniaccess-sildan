@@ -119,3 +119,9 @@ test("interiores: «ve la chapa pero no la lee» compara ráfagas con ráfagas, 
     const v = vieja.find((x) => x.titulo === "Ve la chapa pero no la lee");
     assert.ok(v); assert.match(v!.detalle, /900 recortes descartados/); assert.doesNotMatch(v!.detalle, /ráfagas sin lectura/);
 });
+test("interiores: con las dos cuentas mezcladas, «ve la chapa pero no la lee» sigue con la regla de antes", () => {
+    // Lo visto en el lab a los 8 minutos del cambio: 293 ráfagas viejas, 2 nuevas con 1 fallida.
+    const s = sugerencias({ metodo: "omnivision", total: 295, read: 36, ratePct: 12.2, horas: horas(() => [12, 1]), rafagas: 295, vacias: 0, releidas: 0, fallidas: 1, sinDesglose: 293, descartes: 280 });
+    const v = s.find((x) => x.titulo === "Ve la chapa pero no la lee");
+    assert.ok(v, "no se pierde el aviso por tener dos ráfagas nuevas"); assert.match(v!.detalle, /280 recortes descartados/);
+});

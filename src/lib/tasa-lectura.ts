@@ -107,7 +107,9 @@ export function sugerencias(c: CamaraMedida): Sugerencia[] {
            sin lectura confiable contra 12 leídas» y eran 81 recortes. */
         const arreglo = "Acercar o cerrar el encuadre (la chapa debería medir 130 px o más) y usar el flujo principal.";
         if (c.ratePct != null && c.ratePct < TASA_AVISO) {
-            if (c.fallidas != null && conDesglose > 0) { if (c.fallidas > c.read) out.push({ gravedad: "aviso", titulo: "Ve la chapa pero no la lee", detalle: `En ${c.fallidas} ráfagas había algo parecido a una chapa y no se llegó a leer, contra ${c.read} leídas. ${arreglo}` }); }
+            // La regla nueva sólo cuando TODO el período tiene desglose: con ráfagas de las dos cuentas
+            // mezcladas, las fallidas son de una parte y las leídas de las dos, y no se pueden comparar.
+            if (c.fallidas != null && conDesglose > 0 && !(c.sinDesglose ?? 0)) { if (c.fallidas > c.read) out.push({ gravedad: "aviso", titulo: "Ve la chapa pero no la lee", detalle: `En ${c.fallidas} ráfagas había algo parecido a una chapa y no se llegó a leer, contra ${c.read} leídas. ${arreglo}` }); }
             else if ((c.descartes ?? 0) > c.read) out.push({ gravedad: "aviso", titulo: "Ve la chapa pero no la lee", detalle: `${c.descartes} recortes descartados por no llegar a una lectura confiable, contra ${c.read} lecturas. ${arreglo}` });
         }
     } else {
