@@ -550,7 +550,7 @@ const vivos = new Set();
  * `flujo`: 0 principal, 1 secundario. Devuelve cómo cortarlo.
  */
 async function abrirVivo(c, canal, flujo, alVideo, extra) {
-    const orden = (estado, id) => `Method:GetParameterNames\r\nParameterName:Dahua.Device.Network.Monitor.General\r\nchannel:${canal - 1}\r\nstate:${estado}\r\nConnectionID:${id}\r\n${extra || `stream:${flujo}`}\r\n`;
+    const orden = (estado, id) => `Method:GetParameterNames\r\nParameterName:Dahua.Device.Network.Monitor.${(extra && (extra.match(/^pn=(\w+);/) || [])[1]) || "General"}\r\nchannel:${canal - 1}\r\nstate:${estado}\r\nConnectionID:${id}\r\n${extra ? extra.replace(/^pn=\w+;/, "") : `stream:${flujo}`}\r\n`;
     const su = (c.ociosas || []).find((x) => !x.s.destroyed && !x.ocupada && x.conexion);
     if (!su) throw new Error("no le quedan conexiones libres para el video");
     su.ocupada = true;
