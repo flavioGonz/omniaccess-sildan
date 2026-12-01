@@ -66,12 +66,16 @@ async function captureViaNvr(nvr, canal, detId) {
     try {
         if (!nvr || !nvr.ip || !(canal > 0)) return null;
         const host = String(nvr.ip).replace(/^https?:\/\//, "").split("/")[0].split(":")[0];
-        const buf = await getBinary(host, `/cgi-bin/snapshot.cgi?channel=${canal}`, nvr.username || "admin", nvr.password || "", 9000, Number(nvr.httpPort) || 80);
-        if (!buf || buf.length < 1000 || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+        const esJpeg = (b) => !!b && b.length >= 1000 && b[0] === 0xff && b[1] === 0xd8;
+        const pedir = () => getBinary(host, `/cgi-bin/snapshot.cgi?channel=${canal}`, nvr.username || "admin", nvr.password || "", 15000, Number(nvr.httpPort) || 80);
+        // Un segundo intento: con varios eventos juntos el grabador a veces no contesta el primero.
+        let buf = await pedir();
+        if (!esJpeg(buf)) buf = await pedir();
+        if (!esJpeg(buf)) { console.log(`[captura] ${nvr.name || host} canal ${canal}: el grabador no dio la foto (${buf ? buf.length + " bytes" : "sin respuesta"})`); return null; }
         const p = await uploadToS3(buf, `${detId}.jpg`, "image/jpeg", "intrusion");
         await prisma.detection.update({ where: { id: detId }, data: { snapshotPath: p } }).catch(() => {});
         return p;
-    } catch (e) { return null; }
+    } catch (e) { console.log(`[captura] canal ${canal}: ${e && e.message}`); return null; }
 }
 
 module.exports = { captureForDevice, captureViaNvr };
