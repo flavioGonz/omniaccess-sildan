@@ -182,7 +182,8 @@ function alConectar(s) {
             let j = null; try { j = JSON.parse((hayBin ? cuerpo.subarray(0, largoJson) : cuerpo).toString("utf8").replace(/[\n\0]+$/, "")); } catch { return; }
             if (hayBin) j.binario = cuerpo.subarray(largoJson).toString("base64");
             if (j.method === "client.notifyEventStream") { for (const e of (j.params && j.params.eventList) || []) alEvento(canal, e); return; }
-            const f = j.id != null ? espera.get(j.id) : null; if (f) { espera.delete(j.id); f(j); }
+            const f = j.id != null && !j.method ? espera.get(j.id) : null; if (f) { espera.delete(j.id); f(j); return; }
+            if (j.method) alAviso(canal, j);
         }
     }
 
@@ -234,6 +235,17 @@ function alEvento(canal, e) {
     const r = http.request(`${WEBHOOKS}/internal/dahua-evento`, { method: "POST", headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(cuerpo) }, timeout: 8000 }, (x) => x.resume());
     r.on("error", (err) => dice(`no se pudo pasar el evento a webhooks: ${err.message}`)); r.on("timeout", () => r.destroy());
     r.end(cuerpo);
+}
+
+/** Lo que el equipo manda por su cuenta y no es un evento de la suscripción (p. ej. la foto del evento). Se anota para estudiarlo. */
+const avisos = [];
+function alAviso(canal, j) {
+    const bin = j.binario ? Buffer.from(j.binario, "base64") : null;
+    const a = { al: new Date().toISOString(), equipo: canal && canal.nombre, metodo: j.method, params: JSON.stringify(j.params || null).slice(0, 1500), bytes: bin ? bin.length : 0, archivo: null };
+    if (bin && bin.length > 500) {
+        try { fs.mkdirSync(DIR_SUBIDAS, { recursive: true }); const jpg = bin.indexOf(Buffer.from([0xff, 0xd8, 0xff])); a.archivo = `aviso-${Date.now()}.${jpg >= 0 ? "jpg" : "bin"}`; fs.writeFileSync(path.join(DIR_SUBIDAS, a.archivo), jpg > 0 ? bin.subarray(jpg) : bin); } catch { }
+    }
+    avisos.push(a); if (avisos.length > 60) avisos.shift();
 }
 
 function guardarSubida(linea, cabeza, cuerpo, ip) {
@@ -344,6 +356,7 @@ http.createServer((q, r) => {
     const de = String(q.socket.remoteAddress || "");
     if (!(de === "127.0.0.1" || de === "::1" || de === "::ffff:127.0.0.1")) return fin(403, {});
     if (q.method === "GET" && q.url === "/estado") return fin(200, estado());
+    if (q.method === "GET" && q.url === "/avisos") return fin(200, avisos);
     if (q.method === "POST" && q.url === "/releer") { acomodar().then(() => fin(200, estado())); return; }
     if (q.method === "POST" && q.url === "/rpc") {
         let b = ""; q.on("data", (d) => { b += d; if (b.length > 2e6) q.destroy(); });
