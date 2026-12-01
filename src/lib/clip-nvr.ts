@@ -261,14 +261,14 @@ async function cortarPorHttpDahua(conn: NvrConn, ch: string, startMs: number, du
         // Por P2P si el grabador lo tiene (1/12): se lee de su disco por el canal que él abrió, sin llegar
         // al sitio. `startMs` ya viene corrido a la hora del grabador y el servicio de registro hace su
         // propia cuenta: se le pasa el instante sin correr.
-        let listo = false;
+        let listo = false, sobra = 0;
         const { videoPorRegistro, grabacionPorRegistro } = await import("@/lib/registro-video");
         const soloP2P = String(conn.ip).startsWith("p2p:");
         if (conn.nvrId && await videoPorRegistro(conn.nvrId, soloP2P)) {
             const { relojDelGrabador } = await import("@/lib/reloj-grabador");
             const nuestro = startMs - (await relojDelGrabador(conn.nvrId).catch(() => 0)) * 1000;
             const g = await grabacionPorRegistro(conn.nvrId, ch, nuestro, nuestro + durSeg * 1000, AbortSignal.timeout(Math.max(30000, topeMs)));
-            if ("cuerpo" in g) { const b = Buffer.from(await new Response(g.cuerpo).arrayBuffer()); if (b.length >= 2000) { fs.writeFileSync(tmp, b); listo = true; } }
+            if ("cuerpo" in g) { const b = Buffer.from(await new Response(g.cuerpo).arrayBuffer()); if (b.length >= 2000) { fs.writeFileSync(tmp, b); listo = true; if (g.inicioMs != null && nuestro - g.inicioMs >= 1000) sobra = Math.min(30, (nuestro - g.inicioMs) / 1000); } }
         }
         if (!listo) {
             if (soloP2P) return false;
@@ -289,7 +289,8 @@ async function cortarPorHttpDahua(conn: NvrConn, ch: string, startMs: number, du
         } else if (o.hevcOk) {
             args = ["-f", "dhav", "-i", tmp, "-t", String(durSeg), "-an", "-c:v", "copy", "-tag:v", "hvc1", "-movflags", "+faststart", "-y", cache];
         } else {
-            args = [...rapido, "-i", tmp, "-t", String(durSeg), "-an", "-vf", `scale=-2:${alto}:flags=fast_bilinear`, ...x264, "-movflags", "+faststart", "-y", cache];
+            // Lo que el corte trajo de más al principio se descarta: el clip arranca donde se pidió y el instante del evento cae donde se espera.
+            args = [...rapido, "-i", tmp, ...(sobra ? ["-ss", sobra.toFixed(2)] : []), "-t", String(durSeg), "-an", "-vf", `scale=-2:${alto}:flags=fast_bilinear`, ...x264, "-movflags", "+faststart", "-y", cache];
         }
         const ok = await new Promise<boolean>((resolve) => {
             const ff = spawn("ffmpeg", ["-v", "error", ...args], { stdio: ["ignore", "ignore", "ignore"] });

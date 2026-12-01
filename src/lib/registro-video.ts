@@ -36,11 +36,13 @@ export async function videoPorRegistro(nvrId: string | null | undefined, soloP2P
 export const vivoPorRegistro = (nvrId: string, ch: number, hd: boolean) => `${REGISTRO}/vivo/${nvrId}/${ch}/${hd ? 0 : 1}`;
 
 /** La grabación de un canal entre dos instantes (hora NUESTRA: el servicio la pasa a la del equipo). Devuelve el flujo DHAV. */
-export async function grabacionPorRegistro(nvrId: string, ch: number | string, desdeMs: number, hastaMs: number, senal?: AbortSignal): Promise<{ cuerpo: ReadableStream<Uint8Array>; codec: string } | { motivo: "sin-grabacion" | "nvr-no-responde"; detalle: string }> {
+export async function grabacionPorRegistro(nvrId: string, ch: number | string, desdeMs: number, hastaMs: number, senal?: AbortSignal): Promise<{ cuerpo: ReadableStream<Uint8Array>; codec: string; inicioMs: number | null } | { motivo: "sin-grabacion" | "nvr-no-responde"; detalle: string }> {
     try {
         const r = await fetch(`${REGISTRO}/grabacion/${nvrId}/${ch}?desde=${Math.floor(desdeMs)}&hasta=${Math.floor(hastaMs)}`, { cache: "no-store", signal: senal });
         if (!r.ok || !r.body) { const j: any = await r.json().catch(() => null); return { motivo: r.status === 404 ? "sin-grabacion" : "nvr-no-responde", detalle: j?.error || `el servicio de registro contestó ${r.status}` }; }
-        return { cuerpo: r.body, codec: r.headers.get("x-codec") || "" };
+        // El corte arranca en un cuadro clave, que puede ser anterior a lo pedido (hasta varios segundos en cámaras con pocos cuadros clave).
+        const ini = Number(r.headers.get("x-inicio-ms"));
+        return { cuerpo: r.body, codec: r.headers.get("x-codec") || "", inicioMs: Number.isFinite(ini) && ini > 0 ? ini : null };
     } catch (e: any) { return { motivo: "nvr-no-responde", detalle: e?.message || "el servicio de registro no contestó" }; }
 }
 
