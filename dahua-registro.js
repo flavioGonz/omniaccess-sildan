@@ -105,6 +105,24 @@ function grabadorDe(idRegistro) {
     return null;
 }
 
+/**
+ * Al entrar, el grabador abre de golpe una conexión de más por canal, y las que nadie reclama las
+ * cierra al minuto (medido el 1/12: 65 a los 25 s, 1 a los dos minutos: la única usada). Así que se
+ * reclaman todas apenas llegan: se le pide un número de conexión y se lo ata a esa conexión. Quedan
+ * listas para llevar el vivo de un canal cada una.
+ */
+const PASIVA = "Method:AddObject\r\nParameterName:Dahua.Device.Network.ControlConnection.Passive\r\nConnectProtocol:0\r\n";
+function atarSub(c, su, intento = 0) {
+    c.atando = (c.atando || Promise.resolve()).then(async () => {
+        if (su.s.destroyed || su.conexion || c.s.destroyed) return;
+        if (!c.sesion) { if (intento < 30) setTimeout(() => atarSub(c, su, intento + 1), 500).unref(); return; }
+        const r = await c.f4(PASIVA); const id = (r.match(/ConnectionID:(\d+)/) || [])[1];
+        if (!/FaultCode:OK/.test(r) || !id) return;
+        const a = await su.f4(`Method:GetParameterNames\r\nParameterName:Dahua.Device.Network.ControlConnection.AckSubChannel\r\nSessionID:${c.sesion}\r\nConnectionID:${id}\r\n`);
+        if (/FaultCode:OK/.test(a)) su.conexion = id; else su.s.destroy();
+    }).catch(() => { });
+}
+
 function alConectar(s) {
     const ip = String(s.remoteAddress || "").replace(/^::ffff:/, "");
     const de = `${ip}:${s.remotePort}`;
@@ -175,7 +193,7 @@ function alConectar(s) {
         // canal principal (ociosas) para atarles un flujo cuando haga falta.
         if (previo && !previo.s.destroyed) {
             paso = "quieto"; subDe = previo; s.setKeepAlive(true, 30_000);
-            (previo.ociosas = previo.ociosas || []).push(sub);
+            (previo.ociosas = previo.ociosas || []).push(sub); atarSub(previo, sub);
             s.once("close", () => { previo.ociosas = (previo.ociosas || []).filter((x) => x !== sub); });
             return;
         }
@@ -531,32 +549,21 @@ const vivos = new Set();
  * mandar por ahí el canal (Monitor.General). El video llega en tramas 0xBC con cuadros DHAV.
  * `flujo`: 0 principal, 1 secundario. Devuelve cómo cortarlo.
  */
-async function abrirVivo(c, canal, flujo, alVideo) {
-    const orden = (estado, id) => `Method:GetParameterNames\r\nParameterName:Dahua.Device.Network.Monitor.General\r\nchannel:${canal - 1}\r\nstate:${estado}\r\nConnectionID:${id}\r\nstream:${flujo}\r\n`;
-    let ultimo = "no le quedan conexiones libres para el video";
-    for (let intento = 0; intento < 3; intento++) {
-        const su = (c.ociosas || []).find((x) => !x.s.destroyed && !x.ocupada); if (!su) break;
-        su.ocupada = true;
-        try {
-            if (!su.conexion) {
-                const r = await c.f4("Method:AddObject\r\nParameterName:Dahua.Device.Network.ControlConnection.Passive\r\nConnectProtocol:0\r\n");
-                const id = (r.match(/ConnectionID:(\d+)/) || [])[1];
-                if (!/FaultCode:OK/.test(r) || !id) throw new Error("el equipo no dio una conexión para el video");
-                const a = await su.f4(`Method:GetParameterNames\r\nParameterName:Dahua.Device.Network.ControlConnection.AckSubChannel\r\nSessionID:${c.sesion}\r\nConnectionID:${id}\r\n`);
-                if (!/FaultCode:OK/.test(a)) { su.s.destroy(); throw new Error("la conexión de video no respondió"); }
-                su.conexion = id;
-            }
-            su.alVideo = alVideo;
-            const r = await c.f4(orden(1, su.conexion));
-            if (!/FaultCode:OK/.test(r)) throw new Error("el equipo no entrega ese canal en vivo");
-            const v = { deviceId: c.deviceId, canal, flujo, desde: Date.now() }; vivos.add(v);
-            let cortado = false;
-            const cortar = () => { if (cortado) return; cortado = true; vivos.delete(v); su.alVideo = null; c.f4(orden(0, su.conexion)).then(() => { su.ocupada = false; }); };
-            su.s.once("close", cortar); c.s.once("close", cortar);
-            return { cortar, alCerrarse: (f) => { su.s.once("close", f); c.s.once("close", f); } };
-        } catch (e) { ultimo = e.message; su.alVideo = null; su.ocupada = false; }
-    }
-    throw new Error(ultimo);
+async function abrirVivo(c, canal, flujo, alVideo, extra) {
+    const orden = (estado, id) => `Method:GetParameterNames\r\nParameterName:Dahua.Device.Network.Monitor.General\r\nchannel:${canal - 1}\r\nstate:${estado}\r\nConnectionID:${id}\r\n${extra || `stream:${flujo}`}\r\n`;
+    const su = (c.ociosas || []).find((x) => !x.s.destroyed && !x.ocupada && x.conexion);
+    if (!su) throw new Error("no le quedan conexiones libres para el video");
+    su.ocupada = true;
+    try {
+        su.alVideo = alVideo;
+        const r = await c.f4(orden(1, su.conexion));
+        if (!/FaultCode:OK/.test(r)) throw new Error("el equipo no entrega ese canal en vivo");
+        const v = { deviceId: c.deviceId, canal, flujo, desde: Date.now() }; vivos.add(v);
+        let cortado = false;
+        const cortar = () => { if (cortado) return; cortado = true; vivos.delete(v); su.alVideo = null; c.f4(orden(0, su.conexion)).then(() => { su.ocupada = false; }); };
+        su.s.once("close", cortar); c.s.once("close", cortar);
+        return { cortar, alCerrarse: (f) => { su.s.once("close", f); c.s.once("close", f); } };
+    } catch (e) { su.alVideo = null; su.ocupada = false; throw e; }
 }
 
 /**
@@ -632,7 +639,7 @@ function estado() {
                 ultimoContacto: vivo ? new Date(c.ultimo).toISOString() : (historial.get(deviceId) && historial.get(deviceId).ultimo ? new Date(historial.get(deviceId).ultimo).toISOString() : null),
                 cortes: (historial.get(deviceId) || { cortes: 0 }).cortes,
                 suscrito: vivo ? c.suscrito : false, fotos: vivo ? !!c.fotos : false, eventos: c ? c.eventos : 0, ultimoEvento: c && c.ultimoEvento ? new Date(c.ultimoEvento).toISOString() : null,
-                rechazo: frenos.has(deviceId), paraVideo: vivo ? (c.ociosas || []).filter((x) => !x.s.destroyed).length : 0,
+                rechazo: frenos.has(deviceId), paraVideo: vivo ? (c.ociosas || []).filter((x) => !x.s.destroyed && x.conexion).length : 0, sinAtar: vivo ? (c.ociosas || []).filter((x) => !x.s.destroyed && !x.conexion).length : 0,
             };
         }),
         desconocidos: [...desconocidos.values()].filter((d) => ahora - d.visto < 15 * 60_000 && !grabadorDe(d.id)).map((d) => ({ id: d.id, ip: d.ip, visto: new Date(d.visto).toISOString() })),
@@ -667,7 +674,8 @@ http.createServer((q, r) => {
         });
         const cerrar = () => { if (cerrado) return; cerrado = true; if (v) v.cortar(); try { r.end(); } catch { } };
         q.on("close", cerrar); r.on("close", cerrar);
-        abrirVivo(c, Number(mv[2]), Number(mv[3]), partir).then((x) => { v = x; if (cerrado) x.cortar(); else x.alCerrarse(cerrar); setTimeout(() => { if (!arranco) { if (!cabeza) fin(504, { error: "el canal no mandó video" }); cerrar(); } }, 12_000).unref(); })
+        const extra = process.env.DAHUA_REGISTRO_PRUEBAS ? ((mv[4] || "").match(/extra=([^&]+)/) || [])[1] : null;
+        abrirVivo(c, Number(mv[2]), Number(mv[3]), partir, extra ? decodeURIComponent(extra) : null).then((x) => { v = x; if (cerrado) x.cortar(); else x.alCerrarse(cerrar); setTimeout(() => { if (!arranco) { if (!cabeza) fin(504, { error: "el canal no mandó video" }); cerrar(); } }, 12_000).unref(); })
             .catch((e) => { if (!cabeza) fin(503, { error: e.message }); cerrado = true; });
         return;
     }
