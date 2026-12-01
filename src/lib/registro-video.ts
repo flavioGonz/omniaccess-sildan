@@ -54,3 +54,33 @@ export async function tramosPorRegistro(nvrId: string, ch: number, desdeMs: numb
         const j: any = await r.json(); return Array.isArray(j?.tramos) ? j.tramos : null;
     } catch { return null; }
 }
+
+/**
+ * Las reglas de analítica PRENDIDAS de un canal, leídas por el canal de registro: las líneas de cruce
+ * y las zonas, en porcentaje de la imagen (0–100, desde arriba a la izquierda). En este grabador las
+ * reglas de la cámara están en `RemoteVideoAnalyseRule` (las propias del grabador, en
+ * `VideoAnalyseRule`): se leen las dos. null si el grabador no está conectado por P2P.
+ */
+type Punto = { x: number; y: number };
+export async function reglasPorRegistro(nvrId: string, ch: number): Promise<{ lines: Punto[][]; fields: Punto[][] } | null> {
+    const leer = async (nombre: string): Promise<any[] | null> => {
+        try {
+            const r = await fetch(`${REGISTRO}/rpc`, { method: "POST", body: JSON.stringify({ deviceId: nvrId, method: "configManager.getConfig", params: { name: `${nombre}[${ch - 1}]` } }), cache: "no-store", signal: AbortSignal.timeout(8000) });
+            if (!r.ok) return null;
+            const j: any = await r.json(); const t = j?.params?.table;
+            return Array.isArray(t) ? (Array.isArray(t[0]) ? t[0] : t) : [];
+        } catch { return null; }
+    };
+    const [remotas, propias] = await Promise.all([leer("RemoteVideoAnalyseRule"), leer("VideoAnalyseRule")]);
+    if (remotas == null && propias == null) return null;
+    const pct = (p: any): Punto | null => (Array.isArray(p) && Number.isFinite(+p[0]) && Number.isFinite(+p[1]) ? { x: Math.max(0, Math.min(100, (+p[0] / 8191) * 100)), y: Math.max(0, Math.min(100, (+p[1] / 8191) * 100)) } : null);
+    const lines: Punto[][] = [], fields: Punto[][] = [];
+    for (const regla of [...(remotas || []), ...(propias || [])]) {
+        if (!regla || regla.Enable === false) continue;
+        const l = (regla.Config?.DetectLine || []).map(pct).filter(Boolean) as Punto[];
+        const z = (regla.Config?.DetectRegion || []).map(pct).filter(Boolean) as Punto[];
+        if (l.length >= 2) lines.push(l);
+        if (z.length >= 3) fields.push(z);
+    }
+    return { lines, fields };
+}

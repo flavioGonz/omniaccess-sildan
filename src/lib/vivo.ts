@@ -33,8 +33,19 @@ export function montarVivo(video: HTMLVideoElement, deviceId: string, intentos =
         video.play().catch(() => { });
     };
     const alFallar = () => {
-        // Un H.265 que el navegador dijo aceptar pero no pudo mostrar: el resto de la sesión, H.264.
-        if (video.src.includes("h265")) { olvidarH265(); src = srcVivo(deviceId, calidad); }
+        /*
+         * Un H.265 que el navegador dijo aceptar pero no pudo DECODIFICAR: el resto de la sesión, H.264.
+         * Sólo si fue eso (1/12). Antes cualquier falla —también un 500 del servidor porque la cámara
+         * tardó en dar su primer cuadro— hacía olvidar el H.265 para toda la sesión, y desde ahí todo
+         * el vivo se pedía convertido: más lento, y en las cámaras de pocos cuadros no arranca nunca
+         * (el 500 que se veía en la bandeja). Si la falla no fue de decodificación se reintenta igual,
+         * y recién en el último intento se prueba convertido, para este video nada más.
+         */
+        const decodificando = video.error?.code === 3;
+        if (video.src.includes("h265")) {
+            if (decodificando) { olvidarH265(); src = srcVivo(deviceId, calidad); }
+            else if (restantes <= 1) src = src.replace("video=h264,h265", "video=h264");
+        }
         if (restantes-- <= 0) return;
         temporizador = setTimeout(() => { if (video.isConnected) arrancar(); }, 1400);
     };

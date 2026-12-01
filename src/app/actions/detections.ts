@@ -202,6 +202,14 @@ export async function getAnalyticsGeometryBatch(ids: string[], fresco = false, r
                 // Canal detrás de una NVR Dahua: leer IVS por configManager (ya viene en 0–1000)
                 const cam = await resolveForCamera(d.id);
                 if (cam && String((cam.nvr as any).brand).toUpperCase() === "DAHUA") {
+                    // Por el canal de registro primero (1/12): trae TODAS las reglas prendidas, y las de la
+                    // cámara, que el pedido por HTTP no veía (por eso el monitor no dibujaba nada en estos canales).
+                    if (cam.nvr.nvrId) {
+                        const { reglasPorRegistro } = await import("@/lib/registro-video");
+                        const p2p = await reglasPorRegistro(cam.nvr.nvrId, cam.ch);
+                        if (p2p && (p2p.lines.length || p2p.fields.length)) { store({ supported: true, line: p2p.lines[0] || [], field: p2p.fields[0] || [], lines: p2p.lines, fields: p2p.fields }); return; }
+                        if (String(cam.nvr.ip).startsWith("p2p:")) { if (p2p) store(empty); return; }
+                    }
                     const r = await readDahuaIvs({ ip: cam.nvr.ip, user: cam.nvr.user, pass: cam.nvr.pass }, cam.ch);
                     store((r.line.length || r.field.length)
                         ? { supported: true, line: r.line.map(camToScreen), field: r.field.map(camToScreen) }
