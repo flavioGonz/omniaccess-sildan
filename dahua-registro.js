@@ -345,7 +345,7 @@ async function leerGrabacion(c, canal, instanteMs, bytesMax) {
 /** El primer cuadro de un tramo de grabación, como JPEG (ffmpeg entiende el contenedor de Dahua). */
 function cuadroDe(dav) {
     return new Promise((ok, mal) => {
-        const f = require("child_process").spawn("ffmpeg", ["-v", "error", "-f", "dhav", "-i", "pipe:0", "-frames:v", "1", "-vf", "scale='min(1920,iw)':-2", "-q:v", "4", "-f", "image2", "pipe:1"], { stdio: ["pipe", "pipe", "ignore"] });
+        const f = require("child_process").spawn("ffmpeg", ["-v", "error", "-skip_frame", "nokey", "-f", "dhav", "-i", "pipe:0", "-frames:v", "1", "-vf", "scale='min(1920,iw)':-2", "-q:v", "4", "-f", "image2", "pipe:1"], { stdio: ["pipe", "pipe", "ignore"] });
         const sal = []; const t = setTimeout(() => { f.kill("SIGKILL"); }, 20_000);
         f.stdout.on("data", (d) => sal.push(d));
         f.on("error", (e) => { clearTimeout(t); mal(e); });
@@ -407,7 +407,9 @@ async function fotoPorCanal(deviceId, canal, instanteMs) {
         // La grabación va unos segundos atrás del evento: si todavía no llegó, se espera y se reintenta.
         let ultimo = null;
         for (let i = 0; i < 4; i++) {
-            try { return await cuadroDe(await leerGrabacion(c, canal, instanteMs, 3_000_000)); }
+            // Se arranca unos segundos antes y se toma el primer cuadro CLAVE: uno que depende de otros
+            // que no se leyeron sale como una mancha rosa (1/12, canal 11).
+            try { return await cuadroDe(await leerGrabacion(c, canal, instanteMs - 3000, 5_000_000)); }
             catch (e) { ultimo = e; if (!/todavía no llega|sacar un cuadro/.test(e.message)) throw e; await new Promise((r) => setTimeout(r, 4000)); }
         }
         throw ultimo;

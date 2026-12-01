@@ -115,7 +115,9 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
     const [silencio, setSilencio] = useSilencioAvisos();
     const [resolviendo, setResolviendo] = useState<string | null>(null);
     const [snapshots, setSnapshots] = useState<Record<string, string>>({});
-    const enMonitor = pathname?.startsWith("/admin/monitor-intrusion");
+    // En el monitor y en la bandeja de eventos los avisos sobran: la pantalla YA es la cola, y encima
+    // tapaban los botones de decidir (1/12).
+    const enMonitor = pathname?.startsWith("/admin/monitor-intrusion") || pathname?.startsWith("/admin/bandeja");
     /**
      * Pared: lo que alguien cerró a mano. Una pantalla de pared no decide, pero tampoco puede
      * quedar tapada: el 9/10 una intrusión confirmada hacía 22 minutos cubría el monitor

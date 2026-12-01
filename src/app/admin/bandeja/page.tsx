@@ -461,10 +461,10 @@ function Escenario({ c, modo, setModo, cliente, ocupado, ahora, nota, setNota, a
 
             {/* La imagen ocupa todo lo que queda: es lo que hay que mirar. */}
             <div className="flex-1 min-h-0 px-5">
-                <div className="sombra-captura relative h-full w-full rounded-[14px] overflow-hidden bg-black">
+                <div className="sombra-captura relative h-full w-full rounded-[14px] overflow-hidden bg-muted dark:bg-black">
                     {modo === "evento" && <VistaEvento e={e} alAbrir={() => alAbrir(e)} />}
                     {modo === "vivo" && e.deviceId && <VistaVivo deviceId={e.deviceId} />}
-                    {modo === "grabacion" && e.deviceId && <GrabacionVisor deviceId={e.deviceId} camara={e.camara} instanteMs={new Date(e.ts).getTime()} poster={fotoDe(e.foto, 960)} />}
+                    {modo === "grabacion" && e.deviceId && <GrabacionVisor deviceId={e.deviceId} camara={e.camara} instanteMs={new Date(e.ts).getTime()} poster={fotoDe(e.foto, 960)} entrada="simple" />}
                 </div>
             </div>
 
@@ -526,7 +526,7 @@ function VistaEvento({ e, alAbrir }: { e: Evento; alAbrir: () => void }) {
         <button type="button" onClick={alAbrir} className="group absolute inset-0 block w-full" aria-label="Abrir la ficha de la detección">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {foto && ok ? <img key={foto} src={foto} alt="" className="absolute inset-0 h-full w-full object-contain" onError={() => setOk(false)} onLoad={(ev) => { const i = ev.currentTarget; if (i.naturalWidth) setProporcion(i.naturalWidth / i.naturalHeight); }} />
-                : !enVideo && <span className="absolute inset-0 grid place-items-center text-white/45"><span className="flex flex-col items-center gap-2 text-[12.5px]"><ImageOff size={24} />Este evento llegó sin foto{conClip ? ". Probá con «En vivo» o «Grabación»." : "."}</span></span>}
+                : !enVideo && <span className="absolute inset-0 grid place-items-center text-muted-foreground"><span className="flex flex-col items-center gap-2 text-[12.5px]"><ImageOff size={24} />Este evento llegó sin foto{conClip ? ". Probá con «En vivo» o «Grabación»." : "."}</span></span>}
             {c.clipOn && c.clip.estado === "listo" && c.clip.url && (
                 <video key={c.clip.url} src={c.clip.url} autoPlay muted loop playsInline onPlaying={() => c.setClipVisible(true)} onError={() => c.setClipVisible(false)}
                     className={cn("absolute inset-0 h-full w-full object-contain transition-opacity duration-500", c.clipVisible ? "opacity-100" : "opacity-0")} />
@@ -564,7 +564,8 @@ function VistaVivo({ deviceId }: { deviceId: string }) {
         setEstado("cargando");
         const listo = () => setEstado("listo"), mal = () => setEstado("error");
         v.addEventListener("playing", listo); v.addEventListener("error", mal);
-        const cortar = montarVivo(v, deviceId);
+        // La calidad alta: el subflujo del grabador viene a pocos cuadros por segundo y se ve entrecortado (1/12).
+        const cortar = montarVivo(v, deviceId, 4, "hd");
         const espera = setTimeout(() => setEstado((s) => (s === "cargando" ? "error" : s)), 25_000);
         return () => { clearTimeout(espera); v.removeEventListener("playing", listo); v.removeEventListener("error", mal); cortar(); };
     }, [deviceId]);
@@ -573,10 +574,10 @@ function VistaVivo({ deviceId }: { deviceId: string }) {
             <video ref={video} muted playsInline autoPlay className={cn("absolute inset-0 h-full w-full object-contain", estado !== "listo" && "invisible")} />
             {estado === "listo" && <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold"><Circle size={7} className="fill-current tono-mal animate-pulse" /> En vivo</span>}
             {estado === "cargando" && (
-                <div role="status" className="oa-carga-asoma absolute inset-0 grid place-items-center"><div className="flex flex-col items-center gap-3 text-white/85"><IsotipoAnimado size={44} titulo="Conectando el vivo" /><span className="text-[12.5px] font-medium text-white/70">Conectando el vivo…</span></div></div>
+                <div role="status" className="oa-carga-asoma absolute inset-0 grid place-items-center bg-background"><div className="flex flex-col items-center gap-3 text-foreground"><IsotipoAnimado size={56} className="text-[var(--accion)]" titulo="Conectando el vivo" /><span className="text-[11px] font-bold tracking-[0.32em] pl-[0.32em]">OMNIACCESS</span><span className="text-[12.5px] font-medium text-muted-foreground">Conectando el vivo…</span></div></div>
             )}
             {estado === "error" && (
-                <div className="absolute inset-0 grid place-items-center"><div className="flex max-w-[320px] flex-col items-center gap-2 text-center"><VideoOff size={22} className="text-white/45" /><span className="text-[13px] font-semibold text-white/85">No llega video de esta cámara</span><span className="text-[11.5px] text-white/50">Puede estar sin señal en el sitio. Mirá la foto del evento o probá con la grabación.</span></div></div>
+                <div className="absolute inset-0 grid place-items-center bg-background"><div className="flex max-w-[320px] flex-col items-center gap-2 text-center"><VideoOff size={22} className="text-muted-foreground" /><span className="text-[13px] font-semibold text-foreground">No llega video de esta cámara</span><span className="text-[11.5px] text-muted-foreground">Puede estar sin señal en el sitio. Mirá la foto del evento o probá con la grabación.</span></div></div>
             )}
         </>
     );

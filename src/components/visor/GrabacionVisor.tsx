@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVideoQueSeSuelta } from "@/lib/video-soltar";
 import { AnimatePresence, motion } from "framer-motion";
 import { Car, Check, ChevronLeft, ChevronRight, Crosshair, Download, Film, Pause, Play, RefreshCw, SkipBack, SkipForward, VideoOff } from "lucide-react";
-import { Girando as Loader2 } from "@/components/brand/CargaOmni";
+import { Girando as Loader2, IsotipoAnimado } from "@/components/brand/CargaOmni";
 import { cn } from "@/lib/utils";
 import { fechaCorta, horaSeg } from "@/lib/fechas";
 import { canalDe } from "@/components/video/VerGrabacion";
@@ -66,7 +66,13 @@ const MISMO_EVENTO_MS = 1500;
 type Ventana = { antes: number; despues: number; topes: { antesMax: number; despuesMax: number; despuesMin: number } };
 const VENTANA_INICIAL: Ventana = { antes: 10, despues: 10, topes: { antesMax: 60, despuesMax: 170, despuesMin: 3 } };
 
-export function GrabacionVisor({ deviceId, camara, instanteMs, marcas = [], matricula, poster, clip, onClip }: {
+export function GrabacionVisor({ deviceId, camara, instanteMs, marcas = [], matricula, poster, clip, onClip, entrada = "pasos" }: {
+    /**
+     * Cómo se espera a que llegue la grabación. `pasos` cuenta cada paso del pedido (la ficha, donde
+     * se quiere saber en qué está); `simple` es sólo el isotipo y «Localizando evento…», para donde
+     * la grabación es una vista más y los pasos distraen (la bandeja, 1/12).
+     */
+    entrada?: "pasos" | "simple";
     deviceId: string;
     camara?: string | null;
     /** El instante del evento: la grabación arranca ahí y la regla se centra ahí. */
@@ -348,6 +354,15 @@ export function GrabacionVisor({ deviceId, camara, instanteMs, marcas = [], matr
 
             <AnimatePresence mode="wait">
                 {(cargando || !canal) && !sinGrabacion && (
+                    entrada === "simple" ? (
+                        <motion.div key="entrada" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} role="status" className="absolute inset-0 grid place-items-center pointer-events-none bg-background">
+                            <div className="flex flex-col items-center gap-3 text-foreground">
+                                <IsotipoAnimado size={56} className="text-[var(--accion)]" titulo="Localizando evento" />
+                                <span className="text-[11px] font-bold tracking-[0.32em] pl-[0.32em]">OMNIACCESS</span>
+                                <span className="text-[12.5px] font-medium text-muted-foreground">Localizando evento…{reintento > 0 ? " otro intento" : ""}</span>
+                            </div>
+                        </motion.div>
+                    ) :
                     <EntradaGrabacion key="entrada" camara={camara} instante={tramo} canal={canal} tramos={tramos} cubierto={cubierto} pidiendo={!!url} recibiendo={recibiendo} espera={espera} reintento={reintento} />
                 )}
                 {fallo && (
