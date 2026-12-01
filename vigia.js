@@ -411,8 +411,21 @@ async function publicarEstado() {
  * nadie se enteraria de que se esta cayendo diez veces por dia — que es el dato que
  * despues explica todo.
  */
+/*
+ * Lo que esta instalación no tiene (ajuste VIGIA_OMITIR: ids separados por coma). El vigía nació en
+ * un servidor con GPU, lector y visión; en uno que no los tiene (SST, 1/12) daba por caídos al
+ * lector y a vision-worker cada media hora y dejaba ~2.000 avisos fallidos por semana, que es
+ * justo el ruido que tapa una caída de verdad. Se dice a mano, por instalación: que un proceso
+ * «no figure en pm2» puede ser que no se use o que alguien lo borró, y eso el vigía no lo adivina.
+ */
+let omitidos = new Set();
+async function leerOmitidos() {
+    omitidos = new Set((await ajuste("VIGIA_OMITIR", "")).split(",").map((x) => x.trim()).filter(Boolean));
+}
+
 async function atender(id, nombre, revisar, arreglar) {
     const m = memoria(id);
+    if (omitidos.has(id)) { m.fallas = 0; m.caido = false; m.desde = null; m.avisadoAl = 0; m.detalle = "no se usa en esta instalación"; return; }
     const r = await revisar();
     m.detalle = r.detalle;
 
@@ -448,6 +461,7 @@ async function atender(id, nombre, revisar, arreglar) {
 }
 
 async function vuelta() {
+    await leerOmitidos();
     await atender("base", "la base de datos", porBase, null);
     await atender("redis", "Redis", porRedis, null);
 
