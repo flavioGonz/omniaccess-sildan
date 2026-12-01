@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
     Inbox, Circle, RefreshCw, Volume2, VolumeX, Check, X, FileText, Building2, Phone, MapPin, ScrollText, Pencil,
-    Radar, ScanEye, RadioTower, ImageOff, CheckCheck, Siren, UserRound, CarFront, Video, VideoOff, History, Image as ImageIcon, ArrowRight, Hourglass, ShieldAlert, ShieldCheck,
+    Radar, ScanEye, Hand, RadioTower, ImageOff, CheckCheck, Siren, UserRound, CarFront, Video, VideoOff, History, Image as ImageIcon, ArrowRight, Hourglass, ShieldAlert, ShieldCheck,
 } from "lucide-react";
 import { Girando as Loader2, IsotipoAnimado } from "@/components/brand/CargaOmni";
 import { cn } from "@/lib/utils";
@@ -21,7 +21,7 @@ import { montarVivo } from "@/lib/vivo";
 import { useClipEvento } from "@/lib/clip-evento";
 import { GrabacionVisor } from "@/components/visor/GrabacionVisor";
 import { FichaDeteccion } from "@/components/intrusion/FichaDeteccion";
-import { getAnalyticsGeometryBatch, marcarDeteccion } from "@/app/actions/detections";
+import { getAnalyticsGeometryBatch, marcarDeteccion, tomarGestion } from "@/app/actions/detections";
 import { abrirEventoCentral } from "@/lib/centrales/abrir-evento";
 import { EditarCliente, type BorradorCliente } from "@/components/clientes/EditarCliente";
 import { CapaAnalitica, hayDibujo, type DibujoAnalitica } from "@/components/intrusion/CapaAnalitica";
@@ -49,7 +49,8 @@ import type { ClienteBandeja, ClienteGuardado, Asignables } from "@/lib/bandeja"
  * teclado. Los clientes se cargan en Intrusión → Clientes (lib/bandeja).
  */
 type Evento = Alarma & { cliente: string; dibujo?: DibujoAnalitica | null };
-type Datos = { horas: number; eventos: Evento[]; clientes: ClienteBandeja[]; ahora: string };
+type Via = { via: "directo" | "p2p"; respaldoP2P: boolean };
+type Datos = { horas: number; eventos: Evento[]; clientes: ClienteBandeja[]; vias?: Record<string, Via>; ahora: string };
 type Caso = { clave: string; cliente: string; deviceId: string | null; estado: "pendiente" | "atendida"; senales: Evento[] };
 type Modo = "evento" | "vivo" | "grabacion";
 
@@ -149,6 +150,15 @@ export default function BandejaDeEventos() {
         .filter((c) => !t || c.senales.some((e) => `${e.titulo} ${e.camara || ""} ${e.detalle || ""} ${clientePorId.get(e.cliente)?.nombre || ""}`.toLowerCase().includes(t))),
         [casosTodos, estado, t, clientePorId]);
     const caso = useMemo(() => casos.find((c) => c.clave === sel) || null, [casos, sel]);
+    // Qué casos ya estaban en pantalla: los que aparecen después entran animados. La primera carga no anima nada.
+    const vistos = useRef<Set<string> | null>(null);
+    const nuevos = useMemo(() => {
+        if (!datos) return new Set<string>();
+        if (!vistos.current) { vistos.current = new Set(casosTodos.map((c) => c.clave)); return new Set<string>(); }
+        const n = new Set<string>(); for (const c of casosTodos) if (!vistos.current.has(c.clave)) n.add(c.clave);
+        return n;
+    }, [casosTodos, datos]);
+    useEffect(() => { if (!vistos.current || !nuevos.size) return; const t = setTimeout(() => { for (const k of nuevos) vistos.current!.add(k); }, 1200); return () => clearTimeout(t); }, [nuevos]);
     // Sin nada elegido (o con lo elegido ya atendido y fuera de la lista), el primero de la cola.
     useEffect(() => { if (!caso && casos.length) setSel(casos[0].clave); }, [caso, casos]);
 
@@ -317,7 +327,7 @@ export default function BandejaDeEventos() {
                                             ayuda={t ? "Probá con el nombre de la cámara o del cliente." : estado === "pendiente" ? `La bandeja está al día${cliente !== TODOS ? " para este cliente" : ""}. Lo que llegue aparece acá solo.` : "Los casos que se decidan van a quedar acá."} />
                                     ) : (
                                         <ul className="flex flex-col gap-1">
-                                            {casos.map((c) => <TarjetaCaso key={c.clave} c={c} activo={c.clave === sel} cliente={clientePorId.get(c.cliente) || null} ahora={ahora} alElegir={() => setSel(c.clave)} alAbrir={() => abrirFicha(c.senales[0])} />)}
+                                            {casos.map((c) => <TarjetaCaso key={c.clave} c={c} nuevo={nuevos.has(c.clave)} activo={c.clave === sel} cliente={clientePorId.get(c.cliente) || null} ahora={ahora} alElegir={() => setSel(c.clave)} alAbrir={() => abrirFicha(c.senales[0])} />)}
                                         </ul>
                                     )}
                                 </div>
@@ -329,7 +339,7 @@ export default function BandejaDeEventos() {
                             {/* ── El escenario: se decide mirando ── */}
                             <main className="min-h-0 hidden lg:flex flex-col">
                                 {caso ? (
-                                    <Escenario key={caso.clave} c={caso} modo={modo} setModo={setModo} cliente={clientePorId.get(caso.cliente) || null} ocupado={ocupado} ahora={ahora}
+                                    <Escenario key={caso.clave} c={caso} via={(caso.deviceId && datos?.vias?.[caso.deviceId]) || null} modo={modo} setModo={setModo} cliente={clientePorId.get(caso.cliente) || null} ocupado={ocupado} ahora={ahora}
                                         nota={nota} setNota={setNota} aviso={aviso} alCerrarAviso={() => setAviso(null)} alDecidir={(r) => void decidir(caso, r)} alAbrir={abrirFicha} />
                                 ) : (
                                     <div className="flex-1 grid place-items-center">
@@ -383,7 +393,7 @@ function Captura({ src, className }: { src: string | null; className?: string })
     return <img src={src} alt="" loading="lazy" onError={() => setOk(false)} className={cn("object-cover bg-black", className)} />;
 }
 
-function TarjetaCaso({ c, activo, cliente, ahora, alElegir, alAbrir }: { c: Caso; activo: boolean; cliente: ClienteBandeja | null; ahora: number; alElegir: () => void; alAbrir: () => void }) {
+function TarjetaCaso({ c, activo, nuevo, cliente, ahora, alElegir, alAbrir }: { c: Caso; nuevo?: boolean; activo: boolean; cliente: ClienteBandeja | null; ahora: number; alElegir: () => void; alAbrir: () => void }) {
     const e = c.senales[0];
     const I = ICONO_FUENTE[origenDe(e)];
     const pendiente = c.estado === "pendiente";
@@ -393,7 +403,7 @@ function TarjetaCaso({ c, activo, cliente, ahora, alElegir, alAbrir }: { c: Caso
     useEffect(() => { if (activo) ref.current?.scrollIntoView({ block: "nearest" }); }, [activo]);
     const conFoto = c.senales.find((s) => s.foto)?.foto || null;
     return (
-        <li ref={ref}>
+        <li ref={ref} className={cn(nuevo && "oa-caso-nuevo")}>
             <button type="button" onClick={alElegir} onDoubleClick={alAbrir} aria-current={activo ? "true" : undefined}
                 className={cn("group relative w-full flex items-stretch gap-3 p-2 pl-3 rounded-[10px] text-left transition-colors overflow-hidden",
                     activo ? "bg-muted" : "hover:bg-muted/50", recien && !activo && "bg-[var(--mal-suave)]")}>
@@ -424,8 +434,8 @@ function TarjetaCaso({ c, activo, cliente, ahora, alElegir, alAbrir }: { c: Caso
 }
 
 /** El centro de la pantalla: el evento, el vivo y la grabación en el mismo lugar, y la decisión abajo. */
-function Escenario({ c, modo, setModo, cliente, ocupado, ahora, nota, setNota, aviso, alCerrarAviso, alDecidir, alAbrir }: {
-    c: Caso; modo: Modo; setModo: (m: Modo) => void; cliente: ClienteBandeja | null; ocupado: boolean; ahora: number;
+function Escenario({ c, via, modo, setModo, cliente, ocupado, ahora, nota, setNota, aviso, alCerrarAviso, alDecidir, alAbrir }: {
+    c: Caso; via: Via | null; modo: Modo; setModo: (m: Modo) => void; cliente: ClienteBandeja | null; ocupado: boolean; ahora: number;
     nota: string; setNota: (s: string) => void; aviso: { texto: string; mal?: boolean } | null; alCerrarAviso: () => void;
     alDecidir: (r: "real" | "falsa") => void; alAbrir: (e: Evento) => void;
 }) {
@@ -463,7 +473,7 @@ function Escenario({ c, modo, setModo, cliente, ocupado, ahora, nota, setNota, a
             <div className="flex-1 min-h-0 px-5">
                 <div className="sombra-captura relative h-full w-full rounded-[14px] overflow-hidden bg-muted dark:bg-black">
                     {modo === "evento" && <VistaEvento e={e} alAbrir={() => alAbrir(e)} />}
-                    {modo === "vivo" && e.deviceId && <VistaVivo deviceId={e.deviceId} />}
+                    {modo === "vivo" && e.deviceId && <VistaVivo deviceId={e.deviceId} via={via} />}
                     {modo === "grabacion" && e.deviceId && <GrabacionVisor deviceId={e.deviceId} camara={e.camara} instanteMs={new Date(e.ts).getTime()} poster={fotoDe(e.foto, 960)} entrada="simple" />}
                 </div>
             </div>
@@ -495,6 +505,8 @@ function Escenario({ c, modo, setModo, cliente, ocupado, ahora, nota, setNota, a
                 ) : (
                     <p className="flex-1 min-w-0 truncate text-[12.5px] text-muted-foreground">{esCentral ? "Un evento de central se trata en su ficha, con cierre y texto." : `${e.resultado === "real" ? "Marcado real" : e.resultado === "falsa" ? "Marcado falsa alarma" : "Atendido"}${e.atendidaPor ? ` por ${e.atendidaPor}` : ""}${e.nota ? ` · «${e.nota}»` : ""}`}</p>
                 )}
+                {pendiente && !esCentral && <Button variant="outline" className="h-10" title="Queda a tu nombre: aparece en «Mis casos» y tus compañeros ven que lo tenés vos (T)"
+                    onClick={() => { void tomarGestion(c.senales[0].id, c.senales[0].deviceId).then(() => window.dispatchEvent(new Event("oa-mis-casos"))); }}><Hand size={15} /> Tomar</Button>}
                 <Button variant="outline" className="h-10" onClick={() => alAbrir(e)} title="La ficha completa de la detección (Enter)"><FileText size={15} /> Ficha</Button>
                 {esCentral ? (pendiente && <Button className="h-10 pleno-mal hover:brightness-110" onClick={() => alAbrir(e)}><Check size={15} /> Tratar evento</Button>)
                     : pendiente ? (<>
@@ -556,7 +568,9 @@ function VistaEvento({ e, alAbrir }: { e: Evento; alAbrir: () => void }) {
 }
 
 /** El vivo de la cámara del evento, con el mismo montaje que el resto de la aplicación (lib/vivo). */
-function VistaVivo({ deviceId }: { deviceId: string }) {
+function VistaVivo({ deviceId, via }: { deviceId: string; via: Via | null }) {
+    // Por dónde viene este video: se dice siempre, para saber qué mirar si no llega.
+    const soloP2P = via?.via === "p2p";
     const video = useRef<HTMLVideoElement>(null);
     const [estado, setEstado] = useState<"cargando" | "listo" | "error">("cargando");
     useEffect(() => {
@@ -573,11 +587,14 @@ function VistaVivo({ deviceId }: { deviceId: string }) {
         <>
             <video ref={video} muted playsInline autoPlay className={cn("absolute inset-0 h-full w-full object-contain", estado !== "listo" && "invisible")} />
             {estado === "listo" && <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold"><Circle size={7} className="fill-current tono-mal animate-pulse" /> En vivo</span>}
+            <span className="absolute right-3 top-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold" title={soloP2P ? "Este grabador sólo llama al centro (P2P): no hay una dirección a la que ir a buscar el video." : "OmniAccess va a buscar el video al sitio (RTSP por el grabador)."}>
+                <RadioTower size={12} /> {soloP2P ? "Vía P2P" : "Vía directa"}{via?.respaldoP2P ? " · P2P de respaldo para eventos" : ""}
+            </span>
             {estado === "cargando" && (
                 <div role="status" className="oa-carga-asoma absolute inset-0 grid place-items-center bg-background"><div className="flex flex-col items-center gap-3 text-foreground"><IsotipoAnimado size={56} className="text-[var(--accion)]" titulo="Conectando el vivo" /><span className="text-[11px] font-bold tracking-[0.32em] pl-[0.32em]">OMNIACCESS</span><span className="text-[12.5px] font-medium text-muted-foreground">Conectando el vivo…</span></div></div>
             )}
             {estado === "error" && (
-                <div className="absolute inset-0 grid place-items-center bg-background"><div className="flex max-w-[320px] flex-col items-center gap-2 text-center"><VideoOff size={22} className="text-muted-foreground" /><span className="text-[13px] font-semibold text-foreground">No llega video de esta cámara</span><span className="text-[11.5px] text-muted-foreground">Puede estar sin señal en el sitio. Mirá la foto del evento o probá con la grabación.</span></div></div>
+                <div className="absolute inset-0 grid place-items-center bg-background"><div className="flex max-w-[320px] flex-col items-center gap-2 text-center"><VideoOff size={22} className="text-muted-foreground" /><span className="text-[13px] font-semibold text-foreground">{soloP2P ? "El vivo por P2P todavía no está disponible" : "No llega video de esta cámara"}</span><span className="text-[11.5px] text-muted-foreground">{soloP2P ? "Este grabador sólo llama al centro. Sus eventos y fotos llegan; el video en vivo por ese canal está en desarrollo. " : ""}Puede estar sin señal en el sitio. Mirá la foto del evento o probá con la grabación.</span></div></div>
             )}
         </>
     );

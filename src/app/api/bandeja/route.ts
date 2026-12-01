@@ -3,6 +3,7 @@ import { verifyApiAuth, unauthorizedResponse, forbiddenResponse } from "@/lib/ap
 import { listarAlarmas, RANGOS_ALARMAS_H } from "@/lib/alarmas";
 import { clientesDeLaBandeja, SIN_CLIENTE } from "@/lib/bandeja";
 import { prisma } from "@/lib/prisma";
+import { getChannelMap } from "@/lib/nvr-resolve";
 
 export const dynamic = "force-dynamic";
 const SIN_CACHE = { "Cache-Control": "no-store" } as const;
@@ -32,7 +33,21 @@ export async function GET(req: NextRequest) {
                 if (j?.dibujo) dibujos.set(f.id, { ...j.dibujo, caja: j.fotoNativa ? j.dibujo.caja || null : null, regla: j.regla || null, clase: f.label === "human" || f.label === "vehicle" ? f.label : null }); } catch { /* detalle ilegible */ } }
         }
         const eventos = propios.map((a) => ({ ...a, cliente: (a.deviceId && clienteDe[a.deviceId]) || SIN_CLIENTE, dibujo: a.id.startsWith("d:") ? dibujos.get(a.id.slice(2)) || null : null }));
-        return NextResponse.json({ horas: h, eventos, clientes, ahora: new Date().toISOString() }, { headers: SIN_CACHE });
+        // Por dónde llega el video de cada cámara: directo (OmniAccess va al sitio) o sólo P2P (el grabador llama y no hay a dónde ir).
+        const [equipos, canales, registro] = await Promise.all([
+            prisma.device.findMany({ select: { id: true, ip: true, deviceType: true } }).catch(() => []),
+            getChannelMap().catch(() => ({} as Record<string, { nvrId: string | null; ch: number }>)),
+            prisma.setting.findUnique({ where: { key: "DAHUA_REGISTRO" } }).catch(() => null),
+        ]);
+        let conId: Record<string, string> = {}; try { conId = (registro ? JSON.parse(registro.value)?.equipos : null) || {}; } catch { conId = {}; }
+        const ipDe = new Map(equipos.map((e) => [e.id, String(e.ip || "")]));
+        const vias: Record<string, { via: "directo" | "p2p"; respaldoP2P: boolean }> = {};
+        for (const e of equipos) {
+            const nvrId = e.deviceType === "NVR" ? e.id : (canales[e.ip]?.nvrId || null);
+            const soloP2P = String(e.ip || "").startsWith("p2p:") || (!!nvrId && (ipDe.get(nvrId) || "").startsWith("p2p:"));
+            vias[e.id] = { via: soloP2P ? "p2p" : "directo", respaldoP2P: !soloP2P && !!nvrId && !!conId[nvrId] };
+        }
+        return NextResponse.json({ horas: h, eventos, clientes, vias, ahora: new Date().toISOString() }, { headers: SIN_CACHE });
     } catch (e: any) {
         console.error("[bandeja]", e?.message || e);
         return NextResponse.json({ error: "No se pudieron leer los eventos." }, { status: 500, headers: SIN_CACHE });

@@ -384,6 +384,36 @@ export async function tomarGestion(clave: string, deviceId?: string | null): Pro
     const o = await tomarAlarma(clave, yo, deviceId);
     return { ok: true, operador: o.operador || yo };
 }
+/**
+ * Mis casos: lo que tomé y todavía no resolví ni pasé (1/12, Mauricio: «una bandeja flotante de
+ * cada usuario, tipo inbox, con los casos tomados»). Sale de quién opera cada alarma
+ * (AlarmaAtendida.operador), así que es la misma verdad que ven los demás.
+ */
+export type MiCaso = { clave: string; titulo: string; camara: string | null; deviceId: string | null; foto: string | null; ts: string | null; desde: string | null; clase: string | null };
+export async function misCasos(): Promise<{ yo: string | null; casos: MiCaso[] }> {
+    const yo = await quienOpera();
+    if (!yo) return { yo: null, casos: [] };
+    const filas = await prisma.alarmaAtendida.findMany({ where: { operador: yo, atendida: false }, orderBy: { operadorDesde: "desc" }, take: 40, select: { clave: true, operadorDesde: true } }).catch(() => []);
+    if (!filas.length) return { yo, casos: [] };
+    const idsDet = filas.filter((f) => f.clave.startsWith("d:")).map((f) => f.clave.slice(2));
+    const [dets, cams] = await Promise.all([
+        idsDet.length ? prisma.detection.findMany({ where: { id: { in: idsDet } }, select: { id: true, type: true, label: true, timestamp: true, snapshotPath: true, deviceId: true } }).catch(() => []) : [],
+        prisma.device.findMany({ select: { id: true, name: true } }).catch(() => []),
+    ]);
+    const nombre = new Map(cams.map((c) => [c.id, c.name])); const det = new Map(dets.map((d) => [d.id, d]));
+    const TITULO: Record<string, string> = { LINECROSS: "Cruce de línea", INTRUSION: "Intrusión", REGION_ENTER: "Entrada a zona", REGION_EXIT: "Salida de zona", MOTION: "Movimiento" };
+    const casos: MiCaso[] = filas.map((f) => {
+        const d = f.clave.startsWith("d:") ? det.get(f.clave.slice(2)) : null;
+        const deviceId = d?.deviceId || (f.clave.startsWith("c:") ? f.clave.slice(2) : null);
+        return {
+            clave: f.clave, titulo: d ? TITULO[d.type] || "Evento" : f.clave.startsWith("c:") ? "Intrusión en curso" : f.clave.startsWith("a:") ? "Aviso" : "Alarma",
+            camara: deviceId ? nombre.get(deviceId) || null : null, deviceId, foto: d?.snapshotPath || null, ts: d?.timestamp?.toISOString() || null,
+            desde: f.operadorDesde?.toISOString() || null, clase: d?.label || null,
+        };
+    });
+    return { yo, casos };
+}
+
 /** Pasarla: queda libre para otro compañero. */
 export async function pasarGestion(clave: string, nota?: string | null, deviceId?: string | null): Promise<{ ok: boolean }> {
     const yo = await quienOpera();
