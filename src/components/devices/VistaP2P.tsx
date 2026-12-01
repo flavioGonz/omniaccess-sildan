@@ -1,0 +1,69 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo } from "react";
+import { HardDrive, Radio, Settings2, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Tabla, type ColumnaTabla } from "@/components/ui/tabla";
+import { Chip } from "@/components/ui/estados";
+import { Momento, Nada } from "@/components/ui/celdas";
+
+/**
+ * Equipos P2P (SST, 1/12, Mauricio: «clasificar los dispositivos que recibimos por P2P»): los que
+ * no esperan que OmniAccess los vaya a buscar sino que llaman ellos al centro (hoy, el registro
+ * automático de Dahua, dahua-registro.js). Es una vista y no un tipo de equipo: un grabador P2P
+ * sigue siendo un grabador y sigue estando en su área y en «NVR». Acá se ve cómo está su canal, y
+ * los que se presentaron sin estar cargados, para darlos de alta.
+ */
+export type DatosP2P = {
+    ajuste: { activo: boolean; puerto: number };
+    servicio: { corre: boolean; escuchando: boolean; puerto: number | null; error: string | null };
+    grabadores: { id: string; nombre: string; idRegistro: string; conectado: boolean; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; suscrito: boolean; rechazo: boolean }[];
+    desconocidos: { id: string; ip: string; visto: string }[];
+};
+type Fila = { clave: string; nombre: string; idRegistro: string; estado: "conectado" | "sin-conectar" | "rechazo" | "sin-alta"; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; deviceId: string | null };
+
+/** Cuántos equipos tiene la vista: los que tienen ID de registro más los que se presentaron sin alta. */
+export const cuentaP2P = (d: DatosP2P | null) => (d ? d.grabadores.filter((g) => g.idRegistro).length + d.desconocidos.length : 0);
+
+export function VistaP2P({ datos, busqueda, alAbrir, alDarDeAlta }: { datos: DatosP2P | null; busqueda: string; alAbrir: (deviceId: string) => void; alDarDeAlta: (idRegistro: string) => void }) {
+    const filas = useMemo<Fila[]>(() => {
+        if (!datos) return [];
+        const t = busqueda.trim().toLowerCase();
+        const suyas: Fila[] = datos.grabadores.filter((g) => g.idRegistro).map((g) => ({
+            clave: g.id, nombre: g.nombre, idRegistro: g.idRegistro, estado: g.rechazo ? "rechazo" : g.conectado ? "conectado" : "sin-conectar",
+            ip: g.ip, desde: g.desde, eventos: g.eventos, ultimoEvento: g.ultimoEvento, deviceId: g.id,
+        }));
+        const ajenas: Fila[] = datos.desconocidos.map((d) => ({ clave: `x:${d.id}`, nombre: "Sin dar de alta", idRegistro: d.id, estado: "sin-alta", ip: d.ip, desde: d.visto, eventos: 0, ultimoEvento: null, deviceId: null }));
+        return [...suyas, ...ajenas].filter((f) => !t || `${f.nombre} ${f.idRegistro} ${f.ip || ""}`.toLowerCase().includes(t));
+    }, [datos, busqueda]);
+
+    const columnas = useMemo<ColumnaTabla<Fila>[]>(() => [
+        { clave: "equipo", titulo: "Equipo", icono: HardDrive, valor: (f) => f.nombre, celda: (f) => <span className={f.deviceId ? "font-semibold" : "text-muted-foreground"}>{f.nombre}</span> },
+        { clave: "id", titulo: "ID de registro", ancho: 190, valor: (f) => f.idRegistro, celda: (f) => <span className="font-mono text-[12.5px]">{f.idRegistro}</span> },
+        { clave: "estado", titulo: "Canal", ancho: 150, valor: (f) => f.estado, celda: (f) => f.estado === "conectado" ? <Chip tono="bien">Conectado</Chip> : f.estado === "rechazo" ? <Chip tono="mal">Rechazó la clave</Chip> : f.estado === "sin-alta" ? <Chip tono="info">Se presentó</Chip> : <Chip tono="aviso">Sin conectar</Chip> },
+        { clave: "ip", titulo: "Llama desde", ancho: 150, valor: (f) => f.ip || "", celda: (f) => (f.ip ? <span className="tabular-nums">{f.ip}</span> : <Nada />) },
+        { clave: "desde", titulo: "Desde", ancho: 140, valor: (f) => f.desde || "", celda: (f) => (f.desde && f.estado !== "sin-conectar" ? <Momento t={f.desde} /> : <Nada />) },
+        { clave: "eventos", titulo: "Eventos por el canal", ancho: 170, valor: (f) => f.eventos, celda: (f) => (f.deviceId ? <span className="tabular-nums">{f.eventos}{f.ultimoEvento ? <span className="text-muted-foreground"> · último <Momento t={f.ultimoEvento} /></span> : null}</span> : <Nada />) },
+        { clave: "accion", titulo: "", ancho: 130, auxiliar: true, celda: (f) => (f.deviceId ? null : <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); alDarDeAlta(f.idRegistro); }}><Plus size={14} /> Dar de alta</Button>) },
+    ], [alDarDeAlta]);
+
+    const s = datos?.servicio;
+    return (
+        <div className="space-y-3">
+            <div className="flex items-center gap-3 rounded-[10px] border border-border px-3 py-2.5">
+                <Radio size={16} className="shrink-0 text-muted-foreground" />
+                <div className="min-w-0 flex-1 text-[12.5px] leading-snug">
+                    <span className="font-semibold">Equipos que llaman al centro.</span>{" "}
+                    <span className="text-muted-foreground">No hay que abrir puertos en el sitio: el equipo se conecta solo y por ahí llegan sus eventos. Siguen estando en su tipo y en su área.</span>
+                </div>
+                {datos && (!s?.corre ? <Chip tono="mal">El servicio no corre</Chip> : !datos.ajuste.activo ? <Chip tono="neutro">Apagado</Chip> : s.error ? <Chip tono="mal">No abrió el puerto</Chip> : <Chip tono="bien" className="tabular-nums">Escuchando en el {s.puerto}</Chip>)}
+                <Button variant="outline" size="sm" asChild><Link href="/admin/settings?seccion=drivers"><Settings2 size={14} /> Puerto e IDs</Link></Button>
+            </div>
+            <Tabla<Fila> id="equipos-p2p" seleccionCeldas={false} cargando={!datos} filas={filas} clave={(f) => f.clave} columnas={columnas}
+                alClickFila={(f) => { if (f.deviceId) alAbrir(f.deviceId); }}
+                vacio={{ titulo: busqueda.trim() ? "Ningún equipo P2P con esa búsqueda" : "Todavía no hay equipos P2P", ayuda: busqueda.trim() ? undefined : "En Ajustes → Drivers → Dahua se le da un ID a cada grabador; cuando el grabador se presenta, aparece acá." }}
+                pie={<span className="tabular-nums">{filas.length} {filas.length === 1 ? "equipo" : "equipos"}</span>} />
+        </div>
+    );
+}

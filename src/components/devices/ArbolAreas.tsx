@@ -6,7 +6,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Tooltip } from "react-tooltip";
 import {
     ChevronRight, Folder, FolderOpen, FolderPlus, Pencil, Trash2, Layers, Inbox, Car, Radar, HardDrive, Cpu,
-    KeyRound, Satellite, Siren, DoorOpen, ScanFace, Users,
+    KeyRound, Satellite, RadioTower, Siren, DoorOpen, ScanFace, Users,
     Eye, EyeOff, ChevronsDownUp, ChevronsUpDown, GripVertical, Check, X, Palette, MousePointerClick, PanelLeftClose, PanelLeftOpen,
     Power, PowerOff, ShieldCheck, Plus,
 } from "lucide-react";
@@ -56,6 +56,7 @@ export const ICONO_TIPO: Record<string, { I: any; c: string; t: string }> = {
     DOOR_INTERCOM: { I: DoorOpen, c: "text-cyan-500", t: "Portero" },
     ACCESS_CONTROL: { I: KeyRound, c: "text-indigo-500", t: "Control de acceso" },
     GPS: { I: Satellite, c: "text-emerald-500", t: "GPS" },
+    P2P: { I: RadioTower, c: "text-sky-500", t: "P2P · llaman al centro" },
 };
 /** `tipoActual` cuando no hay un tipo elegido: el árbol cuenta todos los equipos. */
 export const TODOS_LOS_TIPOS = "*";

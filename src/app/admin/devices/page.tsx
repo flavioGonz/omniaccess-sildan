@@ -78,6 +78,7 @@ import { io } from "socket.io-client";
 import { Badge } from "@/components/ui/badge";
 import { DeviceFormDialog } from "@/components/DeviceFormDialog";
 import { VistaGps } from "@/components/devices/VistaGps";
+import { VistaP2P, cuentaP2P, type DatosP2P } from "@/components/devices/VistaP2P";
 import { rastreadoresGps, type Rastreador } from "@/app/actions/gps";
 import { CajonContadorFila } from "@/components/devices/CajonContadorFila";
 import { CajonPortero } from "@/components/devices/CajonPortero";
@@ -168,6 +169,8 @@ const TYPE_META: Record<string, { label: string; color: string; activeClass: str
     ACCESS_CONTROL: { label: "Control de acceso", color: "text-indigo-400", activeClass: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30" },
     // Rastreadores GPS (17/11). Se dan de alta y se agrupan como los demás; todavía no se les pide nada.
     GPS: { label: "GPS", color: "text-emerald-400", activeClass: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" },
+    // Equipos que llaman al centro (1/12, registro automático de Dahua). Es una vista: el equipo sigue en su tipo.
+    P2P: { label: "P2P", color: "text-sky-400", activeClass: "bg-sky-500/15 text-sky-300 border-sky-500/30" },
 };
 
 const BRAND_CONFIG: Record<string, { label: string, color: string, bg: string, logoUrl: string }> = {
@@ -270,6 +273,10 @@ export default function DevicesPage() {
     const traerGps = () => { rastreadoresGps().then(setRastreadores).catch(() => { }); };
     useEffect(() => { traerGps(); const iv = setInterval(traerGps, 20_000); return () => clearInterval(iv); }, []);
     const cuantosGps = rastreadores.length;
+    /** Los equipos que llaman al centro (components/devices/VistaP2P). Se vuelve a pedir cada 20 s. */
+    const [p2p, setP2p] = useState<DatosP2P | null>(null);
+    const traerP2p = () => { fetch("/api/dahua/registro", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) setP2p(j); }).catch(() => { }); };
+    useEffect(() => { traerP2p(); const iv = setInterval(traerP2p, 20_000); return () => clearInterval(iv); }, []);
     /** Para las filas de un área: el rastreador de cada Device de tipo GPS. */
     const gpsDe = useMemo(() => Object.fromEntries(rastreadores.filter((r) => r.deviceId).map((r) => [r.deviceId as string, r])), [rastreadores]);
     const [groups, setGroups] = useState<any[]>([]);
@@ -400,6 +407,8 @@ export default function DevicesPage() {
        reportando sin que esta pantalla supiera que existía (20/11). */
     /* Con la característica Rastreo GPS apagada (25/11), la pestaña no está. */
     if (gpsOn !== false && (devices.some((d) => vistaDe(d) === "GPS") || cuantosGps > 0)) allowedTypes.push("GPS");
+    // P2P: si el registro está prendido o hay algún equipo con ID o que se presentó.
+    if (p2p && (p2p.ajuste.activo || cuentaP2P(p2p) > 0)) allowedTypes.push("P2P");
     const pedido = searchParams.get('type');
     const typeFilter = pedido && allowedTypes.includes(pedido) ? pedido : (allowedTypes[0] || "LPR_CAMERA");
     // Alta: un solo botón que pregunta qué se agrega (LPR, intrusión o NVR) e importar canales de un NVR.
@@ -442,7 +451,7 @@ export default function DevicesPage() {
         ? devices.filter((d) => { const q = searchTerm.toLowerCase(); return allowedTypes.includes(vistaDe(d)) && enArea(areas, d.id, areaSel) && (!q || d.name.toLowerCase().includes(q) || (d.ip || "").toLowerCase().includes(q) || (d.location || "").toLowerCase().includes(q)); })
         : filteredDevices;
     // Centrales y GPS tienen su propia vista (no salen de la lista de equipos): ahí no hay grilla.
-    const grillaDisponible = enVistaDeArea || !["GPS", "ALARM_HUB"].includes(typeFilter);
+    const grillaDisponible = enVistaDeArea || !["GPS", "ALARM_HUB", "P2P"].includes(typeFilter);
     const enGrilla = vista === "grilla" && grillaDisponible;
     // El NVR va en su propia tabla de salud debajo; el resto en la tabla principal
     const cameraDevices = filteredDevices.filter(d => d.deviceType !== 'NVR');
@@ -702,7 +711,7 @@ export default function DevicesPage() {
                 <ArbolAreas estado={areas} setEstado={setAreas} devices={devices} tiposVisibles={allowedTypes} tipoActual={tipoFijo || areaSel === TODAS ? typeFilter : TODOS_LOS_TIPOS}
                     seleccion={areaSel} onSeleccion={setAreaSel} onAbrirEquipo={abrir} health={health} alertasDe={alertasDe} alBorrarEquipos={loadData}
                     colapsado={panelCerrado} onColapsar={colapsarPanel} onTipo={(t) => { if (t === typeFilter && tipoFijo && areaSel !== TODAS) { setTipoFijo(false); return; } setTipoFijo(true); setFilter(t); }}
-                    tipos={allowedTypes.map((t) => ({ tipo: t, rotulo: TYPE_META[t]?.label || t, cuenta: t === "GPS" ? Math.max(cuantosGps, devices.filter((d) => vistaDe(d) === t).length) : devices.filter((d) => vistaDe(d) === t).length, alertas: devices.filter((d) => vistaDe(d) === t && alertasDe[d.id]?.length).length }))} />
+                    tipos={allowedTypes.map((t) => ({ tipo: t, rotulo: TYPE_META[t]?.label || t, cuenta: t === "P2P" ? cuentaP2P(p2p) : t === "GPS" ? Math.max(cuantosGps, devices.filter((d) => vistaDe(d) === t).length) : devices.filter((d) => vistaDe(d) === t).length, alertas: devices.filter((d) => vistaDe(d) === t && alertasDe[d.id]?.length).length }))} />
                 <div className="flex-1 min-w-0 space-y-4">
             {enGrilla ? (
                 <GrillaEquipos devices={equiposDeGrilla} areas={areas} health={health} alertasDe={alertasDe} alAbrir={abrir}
@@ -722,7 +731,10 @@ export default function DevicesPage() {
 
             {typeFilter === "ALARM_HUB" && <VistaCentrales alAbrir={(id) => setCentral(id)} version={versionCentrales} busqueda={searchTerm} />}
             {typeFilter === "GPS" && <VistaGps lista={rastreadores} busqueda={searchTerm} alCambiar={() => { traerGps(); loadData(); }} />}
-            {typeFilter !== "NVR" && typeFilter !== "CAMERA" && typeFilter !== "ALARM_HUB" && typeFilter !== "GPS" && (
+            {typeFilter === "P2P" && <VistaP2P datos={p2p} busqueda={searchTerm}
+                alAbrir={(id) => { const d = devices.find((x) => x.id === id); if (d) abrir(d); }}
+                alDarDeAlta={(idRegistro) => { setAltaInicial({ brand: "DAHUA", deviceType: "NVR", name: `Grabador ${idRegistro}` }); setAlta("nvr"); }} />}
+            {typeFilter !== "NVR" && typeFilter !== "CAMERA" && typeFilter !== "ALARM_HUB" && typeFilter !== "GPS" && typeFilter !== "P2P" && (
             <div className="border border-border/60 rounded-lg overflow-hidden bg-background/50">
                 <Table>
                     <TableHeader className="bg-card/60">
