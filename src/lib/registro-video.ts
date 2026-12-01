@@ -76,7 +76,8 @@ export async function reglasPorRegistro(nvrId: string, ch: number): Promise<{ li
     const pct = (p: any): Punto | null => (Array.isArray(p) && Number.isFinite(+p[0]) && Number.isFinite(+p[1]) ? { x: Math.max(0, Math.min(100, (+p[0] / 8191) * 100)), y: Math.max(0, Math.min(100, (+p[1] / 8191) * 100)) } : null);
     const lines: Punto[][] = [], fields: Punto[][] = [];
     for (const regla of [...(remotas || []), ...(propias || [])]) {
-        if (!regla || regla.Enable === false) continue;
+        // Sólo las de intrusión: una regla de rostros o de sabotaje también trae una zona (la pantalla entera) y no es esto.
+        if (!regla || regla.Enable === false || !/^(CrossLineDetection|CrossRegionDetection|CrossFenceDetection|IntrusionDetection)$/.test(String(regla.Type || ""))) continue;
         const l = (regla.Config?.DetectLine || []).map(pct).filter(Boolean) as Punto[];
         const z = (regla.Config?.DetectRegion || []).map(pct).filter(Boolean) as Punto[];
         if (l.length >= 2) lines.push(l);
