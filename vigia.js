@@ -423,6 +423,10 @@ async function leerOmitidos() {
     omitidos = new Set((await ajuste("VIGIA_OMITIR", "")).split(",").map((x) => x.trim()).filter(Boolean));
 }
 
+/** El lector de matrículas en contenedor está prendido en Ajustes (OMNI_LPR_ENABLED). */
+async function hayLector() { return (await ajuste("OMNI_LPR_ENABLED", "false")) === "true"; }
+function noSeUsa(id) { const m = memoria(id); m.fallas = 0; m.caido = false; m.desde = null; m.avisadoAl = 0; m.detalle = "no se usa en esta instalación"; }
+
 async function atender(id, nombre, revisar, arreglar) {
     const m = memoria(id);
     if (omitidos.has(id)) { m.fallas = 0; m.caido = false; m.desde = null; m.avisadoAl = 0; m.detalle = "no se usa en esta instalación"; return; }
@@ -465,14 +469,20 @@ async function vuelta() {
     await atender("base", "la base de datos", porBase, null);
     await atender("redis", "Redis", porRedis, null);
 
+    // El lector de matrículas y su proceso de visión sólo se vigilan donde se usan (1/12, SST: con
+    // el lector apagado en Ajustes avisaba cada media hora que «no responde» algo que no existe).
+    const lector = await hayLector();
     for (const app of PM2_APPS) {
+        if (app === "vision-worker" && !lector && !(await hayVision())) { noSeUsa("pm2:vision-worker"); continue; }
         await atender(`pm2:${app}`, app, () => porPm2(app), levantarPm2(app));
     }
 
     await atender("web", "el sitio", () => porHttp(`${WEB}/api/health`), levantarPm2("omniaccess-web"));
     await atender("webhooks", "los webhooks", () => porHttp(`${WEBHOOKS}/health`), levantarPm2("omniaccess-webhooks"));
-    await atender("lector:contenedor", "el contenedor del lector", () => porDocker("omni-lpr"), levantarLector);
-    await atender("lector:api", "la API del lector", () => porHttp(`${LECTOR}/api/health`), levantarLector);
+    if (lector) {
+        await atender("lector:contenedor", "el contenedor del lector", () => porDocker("omni-lpr"), levantarLector);
+        await atender("lector:api", "la API del lector", () => porHttp(`${LECTOR}/api/health`), levantarLector);
+    } else { noSeUsa("lector:contenedor"); noSeUsa("lector:api"); }
     /* El receptor de GPS, donde lo haya (una instalación sin rastreadores no lo corre). Se le
        pregunta a ÉL si está escuchando: «online» en pm2 no dice que el puerto esté abierto. Es el
        proceso que detecta que un rastreador dejó de reportar; si se cae él, se caen todos sin que

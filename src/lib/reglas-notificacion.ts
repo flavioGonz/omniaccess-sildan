@@ -251,6 +251,21 @@ export async function notificarEvento(ev: EventoNotificable): Promise<number> {
 
             if (!enHorario(regla, ahora)) continue;
 
+            /*
+             * Intrusión (1/12, SST): el antirrebote es POR CÁMARA. Con uno solo por regla, la ráfaga
+             * de una cámara (una persona que cruza dispara cinco veces en un minuto) callaba a todas
+             * las demás durante el enfriamiento, y sin enfriamiento salía un aviso por disparo. Así
+             * sale UNO por episodio de cada cámara, y otra cámara avisa enseguida. Como mínimo se
+             * espera lo que dura un episodio, aunque la regla diga menos.
+             */
+            if (ev.modulo === "INTRUSION") {
+                const clave = `${regla.id}|${ev.deviceId || ""}`;
+                const espera = Math.max(EPISODIO_SEG, regla.cooldownSec || 0) * 1000;
+                const ultimo = ultimoPorCamara.get(clave) || 0;
+                if (ahora.getTime() - ultimo < espera) { ultimoPorCamara.set(clave, ultimo); continue; }
+                ultimoPorCamara.set(clave, ahora.getTime());
+                if (ultimoPorCamara.size > 5000) for (const [k, t] of ultimoPorCamara) if (ahora.getTime() - t > 6 * 3_600_000) ultimoPorCamara.delete(k);
+            } else
             // Antirrebote: no repetir la misma regla dentro de su enfriamiento.
             if (regla.cooldownSec > 0 && regla.lastFiredAt) {
                 const pasaron = (ahora.getTime() - new Date(regla.lastFiredAt).getTime()) / 1000;
