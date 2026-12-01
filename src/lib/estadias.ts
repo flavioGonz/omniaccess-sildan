@@ -196,6 +196,13 @@ export async function cerrarEstadia(fila: {
     }).catch(() => { });
 
     avisarPorSocket("estadia_cerrada", { id: fila.id, plate: fila.plate, deviceId: fila.deviceId });
+    /*
+     * Acá NO se avisa «se fue» de una chapa de la lista negra (13/11). Se probó y se sacó el mismo
+     * día: esta estadía es por CHAPA y se cierra cuando la dejan de leer, no cuando el lugar queda
+     * vacío. En el lab, el auto que no se movió en una semana tenía 27 estadías cerradas entre sus
+     * tres lecturas: habrían sido 27 «se fue» falsos. El aviso de partida sale sólo de las
+     * ocupaciones (lib/ocupaciones), que miden el lugar.
+     */
 
     return true;
 }

@@ -4,9 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
     LogIn, LogOut, ShieldCheck, ShieldX, ShieldAlert, Search, Repeat, Camera, Clock, Users, X, Radio,
-    PanelRightOpen, Home, Car, Ticket, History, Maximize2, ChevronRight, Loader2, CircleDashed, AlertTriangle, Timer, Activity,
+    PanelRightOpen, Home, Car, Ticket, History, Maximize2, ChevronRight, CircleDashed, AlertTriangle, Timer, Activity,
     ScanEye, ArrowDown, ArrowUp, SlidersHorizontal,
 } from "lucide-react";
+import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { fondoDe, type TonoFondo } from "@/lib/monitor/fondos";
 import { useMarco } from "@/components/monitor/MarcoMonitor";
 import { usarDatos, hace, horaCorta, usarReloj } from "@/lib/monitor/cliente";
@@ -16,6 +17,8 @@ import { getImagePath } from "@/lib/image-path";
 import { metodoDeLectura } from "@/lib/lectura-metodo";
 import { watchCatMeta } from "@/lib/watch-categories";
 import { presentarLectura, ETIQUETA_AVISO, type TipoAviso } from "@/lib/visitas/presentacion";
+import { esRequerida } from "@/lib/min-interior";
+import { CartelRequerida } from "@/components/CartelRequerida";
 import { describirRutina, duracion, NOMBRE_CLASE, type Rutina, type Clase } from "@/lib/visitas/calculos";
 import { cn } from "@/lib/utils";
 import { chapaDe, MarcaOmniVision, MarcaVerificacion, textoChapa } from "@/components/vision/ChapaReleida";
@@ -24,6 +27,8 @@ import {
     type ClaseMonitor, type ClaveComportamiento, type Comportamiento, type NivelListaNegra,
 } from "@/lib/padron";
 import type { RelecturaEvento } from "@/lib/relectura";
+import type { ChapaAdentro } from "@/lib/lpr-interiores";
+import { Cronometro } from "@/components/tracking/Cronometro";
 import type { Analisis } from "@/lib/vision-capa";
 import { CapaAnalisis } from "@/components/vision/CapaAnalisis";
 import { conAncho } from "@/lib/ancho-foto";
@@ -77,7 +82,9 @@ type Lectura = {
     /** Lo que omni-vision vio en la foto (vision-analisis.js): siluetas, color y carrocería. */
     analisis?: Analisis | null;
 };
-type Atencion = { id: string | null; plate: string | null; tipo: "LISTA_NEGRA" | "EN_BUSQUEDA" | "MERODEO" | "AVISO"; motivo: string; ts: string; camara: string | null; avisoId?: string; avisoTipo?: string };
+type Atencion = { id: string | null; plate: string | null; tipo: "LISTA_NEGRA" | "EN_BUSQUEDA" | "MERODEO" | "AVISO"; motivo: string; ts: string; camara: string | null; avisoId?: string; avisoTipo?: string;
+    /** Lista Amarilla: cuánto se la vio antes de esta lectura. */
+    contexto?: string | null };
 type VisitaEnBarrio = { tipo: "VISITA"; id: string; plate: string | null; tipoVisita?: string; tipoNombre: string; lote: string | null; nombre: string | null; empresa: string | null; origen: string; desde: string; vence: string; accessEventId: string | null };
 type NoRegistrada = { tipo: "NO_REGISTRADA"; plate: string; desde: string; estimado: true; camara: string | null; accessEventId: string };
 type Datos = {
@@ -91,6 +98,8 @@ type Datos = {
     logos?: Record<string, Logo>;
     /** Los interruptores de las pestañas de Usuarios: color propio y sonido al pasar, por clase. */
     comportamiento?: Comportamiento;
+    /** Las chapas adentro vistas por las LPR interiores (26/11, lib/lpr-interiores). null = no hay interiores. */
+    interiores?: { camaras: number; chapas: ChapaAdentro[] } | null;
 };
 type Logo = { nombre: string; logo: string; transparente: boolean };
 type Ficha = {
@@ -121,6 +130,8 @@ function EtiquetaClase({ l, comp, grande }: { l: Lectura; comp: Comportamiento; 
     const e = ESTILO_MONITOR[l.clase];
     const conColor = l.clase === "alerta" || (comp[l.clase as ClaveComportamiento]?.color ?? true);
     const texto = l.ficha ? `${NIVELES[l.ficha.nivel].titulo} · ${l.ficha.nombre}` : e.etiqueta;
+    // Requerida: en la tira va el sello; en la lectura grande el cartel va aparte, sobre la chapa (Protagonista).
+    if (requeridaDe(l)) return grande ? null : <CartelRequerida tam="sello" motivo={l.ficha?.motivo} />;
     return (
         <span className={cn("inline-flex items-center rounded-md font-black uppercase tracking-wider whitespace-nowrap max-w-full truncate",
             grande ? "px-3 py-1 text-[15px]" : "px-1.5 py-0.5 text-[10px]", conColor ? e.badge : ESTILO_APAGADO.badge)}>{texto}</span>
@@ -132,6 +143,9 @@ function EtiquetaClase({ l, comp, grande }: { l: Lectura; comp: Comportamiento; 
  * confirmar (eso es del guardia, en el monitor LPR con «Cargar matrícula»); acá se informa,
  * sobre todo si la chapa sugerida está en la lista negra o es de alguien del padrón.
  */
+/** La lectura es de una matrícula que el Ministerio del Interior confirmó como requerida (la ficha de la lista lo dice). */
+const requeridaDe = (l: Lectura) => l.ficha?.nivel === "BLACKLISTED" && esRequerida(l.ficha.nombre, l.ficha.motivo);
+
 function Relectura({ r, grande }: { r?: RelecturaEvento | null; grande?: boolean }) {
     if (!r?.plate) return null;
     const cat = String(r.vigilancia?.category || "").toUpperCase();
@@ -142,7 +156,7 @@ function Relectura({ r, grande }: { r?: RelecturaEvento | null; grande?: boolean
     return (
         <span className={cn("inline-flex items-center gap-2 flex-wrap", grande ? "text-[17px]" : "text-[11px]")}>
             {negra && <span className="px-2 py-0.5 rounded-md pleno-mal font-black uppercase tracking-wider text-[0.8em]">Lista negra</span>}
-            {busqueda && <span className="px-2 py-0.5 rounded-md pleno-aviso font-black uppercase tracking-wider text-[0.8em]">En búsqueda</span>}
+            {busqueda && <span className="px-2 py-0.5 rounded-md pleno-aviso font-black uppercase tracking-wider text-[0.8em]">Lista Amarilla</span>}
             {!r.vigilancia && r.quien && <span className="text-white/90 truncate">{r.quien.name}{r.quien.unidad ? ` · ${r.quien.unidad}` : ""}</span>}
         </span>
     );
@@ -152,7 +166,8 @@ const filtrosDe = (modo: Modo): { v: Filtro; l: string }[] => [{ v: "todas", l: 
 const pasaFiltro = (l: Lectura, f: Filtro, modo: Modo) => {
     if (f === "todas") return true;
     if (f === "denegadas") return modo === "ABIERTO" ? !l.registrada && !esListaNegra(l) : l.decision !== "GRANT";
-    const sentido = f === "salidas" ? l.sentido === "EXIT" : l.sentido !== "EXIT";
+    // Una lectura de una LPR interior (sentido INTERIOR, 26/11) no es entrada ni salida.
+    const sentido = f === "salidas" ? l.sentido === "EXIT" : l.sentido === "ENTRY";
     return modo === "ABIERTO" ? sentido : l.decision === "GRANT" && sentido;
 };
 
@@ -175,10 +190,13 @@ const chapaEnFoto = (l: Lectura) => (l.relectura?.plate && l.relectura.caja ? { 
  * MarcoMonitor.setFondo—, el borde de la lectura grande y el de cada lectura de la tira.
  * Sin lectura, la pantalla queda como siempre.
  */
-type Tinte = "autorizado" | "proveedor" | "visita" | "negra" | "denegado" | "desconocido";
+type Tinte = "autorizado" | "proveedor" | "visita" | "negra" | "busqueda" | "denegado" | "desconocido";
 const tinteDe = (l: Lectura | null | undefined, conEmpresa?: boolean): Tinte => {
     if (!l) return "desconocido";
-    if (esListaNegra(l) || l.clase === "alerta" || l.clase === "busqueda") return "negra";
+    // La Lista Amarilla (SEARCH) tiñe de amarillo, no de rojo: es seguimiento, no alerta máxima.
+    // Va antes que la negra para que una chapa en seguimiento no caiga en el tinte rojo.
+    if (l.clase === "busqueda") return "busqueda";
+    if (esListaNegra(l) || l.clase === "alerta") return "negra";
     if (l.decision !== "GRANT") return "denegado";
     if (l.clase === "proveedores" || conEmpresa) return "proveedor";
     if (l.clase === "visitas") return "visita";
@@ -192,10 +210,11 @@ const TINTE: Record<Tinte, { tono: TonoFondo | null; anillo: string }> = {
     visita: { tono: "visita", anillo: "ring-violet-400" },
     denegado: { tono: "mal", anillo: "ring-red-500" },
     negra: { tono: "mal", anillo: "ring-red-500" },
+    busqueda: { tono: "aviso", anillo: "ring-amber-400" },
     desconocido: { tono: null, anillo: "ring-white/25" },
 };
-/** La lista negra lleva más color: tiene que gritar. */
-const fondoLpr = (t: Tinte) => fondoDe(TINTE[t].tono, t === "negra");
+/** La lista negra y la Lista Amarilla llevan más color: tienen que gritar (roja y amarilla). */
+const fondoLpr = (t: Tinte) => fondoDe(TINTE[t].tono, t === "negra" || t === "busqueda");
 /**
  * El motivo del denegado, sacado de `details`. Ese campo mezcla el motivo con la ficha del
  * vehículo que leyó la cámara ("Marca: …, Modelo: …, Color: …"): se descartan esos pares y
@@ -402,7 +421,7 @@ export function VistaLpr() {
                                                         </span>
                                                     );
                                                 })()}
-                                                <span className="block text-[12px] text-white/65 tabular-nums">{horaCorta(l.ts)} · {l.sentido === "EXIT" ? "salida" : "entrada"}</span>
+                                                <span className="block text-[12px] text-white/65 tabular-nums">{horaCorta(l.ts)} · {l.sentido === "EXIT" ? "salida" : l.sentido === "INTERIOR" ? "interior" : "entrada"}</span>
                                             </span>
                                             <est.Ic size={18} className={ok ? "text-[var(--bien)]" : est.error ? "text-[var(--mal)]" : "text-white/50"} />
                                         </span>
@@ -425,6 +444,27 @@ export function VistaLpr() {
                             tono={x.clave === "atipicos" ? (datos?.presencia?.atipicos ? "aviso" : undefined) : x.tono} activo={cajon === x.clave} alTocar={() => setCajon(x.clave)} />
                     ))}
                 </div>
+                {/* Las interiores (26/11, Nico: «en el video wall también las LPR interiores»): las chapas
+                    que están adentro, vistas por ellas, cada una con su reloj. Sólo si hay interiores. */}
+                {datos?.interiores && (
+                    <div className="shrink-0 max-h-[42%] rounded-2xl bg-card border border-violet-500/30 p-3 lg:p-4 flex flex-col gap-2.5 overflow-hidden">
+                        <div className="flex items-center gap-2 text-[13px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                            <span className="h-2 w-2 rounded-full bg-violet-500" /> Interiores · adentro
+                            <span className="ml-auto text-[18px] font-bold tabular-nums text-foreground normal-case tracking-normal">{datos.interiores.chapas.length}</span>
+                        </div>
+                        {datos.interiores.chapas.length === 0 ? <div className="text-[16px] text-muted-foreground">Las interiores no vieron matrículas en las últimas 12 horas</div> : (
+                            <div className="min-h-0 overflow-y-auto overscroll-contain grid grid-cols-2 gap-2 [scrollbar-width:thin]">
+                                {datos.interiores.chapas.map((c, i) => (
+                                    <div key={c.plate} className={cn("rounded-xl border px-3 py-2 bg-muted/30", i === 0 ? "col-span-2" : "", c.lista === "negra" ? "border-red-500/60" : c.lista === "amarilla" ? "border-yellow-400/60" : "border-border")}>
+                                        <div className={cn("font-extrabold tabular-nums tracking-[0.12em] leading-none whitespace-nowrap", i === 0 ? "text-[30px]" : "text-[19px]")}>{c.plate.replace(/^([A-Z]{3})(\d{4})$/, "$1 $2")}</div>
+                                        <div className="mt-1 truncate text-[12.5px] text-muted-foreground">{c.quien ? `${c.quien.nombre}${c.quien.lote ? ` · ${c.quien.lote}` : ""}` : "No está en el padrón"}</div>
+                                        <Cronometro desde={c.desde} tamano="chico" className="mt-1.5" />
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
                 <div className="flex-1 min-h-[160px] rounded-2xl bg-card border border-border p-3 lg:p-4 flex flex-col gap-3 overflow-hidden">
                     <div className="text-[13px] font-bold uppercase tracking-[0.14em] text-muted-foreground inline-flex items-center gap-2"><ShieldAlert size={14} /> Atención · últimas 24 h</div>
                     {datos && datos.atencion.length === 0 && <div className="text-[18px] text-muted-foreground">Sin novedades</div>}
@@ -432,7 +472,7 @@ export function VistaLpr() {
                         {(datos?.atencion || []).map((a) => {
                             const av = a.tipo === "AVISO" ? ETIQUETA_AVISO[a.avisoTipo as TipoAviso] : null;
                             const est = av ? { t: av.titulo, Ic: AlertTriangle, c: av.tono === "mal" ? "pleno-mal" : av.tono === "aviso" ? "pleno-aviso" : av.tono === "info" ? "pleno-info" : "bg-neutral-700 text-white" }
-                                : a.tipo === "LISTA_NEGRA" ? { t: "Lista negra", Ic: ShieldAlert, c: "pleno-mal" } : a.tipo === "EN_BUSQUEDA" ? { t: "En búsqueda", Ic: Search, c: "pleno-aviso" } : { t: "Merodeo", Ic: Repeat, c: "pleno-info" };
+                                : a.tipo === "LISTA_NEGRA" ? { t: "Lista negra", Ic: ShieldAlert, c: "pleno-mal" } : a.tipo === "EN_BUSQUEDA" ? { t: "Lista Amarilla", Ic: Search, c: "pleno-aviso" } : { t: "Merodeo", Ic: Repeat, c: "pleno-info" };
                             return (
                                 <button key={a.avisoId || (a.plate || "") + a.tipo} type="button" disabled={!a.id} onClick={() => a.id && setFichaId(a.id)}
                                     className={cn("flex items-center gap-3 rounded-xl bg-muted/40 border border-border px-3 py-2.5 min-h-[60px] text-left", a.id && tocable)}>
@@ -440,6 +480,7 @@ export function VistaLpr() {
                                     <span className="min-w-0 flex-1">
                                         <span className="flex items-center gap-2">{a.plate && <span className="text-[18px] font-bold tabular-nums tracking-[0.1em]">{a.plate}</span>}<span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{est.t}</span></span>
                                         <span className={cn("block text-[13px] text-muted-foreground", av ? "line-clamp-2" : "truncate")}>{a.motivo} · {hace(a.ts)}{a.camara ? ` · ${a.camara}` : ""}</span>
+                                        {a.contexto && <span className="block text-[13px] font-semibold tono-aviso truncate">{a.contexto}</span>}
                                     </span>
                                     {a.id && <ChevronRight size={18} className="text-muted-foreground/60 shrink-0" />}
                                 </button>
@@ -502,13 +543,13 @@ function Protagonista({ l, tactil, modo, alAmpliar, alAbrirFicha, empresa, comp 
         <>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {foto ? <img src={fotoVista!} alt="" draggable={false} onLoad={() => setCargada(fotoVista)} className="absolute inset-0 w-full h-full object-contain bg-black" /> : <div className="absolute inset-0 grid place-items-center text-white/30"><Camera size={64} /></div>}
-            {foto && l.analisis && cargada === fotoVista && <CapaAnalisis analisis={l.analisis} atributos chapa={chapaEnFoto(l)} />}
+            {foto && l.analisis && cargada === fotoVista && <CapaAnalisis analisis={l.analisis} atributos chapa={chapaEnFoto(l)} matricula={l.plate} />}
             {foto && <button type="button" onClick={() => alAmpliar(foto)} aria-label="Ver la captura grande" className="absolute inset-0 cursor-zoom-in" />}
             <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/10 to-black/40 pointer-events-none" />
             <div className="absolute top-0 inset-x-0 p-4 lg:p-6 flex items-start justify-between gap-4 pointer-events-none">
                 <div className="flex items-center gap-3 text-[18px] text-white/85">
                     {l.sentido === "EXIT" ? <LogOut size={22} /> : <LogIn size={22} />}
-                    <span className="font-bold">{l.sentido === "EXIT" ? "Salida" : "Entrada"}</span>
+                    <span className="font-bold">{l.sentido === "EXIT" ? "Salida" : l.sentido === "INTERIOR" ? "Interior" : "Entrada"}</span>
                     <span className="text-white/55 truncate">· {l.camara || "—"}</span>
                 </div>
                 <div className="text-right text-white/85">
@@ -518,6 +559,8 @@ function Protagonista({ l, tactil, modo, alAmpliar, alAbrirFicha, empresa, comp 
             </div>
             <div className="absolute bottom-0 inset-x-0 p-4 lg:p-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3 pointer-events-none">
                 <div className="min-w-0">
+                    {/* Requerida por el Ministerio: el cartel arriba de la chapa, que es donde se mira primero. */}
+                    {requeridaDe(l) && <div className="mb-3"><CartelRequerida tam="pared" motivo={l.ficha?.motivo} /></div>}
                     <div className="flex items-center gap-4">
                         {(() => {
                             /* La cámara no leyó: va la chapa que leyó OmniVision (doble verificación), con borde
@@ -552,8 +595,8 @@ function Protagonista({ l, tactil, modo, alAmpliar, alAbrirFicha, empresa, comp 
                     <est.Ic size={40} />
                     <div>
                         <div className="text-[clamp(22px,2.6vw,34px)] font-black uppercase tracking-[0.08em] leading-none">{est.t}</div>
-                        {conMotivo && <div className="text-[16px] font-semibold opacity-90 mt-1 max-w-[420px] truncate">{motivoDenegado(l)}</div>}
-                        {/* En búsqueda no deniega, así que no hay «motivo del rechazo»: el motivo de la ficha es lo que hay que leer. */}
+                        {conMotivo && <div className="text-[16px] font-semibold opacity-90 mt-1 max-w-[420px] truncate">{requeridaDe(l) ? "Requerida · avisar al 9-1-1" : motivoDenegado(l)}</div>}
+                        {/* Lista Amarilla no deniega, así que no hay «motivo del rechazo»: el motivo de la ficha es lo que hay que leer. */}
                         {!conMotivo && l.ficha?.nivel === "SEARCH" && l.ficha.motivo && <div className="text-[16px] font-semibold opacity-90 mt-1 max-w-[420px] truncate">{l.ficha.motivo}</div>}
                     </div>
                 </div>
@@ -873,7 +916,7 @@ function FichaLectura({ id, modo, alCerrar, alVerOtra, alAmpliar, alFijar }: { i
                                         className={cn("relative block w-full aspect-video rounded-2xl overflow-hidden bg-neutral-900", foto && tocable)}>
                                         {/* eslint-disable-next-line @next/next/no-img-element */}
                                         {foto ? <img src={foto} alt="" draggable={false} className="absolute inset-0 w-full h-full object-contain bg-black" /> : <span className="absolute inset-0 grid place-items-center text-white/30"><Camera size={40} /></span>}
-                                        {foto && l.analisis && <CapaAnalisis analisis={l.analisis} atributos chapa={chapaEnFoto(l)} />}
+                                        {foto && l.analisis && <CapaAnalisis analisis={l.analisis} atributos chapa={chapaEnFoto(l)} matricula={l.plate} />}
                                         {foto && <span className="absolute bottom-3 right-3 grid h-11 w-11 place-items-center rounded-full bg-black/60 text-white"><Maximize2 size={18} /></span>}
                                     </button>
 
@@ -883,7 +926,7 @@ function FichaLectura({ id, modo, alCerrar, alVerOtra, alAmpliar, alFijar }: { i
                                         <span className={cn("inline-flex items-center gap-2 h-11 px-4 rounded-xl font-black uppercase tracking-[0.06em] text-[17px]", est.c)}><est.Ic size={20} /> {est.t}</span>
                                     </div>
                                     <div className="text-[15px] text-muted-foreground -mt-2">
-                                        {l.sentido === "EXIT" ? "Salida" : "Entrada"} · {l.camara || "—"} · <span className="tabular-nums">{horaCorta(l.ts)}</span> · {hace(l.ts)}
+                                        {l.sentido === "EXIT" ? "Salida" : l.sentido === "INTERIOR" ? "Interior" : "Entrada"} · {l.camara || "—"} · <span className="tabular-nums">{horaCorta(l.ts)}</span> · {hace(l.ts)}
                                         {est.error && <div className="mt-1 text-foreground font-semibold">{motivoDenegado(l)}</div>}
                                         {modo === "ABIERTO" && ficha.registradaPor && <div className="mt-1 text-foreground">Registrada por {({ padron: "el padrón", visita: "una visita en curso", invitacion: "una invitación vigente", lista_blanca: "la lista blanca" } as Record<string, string>)[ficha.registradaPor] || ficha.registradaPor}</div>}
                                     </div>
@@ -930,7 +973,7 @@ function FichaLectura({ id, modo, alCerrar, alVerOtra, alAmpliar, alFijar }: { i
                                                     {/* eslint-disable-next-line @next/next/no-img-element */}
                                                     {l.relectura.chapa && <img src={l.relectura.chapa} alt="" className="h-16 rounded-md border border-border bg-black" />}
                                                     <div className="text-[24px] font-bold tabular-nums tracking-[0.12em]">¿{l.relectura.plate}? <span className="text-[15px] font-normal text-muted-foreground tracking-normal">{l.relectura.confianza != null ? `${Math.round(l.relectura.confianza * 100)} %` : ""}{l.relectura.estado === "DUDOSA" ? " · dudosa" : ""}</span></div>
-                                                    {l.relectura.vigilancia && <div className="text-[16px] tono-mal font-semibold">{String(l.relectura.vigilancia.category).toUpperCase() === "SEARCH" ? "En búsqueda" : "Lista negra"}: {l.relectura.vigilancia.motivo || l.relectura.vigilancia.label || "sin motivo"}</div>}
+                                                    {l.relectura.vigilancia && <div className="text-[16px] tono-mal font-semibold">{String(l.relectura.vigilancia.category).toUpperCase() === "SEARCH" ? "Lista Amarilla" : "Lista negra"}: {l.relectura.vigilancia.motivo || l.relectura.vigilancia.label || "sin motivo"}</div>}
                                                     {l.relectura.quien && <div className="text-[16px]">{l.relectura.quien.name} · {ROL[l.relectura.quien.role] || l.relectura.quien.role}{l.relectura.quien.unidad ? ` · ${l.relectura.quien.unidad}` : ""}</div>}
                                                     <div className="text-[14px] text-muted-foreground">La lectora no leyó la chapa; omni-vision recortó el vehículo y la volvió a leer. Es una sugerencia: la confirma el guardia en el monitor LPR.</div>
                                                 </div>

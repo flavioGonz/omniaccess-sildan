@@ -18,6 +18,7 @@ const { createServer } = require("https");
 const http = require("http");
 const { PrismaClient } = require("@prisma/client");
 const { registrarAvistamiento } = require("./lib-sightings");
+const { esElMismoQuieto, recordar: recordarCaja } = require("./lib-chapa-quieta");
 const { Server } = require("socket.io");
 const { XMLParser } = require("fast-xml-parser");
 const fs = require("fs");
@@ -28,7 +29,15 @@ const axios = require("axios");
 const https = require("https");
 const crypto = require("crypto");
 const { uploadToS3 } = require("./lib-s3");
-const { estaEnListaNegra, detalleListaNegra } = require("./lib-lista-negra");
+const { achicarEscena } = require("./lib-escena");
+// La decisión de acceso de una matrícula: una sola regla para la lectora, la cámara leída por el
+// servidor, la corrección a mano y la relectura (lista negra, padrón, proveedores, invitados).
+const { evaluar: evaluarDecision, anotarRepeticion } = require("./lib-decision-lpr");
+// Los carriles, zonas y líneas del calibrador, para lo que lee la propia cámara (en prueba: sólo anota).
+const geometriaAnpr = require("./lib-geometria-anpr");
+const { mapaQuePersiste, esperarCarga } = require("./lib-antirrebote");
+const { juntarLeida } = require("./lib-aviso-doble");
+const { contextoDeLectura, busquedaPrendida } = require("./lib-contexto-vigilancia");
 const { captureForDevice: captureIntrusion } = require("./lib-intrusion-capture");
 const { getVehicleColorName, getVehicleBrandName } = require("./hikvision-codes");
 const { handleWahaWebhook } = require("./waha-handler");
@@ -687,8 +696,23 @@ const fetchAkuvoxFaceImage = async (device, options = {}) => {
     return await fetchCameraSnapshot(device);
 };
 
-const debounceCache = new Map();
 const DEBOUNCE_TIME = 5000;
+/**
+ * El estado del antirrebote se copia a Redis para que sobreviva al reinicio (lib-antirrebote.js,
+ * 30/11). La memoria sigue decidiendo; Redis es sólo la copia. Si Redis no está, esto anda igual
+ * que antes: en memoria y nada más.
+ */
+const redisAntirrebote = (() => {
+    try {
+        const IORedis = require("ioredis");
+        const r = new IORedis(process.env.REDIS_URL || "redis://127.0.0.1:6379", { maxRetriesPerRequest: 2, connectTimeout: 2000, retryStrategy: (n) => Math.min(30000, n * 1000) });
+        r.on("error", () => { /* lo dice lib-antirrebote, una vez; acá sólo se evita que el error tire el proceso */ });
+        return r;
+    } catch (e) { console.warn(`[antirrebote] sin Redis (${e && e.message}): sólo en memoria.`); return null; }
+})();
+const debounceCache = mapaQuePersiste("recibida", DEBOUNCE_TIME * 2, redisAntirrebote);
+/** matrícula -> id del último evento que abrió: para anotarle las lecturas que el antirrebote absorbe (30/11). */
+const eventoDeChapa = mapaQuePersiste("evento", 10 * 60 * 1000, redisAntirrebote);
 // Antirrebote LPR por la HORA DEL EVENTO (la de la cámara), por cámara + matrícula. Medido el
 // 7/10 en San Nicolás: LPR Salida manda 3-4 avisos de la misma pasada en 3 s (18:30:09, :10,
 // :10, :12) y el servidor tarda ~5,5 s en procesar cada uno (sube la foto antes), así que el
@@ -696,7 +720,42 @@ const DEBOUNCE_TIME = 5000;
 // día eran repeticiones de menos de 30 s. Dos pasadas reales de la misma chapa por la misma
 // cámara en 20 s no ocurren (la barrera tarda más que eso en cerrar).
 const ANTIRREBOTE_LPR_EVENTO_MS = 20000;
-const ultimoEventoLpr = new Map(); // "ip|chapa" -> hora del evento (ms)
+/**
+ * "ip|chapa" -> { t: hora del evento (ms), cajas: últimos recuadros de la chapa, eventoId }.
+ *
+ * Antes guardaba sólo la hora. Ahora también el recuadro, porque es lo que distingue al auto
+ * QUIETO frente a la cámara de una pasada nueva (lib-chapa-quieta.js): el antirrebote de 20 s no
+ * lo agarra, la cámara lo relee cada 20-45 s. Y el id del evento, para sumarle las repeticiones
+ * al que ya está en vez de escribir uno nuevo.
+ *
+ * Vivía sólo en memoria: si el servidor se reiniciaba, la primera lectura del auto que seguía ahí
+ * abría un evento nuevo y la cadena arrancaba de cero. Desde el 30/11 se copia a Redis y al
+ * arrancar se trae de vuelta (lib-antirrebote.js). Vale diez minutos: la ventana más larga que lo
+ * mira es la del auto quieto, de cinco.
+ */
+const ultimoEventoLpr = mapaQuePersiste("pasada", 10 * 60 * 1000, redisAntirrebote);
+/** Lo que quedó de antes del reinicio. Las primeras lecturas lo esperan un momento (ver el uso). */
+const antirreboteCargado = Promise.all([debounceCache.cargar(), eventoDeChapa.cargar(), ultimoEventoLpr.cargar()])
+    .then(([a, b, c]) => { if (a + b + c > 0) console.log(`[antirrebote] recuperadas de antes del reinicio: ${c} lecturas recientes, ${b} eventos, ${a} recibidas`); })
+    .catch(() => { })
+    .finally(() => { antirreboteListo = true; });
+let antirreboteListo = false;
+
+/**
+ * Al evento que ya está, decirle cuántas veces se releyó al auto quieto y hasta cuándo.
+ *
+ * La información no se pierde por no escribir filas nuevas: queda en el evento de la llegada, que
+ * es donde se la busca («llegó a las 16:17 y siguió ahí»). Se reemplaza el tramo anterior para no
+ * ir alargando el detalle con cada lectura.
+ */
+async function sumarRepeticionLpr(eventoId, lecturas, hasta) {
+    const fila = await prisma.accessEvent.findUnique({ where: { id: eventoId }, select: { details: true } });
+    if (!fila) return;
+    // En ISO y no como hora suelta: la base guarda UTC y la pantalla dibuja en hora de Uruguay;
+    // una hora sin fecha ni zona se interpreta distinto de cada lado y el tramo salía corrido.
+    const limpio = String(fila.details || "").replace(/,?\s*Quieto: [^,]*/, "");
+    await prisma.accessEvent.update({ where: { id: eventoId }, data: { details: `${limpio}, Quieto: ${lecturas} lecturas hasta ${new Date(hasta).toISOString()}` } });
+}
 
 // Debug Logs History (In-memory)
 const debugLogsHistory = [];
@@ -1146,6 +1205,23 @@ const handleWebhook = async (req, res, logPrefix) => {
                     if (dev && await estaApagado(dev.id)) {
                         res.writeHead(200); res.end(JSON.stringify({ status: "ok", type: "analytic", ignored: "apagado" })); return;
                     }
+                    /*
+                     * Una cámara LPR que usa su línea o su zona para DISPARAR la lectura (trackTrigger
+                     * linea/zona) no está avisando una intrusión: está diciendo «pasó un auto» (27/11,
+                     * Nico: «cuando activamos líneas de disparo agrega líneas de intrusión y saltan popups
+                     * de intrusión; pretendemos que sea función LPR»). La regla de la cámara es la misma
+                     * para las dos cosas, así que lo que decide es para qué la usa OmniAccess: el aviso lo
+                     * toma el tracking-worker (por su propio flujo de eventos) y acá no se crea una
+                     * detección. Sólo si a esa cámara se le eligió a propósito un modo de intrusión que
+                     * avisa (camara/doble) sigue siendo también intrusión.
+                     */
+                    const esLpr = dev && String(dev.deviceType).startsWith("LPR");
+                    const disparaLectura = esLpr && (dev.trackTrigger === "linea" || dev.trackTrigger === "zona");
+                    const intrusionElegida = dev && (dev.intrusionModo === "camara" || dev.intrusionModo === "doble");
+                    if (disparaLectura && !intrusionElegida && (genType === "LINECROSS" || genType === "INTRUSION" || genType === "REGION_ENTER" || genType === "REGION_EXIT")) {
+                        await prisma.device.update({ where: { id: dev.id }, data: { lastOnlinePush: new Date() } }).catch(() => {});
+                        res.writeHead(200); res.end(JSON.stringify({ status: "ok", type: "analytic", ignored: "disparo LPR" })); return;
+                    }
                     const det = await prisma.detection.create({ data: { deviceId: dev ? dev.id : null, type: genType, eventType: eventType || null, label: etiquetaCanal || targetClass, timestamp: new Date() } });
                     if (dev) { await prisma.device.update({ where: { id: dev.id }, data: { lastOnlinePush: new Date() } }).catch(() => {}); }
                     if (global.io) global.io.emit("general_detection", { id: det.id, deviceId: det.deviceId, deviceName: dev ? dev.name : null, type: genType, eventType: eventType || null, label: targetClass, timestamp: det.timestamp });
@@ -1292,7 +1368,9 @@ const handleWebhook = async (req, res, logPrefix) => {
         // A veces viene en <ListName> o <ListType> dentro de matchInfo
         // Buscamos en varios lugares posibles según firmware
 
-        let cameraDecision = null;
+        // Lo que la cámara dijo de SU lista: "blanca", "negra" o null. Es un hecho, no la decisión:
+        // la decisión la toma lib-decision-lpr.js con éste y los demás hechos (30/11).
+        let listaDeCamara = null;
 
         // Método 1: Buscar en matches/matchInfo
         const matchList = eventAlert.ANPR?.matches || eventAlert.matches || eventAlert.ANPR?.matchInfo || eventAlert.matchInfo;
@@ -1309,17 +1387,17 @@ const handleWebhook = async (req, res, logPrefix) => {
                 console.log(`${logPrefix} 🔍 [MATCH-INFO] listType: ${listType}, listName: ${listName}`);
 
                 if (listType === 'whiteList' || listType === 'WhiteList' || listName === 'whiteList' || listName === 'WhiteList') {
-                    cameraDecision = "GRANT";
+                    listaDeCamara = "blanca";
                     console.log(`${logPrefix} ✅ [WHITELIST] Detected from camera - GRANT`);
                 } else if (listType === 'blackList' || listType === 'BlackList' || listName === 'blackList' || listName === 'BlackList') {
-                    cameraDecision = "DENY";
+                    listaDeCamara = "negra";
                     console.log(`${logPrefix} ❌ [BLACKLIST] Detected from camera - DENY`);
                 }
             }
         }
 
         // Método 2: Buscar directamente en ANPR
-        if (!cameraDecision) {
+        if (!listaDeCamara) {
             const anprListType = eventAlert.ANPR?.listType || eventAlert.ANPR?.ListType;
             const anprListName = eventAlert.ANPR?.listName || eventAlert.ANPR?.ListName;
             const vehicleListName = eventAlert.ANPR?.vehicleListName; // Campo específico de Hikvision
@@ -1331,10 +1409,10 @@ const handleWebhook = async (req, res, logPrefix) => {
                 if (vehicleListName) {
                     const listNameLower = vehicleListName.toLowerCase();
                     if (listNameLower.includes('white') || listNameLower.includes('allow') || listNameLower.includes('blanca') || listNameLower.includes('permitida')) {
-                        cameraDecision = "GRANT";
+                        listaDeCamara = "blanca";
                         console.log(`${logPrefix} ✅ [WHITELIST] Detected from vehicleListName: ${vehicleListName} - GRANT`);
                     } else if (listNameLower.includes('black') || listNameLower.includes('block') || listNameLower.includes('negra') || listNameLower.includes('bloqueada')) {
-                        cameraDecision = "DENY";
+                        listaDeCamara = "negra";
                         console.log(`${logPrefix} ❌ [BLACKLIST] Detected from vehicleListName: ${vehicleListName} - DENY`);
                     } else if (listNameLower.includes('other')) {
                         console.log(`${logPrefix} ℹ️ [OTHER-LIST] Plate on 'otherList' (Common for unknown plates) - Will check DB`);
@@ -1342,17 +1420,17 @@ const handleWebhook = async (req, res, logPrefix) => {
                 }
 
                 // Si no se detectó por vehicleListName, verificar otros campos
-                if (!cameraDecision && (anprListType === 'whiteList' || anprListType === 'WhiteList' || anprListName === 'whiteList' || anprListName === 'WhiteList')) {
-                    cameraDecision = "GRANT";
+                if (!listaDeCamara && (anprListType === 'whiteList' || anprListType === 'WhiteList' || anprListName === 'whiteList' || anprListName === 'WhiteList')) {
+                    listaDeCamara = "blanca";
                     console.log(`${logPrefix} ✅ [WHITELIST] Detected from ANPR - GRANT`);
-                } else if (!cameraDecision && (anprListType === 'blackList' || anprListType === 'BlackList' || anprListName === 'blackList' || anprListName === 'BlackList')) {
-                    cameraDecision = "DENY";
+                } else if (!listaDeCamara && (anprListType === 'blackList' || anprListType === 'BlackList' || anprListName === 'blackList' || anprListName === 'BlackList')) {
+                    listaDeCamara = "negra";
                     console.log(`${logPrefix} ❌ [BLACKLIST] Detected from ANPR - DENY`);
                 }
             }
         }
 
-        if (!cameraDecision) {
+        if (!listaDeCamara) {
             console.log(`${logPrefix} ⚠️ [NO-CAMERA-DECISION] Camera did not send whitelist/blacklist info`);
             console.log(`${logPrefix} ⚠️ [NO-CAMERA-DECISION] Event will be marked as UNKNOWN - manual review required`);
         }
@@ -1379,25 +1457,58 @@ const handleWebhook = async (req, res, logPrefix) => {
         }
 
         // Debounce
+        // Recién arrancado: esperar (poco) a que llegue de Redis lo que se sabía antes del reinicio.
+        if (!antirreboteListo) await esperarCarga(antirreboteCargado);
         const now = Date.now();
         const lastSeen = debounceCache.get(finalPlate);
         // Además del antirrebote al recibir, el de la hora del evento (ver ANTIRREBOTE_LPR_EVENTO_MS).
         // NO_LEIDA no se agrupa: dos lecturas sin chapa pueden ser dos autos.
         const claveEvento = `${ipAddress || "?"}|${finalPlate}`;
         const tEvento = eventTimestamp.getTime();
-        const tPrevio = finalPlate !== "NO_LEIDA" ? ultimoEventoLpr.get(claveEvento) : undefined;
+        const previo = finalPlate !== "NO_LEIDA" ? ultimoEventoLpr.get(claveEvento) : undefined;
+        const tPrevio = previo ? previo.t : null;
         if (tPrevio != null && Math.abs(tEvento - tPrevio) < ANTIRREBOTE_LPR_EVENTO_MS) {
             console.log(`${logPrefix} Debounced (misma pasada, ${Math.round(Math.abs(tEvento - tPrevio) / 1000)} s): ${finalPlate}`);
+            // No abre un evento nuevo, pero queda anotado en el que ya estaba cuál antirrebote actuó.
+            if (previo.eventoId) anotarRepeticion(prisma, previo.eventoId, "pasada", tEvento).catch(() => { });
+            // Y dónde estaba la matrícula en este aviso: con dos recuadros de la misma pasada se sabe
+            // hacia dónde iba el vehículo (lib-geometria-anpr). Al costado, sin demorar la respuesta.
+            if (previo.eventoId && plateRect) geometriaAnpr.repeticion(prisma, previo.eventoId, plateRect, (tEvento - (previo.desde || tPrevio)) / 1000)
+                .then((r) => { if (r && global.io) global.io.emit("lectura_lpr", geometriaAnpr.paraElVivo({ ...r, confianza: _confNum, pasada: previo.eventoId })); }).catch(() => { });
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ message: "Debounced", plate: finalPlate }));
             return;
         }
+
+        // ── El auto QUIETO frente a la cámara (lib-chapa-quieta.js) ──
+        // El recuadro de la chapa no se movió y la lectura anterior es de hace menos de cinco
+        // minutos: es el mismo vehículo parado, no una pasada nueva. No se escribe un evento ni un
+        // avistamiento: se le suman las repeticiones al que ya está, que es lo que el seguimiento
+        // tiene que mostrar («estacionado desde las 16:17, 327 lecturas») en vez de 327 tarjetas.
+        //
+        // Va ACÁ a propósito, antes de subir la foto: esas 327 lecturas eran además 327 subidas al
+        // almacenamiento de la misma escena. Y no toca la barrera: este webhook no abre nada —la
+        // decisión y el relé son de la cámara—, así que suprimir la fila no cambia quién pasa.
+        if (previo && esElMismoQuieto(previo.cajas, plateRect, tEvento - tPrevio)) {
+            const seg = Math.round((tEvento - tPrevio) / 1000);
+            ultimoEventoLpr.set(claveEvento, { t: tEvento, cajas: recordarCaja(previo.cajas, plateRect), eventoId: previo.eventoId, desde: previo.desde || tPrevio, n: (previo.n || 1) + 1 });
+            const m = ultimoEventoLpr.get(claveEvento);
+            if (previo.eventoId) {
+                sumarRepeticionLpr(previo.eventoId, m.n, new Date(tEvento)).catch(() => { });
+                anotarRepeticion(prisma, previo.eventoId, "quieto", tEvento).catch(() => { });
+            }
+            console.log(`${logPrefix} Quieto (mismo recuadro, ${seg} s, ${m.n} lecturas): ${finalPlate}`);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ message: "Quieto", plate: finalPlate, lecturas: m.n }));
+            return;
+        }
         if (finalPlate !== "NO_LEIDA") {
-            ultimoEventoLpr.set(claveEvento, tEvento);
-            if (ultimoEventoLpr.size > 5000) { for (const [k, v] of ultimoEventoLpr) if (now - v > 10 * 60 * 1000) ultimoEventoLpr.delete(k); }
+            // (Lo viejo se vence solo: el mapa barre lo que pasó de diez minutos.)
+            ultimoEventoLpr.set(claveEvento, { t: tEvento, cajas: recordarCaja(previo ? previo.cajas : [], plateRect), eventoId: null, desde: tEvento, n: 1 });
         }
         if (lastSeen && now - lastSeen < DEBOUNCE_TIME) {
             console.log(`${logPrefix} Debounced: ${finalPlate}`);
+            if (finalPlate !== "NO_LEIDA" && eventoDeChapa.get(finalPlate)) anotarRepeticion(prisma, eventoDeChapa.get(finalPlate), "rebote", tEvento).catch(() => { });
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ message: "Debounced", plate: finalPlate }));
             return;
@@ -1418,7 +1529,8 @@ const handleWebhook = async (req, res, logPrefix) => {
             try {
                 const filename = `hik_${finalPlate}_${eventTimestamp.getTime()}.jpg`;
                 console.log(`${logPrefix} [S3] Attempting upload of ${imageFile.size} bytes to bucket 'lpr'...`);
-                relativeImagePath = await uploadToS3(imageFile.buffer, filename, imageFile.mimeType || "image/jpeg", "lpr");
+                // Achicada antes de guardar (lib-escena, 25/11): 1,55 MB → ~0,44 MB, la chapa se sigue leyendo.
+                relativeImagePath = await uploadToS3(await achicarEscena(imageFile.buffer), filename, "image/jpeg", "lpr");
                 console.log(`${logPrefix} [S3] Upload SUCCESS: ${relativeImagePath}`);
             } catch (imgError) {
                 console.error(`${logPrefix} [S3] Upload FAILED: ${imgError.message}`);
@@ -1483,7 +1595,7 @@ const handleWebhook = async (req, res, logPrefix) => {
                 const snapBuf = await fetchCameraSnapshot(device);
                 if (snapBuf && snapBuf.length > 500) {
                     const fnSnap = `hik_${finalPlate}_${eventTimestamp.getTime()}.jpg`;
-                    relativeImagePath = await uploadToS3(snapBuf, fnSnap, "image/jpeg", "lpr");
+                    relativeImagePath = await uploadToS3(await achicarEscena(snapBuf), fnSnap, "image/jpeg", "lpr");
                     console.log(`${logPrefix} [S3] Snapshot fallback (ISAPI) SUCCESS: ${relativeImagePath}`);
                 }
             } catch (e) { console.error(`${logPrefix} [S3] Snapshot fallback FAILED: ${e.message}`); }
@@ -1497,63 +1609,39 @@ const handleWebhook = async (req, res, logPrefix) => {
             deviceMac: macAddress || device?.mac
         });
 
-        // Create Event Logic
-        // ACCESS LOGIC: Prioritize Camera Decision (allowList/whiteList)
-        // Fallback to local DB if camera doesn't provide decision
-        let accessDecision = cameraDecision;
-        let credentialId = null;
-        let userId = null;
-
-        // Search for plate in local database to enrich event and as fallback
-        console.log(`${logPrefix} 🔍 [DB-SEARCH] Searching for plate: "${finalPlate}" (type: PLATE)`);
-        const credential = !isUnknown ? await prisma.credential.findFirst({
-            where: {
-                type: 'PLATE',
-                value: finalPlate
-            },
-            include: { user: { include: { unit: true } } }
-        }) : null;
-
-        if (credential) {
-            const user = credential.user;
-            credentialId = credential.id;
-            userId = user.id;
-
-            // --- Check System Mode for LPR ---
-            const modeSetting = await prisma.setting.findUnique({ where: { key: 'MODE_LPR' } });
-            const mode = modeSetting?.value || 'WHITELIST';
-
-            if (mode === 'BLACKLIST') {
-                accessDecision = "DENY";
-                console.log(`${logPrefix} ⛔ [MODE-LPR] BLACKLIST Active - Plate found in DB -> DENIED.`);
-            } else {
-                if (!accessDecision) {
-                    accessDecision = "GRANT";
-                    console.log(`${logPrefix} ✅ [MODE-LPR] WHITELIST Active - Plate found in DB -> GRANTED.`);
-                }
-            }
-        } else {
-            if (!accessDecision) {
-                accessDecision = "DENY";
-                console.log(`${logPrefix} ❌ [DB-DECISION] Camera silent, Plate NOT found in DB - DENY`);
-            } else {
-                console.log(`${logPrefix} ℹ️ [DB-INFO] Plate NOT found in DB, but using Camera Decision: ${accessDecision}`);
-            }
-        }
-
-        // ── LISTA NEGRA: manda sobre la credencial, el modo LPR y la lista de la cámara ──
-        // Hasta el 7/10 esto se consultaba DESPUÉS de guardar el evento y sólo para pintar la
-        // tarjeta: un auto en lista negra con credencial entraba PERMITIDO. Ahora se pregunta
-        // antes de decidir, desde la misma consulta que usa la aplicación (lib-lista-negra), y
-        // si está, la decisión es DENY y el evento dice por qué.
-        let listaNegra = { negra: false, motivo: null, origen: null, watch: null };
-        if (!isUnknown) listaNegra = await estaEnListaNegra(prisma, finalPlate);
+        // ── LA DECISIÓN ──────────────────────────────────────────────────────────────────────
+        // Acá estaba la regla escrita a mano: la lista de la cámara, después el padrón y el modo
+        // del sitio, después la lista negra por encima, después el proveedor del lote. Era una de
+        // cuatro copias (ésta, la cámara leída por el servidor, la corrección a mano y la
+        // relectura de OmniVision) y las cuatro decidían distinto. Desde el 30/11 la regla vive en
+        // lib-decision-lpr.js y acá sólo se le dan los hechos de esta lectura. Mientras el ajuste
+        // DECISION_LPR_UNICA esté apagado devuelve la decisión de antes y anota en el porqué qué
+        // decidiría la regla única (etapa de sombra).
+        const d = await evaluarDecision(prisma, { chapa: finalPlate, instante: eventTimestamp, camino: "ANPR", camara: listaDeCamara, sinLeer: isUnknown,
+            // Con qué confianza la leyó la cámara: va al porqué, no sólo al texto de `details`.
+            lectura: { lector: "camara", confianza: _confNum } });
+        const accessDecision = d.decision;
+        const credential = d.credencial;
+        const credentialId = credential ? credential.id : null;
+        const userId = credential ? credential.userId : null;
+        const listaNegra = d.negra;
         let watchHit = listaNegra.watch ? { label: listaNegra.watch.label, category: listaNegra.watch.category, color: listaNegra.watch.color, source: listaNegra.watch.source, motivo: listaNegra.watch.motivo } : null;
-        if (listaNegra.negra) {
-            accessDecision = "DENY";
-            console.log(`${logPrefix} ⛔ [LISTA-NEGRA] ${finalPlate} (${listaNegra.origen}): ${listaNegra.motivo || 'sin motivo'} -> DENY`);
+        // Lo que va al principio de `details`, con las mismas palabras de siempre (hay pantallas que lo leen).
+        const detalleNegra = d.textos.negra ? `${d.textos.negra}, ` : "";
+        const proveedor = d.proveedor;
+        const detalleProveedor = [d.textos.proveedor, d.textos.invitado].filter(Boolean).map((t) => `${t} `).join("");
+        console.log(`${logPrefix} [DECISION] ${finalPlate} -> ${accessDecision} (${d.regla}${listaDeCamara ? `, cámara: lista ${listaDeCamara}` : ""}${d.porque.nueva ? `; regla única: ${d.porque.nueva.decision} ${d.porque.nueva.regla}` : ""})`);
+
+        // Dónde estaba la matrícula en el cuadro, qué dijo la cámara del sentido y, si esta cámara tiene
+        // carriles, zonas o líneas dibujados en el calibrador, cuál la tomó (lib-geometria-anpr). EN
+        // PRUEBA: se anota en el porqué y nada más; ni la decisión ni el sentido del evento lo miran.
+        const geoDibujada = geometriaAnpr.leer(device && device.lprGeometria);
+        const geoAnpr = geometriaAnpr.inicial({ rect: plateRect, direction: eventAlert.ANPR?.direction ?? xmlData.ANPR?.direction, indice: vehicleInfo.index });
+        if (geoAnpr && d.porque) {
+            const veredictoGeo = geometriaAnpr.juzgar(geoDibujada, geoAnpr);
+            if (veredictoGeo) geoAnpr.veredicto = veredictoGeo;
+            d.porque.geometria = geoAnpr;
         }
-        const detalleNegra = listaNegra.negra ? `${detalleListaNegra(listaNegra.motivo)}, ` : "";
 
         // Persist Event
         const event = await prisma.accessEvent.create({
@@ -1564,15 +1652,31 @@ const handleWebhook = async (req, res, logPrefix) => {
                 timestamp: eventTimestamp,
                 accessType: 'PLATE',
                 direction: device?.direction || "ENTRY",
-                decision: accessDecision || "DENY", // If still null after DB check, default to DENY
+                decision: accessDecision,
+                porque: d.porque,
                 snapshotPath: relativeImagePath,
                 plateNumber: finalPlate,
                 plateDetected: finalPlate, // Ensure we fill both
-                details: `${detalleNegra}${isUnknown ? 'ALERTA: Matrícula No Reconocida. ' : ''}Marca: ${vehicleBrand}, Modelo: ${vehicleModel}, Color: ${vehicleColor}, Tipo: ${vehicleType}, Source: ${cameraDecision ? 'Camera' : 'Server'}${metodoStr}${rectStr}${plateCropPath ? `, PlateCrop: ${plateCropPath}` : ''}`
+                details: `${detalleNegra}${detalleProveedor}${isUnknown ? 'ALERTA: Matrícula No Reconocida. ' : ''}Marca: ${vehicleBrand}, Modelo: ${vehicleModel}, Color: ${vehicleColor}, Tipo: ${vehicleType}, Source: ${listaDeCamara ? 'Camera' : 'Server'}${metodoStr}${rectStr}${plateCropPath ? `, PlateCrop: ${plateCropPath}` : ''}`
             }
         });
 
         console.log(`${logPrefix} Event created: ${event.id} (${accessDecision}) - Plate: ${finalPlate}`);
+        // Para encadenar las relecturas del auto quieto con ESTE evento (ver lib-chapa-quieta.js).
+        const enMemoria = ultimoEventoLpr.get(claveEvento);
+        if (enMemoria) { enMemoria.eventoId = event.id; ultimoEventoLpr.guardar(claveEvento); }
+        if (!isUnknown) eventoDeChapa.set(finalPlate, event.id);
+        // El calibrador abierto en esta cámara la dibuja al instante, con el carril que la tomó.
+        if (geoAnpr && device && global.io) global.io.emit("lectura_lpr", geometriaAnpr.paraElVivo({ deviceId: device.id, plate: finalPlate, confianza: _confNum, cajas: geoAnpr.cajas, veredicto: geoAnpr.veredicto || null, hayGeometria: !!geoDibujada, foto: relativeImagePath || null, pasada: event.id }));
+        // El aviso doble (lib-aviso-doble.js): si la cámara ya había avisado de este mismo vehículo sin
+        // matrícula y OmniVision leyó ésta en esa foto, aquel aviso sobra. Va al costado, sin demorar
+        // nada; y se repite a los ocho segundos, porque la relectura del otro puede terminar después.
+        if (!isUnknown) {
+            const juntar = () => juntarLeida(prisma, event.id).then((hechos) => {
+                for (const j of hechos) { console.log(`${logPrefix} Aviso doble: ${j.dobleId} es el mismo vehículo que ${j.gemeloId}`); if (global.io) global.io.emit("lectura_descartada", { accessEventId: j.dobleId, motivo: "aviso-doble", de: j.gemeloId }); }
+            }).catch(() => { });
+            juntar(); setTimeout(juntar, 8000).unref();
+        }
 
         // Recorrido del vehiculo: se registra al costado, sin demorar la barrera.
         registrarAvistamiento({
@@ -1582,7 +1686,7 @@ const handleWebhook = async (req, res, logPrefix) => {
             timestamp: eventTimestamp,
             source: "LPR",
             eventType: device?.direction || "ENTRY",
-            decision: accessDecision || "DENY",
+            decision: accessDecision,
             snapshotUrl: relativeImagePath || null,
             accessEventId: event.id,
         }).catch(() => { });
@@ -1591,7 +1695,10 @@ const handleWebhook = async (req, res, logPrefix) => {
         // antirrebote, igual que Filas. Fuera del camino de la barrera.
         notificarPorReglas({
             modulo: "LPR",
-            evento: isUnknown ? "UNKNOWN" : (accessDecision === "GRANTED" || accessDecision === "ALLOW" ? "ALLOW" : "DENY"),
+            // El tipo de evento sale de la regla (lib-decision-lpr). Antes se comparaba la decisión con
+            // "GRANTED" y "ALLOW", valores que nunca toma: toda lectura con chapa se informaba DENY. En
+            // sombra se sigue informando igual; con la regla única prendida, un residente es ALLOW.
+            evento: d.evento,
             deviceId: device ? device.id : null,
             deviceName: (device && device.name) || null,
             plate: finalPlate,
@@ -1607,12 +1714,21 @@ const handleWebhook = async (req, res, logPrefix) => {
         // Se avisa igual venga la lista negra de una fila manual, de una persona marcada o del
         // rol: antes la regla WATCHLIST sólo disparaba para el rol y Telegram sólo para lo manual.
         try {
+            // Lista Amarilla: cuánto se la vio antes (openspec seguimiento-lista-amarilla). Sólo
+            // para las amarillas y con la función prendida; si la consulta falla o tarda, el
+            // aviso sale igual, sin la línea. Va en `watchHit` porque de ahí lo toman los cuatro
+            // destinos: el socket (monitor y Control LPR), el Telegram y las reglas.
+            if (watchHit && watchHit.category === 'SEARCH' && await busquedaPrendida(prisma)) {
+                try { watchHit.contexto = await contextoDeLectura(prisma, { plate: finalPlate, eventId: event.id, ahora: event.timestamp || new Date() }); }
+                catch (e) { console.error(`${logPrefix} [WATCHLIST] sin contexto para ${finalPlate}:`, (e && e.message) || e); }
+            }
             if (watchHit) {
                 const cat = watchHit.category;
                 const quien = watchHit.label || '';
                 const etiqueta = watchCatLabel(cat);
+                const contexto = (watchHit.contexto && watchHit.contexto.frase) || '';
                 if (watchHit.motivo || listaNegra.watch?.notify !== false) {
-                    notifyWatchTelegram(`🚨 <b>${etiqueta}</b> · ${finalPlate}\n${quien}${watchHit.motivo ? `\n${watchHit.motivo}` : ''}\nCámara: ${(device && device.name) || 'N/D'} (${event.direction === 'ENTRY' ? 'Entrada' : 'Salida'})`);
+                    notifyWatchTelegram(`🚨 <b>${etiqueta}</b> · ${finalPlate}\n${quien}${watchHit.motivo ? `\n${watchHit.motivo}` : ''}${contexto ? `\n📍 ${contexto}` : ''}\nCámara: ${(device && device.name) || 'N/D'} (${event.direction === 'ENTRY' ? 'Entrada' : 'Salida'})`);
                 }
                 if (cat === 'BLACKLISTED' || cat === 'SEARCH') {
                     notificarPorReglas({
@@ -1622,10 +1738,10 @@ const handleWebhook = async (req, res, logPrefix) => {
                         plate: finalPlate,
                         direction: event.direction || "ENTRY",
                         snapshotPath: relativeImagePath || null,
-                        extra: { categoria: etiqueta, motivo: watchHit.motivo || null, origen: listaNegra.origen || watchHit.source },
+                        extra: { categoria: etiqueta, motivo: watchHit.motivo || null, origen: listaNegra.origen || watchHit.source, contexto: contexto || null, lecturas7: watchHit.contexto ? watchHit.contexto.lecturas7 : null, dias7: watchHit.contexto ? watchHit.contexto.dias7 : null },
                     }).catch(() => { });
                 }
-                console.log(`${logPrefix} [WATCHLIST] ${finalPlate} (${cat}, ${watchHit.source})`);
+                console.log(`${logPrefix} [WATCHLIST] ${finalPlate} (${cat}, ${watchHit.source})${contexto ? ` · ${contexto}` : ''}`);
             }
         } catch (e) { console.error(`${logPrefix} Watchlist notify error:`, (e && e.message) || e); }
 
@@ -1633,7 +1749,8 @@ const handleWebhook = async (req, res, logPrefix) => {
         let guestHit = null;
         try {
             const isBlack = watchHit && (watchHit.category === 'BLACKLISTED' || watchHit.category === 'negra');
-            if (!isUnknown && !isBlack) {
+            // Una LPR de adentro (sentido INTERIOR, 26/11) no marca entradas ni salidas de invitados.
+            if (!isUnknown && !isBlack && device?.direction !== 'INTERIOR') {
                 const gm = await matchInvitedPlate(finalPlate);
                 if (gm) {
                     const direction = event.direction || 'ENTRY';
@@ -1658,7 +1775,8 @@ const handleWebhook = async (req, res, logPrefix) => {
                 user: credential ? credential.user : null,
                 direction: event.direction, // Ensure direction is explicitly sent
                 watch: watchHit,
-                guest: guestHit
+                guest: guestHit,
+                proveedor
             });
             // Emit webhook event for topology animation
             global.io.emit("webhook-event", {

@@ -1,47 +1,11 @@
 "use server";
 
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { sinClaves } from "@/lib/equipo-publico";
-import { estaEnListaNegra, detalleListaNegra } from "@/lib/lista-negra";
+import { reevaluar } from "@/lib/decision-lpr";
 import { relecturasDe, esNoLeida, type RelecturaEvento } from "@/lib/relectura";
-
-/**
- * Pega a cada evento su `watch` (la misma forma que emite server.js por el socket): la fila
- * activa de la lista de vigilancia para esa matrícula, o la derivada del rol BLACKLISTED.
- * Una consulta por página, no por evento.
- */
-async function adjuntarVigilancia<T extends { plateDetected?: string | null; user?: any }>(events: T[]): Promise<(T & { watch?: any })[]> {
-    const norm = (p: string | null | undefined) => String(p || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-    const plates = [...new Set(events.map((e) => norm(e.plateDetected)).filter(Boolean))];
-    if (plates.length === 0) return events;
-    let filas: { plate: string; label: string; category: string; color: string | null; motivo: string | null }[] = [];
-    try {
-        filas = await prisma.plateWatch.findMany({ where: { active: true, plate: { in: plates } }, select: { plate: true, label: true, category: true, color: true, motivo: true } });
-    } catch { return events; }
-    const porPlaca = new Map(filas.map((f) => [norm(f.plate), f]));
-    return events.map((e) => {
-        const f = porPlaca.get(norm(e.plateDetected));
-        if (f) return { ...e, watch: { label: f.label, category: f.category, color: f.color, source: "manual", motivo: f.motivo } };
-        const role = String(e.user?.role || "").toUpperCase();
-        if (role === "BLACKLISTED" || role === "WHITELISTED") return { ...e, watch: { label: e.user?.name || "", category: role, color: null, source: "role", motivo: null } };
-        return e;
-    });
-}
-
-/**
- * Pega a cada NO_LEIDA su relectura (lib/relectura): la chapa sugerida, de quién es y si está
- * en la lista negra. Es una sugerencia: el evento sigue siendo NO_LEIDA. Una consulta por página.
- * En el panel los recortes se sirven por /api/vision/imagen (con sesión).
- */
-async function adjuntarRelectura<T extends { id: string; plateDetected?: string | null }>(events: T[]): Promise<(T & { relectura?: RelecturaEvento })[]> {
-    // También las lecturas de una cámara con doble verificación (lib/modo-camara.ts).
-    const ids = events.filter((e) => esNoLeida(e.plateDetected) || !!(e as any).device?.lprVerifica).map((e) => e.id);
-    if (!ids.length) return events;
-    try {
-        const porEvento = await relecturasDe(ids, (clave) => `/api/vision/imagen/${clave}`);
-        return events.map((e) => (porEvento.has(e.id) ? { ...e, relectura: porEvento.get(e.id) } : e));
-    } catch { return events; } // sin relectura el monitor anda igual
-}
+import { adjuntarVigilancia, adjuntarRelectura } from "@/lib/lecturas-adjuntos";
 
 /** Cuántas relecturas se piden de una vez: lo que puede quedar esperando en una pantalla. */
 const RELECTURAS_POR_PEDIDO = 40;
@@ -642,16 +606,19 @@ export async function getLastEventPerDevice() {
         // LPR mostraba el vivo pero nunca una lectura, como si la cámara no leyera. Se
         // devuelve con la misma forma que un evento para que el mosaico no distinga.
         const lecturas: any[] = await prisma.$queryRawUnsafe(`
-            SELECT DISTINCT ON (s."deviceId") s."deviceId", s.id, s.plate, s."snapshotUrl", s.decision, s."eventType", s.timestamp, s.confidence, s.reads
+            SELECT DISTINCT ON (s."deviceId") s."deviceId", s.id, s.plate, s."snapshotUrl", s.decision, s."eventType", s.timestamp, s.confidence, s.reads, d.direction::text AS sentido
             FROM "PlateSighting" s JOIN "Device" d ON d.id = s."deviceId"
-            WHERE d."deviceType" = 'LPR_INTERIOR' AND d."trackAcceso" = true AND s."snapshotUrl" IS NOT NULL
+            WHERE ((d."deviceType" = 'LPR_INTERIOR' AND d."trackAcceso" = true) OR d.direction = 'INTERIOR') AND s."snapshotUrl" IS NOT NULL
             ORDER BY s."deviceId", s.timestamp DESC
         `);
         for (const l of lecturas) {
-            if (map[l.deviceId]) continue;
+            // Una LPR interior (sentido INTERIOR, 26/11) no genera AccessEvent: lo suyo es la lectura de
+            // seguimiento. Si su último evento es más viejo (de cuando contaba como entrada), manda la lectura.
+            const previo = map[l.deviceId];
+            if (previo && !(l.sentido === "INTERIOR" && new Date(l.timestamp) > new Date(previo.timestamp))) continue;
             map[l.deviceId] = {
                 deviceId: l.deviceId, id: l.id, plateDetected: l.plate, snapshotPath: l.snapshotUrl, imagePath: null,
-                decision: l.decision || "UNKNOWN", direction: l.eventType === "EXIT" ? "EXIT" : "ENTRY", timestamp: l.timestamp,
+                decision: l.decision || "UNKNOWN", direction: l.sentido === "INTERIOR" ? "INTERIOR" : l.eventType === "EXIT" ? "EXIT" : "ENTRY", timestamp: l.timestamp,
                 details: `Metodo: RTSP Detect${l.confidence != null ? `, Confianza: ${Math.round(Number(l.confidence) * 100)}%` : ""}${l.reads != null ? `, Lecturas: ${l.reads}` : ""}`,
                 sinEvento: true,
             };
@@ -662,52 +629,44 @@ export async function getLastEventPerDevice() {
 
 
 /**
- * Carga/corrige a mano la matrícula de un evento (típicamente una detección NO_LEIDA)
- * y RE-EVALÚA el acceso con la misma lógica que la ingesta en vivo:
- *  - busca la matrícula en credenciales (residente) para vincular el usuario,
- *  - decide GRANT/DENY según el modo MODE_LPR (WHITELIST por defecto),
- *  - marca si está en la watchlist (PlateWatch activa).
+ * Carga/corrige a mano la matrícula de un evento (típicamente una detección NO_LEIDA) y
+ * REEVALÚA el acceso con la misma regla que la lectura en vivo (lib-decision-lpr.js, 30/11).
+ *
+ * Antes tenía su propia copia de la regla —padrón, modo y lista negra— y al corregir la chapa
+ * de un proveedor el evento lo dejaba como desconocido, aunque la cámara lo hubiera dejado pasar
+ * de haberla leído bien. Ahora se decide con el instante del evento (el jardinero estaba en su
+ * horario cuando pasó, no cuando se corrigió), se conserva lo que la cámara había dicho de su
+ * lista, y el porqué guarda que la matrícula se cargó a mano y cuál era la decisión anterior.
+ * Mientras el ajuste de la regla única esté apagado, la decisión que se escribe es la de antes.
  */
 export async function setEventPlate(eventId: string, rawPlate: string) {
     const plate = String(rawPlate || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (!eventId || !plate) return { ok: false as const, error: "Datos incompletos" };
     try {
-        const credential = await prisma.credential.findFirst({
-            where: { type: "PLATE", value: plate },
-            include: { user: { include: { unit: true } } },
-        });
-        const modeSetting = await prisma.setting.findUnique({ where: { key: "MODE_LPR" } });
-        const mode = modeSetting?.value || "WHITELIST";
-        // La lista negra manda sobre credencial y modo: misma regla que server.js y que las
-        // cámaras de acceso leídas por RTSP (lib/lista-negra).
-        const negra = await estaEnListaNegra(plate);
-        const decision: "GRANT" | "DENY" = negra.negra ? "DENY" : credential ? (mode === "BLACKLIST" ? "DENY" : "GRANT") : "DENY";
-        const watch = negra.watch ? { label: negra.watch.label, category: negra.watch.category } : null;
+        const r = await reevaluar(prisma, { eventoId: eventId, chapa: plate, camino: "MANUAL" });
+        if (!r) return { ok: false as const, error: "No se encontró el evento" };
+        const credential = r.credencial;
+        const watch = r.negra.watch ? { label: r.negra.watch.label, category: r.negra.watch.category } : null;
+        const quien = [r.textos.proveedor, r.textos.invitado].filter(Boolean).join(" ");
+        /* Lo que había leído la cámara no se pierde (30/11): queda en el porqué y, para quien lee
+           `details`, también acá. */
+        const leyo = r.porque.corregida?.leida ? ` (la cámara había leído ${r.porque.corregida.leida})` : "";
+        const details = ((r.textos.negra ? `${r.textos.negra}, ` : "") + (r.previo.details || "") + ` | Matrícula cargada manualmente: ${plate}${leyo}${quien ? `. ${quien}` : ""}`).slice(0, 900);
 
-        const prev = await prisma.accessEvent.findUnique({ where: { id: eventId } });
-        const details = ((negra.negra ? `${detalleListaNegra(negra.motivo)}, ` : "") + (prev?.details || "") + ` | Matrícula cargada manualmente: ${plate}`).slice(0, 900);
-
-        await prisma.accessEvent.update({
-            where: { id: eventId },
-            data: {
-                plateDetected: plate,
-                plateNumber: plate,
-                accessType: "PLATE",
-                userId: credential?.userId ?? null,
-                credentialId: credential?.id ?? null,
-                decision,
-                details,
-            },
-        });
+        await prisma.accessEvent.update({ where: { id: eventId }, data: { ...r.datos, porque: r.datos.porque as unknown as Prisma.InputJsonValue, details } });
 
         return {
             ok: true as const,
             plate,
-            decision,
+            decision: r.decision,
             user: credential
                 ? { name: credential.user?.name || "", unit: credential.user?.unit?.name || (credential.user?.unit as any)?.lot || "" }
                 : null,
             watch,
+            /** De quién es cuando no es del padrón: el proveedor o el invitado (con la regla única prendida). */
+            de: r.de,
+            /** Qué había leído la cámara, si esto corrigió una lectura: no se pierde. */
+            corregida: r.porque.corregida || null,
         };
     } catch (e: any) {
         return { ok: false as const, error: e?.message || String(e) };

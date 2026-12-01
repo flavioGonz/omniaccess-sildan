@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 import { jwtVerify } from 'jose'
+import { COOKIE_WEB_EQUIPO, esRutaDeWebEquipo } from '@/lib/web-equipo-reglas'
 import { puedeAbrir, permisosDeSesion, tieneAlguno } from '@/lib/permisos'
 import { claseDeAccion } from '@/lib/permisos-acciones'
 import { claseDeApi, METODOS_DE_ESCRITURA } from '@/lib/permisos-api'
@@ -126,6 +127,17 @@ export async function middleware(request: NextRequest) {
     const rechazo = (await puertaDeAcciones(request)) || (await puertaDeApi(request))
     if (rechazo) return rechazo
 
+    // --- La web de un equipo, dentro de OmniAccess (30/11, lib/web-equipo-reglas) ---
+    // La web de una cámara pide sus cosas con caminos propios (/doc, /ISAPI, /SDK, /PSIA). Con el
+    // pase puesto (lo deja /api/equipo-web/abrir, después de mirar sesión y permiso) esos caminos van
+    // al intermediario, que vuelve a mirar la sesión, el permiso y el pase en cada pedido. Sin pase
+    // no se reescribe nada: son caminos que OmniAccess no tiene, y contestan 404 como siempre.
+    if (esRutaDeWebEquipo(pathname) && request.cookies.get(COOKIE_WEB_EQUIPO)?.value) {
+        const url = request.nextUrl.clone()
+        url.pathname = '/api/equipo-web/x' + pathname
+        return NextResponse.rewrite(url)
+    }
+
     // --- go2rtc: sólo lo que reproduce, nada de su administración ---
     // Por qué (15/10, medido desde internet sin sesión): /go2rtc/ se reenviaba entero a la API
     // de go2rtc. `GET /go2rtc/api/streams` devolvía las 32 URL RTSP con usuario y clave de cada
@@ -159,6 +171,10 @@ export async function middleware(request: NextRequest) {
         pathname.startsWith('/pwa') ||
         pathname.startsWith('/invitado') ||
         pathname.startsWith('/residente') ||
+        // El censo del barrio: una URL pública con QR para que cada lote cargue sus vehículos
+        // (src/lib/registro-padron.ts). Escribe en una bandeja, no en el padrón, y no consulta nada.
+        pathname.startsWith('/registro') ||
+        pathname.startsWith('/seguir/') || pathname.startsWith('/api/gps/seguir/') ||   // el enlace compartido de un rastreador: sin sesión, el token es el permiso y la ruta lo verifica
         // La foto del celular para la pared (openspec pared-vms): sin usuario; la autoriza el token del QR.
         pathname.startsWith('/subir/') ||
         pathname.startsWith('/api/subida/')
@@ -224,8 +240,13 @@ export async function middleware(request: NextRequest) {
         // (server.js ignora el estado de la respuesta, así que fallaba en silencio).
         pathname === '/api/notifications/event' ||
         pathname === '/api/visitas/tick' ||   // cron del CT con x-tracking-token; la ruta lo verifica
+        pathname === '/api/lotes/vuelta' ||   // la pasada de la auditoría de lotes: la llama dispatch-worker con x-tracking-token; la ruta lo verifica
+        pathname === '/api/lpr/prefijos/vuelta' ||   // los prefijos observados y la corrección en sombra: la llama dispatch-worker con x-tracking-token; la ruta lo verifica
+        pathname === '/api/censo/invitaciones/goteo' ||   // el envío de a poco del censo: lo llama dispatch-worker con x-tracking-token; la ruta lo verifica
+        pathname === '/api/vision/objetos/capturas/vuelta' ||   // el reloj de vision-worker con x-tracking-token; la ruta lo verifica
         pathname === '/api/vigilancia/bot' ||   // bot de WhatsApp → lista de vigilancia (token propio)
         pathname.startsWith('/api/invitado/') ||   // el QR del pase: lo baja el bot y el invitado
+        pathname === '/api/registro' ||   // el censo del barrio: sin sesión, con balde por dirección
         pathname.startsWith('/api/branding/') ||   // logos subidos (login, QR): los ve quien no inició sesión
 
         pathname.startsWith('/api/min-interior') ||
@@ -325,8 +346,38 @@ export async function middleware(request: NextRequest) {
         }
     }
 
-    // Root -> login
+    // --- Los informes para imprimir (/informe/*) ---
+    // Viven fuera de /admin para que el marco del panel no corte la hoja al imprimir, pero son del
+    // panel: piden sesión. Los datos igual los cuidan las acciones del servidor, con su permiso;
+    // esto es para que quien abre el enlace sin sesión llegue a entrar y no a una hoja con un error.
+    if (pathname.startsWith('/informe/')) {
+        const session = request.cookies.get('session')?.value
+        const aEntrar = NextResponse.redirect(new URL('/login?volver=' + encodeURIComponent(pathname + request.nextUrl.search), request.url))
+        if (!session || !key) return aEntrar
+        try {
+            await jwtVerify(session, key, { algorithms: ['HS256'] })
+            return NextResponse.next()
+        } catch {
+            return aEntrar
+        }
+    }
+
+    /*
+     * La raíz.
+     *
+     * Mandaba SIEMPRE a /login, con sesión o sin ella (18/11, Nico: «cada vez que voy a la raíz
+     * del dominio me pide login de nuevo, como si no recordara que estoy logueado en otra
+     * pestaña»). La sesión estaba; nadie la miraba. Ahora se mira: con sesión válida va a /admin,
+     * que a su vez lleva a la pantalla de inicio del rol (lib/landing), igual que entrar.
+     */
     if (pathname === '/') {
+        const session = request.cookies.get('session')?.value
+        if (session && key) {
+            try {
+                await jwtVerify(session, key, { algorithms: ['HS256'] })
+                return NextResponse.redirect(new URL('/admin', request.url))
+            } catch { /* vencida o de otra clave: a entrar de nuevo */ }
+        }
         return NextResponse.redirect(new URL('/login', request.url))
     }
 

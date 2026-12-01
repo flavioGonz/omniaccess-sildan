@@ -1696,6 +1696,37 @@ video::-webkit-media-controls { display: none !important; }
   animation: omni-fila-nueva 2.2s cubic-bezier(.22, 1, .36, 1) 1;
 }
 
+/* Procesamiento LPR en vivo (25/11, Nico: «que se vea el procesamiento en vivo sobre la fila»).
+   La lectura que acaba de llegar se procesa A LA VISTA: una franja de luz recorre la fila mientras
+   se espera el registro de la cámara y la relectura; cuando llega apareada, la fila real entra
+   bajando un poco y con el destello de siempre. Con movimiento reducido: sin recorrido ni bajada. */
+@keyframes omni-procesando {
+  0%   { background-position: -40% 0; }
+  100% { background-position: 140% 0; }
+}
+.omni-fila-procesando > td {
+  background-image: linear-gradient(90deg, transparent 0%, color-mix(in oklab, var(--accion) 12%, transparent) 50%, transparent 100%);
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  animation: omni-procesando 1.6s linear infinite;
+}
+.omni-fila-procesando > td:first-child { box-shadow: inset 3px 0 0 var(--accion); }
+@keyframes omni-fila-entra {
+  0%   { opacity: 0; transform: translateY(-6px); background-color: color-mix(in oklab, var(--accion) 18%, transparent); }
+  35%  { opacity: 1; transform: none; }
+  100% { background-color: transparent; }
+}
+.omni-fila-entra > td { animation: omni-fila-entra 2.4s cubic-bezier(.22, 1, .36, 1) 1; }
+@keyframes omni-esperando { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+.omni-esperando { animation: omni-esperando 1.4s ease-in-out infinite; }
+@keyframes omni-latido { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.omni-latido { animation: omni-latido 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .omni-fila-procesando > td { animation: none; background-image: none; background-color: color-mix(in oklab, var(--accion) 7%, transparent); }
+  .omni-fila-entra > td { animation: omni-fila-nueva 2.2s linear 1; }
+  .omni-esperando, .omni-latido { animation: none; }
+}
+
 
 /* ══════════════════════════════════════════════════════════
    LOS TONOS  ·  qué significa cada color, una sola vez
@@ -1742,6 +1773,9 @@ video::-webkit-media-controls { display: none !important; }
   --aviso:       oklch(0.706 0.150 70);
   --aviso-texto: oklch(0.556 0.130 62);
   --aviso-suave: oklch(0.706 0.150 70 / 0.14);
+  /* Fondo del cajón de la Lista Amarilla (seguimiento): un ámbar lo bastante hondo para que el
+     texto blanco del cajón —el mismo diseño que el de la lista negra— se lea bien encima. */
+  --ambar-cajon: oklch(0.56 0.145 64);
 
   --mal:         oklch(0.597 0.216 17);
   --mal-texto:   oklch(0.540 0.200 17);
@@ -1897,6 +1931,34 @@ video::-webkit-media-controls { display: none !important; }
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.65), inset 0 1px 1px rgba(255, 255, 255, 0.2);
 }
+
+/* Un vehículo en la lista negra sobre la imagen (CapaAnalisis): la silueta entera late en rojo. */
+.capa-alerta { fill-opacity: 0.42; animation: capa-alerta 1.4s ease-in-out infinite; }
+@keyframes capa-alerta { 0%, 100% { fill-opacity: 0.22; } 50% { fill-opacity: 0.6; } }
+/* El cartel de «matrícula requerida» del visor: un halo que late, no un parpadeo. */
+.cartel-requerida { animation: cartel-requerida 1.6s ease-in-out infinite; }
+@keyframes cartel-requerida { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--mal) 55%, transparent); } 50% { box-shadow: 0 0 0 7px color-mix(in oklab, var(--mal) 0%, transparent); } }
+/* El cuadro de la pared de cámaras con una chapa de la lista negra: un marco por dentro que late.
+   Por dentro (inset) y no un anillo: los cuadros de la pared se tocan y un anillo se monta sobre el vecino. */
+.marco-alerta-lista { box-shadow: inset 0 0 0 4px var(--mal), inset 0 0 28px color-mix(in oklab, var(--mal) 55%, transparent); animation: marco-alerta-lista 1.4s ease-in-out infinite; }
+@keyframes marco-alerta-lista { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+/* La luz que recorre por dentro a un vehículo en alerta (16/11, Nico: «animación dentro de la
+   silueta»). Va recortada con la silueta, así que la banda cruza el vehículo y no el cuadro. */
+.capa-alerta-luz { animation: capa-alerta-luz 2.2s linear infinite; }
+@keyframes capa-alerta-luz {
+  0% { transform: translateX(var(--luz-desde)); opacity: 0; }
+  12%, 72% { opacity: 1; }
+  100% { transform: translateX(var(--luz-hasta)); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .capa-alerta, .cartel-requerida, .marco-alerta-lista, .capa-alerta-luz { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .capa-alerta-luz { opacity: 0; } }
+
+/* Los tres puntos de «se está esperando» (RotuloVisor): se prenden de a uno. */
+.puntos-espera span { display: inline-block; animation: punto-espera 1.2s ease-in-out infinite both; }
+.puntos-espera span:nth-child(2) { animation-delay: 0.18s; }
+.puntos-espera span:nth-child(3) { animation-delay: 0.36s; }
+@keyframes punto-espera { 0%, 70%, 100% { opacity: 0.2; transform: translateY(0); } 35% { opacity: 1; transform: translateY(-0.12em); } }
+@media (prefers-reduced-motion: reduce) { .puntos-espera span { animation: none; opacity: 0.7; } }
 
 /* Texto directamente sobre la imagen, sin caja. La sombra hace el trabajo
    que haria un fondo, sin tapar el cuadro. */
@@ -2367,6 +2429,11 @@ html:not(.dark) .regla-tema .tms-tramo[data-tono="lectura"] { background: var(--
 @keyframes oa-caja-late { 0% { opacity: 0.9; transform: scale(1); } 100% { opacity: 0; transform: scale(1.35); } }
 .oa-caja-late { animation: oa-caja-late 1.8s ease-out infinite; }
 @media (prefers-reduced-motion: reduce) { .oa-zona-camina, .oa-caja-entra, .oa-caja-late { animation: none; } .oa-caja-late { display: none; } }
+/* La zona de una analítica entrenable sobre la foto de su aviso (CapaEscena): el borde ancho se
+   enciende y se apaga, sin moverse — es una zona fija, no algo que camina. */
+@keyframes oa-escena-late { 0%, 100% { opacity: 0; } 50% { opacity: 0.38; } }
+.oa-escena-late { animation: oa-escena-late 2.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .oa-escena-late { animation: none; opacity: 0; } }
 
 /* El popover del ajuste del video (AjusteVideoFicha): oscuro sobre la foto, y en la ventana del
    evento en tema claro, la tarjeta clara como el resto de los paneles del visor. El texto blanco ya
@@ -2403,6 +2470,32 @@ html:not(.dark) .visor-raiz .visor-zona .oa-ajuste-pop { background: var(--card)
 }
 .tema-rojo input:not(.bg-white)::placeholder { color: rgba(255, 255, 255, 0.55); }
 
+/* Gemelo ámbar de .tema-rojo para el cajón de la Lista Amarilla: mismo diseño (texto blanco
+   sobre color pleno), pero ámbar en vez de rojo, para distinguir seguimiento de alerta máxima. */
+.tema-ambar {
+  --background: var(--ambar-cajon);
+  --foreground: #fff;
+  --card: rgba(255, 255, 255, 0.08);
+  --card-foreground: #fff;
+  --muted: rgba(255, 255, 255, 0.12);
+  --muted-foreground: rgba(255, 255, 255, 0.78);
+  --border: rgba(255, 255, 255, 0.22);
+  --input: rgba(255, 255, 255, 0.3);
+  --ring: rgba(255, 255, 255, 0.7);
+  --accent: rgba(255, 255, 255, 0.14);
+  --accent-foreground: #fff;
+  --primary: #fff;
+  --primary-foreground: var(--ambar-cajon);
+  --accion: #fff;
+  background: var(--ambar-cajon);
+  color: #fff;
+}
+.tema-ambar .tono-mal, .tema-ambar .tono-aviso, .tema-ambar .tono-accion { color: #fff; }
+.tema-ambar .chip-mal, .tema-ambar .chip-aviso, .tema-ambar .chip-info, .tema-ambar .chip-bien {
+  background: rgba(0, 0, 0, 0.2); color: #fff; border-color: rgba(255, 255, 255, 0.28);
+}
+.tema-ambar input:not(.bg-white)::placeholder { color: rgba(255, 255, 255, 0.55); }
+
 /*
  * Un evento P1 de una central de alarma (22/10, Nico: «cuando son P1 la fila entera se pinta de rojo,
  * texto en blanco, animado parpadeando»). La fila en el rojo del sistema (--mal) y el texto en blanco.
@@ -2421,3 +2514,140 @@ tr.omni-fila-p1 > td [class*="chip-"] { background: rgba(255, 255, 255, .18) !im
 tr.omni-fila-p1 > td { animation: omni-p1-late 1.6s ease-in-out infinite; }
 tr.omni-fila-p1-viva > td { animation-duration: .9s; }
 @media (prefers-reduced-motion: reduce) { tr.omni-fila-p1 > td { animation: none; } }
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   Censo del barrio (/registro): la única pantalla pública, y casi siempre en un
+   celular. Sigue las reglas de materiales y accesibilidad de la skill apple-design
+   (.claude/skills/apple-design), que es de donde salen el blur, la saturación y el
+   borde superior claro: una capa translúcida con el contenido pasando por debajo,
+   no una franja opaca que se come una tira de pantalla.
+   ───────────────────────────────────────────────────────────────────────────── */
+
+.censo-barra {
+    background: color-mix(in oklab, var(--background) 72%, transparent);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+    /* El filo claro de arriba es la luz pegando en el material. Sin él, la barra flota sin canto. */
+    border-top: 1px solid color-mix(in oklab, var(--foreground) 8%, transparent);
+    /* El indicador de inicio del iPhone: sin esto el botón queda debajo de la barrita. */
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+/* Tipografía del título: el tracking es específico del tamaño — el texto grande se lee
+   separado si no se lo cierra, y el cuerpo no quiere tracking (apple-design §15). */
+.censo-titulo {
+    font-size: clamp(1.75rem, 7vw, 2.25rem);
+    line-height: 1.05;
+    letter-spacing: -0.022em;
+    font-optical-sizing: auto;
+}
+
+/* El punto de OmniVision: el único color propio de la marca, y por eso está escrito con su
+   valor y no con un token de la interfaz (no es estado ni acción). Ver components/brand/OmniLogo. */
+.censo-punto {
+    width: 7px; height: 7px; border-radius: 999px;
+    background: #8A6CFF;
+    box-shadow: 0 0 10px color-mix(in oklab, #8A6CFF 70%, transparent);
+    display: inline-block; flex: none;
+}
+
+/* La línea de barrido de la portada: una sola pasada sobre el título. */
+.censo-barrido {
+    position: absolute; left: 0; right: 0; height: 1px; pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--accion), transparent);
+}
+
+/* ── La matrícula ──
+   Se dibuja como una chapa de verdad —banda arriba, fondo claro, dígitos anchos— porque es
+   exactamente lo que la cámara va a leer en la entrada: el campo muestra el resultado, no un
+   casillero de texto. Es la pieza que convierte un formulario en una demostración del producto.
+   Los colores son los de una chapa, no los del tema: una matrícula es blanca con letras negras
+   también cuando la pantalla está en oscuro. */
+.censo-chapa {
+    border-radius: 10px;
+    background: #F4F6F9;
+    /* El borde y la sombra son más fuertes de lo que pediría el tema oscuro: en el claro la chapa
+       es casi del color de la página y sin esto no se despega del fondo. Una chapa es blanca en
+       los dos temas —es una chapa—, así que lo que se ajusta es el canto, no el relleno. */
+    border: 1px solid color-mix(in oklab, #0A0E14 35%, transparent);
+    box-shadow: inset 0 1px 0 #fff, 0 2px 6px rgba(0, 0, 0, .18);
+    overflow: hidden;
+    transition: box-shadow 160ms ease, border-color 160ms ease;
+}
+.censo-chapa-banda {
+    background: #0B2A6B;
+    color: #fff;
+    font-size: 8px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase;
+    text-align: center; padding: 2px 0 3px;
+}
+.censo-chapa input {
+    width: 100%; height: 52px; background: transparent; border: 0; outline: none; text-align: center;
+    color: #0A0E14; font-weight: 800; font-size: 26px; letter-spacing: 0.14em;
+    font-variant-numeric: tabular-nums;
+}
+.censo-chapa input::placeholder { color: color-mix(in oklab, #0A0E14 32%, transparent); font-weight: 700; }
+.censo-chapa:focus-within { box-shadow: inset 0 1px 0 #fff, 0 0 0 4px color-mix(in oklab, var(--accion) 30%, transparent); }
+.censo-chapa[data-tono="bien"] { border-color: var(--bien); }
+.censo-chapa[data-tono="bien"]:focus-within { box-shadow: inset 0 1px 0 #fff, 0 0 0 4px color-mix(in oklab, var(--bien) 30%, transparent); }
+.censo-chapa[data-tono="aviso"] { border-color: var(--aviso); }
+.censo-chapa[data-tono="aviso"]:focus-within { box-shadow: inset 0 1px 0 #fff, 0 0 0 4px color-mix(in oklab, var(--aviso) 30%, transparent); }
+
+/* Quien pidió menos movimiento no pide «sin respuesta»: pide que no lo muevan. Se cambia
+   el deslizamiento por un fundido corto y se saca el rebote. */
+@media (prefers-reduced-motion: reduce) {
+    .censo-paso { transition: opacity 180ms ease !important; transform: none !important; }
+    .censo-barrido { display: none; }
+}
+
+/* Quien pidió menos transparencia necesita la barra sólida, no más bonita. */
+@media (prefers-reduced-transparency: reduce) {
+    .censo-barra { background: var(--background); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+@media (prefers-contrast: more) {
+    .censo-barra { background: var(--background); border-top-color: var(--foreground); }
+}
+
+
+/* El tramo de un recorrido de GPS que pasó la velocidad permitida «corre»: es lo que el ojo
+   tiene que encontrar primero en una línea de veinte kilómetros. Con movimiento reducido queda
+   rayado y quieto, que igual lo distingue. */
+.gps-exceso { stroke-dasharray: 10 9; animation: gps-exceso 0.6s linear infinite; }
+@keyframes gps-exceso { to { stroke-dashoffset: -19; } }
+@media (prefers-reduced-motion: reduce) { .gps-exceso { animation: none; } }
+
+/* El loader de OmniAccess (components/brand/CargaOmni.tsx): la lente gira buscando, el recuadro de
+   detección se cierra sobre ella y el punto de OmniVision late al engancharla. Un ciclo de 1,6 s;
+   la lente da una vuelta cada 1,1 s para que no coincida siempre en el mismo lugar con el enganche. */
+.oa-carga-encuadre { transform-box: view-box; transform-origin: 50% 50%; animation: oa-encuadre 1.6s cubic-bezier(.45,0,.2,1) infinite; }
+.oa-carga-lente, .oa-carga-gira { transform-box: view-box; transform-origin: 50% 50%; animation: oa-gira 1.1s linear infinite; }
+.oa-carga-gira { animation-duration: 0.8s; }
+.oa-carga-punto { transform-box: fill-box; transform-origin: 50% 50%; animation: oa-punto 1.6s cubic-bezier(.45,0,.2,1) infinite; }
+@keyframes oa-encuadre {
+    0%, 100% { transform: scale(1.09); opacity: 0.55; }
+    45%, 60% { transform: scale(0.97); opacity: 1; }
+}
+@keyframes oa-gira { to { transform: rotate(360deg); } }
+@keyframes oa-punto {
+    0%, 35% { transform: scale(0.72); }
+    52% { transform: scale(1.22); }
+    70%, 100% { transform: scale(0.9); }
+}
+/* Lo que tarda menos que esto no dibuja nada: un logo que aparece y se va en un destello molesta más que ayuda. */
+.oa-carga-asoma { animation: oa-asoma 0.28s ease-out 0.18s both; }
+@keyframes oa-asoma { from { opacity: 0; transform: scale(0.985); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+    .oa-carga-encuadre, .oa-carga-lente, .oa-carga-gira { animation: none; opacity: 1; }
+    .oa-carga-punto { animation: oa-punto-quieto 1.6s ease-in-out infinite; }
+    .oa-carga-asoma { animation: oa-asoma-quieto 0.2s ease-out 0.18s both; }
+}
+@keyframes oa-punto-quieto { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+@keyframes oa-asoma-quieto { from { opacity: 0; } to { opacity: 1; } }
+
+/* El nombre de un lote del padrón en el mapa, en su ubicación (components/mapa/CapaUbicacionLotes, 25/11). */
+.lote-ubic-nombre { background: transparent; border: 0; }
+.lote-ubic-nombre > span {
+  display: inline-block; transform: translate(-50%, -50%); white-space: nowrap; pointer-events: none;
+  padding: 1px 6px; border-radius: 999px; font: 700 10.5px/1.5 var(--font-outfit, system-ui), sans-serif; font-variant-numeric: tabular-nums;
+  color: #fff; background: rgb(15 23 42 / 0.72); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.25);
+}

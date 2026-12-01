@@ -15,6 +15,8 @@ import {
 } from "@/lib/recuadros";
 import { registrarPasoPorAcceso } from "@/lib/paso-por-acceso";
 import { avisarPorSocket } from "@/lib/avisar";
+import { avisarListaNegraALaVista } from "@/lib/lista-negra-vista";
+import { ganadora, leerVotos, votar, votosIniciales } from "@/lib/votos-chapa";
 
 export const dynamic = "force-dynamic";
 
@@ -148,13 +150,27 @@ export async function POST(req: NextRequest) {
     // Lo que leyó omni-lpr, al instante y aunque después se descarte (17/10): la cabecera de la
     // cámara en Dispositivos lo muestra sobre el video («ver qué lee rápidamente»). No suma
     // inferencias: es la lectura que el seguimiento ya hizo.
+    // Con el recorrido de la chapa en el cuadro y el veredicto de la geometría (26/11): el calibrador
+    // dibuja la caja siguiendo a la chapa y dice qué carril la tomó, o por qué no.
+    const enCuadro = (r: unknown) => { const q = r as { x?: unknown; y?: unknown; w?: unknown; h?: unknown } | null; return q && [q.x, q.y, q.w, q.h].every((n) => typeof n === "number" && Number.isFinite(n)) ? { x: q.x as number, y: q.y as number, w: q.w as number, h: q.h as number } : null; };
+    const trayectoria = Array.isArray(body.trayectoria) ? body.trayectoria.slice(0, 16).map(enCuadro).filter(Boolean) : [];
     if (body.deviceId) avisarPorSocket("lectura_lpr", {
         deviceId: String(body.deviceId), plate: patente, confianza, fuente: "omni-lpr",
         baja: confianza != null && confianza < minimo, ts: body.timestamp || new Date().toISOString(),
+        trayectoria, veredicto: body.veredicto && typeof body.veredicto === "object" ? body.veredicto : null,
+        // La captura, para la pila de últimas capturas del calibrador. Es una ruta de la propia
+        // aplicación (o del almacén): la pide el navegador con su sesión, no viaja la imagen.
+        foto: typeof body.snapshotUrl === "string" ? body.snapshotUrl : null,
     });
+    // Un rebote: sólo para verlo en vivo, no se guarda.
+    if (body.soloVista) return NextResponse.json({ ok: true, ignorado: "solo vista" }, { status: 202 });
     if (confianza != null && confianza < minimo) {
         return NextResponse.json({ ok: true, ignorado: "confianza baja", confianza }, { status: 202 });
     }
+
+    // Lista negra a la vista: se avisa por la lectura, pase lo que pase después con ella (estadía,
+    // pasada o descarte por estar lejos de la línea). No se espera: no demora la respuesta al worker.
+    void avisarListaNegraALaVista({ plate: patente, camara: body.cameraName || null, foto: body.snapshotUrl || null, deviceId: body.deviceId ? String(body.deviceId) : null });
 
     const cuando = body.timestamp ? new Date(body.timestamp) : new Date();
     const lecturas = body.reads != null ? Number(body.reads) : null;
@@ -389,6 +405,7 @@ export async function POST(req: NextRequest) {
         await registrarPasoPorAcceso({
             sightingId: guardada.id, plate: patente, deviceId: body.deviceId, eventType: guardada.eventType,
             confidence: confianza, reads: lecturas, snapshotUrl: body.snapshotUrl, timestamp: cuando,
+            voto: body.voto && typeof body.voto === "object" ? body.voto : null,
         });
         return NextResponse.json({
             ok: true, estado: lugar != null ? "OCUPA" : "PASO", id: guardada.id,
@@ -438,6 +455,9 @@ export async function POST(req: NextRequest) {
          * guarda, y pasa a ser la que corresponde a la hora que se muestra.
          */
         const fotoVencida = quieto && previo.estAvisado;
+        // Una fila anterior a los votos arranca con lo que se sabía de su chapa.
+        const votos = votar(leerVotos(previo.votos) || votosIniciales(previo.plate, previo.reads, previo.confidence), patente, lecturas, confianza);
+        const chapaVotada = ganadora(votos, previo.plate);
         const desdeCuando = quieto ? (previo.estDesde ?? previo.timestamp) : cuando;
         const actualizado = await prisma.plateSighting.update({
             where: { id: previo.id },
@@ -445,9 +465,10 @@ export async function POST(req: NextRequest) {
                 // El estado sale de cuanto lleva ahi, no de que se lo haya vuelto a ver.
                 // Mientras no llegue al minimo es VISTO: se lo vio, nada mas.
                 estado: estadoDeEstadia(desdeCuando, cuando),
-                // Si esta lectura es mejor, manda su ortografía: la fila se queda con la
-                // versión más segura de la matrícula y no con la primera que entró.
-                ...(mejorFoto ? { plate: patente } : {}),
+                // La chapa de la fila es la MÁS LEÍDA de la estadía (lib/votos-chapa). Antes mandaba
+                // la de mejor confianza; medido el 13/11, la confianza de todas las lecturas toca
+                // el mismo techo y «la mejor» era la primera en llegar.
+                plate: chapaVotada, votos,
                 estDesde: desdeCuando,
                 estHasta: cuando,
                 timestamp: cuando,
@@ -505,6 +526,7 @@ export async function POST(req: NextRequest) {
                 // Una sola lectura no prueba ninguna permanencia: nace en VISTO y sube a
                 // ESTACIONADO recien cuando una segunda lectura la sostenga en el tiempo.
                 estado: VISTO,
+                votos: votosIniciales(patente, lecturas, confianza),
                 estDesde: cuando,
                 estHasta: cuando,
             },
@@ -600,6 +622,7 @@ export async function POST(req: NextRequest) {
     const accessEventId = await registrarPasoPorAcceso({
         sightingId: creado.id, plate: patente, deviceId: body.deviceId, eventType: creado.eventType,
         confidence: confianza, reads: lecturas, snapshotUrl: body.snapshotUrl, timestamp: cuando,
+            voto: body.voto && typeof body.voto === "object" ? body.voto : null,
     });
 
     return NextResponse.json({ ok: true, estado: "PASO", id: creado.id, passId: pass.id, accessEventId });

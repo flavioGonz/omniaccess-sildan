@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Speech, Siren, ShieldAlert, Eye, Hand, ArrowRightLeft, Check, X, Power, History, Volume2, VolumeX, SlidersHorizontal, ChevronUp, ChevronDown, UserRound, Loader2, Radar, ScanEye, Repeat, Search } from "lucide-react";
+import { Speech, Siren, ShieldAlert, Eye, Hand, ArrowRightLeft, Check, X, Power, History, Volume2, VolumeX, SlidersHorizontal, ChevronUp, ChevronDown, UserRound, Radar, ScanEye, Repeat, Search } from "lucide-react";
+import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { cn } from "@/lib/utils";
 import { hora } from "@/lib/fechas";
 import { Switch } from "@/components/ui/switch";
@@ -129,7 +130,7 @@ export function PilaAvisos({ soloCriticos = false }: {
 /** Una barra: foto, qué es, de quién, y las decisiones. Translúcidos sobre el color del tipo (sirve con texto claro u oscuro). */
 function BarraAviso({ a }: { a: Aviso }) {
     const t = FONDO_TIPO[a.tipo];
-    const I = ICONO_TIPO[a.tipo];
+    const I = a.sirena ? Siren : ICONO_TIPO[a.tipo];
     const [confirmando, setConfirmando] = useState<string | null>(null);
     const [corriendo, setCorriendo] = useState<string | null>(null);
     const [foto, setFoto] = useState(true);
@@ -168,6 +169,9 @@ function BarraAviso({ a }: { a: Aviso }) {
                 <div className="text-[15px] font-extrabold leading-tight truncate">
                     {a.titulo}<span className="font-semibold opacity-85">{a.detalle ? ` · ${a.detalle}` : ""} · {hace(a.ts)}</span>
                 </div>
+                {/* Lista Amarilla: cuánto se la vio antes. Es lo que convierte «pasó un auto de la
+                    lista» en «es la quinta vez esta semana». */}
+                {a.contexto && <div className="text-[11.5px] font-semibold opacity-95 inline-flex items-center gap-1 truncate max-w-full"><Repeat size={12} className="shrink-0" /> {a.contexto}</div>}
                 {a.activa ? (
                     <div className="text-[11.5px] font-semibold opacity-95 inline-flex items-center gap-1 truncate max-w-full">
                         <ShieldAlert size={12} /> Confirmada real por <b className="font-extrabold">{a.activa.por || "la guardia"}</b> · {hora(a.activa.desde)} ({hace(a.activa.desde)})
@@ -259,7 +263,7 @@ function AjustesAvisos({ alCerrar, abajo }: { alCerrar: () => void; abajo?: bool
         return () => { window.removeEventListener("pointerdown", fuera); window.removeEventListener("keydown", esc); };
     }, [alCerrar]);
     const alternar = (t: TipoAviso) => cambiarPrefs({ apagados: prefs.apagados.includes(t) ? prefs.apagados.filter((x) => x !== t) : [...prefs.apagados, t] });
-    // «En búsqueda» es una función de LPR que se apaga (Ajustes → Modos): apagada, no hay nada que silenciar.
+    // «Lista Amarilla» es una función de LPR que se apaga (Ajustes → Modos): apagada, no hay nada que silenciar.
     const busqueda = useFuncion("LPR_BUSQUEDA");
     const tipos = TIPOS_APAGABLES.filter((t) => t !== "busqueda" || busqueda === true);
     return (

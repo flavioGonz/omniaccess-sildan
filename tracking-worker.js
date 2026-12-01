@@ -48,6 +48,8 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { normalizarChapa } = require("./lib-chapa");
+const geometriaLpr = require("./lib-geometria-lpr");
+const { uploadToS3 } = require("./lib-s3");
 const sharp = require("sharp");
 const { PrismaClient } = require("@prisma/client");
 
@@ -415,11 +417,13 @@ async function camaras() {
     try {
         const ubic = await ubicacionesDelMapa();
         const devs = await prisma.device.findMany({
-            where: { deviceType: "LPR_INTERIOR", trackEnabled: true, NOT: { rtspUrl: null } },
+            // Y los porteros a los que se les prendió «Leer matrículas» en su ficha (13/11): su cámara
+            // suele mirar un portón de servicio. Entran por el mismo camino que una LPR interior.
+            where: { deviceType: { in: ["LPR_INTERIOR", "DOOR_INTERCOM", "ACCESS_CONTROL"] }, trackEnabled: true, NOT: { rtspUrl: null } },
             select: {
                 id: true, name: true, rtspUrl: true, ip: true, username: true, password: true,
                 trackScene: true, trackRoi: true, trackMinConf: true, trackFps: true, trackTrigger: true,
-                trackLine: true, trackAcceso: true, direction: true,
+                trackLine: true, trackAcceso: true, direction: true, lprGeometria: true,
             },
         });
         // Los de un área apagada (Dispositivos, lib/apagado.ts) no se leen.
@@ -449,6 +453,9 @@ async function camaras() {
                 confianza: d.trackMinConf ?? undefined,
                 fps: d.trackFps ?? undefined,
                 disparo: d.trackTrigger || "escena",
+                // Carriles, zonas de captura y lineas de cruce (lib-geometria-lpr, 26/11). null =
+                // sin geometria o apagada: decide la compuerta de siempre.
+                geo: geometriaLpr.leerGeometria(d.lprGeometria),
                 // Una interior que mira un acceso reporta sus lecturas como ENTRY/EXIT, no
                 // como INTERNAL: es lo que las distingue de un auto pasando por una calle.
                 tipoEvento: d.trackAcceso && (d.direction === "ENTRY" || d.direction === "EXIT") ? d.direction : "INTERNAL",
@@ -576,6 +583,14 @@ function dentroDeLaZona(recuadro, roi) {
  * algo de verdad: la que esta activa es la que filtra. Sin recuadro no se filtra nada
  * -- mejor una lectura de mas que una camara que se calla sola por un cambio del lector.
  */
+/** El rebote de la geometria de lectura: chapa|elemento -> cuando se acepto, por camara. */
+const REBOTES = new Map();
+function memoriaRebote(cam) {
+    const k = cam.deviceId || cam.name;
+    if (!REBOTES.has(k)) REBOTES.set(k, new Map());
+    return REBOTES.get(k);
+}
+
 function compuerta(recuadro, cam) {
     if (!recuadro) return { pasa: true, motivo: "sin recuadro" };
     if (cam.disparo === "linea" && cam.linea) {
@@ -660,7 +675,10 @@ async function leerMatriculas(jpeg) {
         if (!norm) continue;
         const texto = norm.plate;
         const conf = Math.min(promedio(it?.ocr?.confidence) || 0, it?.detection?.confidence ?? 1);
-        crudas.push({ plate: texto, confidence: conf, chars: it?.ocr?.confidence, caja: it?.detection?.bounding_box || null });
+        // `molde`: lo que dijo el lector antes de corregir por posición, sólo si se corrigió algo. No
+        // interviene en el voto: es para que la ficha del evento diga qué carácter se corrigió (30/11).
+        const crudo = norm.cambios > 0 ? String(it?.ocr?.text || "").toUpperCase().replace(/[^A-Z0-9]/g, "") : null;
+        crudas.push({ plate: texto, confidence: conf, chars: it?.ocr?.confidence, caja: it?.detection?.bounding_box || null, molde: crudo && crudo.length === texto.length ? crudo : null });
     }
     if (!crudas.length) return [];
 
@@ -709,7 +727,7 @@ async function leerMatriculas(jpeg) {
                 }
             } catch { /* si la segunda lectura falla, vale la primera */ }
         }
-        salida.push({ plate: fin.plate, confidence: fin.confidence, chars: Array.isArray(fin.chars) ? fin.chars : null, caja: fin.caja || null });
+        salida.push({ plate: fin.plate, confidence: fin.confidence, chars: Array.isArray(fin.chars) ? fin.chars : null, caja: fin.caja || null, molde: fin.plate === m.plate ? m.molde || null : null });
     }
     return salida;
 }
@@ -804,6 +822,9 @@ function votar(lecturas) {
 
     const utiles = lecturas.filter((l) => l.plate.length === largo);
     const texto = [];
+    // Los caracteres en los que los cuadros no coincidieron: cuál ganó y contra cuáles. Sólo se
+    // anota (para la ficha del evento); el voto es el de siempre.
+    const dudas = [];
     for (let i = 0; i < largo; i++) {
         const votos = new Map();
         for (const l of utiles) {
@@ -817,6 +838,7 @@ function votar(lecturas) {
         let ganador = null, peso = -1;
         for (const [c, p] of votos) if (p > peso) { peso = p; ganador = c; }
         texto.push(ganador);
+        if (votos.size > 1 && dudas.length < 4) dudas.push({ i, gano: ganador, contra: [...votos.keys()].filter((c) => c !== ganador).join("").slice(0, 4) });
     }
     const plate = texto.join("");
 
@@ -827,16 +849,46 @@ function votar(lecturas) {
         .reduce((a, l) => a + l.confidence, 0) / (iguales.length || utiles.length);
     const maxima = Math.max(...utiles.map((l) => l.confidence));
 
-    return { plate, confidence: confianza, reads: apoyo, maxima, cuadros: lecturas.length };
+    // Y lo que se corrigió por la forma de la matrícula en una lectura que respalda el resultado.
+    const conMolde = iguales.find((l) => l.molde && l.molde.length === plate.length);
+    const molde = conMolde ? [...plate].map((c, i) => (conMolde.molde[i] !== c ? { i, de: conMolde.molde[i], a: c } : null)).filter(Boolean).slice(0, 3) : [];
+
+    return { plate, confidence: confianza, reads: apoyo, maxima, cuadros: lecturas.length, dudas, molde };
 }
 
-function guardarCuadro(jpeg, patente) {
+/**
+ * La captura de un avistamiento va al almacén (MinIO), no al disco del servidor (25/11).
+ *
+ * Nico: «las capturas del seguimiento no llegan a MinIO: la pasarela las escribe en el disco del
+ * servidor… esto debe cambiar ya, sino el server llenará su espacio». En /datos/track se juntaban sin
+ * ningún límite (3,6 GB y creciendo el 25/11). Ahora van al bucket de LPR bajo `track/`, donde las
+ * borra la regla de retención del bucket como al resto de las fotos de lecturas. Si el almacén no
+ * contesta, se guarda en el disco como antes —una foto perdida es peor que una foto en el lugar
+ * equivocado— y lo dice el log; /api/tracking/shot sirve las dos.
+ */
+async function guardarCuadro(jpeg, patente) {
+    const nombre = `${patente}-${Date.now()}.jpg`;
+    try {
+        return await uploadToS3(jpeg, `track/${nombre}`, "image/jpeg", "lpr");
+    } catch (e) {
+        console.warn(`[track] la captura no subió al almacén (${e?.message || e}): queda en el disco`);
+    }
     try {
         fs.mkdirSync(DIR_SHOTS, { recursive: true });
-        const nombre = `${patente}-${Date.now()}.jpg`;
         fs.writeFileSync(path.join(DIR_SHOTS, nombre), jpeg);
         return `/api/tracking/shot/${nombre}`;
     } catch { return null; }
+}
+
+/** Una lectura que no se guarda (rebote) pero que el calibrador en vivo tiene que ver. */
+async function avisarSoloVista(cam, v, trayectoria, veredicto) {
+    try {
+        await fetch(`${APP_URL}/api/tracking/sighting`, {
+            method: "POST", headers: { "Content-Type": "application/json", "x-tracking-token": token },
+            body: JSON.stringify({ soloVista: true, plate: v.plate, confidence: v.confidence, deviceId: cam.deviceId || null, trayectoria, veredicto, timestamp: new Date().toISOString() }),
+            signal: AbortSignal.timeout(5000),
+        });
+    } catch { }
 }
 
 async function avisarAvistamiento(cam, lectura, url) {
@@ -847,14 +899,19 @@ async function avisarAvistamiento(cam, lectura, url) {
             plate: lectura.plate,
             confidence: lectura.confidence,
             reads: lectura.reads,
+            // Cómo salió la lectura de la ráfaga, para el porqué del evento: no cambia qué se guarda.
+            voto: { cuadros: lectura.cuadros ?? null, dudas: lectura.dudas || [], molde: lectura.molde || [] },
             bbox: lectura.recuadro || null,
             enPuerta: lectura.enPuerta !== false,
+            trayectoria: lectura.trayectoria || null,
+            veredicto: lectura.veredicto || null,
             puerta: lectura.puerta || null,
             deviceId: cam.deviceId || null,
             cameraName: cam.name,
             lat: cam.lat ?? null,
             lng: cam.lng ?? null,
-            eventType: cam.tipoEvento || "INTERNAL",
+            // Un carril «entra» o «sale» dice el sentido de ESA lectura (una camara que mira las dos manos).
+            eventType: lectura.tipoEvento || cam.tipoEvento || "INTERNAL",
             snapshotUrl: url,
             timestamp: new Date().toISOString(),
         }),
@@ -1049,7 +1106,7 @@ async function resolverRafaga(est) {
             const res = await Promise.all(tanda.map((t) => leerMatriculas(t.jpeg).catch(() => [])));
             res.forEach((lista, k) => {
                 for (const x of lista || []) {
-                    lecturas.push({ ...x, cuadro: tanda[k].cuadro, recuadro: recuadroEnCuadro(x.caja, tanda[k]) });
+                    lecturas.push({ ...x, cuadro: tanda[k].cuadro, t: HORA_CUADRO.get(cuadros[tanda[k].cuadro]) || null, recuadro: recuadroEnCuadro(x.caja, tanda[k]) });
                 }
             });
         }
@@ -1140,14 +1197,42 @@ async function resolverRafaga(est) {
 
             // Zona o linea, la que el calibrador tenga elegida. Se mira donde cayo la chapa
             // de este vehiculo, no el cuadro entero.
-            const puerta = compuerta(mejor.recuadro, cam);
+            //
+            // Con geometria de lectura (carriles, zonas de captura, lineas de cruce; 26/11) decide
+            // esa, con el movimiento del vehiculo en la rafaga. Sin geometria, la de siempre.
+            let puerta, tipoCarril = null, recuadroEnvio = mejor.recuadro || null;
+            // El recorrido de la chapa en la rafaga, en el cuadro entero: el calibrador lo dibuja en
+            // vivo (la caja siguiendo a la chapa) y se ve con que movimiento se decidio el sentido.
+            const trayectoria = candidatas.filter((l) => l.recuadro).sort((a, b) => a.cuadro - b.cuadro).slice(-12)
+                .map((l) => geometriaLpr.aCuadroEntero(l.recuadro, cam.roi)).filter(Boolean);
+            // La velocidad aproximada, con la chapa como regla (sin calibrar): se muestra y se mide.
+            const kmh = geometriaLpr.velocidad(candidatas.map((l) => ({ t: l.t, recuadro: geometriaLpr.aCuadroEntero(l.recuadro, cam.roi) })));
+            if (cam.geo) {
+                const enteras = candidatas.map((l) => ({ ...l, recuadro: geometriaLpr.aCuadroEntero(l.recuadro, cam.roi) }));
+                recuadroEnvio = geometriaLpr.aCuadroEntero(mejor.recuadro, cam.roi) || null;
+                puerta = geometriaLpr.evaluarGeometria(cam.geo, recuadroEnvio, geometriaLpr.movimiento(enteras));
+                if (puerta.pasa && geometriaLpr.esRebote(memoriaRebote(cam), cam.geo, v.plate, puerta.elemento)) {
+                    yaVistas.add(v.plate);
+                    log(`${cam.name}: ${v.plate} rebote en ${puerta.nombre || puerta.motivo} (ya leida hace menos de ${cam.geo.rebote} s)`);
+                    // No se guarda, pero el calibrador en vivo lo muestra: si no, un rebote parece una chapa que no se leyo.
+                    void avisarSoloVista(cam, v, trayectoria, { pasa: false, motivo: "rebote", nombre: puerta.nombre || null, sentido: puerta.sentido || null });
+                    continue;
+                }
+                if (puerta.sentido && (cam.tipoEvento === "ENTRY" || cam.tipoEvento === "EXIT")) tipoCarril = geometriaLpr.tipoPorSentido(puerta.sentido);
+                if (puerta.nombre) puerta = { ...puerta, motivo: `${puerta.motivo} ${puerta.nombre}` };
+            } else puerta = compuerta(mejor.recuadro, cam);
 
-            const url = guardarCuadro(cuadros[mejor.cuadro] || cuadros[0], v.plate);
+            const url = await guardarCuadro(cuadros[mejor.cuadro] || cuadros[0], v.plate);
             const resp = await avisarAvistamiento(cam, {
                 ...v,
+                // El recuadro en el cuadro LEÍDO (el que se guarda como foto, ya recortado), no en el
+                // cuadro entero: la ficha lo dibuja sobre esa foto (27/11). La geometría usa el entero.
                 recuadro: mejor.recuadro || null,
                 enPuerta: puerta.pasa,
                 puerta: puerta.motivo,
+                tipoEvento: tipoCarril,
+                trayectoria,
+                veredicto: { pasa: puerta.pasa, motivo: String(puerta.motivo || "").split(" ")[0], nombre: puerta.nombre || null, sentido: puerta.sentido || null, geometria: !!cam.geo, kmh },
             }, url);
 
             if (resp.ignorado === "fuera de la zona") {
@@ -1164,7 +1249,7 @@ async function resolverRafaga(est) {
             const nota = resp.estado === "ESTACIONADO"
                 ? (resp.nuevo ? " · estaciono" : " · estacionado")
                 : (puerta.pasa ? "" : ` · fuera de ${puerta.motivo}`);
-            log(`${cam.name}: ${v.plate} (${v.confidence.toFixed(2)} · ${v.reads}/${v.cuadros} lecturas de ${cola.length} baldosas · ${r.motivo}${nota}) -> ${resp.status}`);
+            log(`${cam.name}: ${v.plate} (${v.confidence.toFixed(2)} · ${v.reads}/${v.cuadros} lecturas de ${cola.length} baldosas · ${r.motivo}${kmh != null ? ` · ~${kmh} km/h` : ""}${nota}) -> ${resp.status}`);
         }
 
         if (rozaron.length || (!yaVistas.size && ruido)) {
@@ -1264,8 +1349,12 @@ function engancharCamara(est) {
  */
 const CUADRO_PESOS_FLUJO = 120;
 
+/** El instante en que llegó cada cuadro, para la velocidad aproximada (lib-geometria-lpr: velocidad). */
+const HORA_CUADRO = new WeakMap();
+
 function recibirCuadro(est, jpeg) {
     const ahora = Date.now();
+    HORA_CUADRO.set(jpeg, ahora);
     // La referencia de "peso tipico" sale del FLUJO entero, no de los cuadros que pasaron
     // el filtro. Antes solo los aceptados la alimentaban, y eso la congelaba: al caer la
     // noche la camara pasa a infrarrojo blanco y negro, cada cuadro pesa cuatro veces menos

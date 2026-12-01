@@ -14,6 +14,8 @@ async function ejecutar() {
         await persistAndAlert(results);
         // ¿Siguen llegando sus eventos? (lib/silencio). Cada 10 minutos alcanza.
         if (new Date().getMinutes() % 10 === 0) { const { evaluarSilencio } = await import("@/lib/silencio"); await evaluarSilencio().catch((e) => console.error("[silencio]", e?.message)); }
+        // ¿Cada lectora lee como lee siempre? (lib/salud-lectura-servidor). Una vez por hora: cuenta el día y compara contra su base.
+        { const { vueltaSiToca } = await import("@/lib/salud-lectura-servidor"); await vueltaSiToca().catch((e) => console.error("[salud-lectura]", e?.message)); }
         // Diagnóstico de imagen (tapada, borrosa, movida): unas pocas cámaras por vuelta, cada una cada ~15 min.
         { const { vueltaDiagnostico } = await import("@/lib/diagnostico-imagen"); await vueltaDiagnostico().catch((e) => console.error("[diagnostico-imagen]", e?.message)); }
         // Centrales de alarma (Alarm Hub): supervisión y fallas abiertas.

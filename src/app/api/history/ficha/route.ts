@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { cuandoViene, rotuloServicio } from "@/lib/servicios-lote";
+import { observacion, perfilDe, noSeParece, rectDeDetalles, type ObjetoVisto, type PerfilVision } from "@/lib/perfil-vision";
 import { prisma } from "@/lib/prisma";
 import { verifyApiAuth, unauthorizedResponse } from "@/lib/api-auth";
 import { normalizarMatricula } from "@/lib/lista-negra";
@@ -66,20 +68,34 @@ function perfilDePasos(pasos: { timestamp: Date; direction: string | null }[], p
     };
 }
 
+/** El centro del recuadro de una lectura de omni-lpr ({x,y,w,h} en fracciones de su foto). */
+function centroDeBbox(bbox: string | null | undefined): { cx: number; cy: number } | null {
+    try { const b = JSON.parse(String(bbox || "")); return b && b.w > 0 && b.h > 0 ? { cx: b.x + b.w / 2, cy: b.y + b.h / 2 } : null; } catch { return null; }
+}
+
+/** Cuántas lecturas anteriores arman el perfil de OmniVision: las últimas, de los últimos 90 días. */
+const PERFIL_LECTURAS = 60;
+
 export async function GET(req: NextRequest) {
     const auth = await verifyApiAuth();
     if (!auth.authenticated) return unauthorizedResponse();
     const sp = req.nextUrl.searchParams;
     const eventoId = sp.get("evento") || "";
+    /** Una lectura de omni-lpr (PlateSighting): su recuadro y lo que vio OmniVision en su foto (`s:<id>`). */
+    const lecturaId = sp.get("lectura") || "";
     const momento = new Date(sp.get("momento") || Date.now());
     let plate = normalizarMatricula(sp.get("plate"));
 
     const [evento, analisis, relecturas] = eventoId ? await Promise.all([
-        prisma.accessEvent.findUnique({ where: { id: eventoId }, select: { userId: true, deviceId: true, location: true, device: { select: { name: true } } } }).catch(() => null),
+        prisma.accessEvent.findUnique({ where: { id: eventoId }, select: { userId: true, deviceId: true, location: true, details: true, accessType: true, decision: true, porque: true, device: { select: { name: true } } } }).catch(() => null),
         prisma.analisisFoto.findUnique({ where: { accessEventId: eventoId }, select: { estado: true, analisis: true } }).catch(() => null),
         relecturasDe([eventoId], (clave) => `/api/vision/imagen/${clave}`).catch(() => new Map()),
     ]) : [null, null, new Map()];
     const relectura = relecturas.get(eventoId) || null;
+    const [lectura, analisisLectura] = lecturaId ? await Promise.all([
+        prisma.plateSighting.findUnique({ where: { id: lecturaId }, select: { bbox: true, reads: true, confidence: true, deviceId: true, cameraName: true } }).catch(() => null),
+        prisma.analisisFoto.findUnique({ where: { accessEventId: `s:${lecturaId}` }, select: { estado: true, analisis: true } }).catch(() => null),
+    ]) : [null, null];
 
     // NO_LEIDA releída por OmniVision: la ficha sale de la chapa sugerida (si es LEIDA o DUDOSA).
     let porRelectura = false;
@@ -95,7 +111,7 @@ export async function GET(req: NextRequest) {
         prisma.credential.findFirst({ where: { type: "PLATE", value: plate }, select: { user: { select: SEL_USUARIO } } }).catch(() => null),
         // Quién recibió el acceso manda, salvo si la ficha es de una relectura (el evento no lo tenía).
         evento?.userId && !porRelectura ? prisma.user.findUnique({ where: { id: evento.userId }, select: SEL_USUARIO }).catch(() => null) : null,
-        prisma.plateWatch.findFirst({ where: { plate, active: true }, select: { label: true, category: true, color: true } }).catch(() => null),
+        prisma.plateWatch.findFirst({ where: { plate, active: true }, select: { label: true, category: true, color: true, motivo: true } }).catch(() => null),
         prisma.visita.findMany({
             where: { plate, entra: { lte: new Date(+momento + MARGEN_VISITA_MS) } }, orderBy: { entra: "desc" }, take: 5,
             select: { tipo: true, loteNombre: true, nombre: true, empresa: true, entra: true, vence: true, sale: true },
@@ -103,24 +119,48 @@ export async function GET(req: NextRequest) {
     ]) : [null, null, null, null, []];
 
     const u = usuarioEvento || vehiculo?.user || credencial?.user || null;
+    /* Un proveedor de un lote (jardinero, piscinero) que viene en este vehículo: la ficha dice de
+       qué lote es y cuándo viene (27/11, Nico: «resaltar los datos del padrón, residente, proveedor»). */
+    const sv = conChapa ? await prisma.servicioLote.findFirst({
+        where: { chapa: plate, estado: "ACTIVO" }, orderBy: { updatedAt: "desc" },
+        select: { tipo: true, nombre: true, dias: true, desde: true, hasta: true, autorizado: true, unit: { select: { name: true } } },
+    }).catch(() => null) : null;
     const v = (visitas as any[]).find((x) => (x.sale ? +x.sale : Date.now()) >= +momento - MARGEN_VISITA_MS) || null;
     const tipos = v ? (await leerAjustesVisitas().catch(() => null))?.tipos : null;
     const empresa = conChapa ? (await empresasDeLecturas([{ clave: "x", plate, momento }]).catch(() => new Map())).get("x") || null : null;
 
-    const ficha = (vehiculo || u || vigilancia || v) ? {
+    const ficha = (vehiculo || u || vigilancia || v || sv) ? {
         marca: vehiculo?.brand || null, modelo: vehiculo?.model || null, color: vehiculo?.color || null, tipo: vehiculo?.type || null,
         dueno: u ? {
             id: u.id, nombre: u.name, telefono: u.phone || null, unidad: u.unit?.name || null,
             apartamento: u.apartment || null, cochera: u.parkingSlot?.label || null, rol: String(u.role),
         } : null,
-        vigilancia: vigilancia ? { etiqueta: vigilancia.label, categoria: normalizeWatchCat(vigilancia.category) || vigilancia.category, color: vigilancia.color } : null,
+        vigilancia: vigilancia ? { etiqueta: vigilancia.label, categoria: normalizeWatchCat(vigilancia.category) || vigilancia.category, color: vigilancia.color, motivo: vigilancia.motivo } : null,
+        proveedor: sv ? { tipo: rotuloServicio(sv.tipo), nombre: sv.nombre || null, lote: sv.unit?.name || null, cuando: cuandoViene(sv) || null, entra: sv.autorizado } : null,
         visita: v ? {
             tipo: tipos?.find((t) => t.clave === v.tipo)?.nombre || v.tipo, lote: v.loteNombre, nombre: v.nombre, empresa: v.empresa,
             entra: v.entra.toISOString(), vence: v.vence.toISOString(), sale: v.sale ? v.sale.toISOString() : null,
         } : null,
     } : null;
 
-    const an = analisis?.estado === "OK" ? (analisis.analisis as any) : null;
+    const an = (analisis?.estado === "OK" ? analisis.analisis : analisisLectura?.estado === "OK" ? analisisLectura.analisis : null) as any;
+
+    /*
+     * Cómo es el vehículo de esta chapa según OmniVision (lib/perfil-vision): la mayoría de color y
+     * carrocería de sus lecturas anteriores, y si ESTA lectura no se le parece. El padrón casi
+     * nunca tiene color ni carrocería: esto sale de las propias fotos.
+     */
+    let perfilVision: (PerfilVision & { noSeParece: { color: string; carroceria: string } | null; esta: { color: string | null; carroceria: string | null } | null }) | null = null;
+    if (conChapa) {
+        const previas = await prisma.$queryRaw<{ id: string; analisis: { objetos?: ObjetoVisto[] } | null; details: string | null }[]>`
+            SELECT e.id, a.analisis, e.details FROM "AnalisisFoto" a JOIN "AccessEvent" e ON e.id = a."accessEventId"
+             WHERE a.estado = 'OK' AND e."plateDetected" = ${plate} AND e.timestamp >= now() - interval '90 days'
+             ORDER BY e.timestamp DESC LIMIT ${PERFIL_LECTURAS}`.catch(() => []);
+        const obs = previas.filter((f) => f.id !== eventoId).map((f) => observacion(f.analisis?.objetos || [], rectDeDetalles(f.details))).filter((o): o is NonNullable<typeof o> => !!o);
+        const p = perfilDe(obs);
+        const esta = an ? observacion(an.objetos || [], rectDeDetalles(evento?.details) || centroDeBbox(lectura?.bbox)) : null;
+        if (p.lecturas || esta) perfilVision = { ...p, noSeParece: noSeParece(esta, p), esta: esta ? { color: esta.color, carroceria: esta.carroceria } : null };
+    }
 
     // El comportamiento: los pasos (con foto, para la tira) y la franja día × hora (para el mapa de calor).
     const desdeComp = new Date(Date.now() - COMPORTAMIENTO_DIAS * 86_400_000);
@@ -157,13 +197,20 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
         // La cámara del evento: hay pantallas que mandan el evento sin el equipo incluido (las
         // lecturas de una LPR interior en el monitor), y el visor decía «Cámara desconocida».
-        camara: (evento as any)?.device?.name || (evento as any)?.location || null, deviceId: (evento as any)?.deviceId || null,
+        camara: (evento as any)?.device?.name || (evento as any)?.location || lectura?.cameraName || null, deviceId: (evento as any)?.deviceId || lectura?.deviceId || null,
+        // La lectura de omni-lpr: dónde está la chapa en su foto y cuántos cuadros la confirmaron.
+        lectura: lectura ? { bbox: lectura.bbox, reads: lectura.reads, confianza: lectura.confidence } : null,
         plate: conChapa ? plate : null,
         porRelectura,
+        // La decisión del evento y por qué (lib-decision-lpr): sólo en un evento de matrícula. Uno de
+        // rostro o de tarjeta se decide en otro lado, y decir «no tiene la explicación guardada» de
+        // un evento que nunca la va a tener sería otra forma de mentir.
+        decision: evento && (evento as any).accessType === "PLATE" ? { decision: String((evento as any).decision), porque: (evento as any).porque ?? null } : null,
         ficha,
         vision: an?.ancho && an?.alto ? { ancho: an.ancho, alto: an.alto, objetos: an.objetos || [] } : null,
         relectura,
         empresa,
         comportamiento,
+        perfilVision,
     }, { headers: { "Cache-Control": "no-store" } });
 }

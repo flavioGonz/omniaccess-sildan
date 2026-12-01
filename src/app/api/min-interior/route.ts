@@ -1,3 +1,5 @@
+import { ETIQUETA_REQUERIDA, esRequerida, motivoRequerida, type AltaRequerida } from "@/lib/min-interior";
+import { variantesMasLeidas } from "@/lib/chapas-parecidas";
 import { NextRequest, NextResponse } from "next/server";
 import { exigirFuncion } from "@/lib/funcion-servidor";
 import { prisma } from "@/lib/prisma";
@@ -18,6 +20,8 @@ export const dynamic = "force-dynamic";
  */
 
 const BASE = "https://matriculas-requeridas.minterior.gub.uy";
+/** En cuántos días de lecturas se buscan chapas parecidas a la consultada. */
+const PARECIDAS_DIAS = 7;
 const HOST = new URL(BASE).host;
 const INDEX = BASE + "/index.php";
 const RELOAD = BASE + "/Captcha/RecargarCaptcha.php";
@@ -165,6 +169,19 @@ export async function GET(req: NextRequest) {
   gc();
   const action = req.nextUrl.searchParams.get("action") || "start";
   try {
+    if (action === "parecidas") {
+      // Las chapas parecidas que el lector leyó MÁS veces que ésta, en las mismas cámaras y en la última
+      // semana: si las hay, la consultada puede ser una mala lectura (ver lib/chapas-parecidas). No toca el sitio.
+      const matricula = normalizarMatricula(req.nextUrl.searchParams.get("matricula"));
+      if (!matricula) return NextResponse.json({ ok: true, propias: 0, parecidas: [] });
+      const desde = new Date(Date.now() - PARECIDAS_DIAS * 86_400_000).toISOString().replace("T", " ").replace("Z", "");
+      const conteos = await prisma.$queryRaw<{ chapa: string; lecturas: number }[]>`
+        SELECT "plateDetected" AS chapa, count(*)::int AS lecturas FROM "AccessEvent"
+        WHERE timestamp >= ${desde}::timestamp AND length("plateDetected") = ${matricula.length}
+          AND "deviceId" IN (SELECT DISTINCT "deviceId" FROM "AccessEvent" WHERE "plateDetected" = ${matricula} AND timestamp >= ${desde}::timestamp)
+        GROUP BY 1`;
+      return NextResponse.json({ ok: true, dias: PARECIDAS_DIAS, ...variantesMasLeidas(matricula, conteos) }, { headers: { "Cache-Control": "no-store" } });
+    }
     if (action === "ultima") {
       // La última respuesta guardada de una matrícula: el botón la muestra sin volver a consultar.
       // No toca el sitio del Ministerio.
@@ -175,7 +192,13 @@ export async function GET(req: NextRequest) {
         orderBy: { creadoEn: "desc" },
         select: { estado: true, creadoEn: true, quien: true, extracto: true },
       });
-      return NextResponse.json({ ok: true, ultima: u ? { ...u, creadoEn: u.creadoEn.toISOString() } : null }, { headers: { "Cache-Control": "no-store" } });
+      // Si la última dio requerida: ¿ya está en la lista negra como tal? (Las confirmadas antes de que la carga fuera automática, no.)
+      let enNegra: boolean | undefined;
+      if (u?.estado === "REQUERIDA") {
+        const w = await prisma.plateWatch.findUnique({ where: { plate: matricula }, select: { active: true, category: true, label: true, motivo: true } }).catch(() => null);
+        enNegra = !!w?.active && w.category === "BLACKLISTED" && esRequerida(w.label, w.motivo);
+      }
+      return NextResponse.json({ ok: true, ultima: u ? { ...u, creadoEn: u.creadoEn.toISOString() } : null, enNegra }, { headers: { "Cache-Control": "no-store" } });
     }
     if (action === "start") {
       const { cookie, csrf, image, falla } = await start();
@@ -211,6 +234,29 @@ export async function GET(req: NextRequest) {
       { ok: false, error: tiempo ? `El sitio del Ministerio no contestó en ${ESPERA_MS / 1000} s. Reintentá o consultá en el sitio oficial.` : "Sin conexión al sitio del Ministerio: " + (e?.message || String(e)) },
       { status: 502 }
     );
+  }
+}
+
+/**
+ * La matrícula confirmada como requerida entra a la lista negra (o se actualiza si ya estaba, con
+ * la fecha de esta consulta). Usa la misma alta que el panel: avisa a las cámaras y deja la nota.
+ * Si falla no se pierde la respuesta del Ministerio: se dice que no se pudo cargar.
+ */
+async function altaEnListaNegra(matricula: string, quien: string, confirmada?: { cuando: Date; por: string | null }): Promise<AltaRequerida> {
+  try {
+    const previa = await prisma.plateWatch.findUnique({ where: { plate: matricula }, select: { active: true, category: true, label: true, motivo: true } });
+    const activa = previa?.active ? previa : null;
+    const yaEstaba = !!activa && activa.category === "BLACKLISTED" && esRequerida(activa.label, activa.motivo);
+    const { addWatch } = await import("@/app/actions/watchlist");
+    const r = await addWatch({
+      plate: matricula, category: "BLACKLISTED", force: true, notify: true, label: ETIQUETA_REQUERIDA, color: "#dc2626",
+      motivo: motivoRequerida(confirmada?.cuando || new Date(), confirmada ? confirmada.por : quien, activa ? activa.motivo || activa.label : null), createdBy: `${quien} (consulta al Ministerio)`,
+    });
+    console.log(`[min-interior] ${matricula} requerida → lista negra: ${r.ok ? (yaEstaba ? "ya estaba, fecha actualizada" : "alta") : `no se pudo (${r.error || "sin detalle"})`}`);
+    return { ok: !!r.ok, yaEstaba, antes: activa && !yaEstaba ? (activa.category === "SEARCH" ? "Lista Amarilla" : activa.category === "WHITELISTED" ? "VIP" : "Lista negra") : null, error: r.ok ? undefined : r.error || "no se pudo cargar" };
+  } catch (e: any) {
+    console.error(`[min-interior] no se pudo cargar ${matricula} en la lista negra: ${e?.message || e}`);
+    return { ok: false, yaEstaba: false, antes: null, error: e?.message || "no se pudo cargar" };
   }
 }
 
@@ -252,6 +298,14 @@ export async function POST(req: NextRequest) {
   gc();
   try {
     const body: any = await req.json().catch(() => ({}));
+    // Cargar en la lista negra una requerida YA confirmada (una consulta guardada y vigente): no vuelve al sitio.
+    if (body.accion === "lista-negra") {
+      const m = normalizarMatricula(body.matricula);
+      const u = m ? await prisma.consultaMinInterior.findFirst({ where: { matricula: m, creadoEn: { gte: new Date(Date.now() - ULTIMA_VIGENTE_MS) } }, orderBy: { creadoEn: "desc" }, select: { estado: true, creadoEn: true, quien: true } }) : null;
+      if (u?.estado !== "REQUERIDA") return NextResponse.json({ ok: false, error: "No hay una consulta vigente que la dé como requerida." }, { status: 409 });
+      // La fecha del cartel es la de ESA consulta (y quién la hizo), no la del momento en que se carga en la lista.
+      return NextResponse.json({ ok: true, lista: await altaEnListaNegra(m, quien, { cuando: u.creadoEn, por: u.quien }) });
+    }
     const sid = String(body.sid || "");
     const matricula = normalizarMatricula(body.matricula);
     const captcha = String(body.captcha_code || "").trim();
@@ -279,7 +333,9 @@ export async function POST(req: NextRequest) {
       await prisma.consultaMinInterior.create({ data: { matricula, estado: status, extracto: excerpt.slice(0, 700) || null, quien } })
         .catch((e) => console.error(`[min-interior] no se pudo guardar la consulta: ${e?.message || e}`));
     }
-    return NextResponse.json({ ok: true, status, matricula, excerpt });
+    // Requerida: entra sola a la lista negra, y se cuenta (ver ETIQUETA_REQUERIDA en lib/min-interior).
+    const lista = status === "REQUERIDA" ? await altaEnListaNegra(matricula, quien) : undefined;
+    return NextResponse.json({ ok: true, status, matricula, excerpt, lista });
   } catch (e: any) {
     const tiempo = e?.name === "TimeoutError";
     console.error(`[min-interior] consulta: ${tiempo ? `sin respuesta en ${ESPERA_MS / 1000} s` : e?.message || e}`);

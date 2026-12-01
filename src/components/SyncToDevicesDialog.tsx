@@ -5,13 +5,14 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Tooltip } from "react-tooltip";
 import { Button } from "@/components/ui/button";
 import {
-    Loader2, Camera, CheckCircle2, XCircle, Database, Plus, Trash2, ShieldCheck, RefreshCw, Lock, Wifi, WifiOff,
-    ListChecks, Zap, Info, Search, UserRound, Home, Check, X, Ban, LogIn, LogOut, Upload, ScanLine,
+    Camera, CheckCircle2, XCircle, Database, Plus, Trash2, ShieldCheck, RefreshCw, Lock, Wifi, WifiOff,
+    ListChecks, Zap, Info, Search, AlertTriangle, UserRound, Home, Check, X, Ban, LogIn, LogOut, Upload, ScanLine,
 } from "lucide-react";
+import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { sileo as toast } from "sileo";
 import { Cajon, CajonContenido } from "@/components/ui/cajon";
 import {
-    getSyncPlan, acquireSyncLock, releaseSyncLock, touchSyncLock, syncDeviceIncremental, syncDeviceFull,
+    getSyncPlan, acquireSyncLock, releaseSyncLock, touchSyncLock, prepararCamara, aplicarTanda,
     buscarUsuarioEnCamaras, sincronizarUsuario,
 } from "@/app/actions/lpr-sync";
 import { cn } from "@/lib/utils";
@@ -25,7 +26,13 @@ import { cn } from "@/lib/utils";
  */
 type Step = "analyzing" | "plan" | "running" | "done" | "blocked";
 type Mode = "incremental" | "full";
-type Prog = { status: "pending" | "running" | "done" | "error"; added?: number; removed?: number; addFail?: number; remFail?: number; error?: string };
+type Prog = { status: "pending" | "preparing" | "running" | "done" | "error"; added?: number; removed?: number; addFail?: number; remFail?: number; error?: string; total?: number; hechas?: number };
+/* El porcentaje de una cámara: lo que la cámara ya contestó sobre lo que había que hacer. Una sin nada que hacer está al 100. */
+const pctDe = (p: Prog) => p.status === "done" || p.status === "error" ? 100 : p.total ? Math.round(((p.hechas || 0) / p.total) * 100) : 0;
+/* Se sincronizan las que contestan y este servidor puede escribir. Una de sólo lectura (OMNI_EQUIPOS_SOLO_LECTURA)
+   se muestra, con su lista, pero no se intenta: antes fallaban todas las altas y el cajón terminaba en verde (26/11). */
+type Camara = { online: boolean; soloLectura?: boolean };
+const sincronizable = (d: Camara) => d.online && !d.soloLectura;
 const TT = "tt-sync";
 const tip = (t: string) => ({ "data-tooltip-id": TT, "data-tooltip-content": t });
 
@@ -49,6 +56,16 @@ export function SyncToDevicesDialog({ onSuccess, variante = "icono" }: { onSucce
     }, []);
 
     const start = () => { setOpen(true); setPestana("todas"); analyze(); };
+    /* Mientras sincroniza no se puede cerrar (26/11, Nico): ni la X (no se muestra), ni Escape, ni un
+       clic afuera. Y cerrar o recargar la pestaña pide confirmación: el que manda las tandas es el
+       navegador, y si se va a mitad de una cámara, esa cámara queda a medias hasta la próxima vez. */
+    const sincronizando = step === "running";
+    useEffect(() => {
+        if (!sincronizando) return;
+        const avisar = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+        window.addEventListener("beforeunload", avisar);
+        return () => window.removeEventListener("beforeunload", avisar);
+    }, [sincronizando]);
     const close = () => {
         if (runningRef.current) return;
         setOpen(false); setStep("analyzing"); setPlan(null); setProg({}); setLockBy("");
@@ -59,14 +76,39 @@ export function SyncToDevicesDialog({ onSuccess, variante = "icono" }: { onSucce
         if (!lock.ok) { setLockBy(lock.by || "otro administrador"); setStep("blocked"); return; }
         runningRef.current = true;
         setStep("running");
-        const devices = (plan?.devices || []).filter((d: any) => d.online);
+        const devices = (plan?.devices || []).filter(sincronizable);
         setProg(Object.fromEntries(devices.map((d: any) => [d.id, { status: "pending" }])));
         try {
+            /* Por tandas (26/11): preparar la cámara y mandarle lo que falta de a poco. Una llamada larga
+               la cortaba el proxy a los 60 s y el cajón no seguía con la siguiente cámara. Si una cámara
+               falla se anota y se sigue con la otra: una cámara caída no deja a las demás sin lista. */
             for (const d of devices) {
-                setProg((p) => ({ ...p, [d.id]: { status: "running" } }));
-                await touchSyncLock().catch(() => { });
-                const r = mode === "full" ? await syncDeviceFull(d.id) : await syncDeviceIncremental(d.id);
-                setProg((p) => ({ ...p, [d.id]: r.ok ? { status: "done", added: r.added, removed: r.removed, addFail: r.addFail, remFail: r.remFail } : { status: "error", error: (r as any).error } }));
+                setProg((p) => ({ ...p, [d.id]: { status: "preparing" } }));
+                try {
+                    await touchSyncLock().catch(() => { });
+                    const plan = await prepararCamara(d.id, mode);
+                    if (!plan.ok) { setProg((p) => ({ ...p, [d.id]: { status: "error", error: plan.error } })); continue; }
+                    let agregar = plan.agregar, quitar = plan.quitar;
+                    const total = agregar.length + quitar.length;
+                    const acc = { added: 0, removed: 0, addFail: 0, remFail: 0, error: undefined as string | undefined, hechas: 0 };
+                    setProg((p) => ({ ...p, [d.id]: { status: "running", total, hechas: 0 } }));
+                    while (agregar.length || quitar.length) {
+                        await touchSyncLock().catch(() => { });
+                        const r = await aplicarTanda(d.id, { agregar: agregar.slice(0, 60), quitar: agregar.length >= 60 ? [] : quitar.slice(0, 60) });
+                        if (!r.ok) { acc.error = r.error; break; }
+                        agregar = agregar.slice(r.hechasAgregar); quitar = quitar.slice(r.hechasQuitar);
+                        acc.added += r.added; acc.removed += r.removed; acc.addFail += r.addFail; acc.remFail += r.remFail; acc.error ??= r.error;
+                        acc.hechas += r.hechasAgregar + r.hechasQuitar;
+                        if (!r.hechasAgregar && !r.hechasQuitar) break; // no avanzó: no insistir en un bucle
+                        setProg((p) => ({ ...p, [d.id]: { status: "running", total, hechas: acc.hechas, added: acc.added, removed: acc.removed, addFail: acc.addFail, remFail: acc.remFail } }));
+                    }
+                    const quedo = agregar.length + quitar.length;
+                    setProg((p) => ({ ...p, [d.id]: quedo && !acc.hechas ? { status: "error", error: acc.error || "La cámara no aceptó cambios." }
+                        : { status: "done", total, hechas: acc.hechas, added: acc.added, removed: acc.removed, addFail: acc.addFail + (quedo ? agregar.length : 0), remFail: acc.remFail + (quedo ? quitar.length : 0), error: acc.error } }));
+                } catch (e) {
+                    // Un corte de red o un reinicio del servidor a mitad: se dice y se sigue con la próxima cámara.
+                    setProg((p) => ({ ...p, [d.id]: { ...p[d.id], status: "error", error: e instanceof Error && e.message ? `Se cortó la comunicación con el servidor (${e.message}).` : "Se cortó la comunicación con el servidor." } }));
+                }
             }
         } finally {
             runningRef.current = false;
@@ -76,12 +118,15 @@ export function SyncToDevicesDialog({ onSuccess, variante = "icono" }: { onSucce
         }
     };
 
-    const online = (plan?.devices || []).filter((d: any) => d.online);
+    const online = (plan?.devices || []).filter(sincronizable);
+    const soloLectura = (plan?.devices || []).filter((d: Camara) => d.online && d.soloLectura);
+    const conFallas = Object.values(prog).some((p) => p.status === "error" || !!p.addFail || !!p.remFail);
     const offline = (plan?.devices || []).filter((d: any) => !d.online);
     const totAdd = online.reduce((a: number, d: any) => a + d.toAdd, 0);
     const totRemove = online.reduce((a: number, d: any) => a + d.toRemove, 0);
     const hechos = Object.values(prog).filter((p) => p.status === "done" || p.status === "error").length;
-    const pct = online.length ? Math.round((hechos / online.length) * 100) : 0;
+    // El total general promedia las cámaras por lo que cada una lleva, no por cuántas terminaron: con tres cámaras ya no salta de 0 a 33.
+    const pct = online.length ? Math.round(online.reduce((a: number, d: { id: string }) => a + pctDe(prog[d.id] || { status: "pending" }), 0) / online.length) : 0;
 
     const PASOS = [
         { k: "analizar", t: "Analizar", I: ListChecks, activo: step === "analyzing", hecho: step !== "analyzing" && step !== "blocked" },
@@ -105,7 +150,11 @@ export function SyncToDevicesDialog({ onSuccess, variante = "icono" }: { onSucce
             )}
 
             <Cajon open={open} onOpenChange={(o) => { if (!o) close(); }}>
-                <CajonContenido ancho="medio" titulo="Sincronizar matrículas a las cámaras" descripcion="Compara la base con lo que cada cámara LPR ya tiene y aplica sólo las diferencias."
+                <CajonContenido ancho="medio" sinCerrar={sincronizando}
+                    onEscapeKeyDown={(e) => { if (runningRef.current) e.preventDefault(); }}
+                    onPointerDownOutside={(e) => { if (runningRef.current) e.preventDefault(); }}
+                    onInteractOutside={(e) => { if (runningRef.current) e.preventDefault(); }}
+                    titulo="Sincronizar matrículas a las cámaras" descripcion="Compara la base con lo que cada cámara LPR ya tiene y aplica sólo las diferencias."
                     encabezado={
                         <div className="px-6 py-3 space-y-3">
                             <div className="inline-flex w-full rounded-xl bg-muted/50 p-1">
@@ -142,7 +191,7 @@ export function SyncToDevicesDialog({ onSuccess, variante = "icono" }: { onSucce
                                 <Button onClick={run} disabled={online.length === 0 || (mode === "incremental" && totAdd === 0 && totRemove === 0)}
                                     className={cn("text-white gap-1.5", mode === "full" ? "bg-red-600 hover:bg-red-500" : "bg-indigo-600 hover:bg-indigo-500")}>
                                     {mode === "full" ? <RefreshCw size={14} /> : <Zap size={14} />}
-                                    {mode === "incremental" && totAdd === 0 && totRemove === 0 ? "Nada que sincronizar" : `Sincronizar ${online.length} cámara${online.length !== 1 ? "s" : ""}`}
+                                    {online.length === 0 && soloLectura.length > 0 ? "Ninguna se carga desde este servidor" : mode === "incremental" && totAdd === 0 && totRemove === 0 ? "Nada que sincronizar" : `Sincronizar ${online.length} cámara${online.length !== 1 ? "s" : ""}`}
                                 </Button>
                             )}
                         </div>
@@ -188,8 +237,8 @@ export function SyncToDevicesDialog({ onSuccess, variante = "icono" }: { onSucce
                                                 {plan.devices.map((d: any) => (
                                                     <div key={d.id} className="grid grid-cols-[1fr_64px_56px_56px] gap-2 px-3 py-2 items-center text-xs">
                                                         <div className="min-w-0 flex items-center gap-2">
-                                                            {d.online ? <Wifi size={13} className="text-emerald-500 shrink-0" /> : <WifiOff size={13} className="text-red-500 shrink-0" />}
-                                                            <div className="min-w-0"><p className="font-semibold truncate">{d.name}</p><p className="text-[10px] text-muted-foreground font-mono">{d.ip}{d.direction ? ` · ${d.direction === "EXIT" ? "Salida" : "Entrada"}` : ""}</p></div>
+                                                            {!d.online ? <WifiOff size={13} className="text-red-500 shrink-0" /> : d.soloLectura ? <Lock size={13} className="text-amber-500 shrink-0" /> : <Wifi size={13} className="text-emerald-500 shrink-0" />}
+                                                            <div className="min-w-0"><p className="font-semibold truncate">{d.name}</p><p className="text-[10px] text-muted-foreground font-mono">{d.ip}{d.direction ? ` · ${d.direction === "EXIT" ? "Salida" : "Entrada"}` : ""}{d.soloLectura ? <span className="font-sans font-semibold text-amber-600"> · sólo lectura aquí</span> : null}</p></div>
                                                         </div>
                                                         {d.online ? (<>
                                                             <span className="text-center font-mono tabular-nums text-muted-foreground">{d.currentCount}</span>
@@ -201,6 +250,15 @@ export function SyncToDevicesDialog({ onSuccess, variante = "icono" }: { onSucce
                                             </div>
                                         </div>
                                         {offline.length > 0 && <p className="text-[11px] text-amber-500 flex items-center gap-1.5"><Info size={12} /> {offline.length} cámara{offline.length !== 1 ? "s" : ""} sin conexión: se omiten esta vez.</p>}
+                                        {soloLectura.length > 0 && (
+                                            <div className="flex items-start gap-2.5 rounded-[10px] border border-[color-mix(in_oklab,var(--aviso)_40%,transparent)] bg-[color-mix(in_oklab,var(--aviso)_7%,transparent)] p-3">
+                                                <Lock size={15} className="mt-0.5 shrink-0 tono-aviso" />
+                                                <p className="text-[12px] leading-snug">
+                                                    <b>{soloLectura.length === 1 ? "Esta cámara es" : `Estas ${soloLectura.length} cámaras son`} de sólo lectura para este servidor.</b>{" "}
+                                                    Se pueden ver, pero sus matrículas se cargan desde el servidor de ese barrio. Está fijado en la configuración del servidor (OMNI_EQUIPOS_SOLO_LECTURA), no se cambia desde acá.
+                                                </p>
+                                            </div>
+                                        )}
                                         <div className="grid grid-cols-2 gap-2">
                                             <button onClick={() => setMode("incremental")} className={cn("text-left rounded-xl border p-3 transition", mode === "incremental" ? "border-indigo-500/60 bg-indigo-500/10 ring-1 ring-indigo-500/40" : "border-border hover:bg-accent")}>
                                                 <div className="flex items-center gap-1.5 mb-1"><Zap size={14} className="text-indigo-500" /><span className="text-xs font-bold">Incremental</span><span className="text-[9px] font-bold uppercase bg-emerald-500/15 text-emerald-500 px-1.5 py-0.5 rounded">Recomendado</span></div>
@@ -217,10 +275,10 @@ export function SyncToDevicesDialog({ onSuccess, variante = "icono" }: { onSucce
                                     <motion.div key="r" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="space-y-4">
                                         <div className="space-y-1.5">
                                             <div className="flex items-center gap-2 text-sm">
-                                                {step === "running" ? <><Loader2 size={16} className="animate-spin text-indigo-500" /> <b>Sincronizando…</b></> : <><CheckCircle2 size={16} className="text-emerald-500" /> <b>Sincronización finalizada</b></>}
+                                                {step === "running" ? <><Loader2 size={16} className="animate-spin text-indigo-500" /> <b>Sincronizando…</b></> : conFallas ? <><AlertTriangle size={16} className="tono-aviso" /> <b>Terminó con fallas</b></> : <><CheckCircle2 size={16} className="text-emerald-500" /> <b>Sincronización finalizada</b></>}
                                                 <span className="ml-auto text-[11px] font-bold tabular-nums text-muted-foreground">{hechos}/{online.length} · {pct}%</span>
                                             </div>
-                                            <div className="h-2 rounded-full bg-muted overflow-hidden"><motion.div className={cn("h-full", step === "done" ? "bg-emerald-500" : "bg-indigo-500")} initial={{ width: 0 }} animate={{ width: `${pct}%` }} transition={{ duration: 0.35 }} /></div>
+                                            <div className="h-2 rounded-full bg-muted overflow-hidden"><motion.div className={cn("h-full", step !== "done" ? "bg-indigo-500" : conFallas ? "bg-amber-500" : "bg-emerald-500")} initial={{ width: 0 }} animate={{ width: `${pct}%` }} transition={{ duration: 0.35 }} /></div>
                                         </div>
                                         <div className="border border-border rounded-xl divide-y divide-border max-h-80 overflow-y-auto">
                                             {online.map((d: any) => {
@@ -229,8 +287,8 @@ export function SyncToDevicesDialog({ onSuccess, variante = "icono" }: { onSucce
                                                     <motion.div key={d.id} layout className={cn("flex items-center gap-3 px-3 py-2.5 transition-colors", p.status === "running" && "bg-indigo-500/5")}>
                                                         <span className="shrink-0">
                                                             {p.status === "pending" && <span className="block w-5 h-5 rounded-full border-2 border-dashed border-muted-foreground/30" />}
-                                                            {p.status === "running" && <Loader2 size={18} className="animate-spin text-indigo-500" />}
-                                                            {p.status === "done" && <CheckCircle2 size={18} className="text-emerald-500" />}
+                                                            {(p.status === "running" || p.status === "preparing") && <Loader2 size={18} className="animate-spin text-indigo-500" />}
+                                                            {p.status === "done" && (p.addFail || p.remFail ? <AlertTriangle size={18} className="tono-aviso" /> : <CheckCircle2 size={18} className="text-emerald-500" />)}
                                                             {p.status === "error" && <XCircle size={18} className="text-red-500" />}
                                                         </span>
                                                         <div className="min-w-0 flex-1">
@@ -240,11 +298,22 @@ export function SyncToDevicesDialog({ onSuccess, variante = "icono" }: { onSucce
                                                                 <p className="text-[11px] text-muted-foreground flex items-center gap-2">
                                                                     {!!p.added && <span className="text-emerald-500">+{p.added} agregadas</span>}
                                                                     {!!p.removed && <span className="text-red-500">−{p.removed} quitadas</span>}
-                                                                    {!p.added && !p.removed && <span>sin cambios</span>}
+                                                                    {!p.added && !p.removed && !p.addFail && !p.remFail && <span>sin cambios</span>}
                                                                     {(!!p.addFail || !!p.remFail) && <span className="text-amber-500">({(p.addFail || 0) + (p.remFail || 0)} fallidas)</span>}
                                                                 </p>
                                                             )}
-                                                            {p.status === "running" && <p className="text-[11px] text-indigo-500">aplicando cambios…</p>}
+                                                            {p.status === "done" && p.error && (!!p.addFail || !!p.remFail) && <p className="text-[11px] leading-snug tono-aviso">{p.error}</p>}
+                                                            {p.status === "preparing" && <p className="text-[11px] text-indigo-500">leyendo la cámara…</p>}
+                                                            {p.status === "running" && (
+                                                                <div className="mt-1">
+                                                                    <div className="flex items-center gap-2 text-[11px]">
+                                                                        <span className="text-indigo-500">{p.total ? `${(p.hechas || 0).toLocaleString("es-UY")} de ${p.total.toLocaleString("es-UY")}` : "nada que cambiar"}</span>
+                                                                        {!!p.addFail && <span className="text-amber-500">{p.addFail} fallidas</span>}
+                                                                        <span className="ml-auto font-bold tabular-nums text-indigo-500">{pctDe(p)}%</span>
+                                                                    </div>
+                                                                    <div className="mt-1 h-1.5 rounded-full bg-muted overflow-hidden"><motion.div className="h-full bg-indigo-500" initial={false} animate={{ width: `${pctDe(p)}%` }} transition={{ duration: 0.35 }} /></div>
+                                                                </div>
+                                                            )}
                                                             {p.status === "pending" && <p className="text-[11px] text-muted-foreground/60">en cola</p>}
                                                         </div>
                                                     </motion.div>

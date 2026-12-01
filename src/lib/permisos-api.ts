@@ -19,6 +19,8 @@ const P = (...claves: string[]) => claves as readonly string[];
 export const RUTAS_API: [RegExp, ClaseApi][] = [
     // ── Con su propia regla ──
     [/^\/api\/webhooks\//, "propio"],
+    // La web de un equipo dentro de OmniAccess: abrirla y el intermediario miran ellos la sesión, el permiso y el pase.
+    [/^\/api\/equipo-web\//, "propio"],
     [/^\/api\/monitor\//, "propio"],
     // La foto del celular para la pared: pública, la autoriza el token del QR (lib/monitor/subida).
     [/^\/api\/subida\//, "propio"],
@@ -26,6 +28,8 @@ export const RUTAS_API: [RegExp, ClaseApi][] = [
     [/^\/api\/guardia\/(servidor|entrar)$/, "propio"],
     [/^\/api\/(health|version|subscribe|queue-report|notifications\/event|visitas\/tick|vigilancia\/bot)$/, "propio"],
     [/^\/api\/(apk|push\/dispatch|topology|chatbot|onvif\/notify|invitado|branding|min-interior|devices\/health\/tick|devices\/usuarios\/tick)(\/|$)/, "propio"],
+    // El censo del barrio: público a propósito (la ruta se defiende sola, ver /api/registro).
+    [/^\/api\/registro$/, "propio"],
     [/^\/api\/queue\/(poll|vca-config|report\/send|reset|schedule\/tick|report\/tick)(\/|$)/, "propio"],
     // El motor de seguimiento con su token (x-tracking-token): lo llama el worker, no una persona.
     [/^\/api\/tracking\/(sighting|franja\/vision|franja\/mirar|calibracion|stays\/sweep)$/, "propio"],
@@ -43,10 +47,13 @@ export const RUTAS_API: [RegExp, ClaseApi][] = [
     // ── Video ──
     [/^\/api\/acuseek\//, P("acuseek")],
     [/^\/api\/clip\//, P("grabaciones")],
+    [/^\/api\/evidencias$/, P("grabaciones")],
     [/^\/api\/playback\//, P("grabaciones", "ajustes")],
     [/^\/api\/grabador\/buscar$/, P("grabaciones")],
     [/^\/api\/grabador\//, P("dispositivos.editar")],
     [/^\/api\/nvr\/canal-vivo$/, P("video", "dispositivos.editar")],
+    // La grilla de Dispositivos pregunta de cuándo es la foto guardada de cada equipo: una lectura que viaja por POST.
+    [/^\/api\/devices\/fotos$/, "sesion"],
     [/^\/api\/devices\/(ptz|stream)$/, P("video", "dispositivos.editar")],
     // ── Intrusión ──
     [/^\/api\/intrusion\//, P("intrusion.reglas")],
@@ -54,6 +61,8 @@ export const RUTAS_API: [RegExp, ClaseApi][] = [
     [/^\/api\/centrales\/eventos(\/|$)/, P("hub.tratar")],
     [/^\/api\/centrales(\/|$)/, P("hub.config")],
     // ── OmniVision ──
+    // La vuelta de las capturas programadas: la llama vision-worker con el token interno, no una persona.
+    [/^\/api\/vision\/objetos\/capturas\/vuelta$/, "propio"],
     [/^\/api\/vision\/(buscar|parecidos\/|vocabulario\/historial)/, P("vision")],
     [/^\/api\/vision\//, P("vision.config")],
     // ── Equipos, seguimiento ──
@@ -64,6 +73,20 @@ export const RUTAS_API: [RegExp, ClaseApi][] = [
     [/^\/api\/queue\/onvif-topics$/, P("filas.config")],
     // ── Padrón ──
     [/^\/api\/users\/[^/]+\/face$/, P("usuarios.editar")],
+    // La bandeja del censo: aprobar una carga da de alta un residente y sus matrículas.
+    [/^\/api\/censo$/, P("usuarios.editar")],
+    // La planilla del padrón: crea lotes, personas y códigos del censo.
+    [/^\/api\/administraciones\/padron$/, P("usuarios.editar")],
+    // Las invitaciones: cargar la planilla y mandar los correos con la clave de cada lote.
+    [/^\/api\/censo\/invitaciones$/, P("usuarios.editar")],
+    // La planilla en blanco para que la administración complete: mismo permiso que importarla.
+    [/^\/api\/censo\/invitaciones\/plantilla$/, P("usuarios.editar")],
+    // Traer la bitácora de un control de acceso al historial: lee el equipo y escribe acá.
+    [/^\/api\/devices\/bitacora$/, P("dispositivos.editar")],
+    // Reiniciar la tasa de lectura (30/11): cambia desde cuándo se mide cada cámara; es de quien las configura.
+    [/^\/api\/lpr\/read-rate$/, P("dispositivos.editar")],
+    // Las personas de un control de acceso: altas, bajas y cambios adentro del equipo.
+    [/^\/api\/devices\/personas-equipo$/, P("dispositivos.editar")],
     // ── Administración ──
     [/^\/api\/(notifications\/test|push\/test|wa\/session)$/, P("notificaciones")],
     [/^\/api\/manuals$/, P("ajustes")],

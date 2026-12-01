@@ -14,19 +14,12 @@
 import fs from "fs/promises";
 import path from "path";
 import { prisma } from "@/lib/prisma";
+import { isotipoSvg } from "@/components/brand/OmniLogo";
+import { COLOR, rgb, suave } from "@/lib/informes/paleta";
 
-export const COLOR = {
-    tinta: "#0b1220", texto: "#1f2937", gris: "#6b7280", grisClaro: "#9ca3af", linea: "#e5e7eb", superficie: "#f4f6f9", fondo: "#ffffff",
-    accion: "#0073e9", accionClaro: "#7fb6f5",
-    bien: "#009965", aviso: "#db8d0f", avisoTexto: "#a85e00", mal: "#e32a4e", info: "#1c8be3", quieto: "#8e65df",
-} as const;
-
-export const rgb = (hex: string): [number, number, number] => {
-    const m = hex.replace("#", "");
-    return [parseInt(m.slice(0, 2), 16), parseInt(m.slice(2, 4), 16), parseInt(m.slice(4, 6), 16)];
-};
-/** El mismo color, mezclado con blanco: los fondos suaves de las celdas y las bandas. */
-export const suave = (hex: string, k = 0.86): string => "#" + rgb(hex).map((c) => Math.round(c + (255 - c) * k).toString(16).padStart(2, "0")).join("");
+/* La paleta vive en ./paleta: es pura, y así la usa también lo que dibuja el navegador (la tapa de
+   los informes imprimibles), que no puede traer este archivo —lee del disco y de la base—. */
+export { COLOR, rgb, suave };
 
 export type Marca = {
     empresa: string; contacto: string; preparadoPor: string; autorizadoPor: string; pie: string;
@@ -58,6 +51,27 @@ export async function leerMarca(): Promise<Marca> {
         primario: hex(v.REPORT_PRIMARY) || hex(v.APP_BRAND_PRIMARY) || COLOR.tinta,
         logo, portada: await leerImagen(v.REPORT_COVER_URL || ""),
     };
+}
+
+/**
+ * El isotipo de OmniAccess como imagen, para ponerlo en un PDF. Sale del componente de marca
+ * (`isotipoSvg`) y no de un archivo de `public/` ni de un dibujo hecho a mano acá: así no puede
+ * colarse una versión vieja (pasó el 18/11 en el formulario del censo). `trazo` es el color de las
+ * esquinas y la lente: blanco sobre una tapa oscura, tinta sobre papel. El punto violeta es de la
+ * marca y no cambia. Null si no se pudo armar: el informe sale igual, con el nombre solo.
+ */
+const isotipos = new Map<string, Buffer>();
+export async function isotipoPng(trazo: string, lado = 512): Promise<Buffer | null> {
+    const clave = `${trazo}:${lado}`;
+    if (isotipos.has(clave)) return isotipos.get(clave)!;
+    try {
+        const sharp = (await import("sharp")).default;
+        /* Un margen alrededor: el trazo es redondeado y sin aire el borde del dibujo sale cortado. */
+        const svg = isotipoSvg(trazo, lado).replace('viewBox="0 0 64 64"', 'viewBox="-2 -2 68 68"');
+        const png = await sharp(Buffer.from(svg), { density: 600 }).resize(lado, lado).png().toBuffer();
+        isotipos.set(clave, png);
+        return png;
+    } catch { return null; }
 }
 
 /** Outfit, en base64, para registrarla en jsPDF. Se lee una vez por proceso. */

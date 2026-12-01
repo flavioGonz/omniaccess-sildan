@@ -1,5 +1,7 @@
 "use client";
 
+import nextDynamic from "next/dynamic";
+
 import { useFuncion } from "@/lib/funciones-cliente";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
@@ -9,11 +11,13 @@ import {
     Scan, Car, Home, ParkingSquare, ShieldAlert, Star, Search as Lupa,
     UserPlus, Radio, LogIn, LogOut, Image as IconoFoto, Video, Eye, EyeOff,
     PlayCircle, Download, Archive, ShieldBan, ScanFace, Sparkles, Activity, GalleryHorizontal, Cctv, Undo2, Share2, ScanSearch,
-    Repeat, Loader2,
+    Repeat, Siren, TriangleAlert, Wrench, Phone, CalendarClock,
 } from "lucide-react";
+import { rolEtiqueta } from "@/lib/roles-etiquetas";
+import { Girando as Loader2 } from "@/components/brand/CargaOmni";
+import { REQUERIDA_CORTA, REQUERIDA_POLICIA, esRequerida } from "@/lib/min-interior";
+import { CartelRequerida } from "@/components/CartelRequerida";
 import { cn } from "@/lib/utils";
-import { ActividadEnVivo } from "@/components/tracking/ActividadEnVivo";
-import { leerDuracion } from "@/components/tracking/Cronometro";
 import { ChapaMercosur } from "@/components/tracking/ChapaMercosur";
 import { ContornoDeteccion } from "@/components/tracking/ContornoDeteccion";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -24,18 +28,26 @@ import { getCarLogo } from "@/lib/car-logos";
 import { datoDeCamara, useMarcasCamara } from "@/lib/marca-vehiculo";
 import { fechaCorta, hora, horaSeg } from "@/lib/fechas";
 import { CapaAnalisis } from "@/components/vision/CapaAnalisis";
+import { PorqueDecision } from "@/components/eventos/PorqueDecision";
 import { LogoSobreFoto } from "@/components/empresas/LogoSobreFoto";
 import { useSiluetas } from "@/lib/use-siluetas";
+import { useSiluetaDeFoto } from "@/lib/use-silueta-foto";
+import { MarcaEstadia, RelojRodante, type AnclaEstadia } from "@/components/tracking/MarcaEstadia";
 import type { Analisis } from "@/lib/vision-capa";
 import { BotonVisor, Dato, ListaVision, Seccion } from "@/components/visor/FichaVisor";
+import { leerDetalleRostro, calidadRostro } from "@/lib/monitor/rostro";
+import { nombreCamara } from "@/lib/rostros";
 import { TiraPasos, type PasoVisor } from "@/components/visor/TiraPasos";
 import { PanelComportamiento, type ComportamientoVisor } from "@/components/visor/PanelComportamiento";
+import { ComportamientoRostro } from "@/components/visor/ComportamientoRostro";
 import { PerfilChapa } from "@/components/visor/PerfilChapa";
 import { VerGrabacion, canalDe } from "@/components/video/VerGrabacion";
 import { CompartirEvento } from "@/components/visor/CompartirEvento";
 import { GrabacionVisor } from "@/components/visor/GrabacionVisor";
 import { SeguimientoVivo } from "@/components/visor/SeguimientoVivo";
-import { BuscarParecidos } from "@/components/visor/BuscarParecidos";
+/* La búsqueda de parecidos entra sin SSR: se dibuja en un portal al <body> (pantalla completa) y
+   un portal necesita el documento. Además pesa, y nadie la ve hasta que la pide. */
+const BuscarParecidos = nextDynamic(() => import("@/components/visor/BuscarParecidos").then((m) => m.BuscarParecidos), { ssr: false });
 import { describirObjeto } from "@/components/visor/FichaVisor";
 import { chapaDe, esSinLectura, MarcaOmniVision, MarcaVerificacion, textoChapa } from "@/components/vision/ChapaReleida";
 import { useClipEvento } from "@/lib/clip-evento";
@@ -74,6 +86,11 @@ export type CuadroAvistamiento = {
     direccion?: string | null;
     /** PLATE | FACE | TAG. Con qué se identificó. */
     tipoAcceso?: string | null;
+    /**
+     * Qué CLASE de equipo lo registró. Un portero o un terminal facial no tiene matrícula que
+     * buscar: la ficha abre con el rostro y no con una chapa «SIN LEER» (18/11).
+     */
+    tipoEquipo?: string | null;
     /** Cuánto estuvo adentro, si esto es una salida y se pudo calcular. */
     permanenciaMs?: number | null;
     /** El rostro capturado, cuando el acceso fue por cara. */
@@ -114,7 +131,9 @@ export type FichaMatricula = {
         id?: string; nombre?: string | null; telefono?: string | null;
         unidad?: string | null; apartamento?: string | null; cochera?: string | null; rol?: string | null;
     } | null;
-    vigilancia?: { etiqueta?: string | null; categoria?: string | null; color?: string | null } | null;
+    vigilancia?: { etiqueta?: string | null; categoria?: string | null; color?: string | null; motivo?: string | null } | null;
+    /** Un proveedor de un lote que viene en este vehículo (ServicioLote por chapa). */
+    proveedor?: { tipo?: string | null; nombre?: string | null; lote?: string | null; cuando?: string | null; entra?: boolean } | null;
     /** La visita que estaba abierta a esa hora: a qué lote iba y hasta cuándo. */
     visita?: { tipo?: string | null; lote?: string | null; nombre?: string | null; empresa?: string | null; entra?: string; vence?: string; sale?: string | null } | null;
 };
@@ -137,8 +156,20 @@ export type DatosVisor = {
         caja?: [number, number, number, number] | null;
     } | null;
     empresa?: { nombre: string; logo: string; transparente: boolean } | null;
+    /** La decisión del evento de matrícula y por qué se tomó (`AccessEvent.porque`; null en uno anterior). */
+    decision?: { decision: string; porque: unknown } | null;
     /** Los pasos de la chapa en los últimos días y cuándo se la ve (panel «Comportamiento»). */
     comportamiento?: ComportamientoVisor | null;
+    /** Una lectura de omni-lpr: dónde está la chapa en su foto y cuántos cuadros la confirmaron. */
+    lectura?: { bbox: string | null; reads: number | null; confianza: number | null } | null;
+    /** Cómo se ve el vehículo de la chapa según OmniVision, y si esta lectura no se le parece (lib/perfil-vision). */
+    perfilVision?: {
+        lecturas: number; fuerte: boolean;
+        color: { valor: string; veces: number; de: number } | null;
+        carroceria: { valor: string; veces: number; de: number } | null;
+        noSeParece: { color: string; carroceria: string } | null;
+        esta: { color: string | null; carroceria: string | null } | null;
+    } | null;
 };
 
 /**
@@ -339,6 +370,7 @@ export function VisorCuadro({
      */
     const [verSiluetas, setVerSiluetas] = useSiluetas();
     const vision = datos?.vision && datos.vision.objetos?.length ? datos.vision : null;
+    const pv = datos?.perfilVision || null;
     const [copiada, setCopiada] = useState(false);
     /**
      * Sin nada encima. Mirando el vivo (o una foto) a veces lo que estorba es la ficha, la
@@ -597,18 +629,6 @@ export function VisorCuadro({
      * nada falso.
      */
     const ALTURAS_SOBRE_EL_AUTO = 7;
-    const rotulo = (() => {
-        if (!recuadro) return null;
-        const cx = (recuadro.x + recuadro.w / 2) * 100;
-        const arriba = (recuadro.y - ALTURAS_SOBRE_EL_AUTO * recuadro.h) * 100;
-        // Si no entra arriba, el marco la recortaría justo donde dice el tiempo.
-        const abajo = arriba < 6;
-        const y = abajo
-            ? (recuadro.y + recuadro.h) * 100 + ALTURAS_SOBRE_EL_AUTO * recuadro.h * 100
-            : arriba;
-        const ancla = abajo ? (recuadro.y + recuadro.h) * 100 : recuadro.y * 100;
-        return { cx, y, abajo, guiaDesde: Math.min(y, ancla), guiaAlto: Math.abs(y - ancla) };
-    })();
 
     const conf = typeof fila.confidence === "number" ? Math.round(fila.confidence * 100) : null;
     const momento = new Date(fila.timestamp);
@@ -620,6 +640,24 @@ export function VisorCuadro({
     const vig = ficha?.vigilancia;
     const IconoVig = vig?.categoria ? (ICONO_VIGILANCIA[vig.categoria] || ShieldAlert) : null;
     const conocida = !!(ficha?.dueno || ficha?.marca);
+    /*
+     * Quién es, sobre la silueta del vehículo (27/11): en lugar de «hatchback 95 %», el residente y
+     * su lote, el proveedor, la visita o la lista negra; y si no se lo conoce, que se diga.
+     */
+    const quienCapa = cargandoFicha ? null
+        : vig?.categoria === "BLACKLISTED" ? { texto: vig.etiqueta || "Lista negra", color: "#f87171" }
+            : dueno?.nombre ? { texto: [dueno.nombre, dueno.unidad].filter(Boolean).join(" · "), color: "#6ee7b7" }
+                : ficha?.proveedor ? { texto: ["Proveedor", ficha.proveedor.tipo, ficha.proveedor.lote].filter(Boolean).join(" · "), color: "#7dd3fc" }
+                    : ficha?.visita ? { texto: ["Visita", ficha.visita.lote].filter(Boolean).join(" · "), color: "#fcd34d" }
+                        : { texto: "No está en el padrón", color: "rgba(248,250,252,0.7)" };
+    /*
+     * La chapa dibujada con la forma de siempre (la matrícula Mercosur bajo el recuadro): la releída
+     * por OmniVision, o si no, la del lector (PlateRect del ANPR o el recuadro de omni-lpr). Antes la
+     * del lector iba aparte, como un segundo recuadro con otro rótulo, y la chapa salía dos veces.
+     */
+    const chapaCapa = datos?.relectura?.plate && datos.relectura.caja ? { plate: datos.relectura.plate, caja: datos.relectura.caja }
+        : recuadro && fila.plate ? { plate: fila.plate, caja: [recuadro.x, recuadro.y, recuadro.x + recuadro.w, recuadro.y + recuadro.h] as [number, number, number, number] }
+            : null;
 
     /**
      * Marca, modelo y color: primero lo del padrón, después lo que vio la cámara.
@@ -631,11 +669,14 @@ export function VisorCuadro({
      */
     useMarcasCamara();
     const meta = useMemo(() => leerDetalles(fila.detalles), [fila.detalles]);
+    /** La leyó omni-lpr (RTSP Detect), no el ANPR de la cámara. */
+    const porOmniLpr = /rtsp|omni/i.test(String(meta.Metodo || ""));
     // La marca y el modelo de la cámara sólo con LPR_MARCAS prendida: fallan seguido (lib/marca-vehiculo).
     const marca = ficha?.marca || datoDeCamara(dato(meta.Marca));
     const modelo = ficha?.modelo || datoDeCamara(dato(meta.Modelo));
     const color = ficha?.color || dato(meta.Color);
-    const tipoVeh = ficha?.tipo || dato(meta.Tipo);
+    // SEDAN es el tipo por defecto del padrón (432 de 442 en el lab): si OmniVision sabe la carrocería, no se contradice con un dato que nadie cargó.
+    const tipoVeh = (ficha?.tipo && !(ficha.tipo === "SEDAN" && pv?.carroceria) ? ficha.tipo : null) || dato(meta.Tipo);
     const deLaCamara = !ficha?.marca && !!datoDeCamara(dato(meta.Marca));
 
     const logo = getCarLogo(marca);
@@ -646,6 +687,28 @@ export function VisorCuadro({
     const esAcceso = !!fila.decision;
     const salida = fila.direccion === "EXIT";
     const rostro = fila.rostroUrl || meta.FaceImage || null;
+    /*
+     * Un evento de ROSTRO (14/11, Nico: «es una ventana modal que muestra el evento face, pero con
+     * temática LPR»). El visor nació para matrículas y a un acceso por cara le dibujaba igual la
+     * chapa («SIN LEER»), la marca («SIN MARCA») y «esta matrícula no está en el padrón»: tres
+     * cosas que no existen en ese evento, y la cara —que es el evento— en un cuadrito al lado.
+     * Con un acceso por rostro la ficha es la de una PERSONA: su cara en grande, quién es o cómo la
+     * conoce el sistema, cuánto se parece al padrón y qué tan buena salió la captura.
+     */
+    const esRostro = String(fila.tipoAcceso || "").toUpperCase() === "FACE";
+    /*
+     * Los equipos que miran personas, no vehículos. En uno de estos la ficha abre con el rostro
+     * aunque el evento no sea un acceso por cara: un paso detectado por OmniVision frente al
+     * portero mostraba «SIN LEER / SIN MARCA / esta matrícula no está en el padrón», tres renglones
+     * hablando de algo que en ese equipo no existe. Si además hubo una chapa leída, se muestra
+     * igual debajo: un auto frente al portero se lee y eso sigue valiendo.
+     */
+    const equipoDePersonas = ["DOOR_INTERCOM", "ACCESS_CONTROL", "FACE_TERMINAL"].includes(String(fila.tipoEquipo || ""));
+    const abreConRostro = esRostro || equipoDePersonas;
+    const dr = useMemo(() => (esRostro ? leerDetalleRostro(fila.detalles) : null), [esRostro, fila.detalles]);
+    const calidadCara = dr ? calidadRostro(dr.deteccion, dr.caraFrac) : null;
+    /** El nombre de la cámara como se lee: en la base está con las entidades de HTML («Ext. -&gt; Cairoli»). */
+    const camNombre = nombreCamara(fila.cameraName);
 
     /**
      * Los pasos anteriores, de las dos fuentes: los que trajo quien abrió el visor (en el
@@ -691,7 +754,7 @@ export function VisorCuadro({
             vig ? `Lista: ${vig.etiqueta || vig.categoria}` : "",
             vision ? `OmniVision: ${vision.objetos.slice(0, 4).map((o) => describirObjeto(o)).join("; ")}` : "",
         ].filter(Boolean);
-        return { titulo: `📷 ${fila.cameraName || "Cámara"}`, lineas };
+        return { titulo: `📷 ${nombreCamara(fila.cameraName) || "Cámara"}`, lineas };
     }, [datos, fila, sentido, momento, marca, color, dueno, cargandoFicha, ficha, vig, vision, chapaVisor]);
 
     /**
@@ -720,31 +783,45 @@ export function VisorCuadro({
             {enListaNegra ? "Quitar de la lista" : "Lista negra"}
         </BotonVisor>
     ) : null;
-    const capsula = (
-        <motion.div
-            initial={{ opacity: 0, y: 6, scale: 0.94 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ type: "spring", stiffness: 420, damping: 26, delay: 0.12 }}>
-            <ActividadEnVivo
-                desde={estacionado ? fila.estDesde : null}
-                hasta={estacionado && cerrada ? fila.estHasta : null}
-                limiteMin={estacionado && !cerrada ? limiteMin : null}
-                /*
-                 * Un acceso no tiene duración: tiene hora. Salvo cuando es una SALIDA y se
-                 * pudo calcular cuánto estuvo adentro — ahí el número que importa no es la
-                 * hora de salida sino la permanencia, que es la pregunta que alguien se
-                 * hace mirando una salida: "¿cuánto estuvo?".
-                 */
-                texto={estacionado ? undefined
-                    : (salida && fila.permanenciaMs ? leerDuracion(fila.permanenciaMs) : horaSeg(momento))}
-                icono={esAcceso ? (salida ? LogOut : LogIn) : momentoEst.icono}
-                etiqueta={esAcceso ? (salida ? "Salió" : "Entró") : momentoEst.etiqueta}
-                sub={vig?.etiqueta
-                    || (fila.decision === "DENY" ? "No abrió" : fila.decision === "GRANT" ? "Abrió" : "")
-                    || (cargandoFicha ? "" : conocida ? "En el padrón" : "Sin registrar")}
-            />
-        </motion.div>
-    );
+    /** Lo que acompaña al tiempo: la lista de vigilancia si está, o si figura en el padrón. */
+    // Confirmada por el Ministerio (entra sola a la lista negra con esa etiqueta: lib/min-interior).
+    const requerida = esNegra(vig?.categoria) && esRequerida(vig?.etiqueta, vig?.motivo);
+    /**
+     * En el rótulo sobre la foto va el NOMBRE de la lista, no su etiqueta (13/11, Nico: «el mensaje
+     * está repetido, y en la foto dibujado desfasado, no se lee completo»). La etiqueta de una
+     * entrada puede ser una frase entera («Sospechoso: marcado desde el vivo de…») que ya está
+     * escrita arriba, en la cápsula; repetida en el rótulo se salía del cuadro.
+     */
+    const subEstadia = vig ? (requerida ? REQUERIDA_CORTA : esNegra(vig.categoria) ? "Lista negra" : esBusca(vig.categoria) ? "Lista Amarilla" : esVip(vig.categoria) ? "VIP" : vig.etiqueta || "")
+        : cargandoFicha ? "" : conocida ? "En el padrón" : "Sin registrar";
+    /**
+     * El auto de la estadía: el vehículo cuya caja contiene el centro de la chapa. Sale del análisis
+     * guardado si la foto lo trae; si no, se le pide a OmniVision al abrir (una vez por foto).
+     */
+    const analisisPedido = useSiluetaDeFoto(fotoUrl, estacionado && !vision && !!recuadro && modo === "foto" && !enPaso);
+    const analisisAuto = vision || analisisPedido;
+    const autoEstacionado = useMemo(() => {
+        if (!recuadro || !analisisAuto) return null;
+        const cx = recuadro.x + recuadro.w / 2, cy = recuadro.y + recuadro.h / 2;
+        return analisisAuto.objetos.filter((o) => o.grupo === "vehiculo" && o.caja?.length === 4 && cx >= o.caja[0] && cx <= o.caja[2] && cy >= o.caja[1] && cy <= o.caja[3])
+            .sort((a, b) => (a.caja[2] - a.caja[0]) * (a.caja[3] - a.caja[1]) - (b.caja[2] - b.caja[0]) * (b.caja[3] - b.caja[1]))[0] || null;
+    }, [recuadro?.x, recuadro?.y, recuadro?.w, recuadro?.h, analisisAuto]); // eslint-disable-line react-hooks/exhaustive-deps
+    /**
+     * En la lista negra, el vehículo de la chapa se pinta entero de rojo (13/11): también cuando se
+     * están viendo las siluetas de OmniVision, que antes lo dejaban violeta como a cualquier otro.
+     */
+    const alertaAuto = esNegra(vig?.categoria) ? (requerida ? REQUERIDA_POLICIA : "Lista negra") : null;
+    const visionConAlerta = useMemo(() => (vision && autoEstacionado && alertaAuto
+        ? { ...vision, objetos: vision.objetos.map((o) => (o === autoEstacionado ? { ...o, alerta: alertaAuto } : o)) } : null), [vision, autoEstacionado, alertaAuto]);
+    /**
+     * De dónde sale la guía (la chapa) y hasta dónde llega el auto: con su caja si se sabe, y si no
+     * a ojo desde la chapa (unas alturas de chapa hacia arriba: el rótulo cae sobre el techo).
+     */
+    const anclaEstadia: AnclaEstadia | null = recuadro ? {
+        x: (recuadro.x + recuadro.w / 2) * 100, y: (recuadro.y + recuadro.h / 2) * 100,
+        techo: autoEstacionado ? autoEstacionado.caja[1] * 100 : (recuadro.y - ALTURAS_SOBRE_EL_AUTO * recuadro.h) * 100 + 3.2,
+        piso: autoEstacionado ? autoEstacionado.caja[3] * 100 : (recuadro.y + recuadro.h * 2.5) * 100,
+    } : null;
 
     /** En vivo manda la proporción del video (cuando ya se conoce); en la foto, la de la foto. */
     const cajaProporcion = modo === "vivo" && proporcionVivo ? proporcionVivo : proporcion;
@@ -909,41 +986,33 @@ export function VisorCuadro({
 
                         {/* La retícula marca dónde estaba la chapa EN ESA FOTO. Sobre el vivo
                             sería una marca sobre una escena que ya cambió, así que se apaga. */}
-                        {modo === "foto" && !enPaso && !limpio && verContorno && !enVideo && (
+                        {modo === "foto" && !enPaso && !limpio && verContorno && !enVideo && !(verSiluetas && vision) && (
                             <ContornoDeteccion bbox={fila.bbox} plate={fila.plate} escala={escala} />
                         )}
 
                         {/* Lo que vio OmniVision: siluetas y rótulos. La caja es exactamente la
                             foto (misma proporción), así que el ajuste «contain» cae justo. */}
                         {modo === "foto" && !enPaso && !limpio && verSiluetas && vision && !enVideo && (
-                            <CapaAnalisis analisis={vision} atributos className="z-[6]"
-                                chapa={datos?.relectura?.plate && datos.relectura.caja ? { plate: datos.relectura.plate, caja: datos.relectura.caja } : null} />
+                            <CapaAnalisis analisis={visionConAlerta || vision} atributos className="z-[6]" rotuloAlerta={!conCapsula}
+                                chapa={chapaCapa} quien={quienCapa}
+                                /* En el playback la insignia de categoría igual se ve: la matrícula la
+                                   trae el evento aunque no se sepa dónde cae la chapa en la foto. */
+                                matricula={fila.plate} />
                         )}
 
-                        {/* La cápsula va DENTRO del transform para seguir al auto mientras
-                            se acerca, pero con la escala invertida: si creciera con el zoom,
-                            a 8x taparía media foto. */}
-                        {rotulo && conCapsula && !enPaso && !limpio && (
-                            <>
-                                <div className="visor-guia absolute z-[19] pointer-events-none"
-                                    style={{
-                                        left: `${rotulo.cx}%`,
-                                        top: `${rotulo.guiaDesde}%`,
-                                        height: `${rotulo.guiaAlto}%`,
-                                        width: `${1 / escala}px`,
-                                        marginLeft: `${-0.5 / escala}px`,
-                                        transform: rotulo.abajo ? "scaleY(-1)" : undefined,
-                                    }} />
-                                <div className="absolute z-20"
-                                    style={{
-                                        left: `${rotulo.cx}%`,
-                                        top: `${rotulo.y}%`,
-                                        transform: `translate(-50%, ${rotulo.abajo ? "0" : "-100%"}) scale(${1 / escala})`,
-                                        transformOrigin: rotulo.abajo ? "top center" : "bottom center",
-                                    }}>
-                                    {capsula}
-                                </div>
-                            </>
+                        {/* El auto estacionado, con su silueta (12/11). Si ya se están viendo las
+                            siluetas de OmniVision, la suya está entre ellas y no se dibuja dos veces. */}
+                        {conCapsula && autoEstacionado && analisisAuto && modo === "foto" && !enPaso && !limpio && !enVideo && !(verSiluetas && vision) && (
+                            <CapaAnalisis analisis={{ ancho: analisisAuto.ancho, alto: analisisAuto.alto, objetos: [alertaAuto ? { ...autoEstacionado, alerta: alertaAuto } : autoEstacionado] }} etiquetas={false} className="z-[6]" />
+                        )}
+
+                        {/* El tiempo estacionado: un punto en la chapa, la guía hasta arriba del auto
+                            y el reloj sin fondo. Va DENTRO del transform para seguir al auto al
+                            acercar; el texto se achica al revés para no crecer con la foto. */}
+                        {anclaEstadia && conCapsula && !enPaso && !limpio && (
+                            <MarcaEstadia ancla={anclaEstadia} escala={escala}
+                                desde={fila.estDesde} hasta={cerrada ? fila.estHasta : null}
+                                etiqueta={momentoEst.etiqueta} sub={subEstadia} />
                         )}
                     </div>
 
@@ -973,10 +1042,13 @@ export function VisorCuadro({
 
                 {/* Sin recuadro no hay a qué anclarla, pero el estado sigue siendo un
                     dato: va arriba al centro, donde no tapa la ficha ni los controles. */}
-                {!rotulo && conCapsula && !enPaso && modo !== "grabacion" && (
-                    <div className={cn("absolute top-24 left-1/2 -translate-x-1/2 z-20 transition-opacity duration-200",
-                        (acercado || limpio) && "opacity-0 pointer-events-none")}>
-                        {capsula}
+                {!anclaEstadia && conCapsula && !enPaso && modo !== "grabacion" && (
+                    <div className={cn("absolute top-24 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 text-white pointer-events-none transition-opacity duration-200",
+                        (acercado || limpio) && "opacity-0")}>
+                        <RelojRodante desde={fila.estDesde} hasta={cerrada ? fila.estHasta : null} className="text-[26px]" />
+                        <span className="text-[10.5px] font-bold uppercase tracking-[0.14em] whitespace-nowrap [text-shadow:0_1px_2px_rgba(2,6,23,0.95)]">
+                            {momentoEst.etiqueta}{subEstadia && <span className="text-white/75"> · {subEstadia}</span>}
+                        </span>
                     </div>
                 )}
 
@@ -989,7 +1061,7 @@ export function VisorCuadro({
                     <div className={cn("flex items-center gap-4 min-w-0", !limpio && "pointer-events-auto")}>
                         <div className="min-w-0 visor-sombra-texto">
                             <h1 className="text-[20px] md:text-[22px] font-bold tracking-[-0.015em] text-white leading-tight truncate max-w-[46vw]">
-                                {fila.cameraName || fila.deviceId || "Cámara desconocida"}
+                                {camNombre || fila.deviceId || "Cámara desconocida"}
                             </h1>
                             <p className="flex items-center gap-2 mt-0.5 text-[12.5px] text-white/70 tabular-nums">
                                 <span className="w-2 h-2 rounded-full shrink-0" style={{ background: "var(--visor-tono)" }} />
@@ -1001,7 +1073,11 @@ export function VisorCuadro({
                                 <span>{horaSeg(momento)}</span>
                             </p>
                         </div>
-                        {vig && (
+                        {vig && requerida && (
+                            // El cartel: qué es, quién lo dice y cuándo se confirmó (pieza compartida con los monitores).
+                            <CartelRequerida motivo={vig.motivo} className="shrink-0" />
+                        )}
+                        {vig && !requerida && (
                             <span className="visor-vig shrink-0 h-8 px-3 rounded-[8px] border flex items-center gap-1.5 text-[11.5px] font-bold"
                                 style={{
                                     background: "color-mix(in oklab, var(--visor-tono) 22%, transparent)",
@@ -1045,7 +1121,7 @@ export function VisorCuadro({
                                 {modo === "vivo"
                                     ? <Radio size={14} className="animate-pulse text-[var(--mal)] shrink-0" />
                                     : <PlayCircle size={14} className="text-[var(--accion-en-oscuro)] shrink-0" />}
-                                <span className="truncate">{modo === "vivo" ? (camVivo?.nombre || fila.cameraName || "Cámara") : (fila.cameraName || "Cámara")}</span>
+                                <span className="truncate">{modo === "vivo" ? (camVivo?.nombre || camNombre || "Cámara") : (camNombre || "Cámara")}</span>
                             </span>
                         )}
                         <span className="h-9 rounded-full bg-black/50 backdrop-blur-xl border border-white/15 p-0.5 flex items-center gap-0.5">
@@ -1093,6 +1169,36 @@ export function VisorCuadro({
                     (acercado || limpio) && "opacity-0 pointer-events-none",
                 )}>
                 <div className="my-auto flex flex-col gap-3 py-2 visor-sombra-texto">
+                    {abreConRostro ? (<>
+                        {/* Equipo de personas: la cara y quién es. La chapa sólo si de verdad se leyó una. */}
+                        <div className="flex items-center gap-4">
+                            {rostro
+                                /* eslint-disable-next-line @next/next/no-img-element */
+                                ? <img src={rostro} alt="" width={104} height={104} className="w-[104px] h-[104px] rounded-[14px] object-cover border border-white/25 bg-black shrink-0" />
+                                : <span className="w-[104px] h-[104px] rounded-[14px] grid place-items-center bg-white/10 border border-white/20 text-white/60 shrink-0"><ScanFace size={36} /></span>}
+                            <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-white/60"><ScanFace size={12} /> {rostro || esRostro ? "Reconocimiento facial" : "Paso frente al equipo"}</div>
+                                <h2 className="mt-1 text-2xl md:text-[28px] font-bold text-white leading-tight truncate">
+                                    {dueno?.nombre || dr?.nombre || (rostro || esRostro ? "Desconocido" : "Sin rostro")}
+                                </h2>
+                                <p className="mt-1 text-[12.5px] text-white/70 tabular-nums">
+                                    {fila.similitud != null
+                                        ? <><span className={cn("font-bold", fila.similitud >= 85 ? "visor-bien" : fila.similitud >= 65 ? "visor-aviso" : "visor-mal")}>{Math.round(fila.similitud)} %</span> de parecido con {dueno ? "su foto del padrón" : "lo más parecido del padrón"}</>
+                                        : rostro || esRostro ? "Sin comparación con el padrón" : "El equipo no guardó una cara en este paso."}
+                                </p>
+                                {/* Una cara que el sistema ya vio sin que nadie la registrara (R-0008): cuántas veces. */}
+                                {!dueno && dr?.veces != null && dr.veces > 1 && <p className="text-[12px] text-white/55 tabular-nums">Vista {dr.veces} veces por las cámaras</p>}
+                            </div>
+                        </div>
+                        {/* Un vehículo frente al portero sí se lee: si hubo chapa, va abajo y en chico. */}
+                        {chapaVisor.plate && !esSinLectura(chapaVisor.plate) && (
+                            <div className="flex items-center gap-3">
+                                <ChapaMercosur plate={textoChapa(chapaVisor)} omnivision={chapaVisor.omni ? datos?.relectura : undefined}
+                                    conocida={conocida && !datos?.porRelectura} onCopiar={copiar} />
+                                {copiada && <span className="text-[11px] font-semibold text-white/70">copiada</span>}
+                            </div>
+                        )}
+                    </>) : (<>
                     <div className="flex items-center gap-3">
                         {/* Una NO_LEIDA lleva la chapa que leyó OmniVision, con su marca en la banda. */}
                         <ChapaMercosur plate={chapaVisor.plate ? textoChapa(chapaVisor) : esSinLectura(fila.plate) ? "SIN LEER" : fila.plate}
@@ -1154,31 +1260,55 @@ export function VisorCuadro({
                                     {deLaCamara && <span className="text-white/45 italic">{[modelo, color, tipoVeh].some(Boolean) ? " · " : ""}según la cámara</span>}
                                 </p>
                             )}
+                            {/* Cómo se ve siempre este vehículo según OmniVision: lo aprende de sus propias
+                                lecturas (el padrón casi nunca tiene color ni carrocería). */}
+                            {pv && pv.lecturas >= 3 && (pv.color || pv.carroceria) && (
+                                <p className="mt-1 flex items-center gap-1 truncate text-[11.5px] text-white/55" title={`Lo más visto en ${pv.lecturas} lecturas con análisis de OmniVision`}>
+                                    <Sparkles size={11} className="shrink-0 text-[var(--accion-en-oscuro)]" />
+                                    <span className="truncate">Suele verse {[pv.color?.valor, pv.carroceria?.valor].filter(Boolean).join(" · ")}
+                                        <span className="text-white/40"> · {Math.max(pv.color?.veces || 0, pv.carroceria?.veces || 0)} de {pv.lecturas}</span></span>
+                                </p>
+                            )}
+                            {pv?.noSeParece && (
+                                <p className="mt-1.5 inline-flex max-w-full items-start gap-1.5 rounded-[6px] bg-amber-500/15 px-2 py-1 text-[11.5px] leading-snug text-amber-200">
+                                    <TriangleAlert size={12} className="mt-0.5 shrink-0" />
+                                    <span>Acá se ve {pv.noSeParece.color} · {pv.noSeParece.carroceria}. Puede ser otra chapa o una mala lectura: mirá la foto.</span>
+                                </p>
+                            )}
                         </div>
                     </div>
 
+                    </>)}
+
                     {/* ── El padrón: quién es y a dónde va ── */}
                     <Seccion titulo="Padrón" icono={Home}
-                        extra={<span className={cn("text-[11px] font-semibold", cargandoFicha ? "text-white/45" : conocida ? "visor-bien" : "text-white/55")}>
-                            {cargandoFicha ? "Consultando…" : conocida ? "Registrada" : "No figura"}
+                        extra={<span className={cn("text-[11px] font-semibold", cargandoFicha ? "text-white/45" : conocida ? "visor-bien" : ficha?.proveedor ? "text-sky-300" : ficha?.visita ? "visor-aviso" : "text-white/55")}>
+                            {cargandoFicha ? "Consultando…" : conocida ? "Registrada" : ficha?.proveedor ? "Proveedor de un lote" : ficha?.visita ? "Visita" : "No figura"}
                         </span>}>
                         {cargandoFicha && !dueno ? (
                             <div className="h-4 w-48 rounded bg-white/10 animate-pulse my-1" />
                         ) : dueno ? (
-                            <dl>
-                                <Dato rotulo="Residente" valor={dueno.nombre} />
-                                <Dato rotulo="Lote" valor={[dueno.unidad, dueno.apartamento].filter(Boolean).join(" · ") || null} />
-                                <Dato rotulo="Teléfono" valor={dueno.telefono} />
-                                {plazasOn && <Dato rotulo="Cochera" valor={dueno.cochera} falta="sin asignar" />}
-                            </dl>
+                            /* Quién es, en grande (27/11, Nico: «resaltar más los datos del padrón y de la
+                               persona: residente, proveedor… están muy chicos»). Es lo que el guardia
+                               vino a saber; antes eran renglones de 12 px con el rótulo al costado. */
+                            <TarjetaQuien icono={null} iniciales={iniciales(dueno.nombre)} titulo={dueno.nombre || "Sin nombre"}
+                                rol={rolEtiqueta(dueno.rol) || "Residente"} tono="bien"
+                                lote={[dueno.unidad, dueno.apartamento].filter(Boolean).join(" · ") || null}
+                                renglones={[dueno.telefono ? { I: Phone, t: dueno.telefono } : null, plazasOn ? { I: ParkingSquare, t: dueno.cochera ? `Cochera ${dueno.cochera}` : "Cochera sin asignar" } : null]} />
+                        ) : ficha?.proveedor ? (
+                            <TarjetaQuien icono={Wrench} titulo={ficha.proveedor.nombre || ficha.proveedor.tipo || "Proveedor"}
+                                rol={`Proveedor${ficha.proveedor.tipo ? ` · ${ficha.proveedor.tipo}` : ""}`} tono="info"
+                                lote={ficha.proveedor.lote || null}
+                                renglones={[ficha.proveedor.cuando ? { I: CalendarClock, t: ficha.proveedor.cuando } : null, { I: ShieldAlert, t: ficha.proveedor.entra ? "Entra solo en su horario" : "Identificado, sin entrada propia" }]} />
                         ) : null}
-                        {cargandoFicha && !dueno ? null : dueno ? (
+                        {cargandoFicha && !dueno ? null : dueno || ficha?.proveedor ? (
                             listaNegraBoton && <div className="flex justify-end pt-1">{listaNegraBoton}</div>
                         ) : (
                             <div className="flex items-center justify-between gap-3 py-0.5">
                                 {/* Lo que dice la chapa sola (18/10, Nico: «dar una mejor descripción a desconocidos»). */}
                                 <span className="text-[12.5px] text-white/60">
-                                    {(() => { const l = chapaVisor.plate ? leerChapa(chapaVisor.plate) : null; return l && (l.categoria || l.extranjera) ? <>No está en el padrón. <b className="text-white/90">{l.frase}</b>{l.confianza === "probable" ? " (probable)" : ""}.</> : "Esta matrícula no está en el padrón."; })()}
+                                    {abreConRostro ? (dr?.nombre && dr.identidad !== "padron" ? <>No está en el padrón. El sistema la conoce como <b className="text-white/90">{dr.nombre}</b>.</> : rostro || esRostro ? "Esta persona no está en el padrón." : "Nadie quedó identificado en este paso.") : null}
+                                    {!abreConRostro && (() => { const l = chapaVisor.plate ? leerChapa(chapaVisor.plate) : null; return l && (l.categoria || l.extranjera) ? <>No está en el padrón. <b className="text-white/90">{l.frase}</b>{l.confianza === "probable" ? " (probable)" : ""}.</> : "Esta matrícula no está en el padrón."; })()}
                                 </span>
                                 {/* Con la chapa que se ve (la releída, en una NO_LEIDA). Sin chapa no hay qué dar de alta. */}
                                 {/* Lista negra al lado de Registrar (19/10, Nico): son las dos decisiones sobre
@@ -1189,15 +1319,20 @@ export function VisorCuadro({
                                     {onRegistrar && chapaVisor.plate && (
                                         <BotonVisor icono={UserPlus} destacada onClick={() => onRegistrar(chapaVisor.plate!)}>Registrar</BotonVisor>
                                     )}
+                                    {/* Por rostro: el alta arranca con esta cara (quien abrió el visor sabe cómo). */}
+                                    {onRegistrar && esRostro && !chapaVisor.plate && rostro && (
+                                        <BotonVisor icono={UserPlus} destacada onClick={() => onRegistrar("")}>Registrar</BotonVisor>
+                                    )}
                                 </span>
                             </div>
                         )}
                         {ficha?.visita && (
-                            <dl>
-                                <Dato rotulo="Visita"
-                                    valor={[ficha.visita.tipo, ficha.visita.lote ? `a ${ficha.visita.lote}` : null, ficha.visita.nombre].filter(Boolean).join(" · ") || "Visita"}
-                                    sufijo={ficha.visita.sale ? `salió ${hora(new Date(ficha.visita.sale))}` : ficha.visita.vence ? `hasta ${hora(new Date(ficha.visita.vence))}` : null} />
-                            </dl>
+                            <div className={cn(dueno || ficha?.proveedor ? "mt-2.5" : "")}>
+                                <TarjetaQuien icono={UserPlus} titulo={ficha.visita.nombre || ficha.visita.empresa || ficha.visita.tipo || "Visita"}
+                                    rol={`Visita${ficha.visita.tipo ? ` · ${ficha.visita.tipo}` : ""}`} tono="aviso"
+                                    lote={ficha.visita.lote ? `a ${ficha.visita.lote}` : null}
+                                    renglones={[{ I: CalendarClock, t: ficha.visita.sale ? `Salió ${hora(new Date(ficha.visita.sale))}` : ficha.visita.vence ? `Hasta las ${hora(new Date(ficha.visita.vence))}` : "Visita abierta" }]} />
+                            </div>
                         )}
                         {datos?.porRelectura && datos.plate && (
                             <p className="text-[11.5px] text-white/55 mt-1 leading-snug">
@@ -1206,15 +1341,35 @@ export function VisorCuadro({
                         )}
                     </Seccion>
 
+                    {/* ── Por qué quedó permitido o denegado, cómo llegó la lectura y qué pasó con la barrera ── */}
+                    {datos?.decision && <PorqueDecision decision={datos.decision.decision} porque={datos.decision.porque} />}
+
                     {/* ── Los hábitos de la chapa: frecuencia, horarios y cámaras habituales (lo que tenía
                         la pestaña «Perfil» de la ficha vieja del monitor LPR). ── */}
                     {(chapaVisor.plate || fila.plate) && !esSinLectura(chapaVisor.plate || fila.plate) && <PerfilChapa plate={chapaVisor.plate || fila.plate} />}
 
                     {/* ── Lo que dijo la cámara LPR ── separado de OmniVision: son dos equipos distintos
                         mirando la misma foto, y cuando no coinciden hay que poder ver quién dijo qué. */}
-                    {(conf != null || fila.reads != null || recuadro || vehiculoCamara) && (
-                        <Seccion titulo="Según la cámara" icono={Camera}>
+                    {/* ── Rostro: qué tan buena salió la captura (lo medible: detección y tamaño de la cara) ── */}
+                    {esRostro && dr && (dr.deteccion != null || dr.caraFrac != null) && (
+                        <Seccion titulo="Calidad de la captura" icono={ScanFace}
+                            extra={calidadCara != null ? <span className={cn("text-[11px] font-semibold", calidadCara >= 70 ? "visor-bien" : calidadCara >= 45 ? "visor-aviso" : "visor-mal")}>{calidadCara >= 70 ? "Rostro nítido" : calidadCara >= 45 ? "Aceptable" : "Rostro pobre"}</span> : null}>
                             <dl>
+                                {calidadCara != null && <Dato rotulo="Puntaje" tono="font-bold tabular-nums" valor={`${calidadCara} / 100`} />}
+                                {dr.deteccion != null && <Dato rotulo="Detección" tono="tabular-nums" valor={`${Math.round(dr.deteccion)} %`} sufijo="de confianza" />}
+                                {dr.caraFrac != null && <Dato rotulo="Tamaño" tono="tabular-nums" valor={`${Math.round(dr.caraFrac)} % del alto`} sufijo={dr.caraFrac < 8 ? "chico: puede no reconocer" : null} />}
+                            </dl>
+                        </Seccion>
+                    )}
+
+                    {/* «Según la cámara» habla de la LECTURA de la chapa: en un portero sin chapa leída
+                        no hay nada que contar ahí (18/11). Con chapa, se muestra igual. */}
+                    {(!abreConRostro || (chapaVisor.plate && !esSinLectura(chapaVisor.plate))) && (conf != null || fila.reads != null || recuadro || vehiculoCamara) && (
+                        <Seccion titulo={porOmniLpr ? "Según OmniVision" : "Según la cámara"} icono={porOmniLpr ? Sparkles : Camera}>
+                            <dl>
+                                {/* Quién leyó y dónde (27/11, Nico: «ANPR de la cámara o el nuestro, siempre mostrar los datos de captura»). */}
+                                <Dato rotulo="Lector" valor={porOmniLpr ? "OmniVision · lector de OmniAccess" : meta.Metodo ? "ANPR de la cámara" : null} falta="sin dato" />
+                                {fila.cameraName && <Dato rotulo="Cámara" valor={fila.cameraName} />}
                                 {(conf != null || fila.reads != null) && (
                                     <Dato rotulo="Lectura" tono={cn("font-bold tabular-nums", tonoConf)}
                                         valor={conf != null ? `${conf} %` : null} falta="sin dato"
@@ -1249,10 +1404,13 @@ export function VisorCuadro({
                                 Pasos anteriores{pasos.length ? <span className="tabular-nums text-white/55">· {pasos.length}</span> : null}
                             </BotonVisor>
                         )}
-                        {comportamiento && (
+                        {/* En un evento de rostro el sujeto es la CARA, y su comportamiento sale de
+                            sus pasadas (19/11, Nico: «la ventana del evento face debe tener el botón
+                            de comportamiento, para ver la frecuencia similar a git»). */}
+                        {(comportamiento || (abreConRostro && dr?.rostroId)) && (
                             <BotonVisor icono={Activity} encendida={panel === "comportamiento"}
                                 onClick={() => setPanel(panel === "comportamiento" ? null : "comportamiento")}
-                                title="Cuándo entra, cuánto se queda y en qué horarios se la ve">
+                                title={abreConRostro && dr?.rostroId ? "Con qué frecuencia pasa esta cara y en qué horarios" : "Cuándo entra, cuánto se queda y en qué horarios se la ve"}>
                                 Comportamiento
                             </BotonVisor>
                         )}
@@ -1412,7 +1570,10 @@ export function VisorCuadro({
                         onElegir={(p) => { setModo("foto"); setPasoViendo(p); }}
                         onCerrar={() => setPanel(null)} />
                 )}
-                {panel === "comportamiento" && comportamiento && !limpio && (
+                {panel === "comportamiento" && abreConRostro && dr?.rostroId && !limpio && (
+                    <ComportamientoRostro rostroId={dr.rostroId} nombre={dueno?.nombre || dr?.nombre || "Esta cara"} onCerrar={() => setPanel(null)} />
+                )}
+                {panel === "comportamiento" && !(abreConRostro && dr?.rostroId) && comportamiento && !limpio && (
                     <PanelComportamiento plate={datos?.plate || fila.plate} datos={comportamiento} viendo={pasoViendo?.id || null}
                         onElegir={(p) => { setModo("foto"); setPasoViendo(p.actual ? null : p); }}
                         onCerrar={() => setPanel(null)} />
@@ -1420,7 +1581,20 @@ export function VisorCuadro({
                 {/* Buscar parecidos baja como persiana DENTRO de esta ventana (antes era otra ventana a la derecha). */}
                 <AnimatePresence>
                     {parecidos && fila.snapshotUrl && (
-                        <BuscarParecidos key="parecidos" foto={fila.snapshotUrl} instanteMs={new Date(fila.timestamp).getTime()} chapa={chapaVisor.plate || fila.plate || null} onCerrar={() => setParecidos(false)}
+                        /*
+                         * En un portero la búsqueda arranca por la PERSONA, no por el vehículo
+                         * (18/11, Nico: «el botón de buscar parecidos en este tipo de eventos debe
+                         * adaptarse, actualmente no anda»). Buscaba el objeto más grande del cuadro
+                         * —que frente a un portero es el marco de la puerta o un auto de la calle— y
+                         * comparaba contra una chapa que no existe. Ahora se limita a personas y
+                         * entra con la persona que OmniVision ya marcó en esta foto.
+                         */
+                        <BuscarParecidos key="parecidos" foto={fila.snapshotUrl} instanteMs={new Date(fila.timestamp).getTime()}
+                            chapa={abreConRostro && !chapaVisor.plate ? null : (chapaVisor.plate || fila.plate || null)}
+                            grupo={abreConRostro && !chapaVisor.plate ? "persona" : undefined}
+                            cajaInicial={abreConRostro ? (datos?.vision?.objetos || []).find((o) => o.grupo === "persona")?.caja ?? null : null}
+                            titulo={abreConRostro && !chapaVisor.plate ? "Buscar esta persona" : undefined}
+                            onCerrar={() => setParecidos(false)}
                             onVerGrabacion={(deviceId, ms, camara) => setGrabacionDe({ deviceId, ms, camara })} />
                     )}
                 </AnimatePresence>
@@ -1501,5 +1675,43 @@ function IconoLimpio({ children, onClick, titulo, activo }: { children: React.Re
                 activo ? "bg-white text-black" : "text-white/80 hover:text-white hover:bg-white/15")}>
             {children}
         </button>
+    );
+}
+
+const iniciales = (n?: string | null) => String(n || "").trim().split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]?.toUpperCase() || "").join("") || "?";
+
+/**
+ * Quién es, en grande: el residente, el proveedor o la visita (27/11). El nombre a 20 px, su papel
+ * en una pastilla del tono que corresponde y el lote con su ícono; abajo, lo que sirve para actuar
+ * (teléfono, cuándo viene, hasta cuándo). Tonos de estado, no de acción: bien = del padrón,
+ * info = proveedor, aviso = visita.
+ */
+function TarjetaQuien({ icono: I, iniciales: ini, titulo, rol, lote, renglones, tono }: {
+    icono: React.ComponentType<{ size?: number; className?: string }> | null; iniciales?: string;
+    titulo: string; rol: string; lote: string | null; tono: "bien" | "info" | "aviso";
+    renglones: ({ I: React.ComponentType<{ size?: number; className?: string }>; t: string } | null)[];
+}) {
+    return (
+        <div className="rounded-[10px] bg-white/[0.06] p-3.5">
+            <div className="flex items-start gap-3">
+                <span className={cn("grid h-12 w-12 shrink-0 place-items-center rounded-full text-[16px] font-bold", tono === "bien" ? "pleno-bien" : tono === "info" ? "pleno-info" : "pleno-aviso")}>
+                    {I ? <I size={20} /> : ini}
+                </span>
+                <div className="min-w-0 flex-1">
+                    <p className="truncate text-[20px] font-bold leading-tight tracking-[-0.01em] text-white" title={titulo}>{titulo}</p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <span className={cn("rounded-full px-2 py-0.5 text-[11.5px] font-bold", tono === "bien" ? "chip-bien" : tono === "info" ? "chip-info" : "chip-aviso")}>{rol}</span>
+                        {lote && <span className="inline-flex items-center gap-1 text-[14px] font-semibold text-white/90"><Home size={14} className="text-white/60" />{lote}</span>}
+                    </div>
+                </div>
+            </div>
+            {renglones.some(Boolean) && (
+                <div className="mt-3 space-y-1.5 border-t border-white/10 pt-2.5">
+                    {renglones.filter((r): r is NonNullable<typeof r> => !!r).map(({ I: Ico, t }, i) => (
+                        <p key={i} className="flex items-center gap-2 text-[13.5px] tabular-nums text-white/85"><Ico size={14} className="shrink-0 text-white/50" />{t}</p>
+                    ))}
+                </div>
+            )}
+        </div>
     );
 }

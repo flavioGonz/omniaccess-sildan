@@ -1,7 +1,7 @@
 "use client";
 /**
  * Los avisos de salud de un equipo, en su ficha (lib/avisos-equipo.ts): un interruptor por aviso y
- * otro para Telegram. Se guarda al tocar: no hay nada que «confirmar» en prender o apagar un aviso,
+ * otro por canal (Telegram y, desde el 30/11, WhatsApp). Se guarda al tocar: no hay nada que «confirmar» en prender o apagar un aviso,
  * y un botón de guardar al final de una lista de interruptores es una trampa (se tocan, se cierra la
  * ficha y no quedó nada).
  *
@@ -11,22 +11,34 @@
  */
 import { useEffect, useState } from "react";
 import {
-    Aperture, BellRing, Clock, EyeOff, HardDrive, Hourglass, Loader2, Move, ScanLine, Send, WifiOff, type LucideIcon,
+    Aperture, BellRing, Clock, EyeOff, HardDrive, Hourglass, MessageCircle, Move, ScanLine, ScanText, Send, WifiOff, type LucideIcon,
 } from "lucide-react";
+import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { sileo as toast } from "sileo";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Cajon, CajonContenido } from "@/components/ui/cajon";
 import { Cargando, ErrorEstado } from "@/components/ui/estados";
 import { cn } from "@/lib/utils";
-import { AVISOS, avisosDe, prendido, type AjusteAvisos, type ClaveAviso } from "@/lib/avisos-equipo";
-import { leerAvisos, guardarAvisos, aplicarAvisosArea } from "@/app/actions/avisos";
+import { AVISOS, avisosDe, prendido, type AjusteAvisos, type CanalAviso, type ClaveAviso } from "@/lib/avisos-equipo";
+import { leerAvisos, guardarAvisos, aplicarAvisosArea, destinosWhatsApp } from "@/app/actions/avisos";
 import { useSessionRole } from "@/hooks/useSessionRole";
 
 const ICONO: Record<ClaveAviso, LucideIcon> = {
-    offline: WifiOff, tapada: EyeOff, borrosa: Aperture, movida: Move, silencio: Hourglass, drift: Clock, vca: ScanLine, disk: HardDrive,
+    offline: WifiOff, tapada: EyeOff, borrosa: Aperture, movida: Move, silencio: Hourglass, lectura: ScanText, drift: Clock, vca: ScanLine, disk: HardDrive,
 };
 const AYUDA_TELEGRAM = "Al grupo de Ajustes › Notificaciones. Los de imagen van con la foto habitual al lado de la de ahora.";
+/** WhatsApp llega a teléfonos personales: la ayuda dice a cuántos, y avisa si no hay ninguno cargado. */
+const ayudaWhatsApp = (numeros: number | null) => (numeros === 0
+    ? "No hay ningún número cargado en Ajustes › WhatsApp: prendido, no le llega a nadie."
+    : `A ${numeros == null ? "los números" : numeros === 1 ? "el número" : `los ${numeros} números`} de Ajustes › WhatsApp, con la misma foto. Viene apagado: son teléfonos personales.`);
+
+/** A cuántos números les llega (null mientras no se sabe). */
+function useNumerosWhatsApp(activo = true) {
+    const [n, setN] = useState<number | null>(null);
+    useEffect(() => { if (!activo) return; let vivo = true; destinosWhatsApp().then((r) => { if (vivo) setN(r.numeros); }).catch(() => { }); return () => { vivo = false; }; }, [activo]);
+    return n;
+}
 
 function Fila({ icono: I, rotulo, ayuda, children, apagado }: { icono: LucideIcon; rotulo: string; ayuda: string; children: React.ReactNode; apagado?: boolean }) {
     return (
@@ -47,6 +59,7 @@ export function AvisosEquipo({ deviceId, deviceType }: { deviceId: string; devic
     const [aj, setAj] = useState<AjusteAvisos | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [guardando, setGuardando] = useState<string | null>(null);
+    const numeros = useNumerosWhatsApp();
     const traer = () => { setError(null); leerAvisos(deviceId).then(setAj).catch((e) => setError(e?.message || "No se pudo leer")); };
     useEffect(traer, [deviceId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -55,14 +68,14 @@ export function AvisosEquipo({ deviceId, deviceType }: { deviceId: string; devic
     if (error && !aj) return <ErrorEstado mensaje={error} alReintentar={traer} />;
     if (!aj) return <Cargando texto="Leyendo los avisos…" />;
 
-    const cambiar = async (clave: ClaveAviso | "telegram", v: boolean) => {
+    const cambiar = async (clave: ClaveAviso | CanalAviso, v: boolean) => {
         const antes = aj;
         setAj({ ...aj, [clave]: v }); setGuardando(clave);
         try { setAj(await guardarAvisos(deviceId, { [clave]: v })); }
         catch (e: any) { setAj(antes); toast.error({ title: "No se pudo guardar", description: e?.message }); }
         finally { setGuardando(null); }
     };
-    const interruptor = (clave: ClaveAviso | "telegram", aria: string) => (
+    const interruptor = (clave: ClaveAviso | CanalAviso, aria: string) => (
         <span className="flex items-center gap-2">
             {guardando === clave && <Loader2 size={13} className="animate-spin text-muted-foreground" />}
             <Switch checked={prendido(aj, clave)} onCheckedChange={(v) => cambiar(clave, v)} disabled={!puede || !!guardando} aria-label={aria} />
@@ -80,9 +93,12 @@ export function AvisosEquipo({ deviceId, deviceType }: { deviceId: string; devic
                 ))}
             </ul>
             <div className="mt-3 rounded-[10px] border border-border bg-muted/30 px-3">
-                <ul>
+                <ul className="divide-y divide-border">
                     <Fila icono={Send} rotulo="Mandar a Telegram" ayuda={AYUDA_TELEGRAM} apagado={!prendido(aj, "telegram") || !alguno}>
                         {interruptor("telegram", "Mandar a Telegram")}
+                    </Fila>
+                    <Fila icono={MessageCircle} rotulo="Mandar a WhatsApp" ayuda={ayudaWhatsApp(numeros)} apagado={!prendido(aj, "whatsapp") || !alguno}>
+                        {interruptor("whatsapp", "Mandar a WhatsApp")}
                     </Fila>
                 </ul>
             </div>
@@ -94,7 +110,8 @@ export function AvisosEquipo({ deviceId, deviceType }: { deviceId: string; devic
 type Posicion = "igual" | "si" | "no";
 
 export function AvisosArea({ areaId, nombre, abierto, onCerrar }: { areaId: string; nombre: string; abierto: boolean; onCerrar: () => void }) {
-    const [pos, setPos] = useState<Partial<Record<ClaveAviso | "telegram", Posicion>>>({});
+    const [pos, setPos] = useState<Partial<Record<ClaveAviso | CanalAviso, Posicion>>>({});
+    const numeros = useNumerosWhatsApp(abierto);
     const [aplicando, setAplicando] = useState(false);
     useEffect(() => { if (abierto) setPos({}); }, [abierto]);
     const cambio: AjusteAvisos = Object.fromEntries(Object.entries(pos).filter(([, p]) => p && p !== "igual").map(([k, p]) => [k, p === "si"]));
@@ -109,7 +126,7 @@ export function AvisosArea({ areaId, nombre, abierto, onCerrar }: { areaId: stri
         } catch (e: any) { toast.error({ title: "No se pudo aplicar", description: e?.message }); }
         finally { setAplicando(false); }
     };
-    const selector = (clave: ClaveAviso | "telegram") => {
+    const selector = (clave: ClaveAviso | CanalAviso) => {
         const v = pos[clave] || "igual";
         return (
             <div role="radiogroup" className="flex h-8 rounded-[8px] bg-muted/60 p-[3px] text-[11.5px] font-semibold shrink-0">
@@ -138,7 +155,10 @@ export function AvisosArea({ areaId, nombre, abierto, onCerrar }: { areaId: stri
                         ))}
                     </ul>
                     <div className="mt-3 rounded-[10px] border border-border bg-muted/30 px-3">
-                        <ul><Fila icono={Send} rotulo="Mandar a Telegram" ayuda={AYUDA_TELEGRAM} apagado={pos.telegram === "no"}>{selector("telegram")}</Fila></ul>
+                        <ul className="divide-y divide-border">
+                            <Fila icono={Send} rotulo="Mandar a Telegram" ayuda={AYUDA_TELEGRAM} apagado={pos.telegram === "no"}>{selector("telegram")}</Fila>
+                            <Fila icono={MessageCircle} rotulo="Mandar a WhatsApp" ayuda={ayudaWhatsApp(numeros)} apagado={pos.whatsapp !== "si"}>{selector("whatsapp")}</Fila>
+                        </ul>
                     </div>
                     <p className="mt-3 text-[11.5px] text-muted-foreground">Apagar un aviso cierra la alerta que esté abierta de ese tipo. Nada se cambia en los equipos: es lo que OmniAccess vigila y avisa.</p>
                 </div>

@@ -1,6 +1,9 @@
 "use client";
 
+import { MiniaturaGuardada, useFotosDeEquipos } from "@/components/devices/fotos-guardadas";
+import { SIN_FOTO } from "@/lib/fotos-equipos-reglas";
 import { useMemo, useState } from "react";
+import { BotonWebEquipo } from "@/components/devices/WebEquipo";
 import { ChevronRight, Folder, FolderOpen, Eye, Settings2, Crosshair, Wand2, Inbox, Layers, GripVertical, Activity, PowerOff, BellRing } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { esLprDeAcceso } from "@/lib/modo-camara";
@@ -10,15 +13,19 @@ import { AvisosArea } from "@/components/devices/avisos/AvisosEquipo";
 import { CeldaGrabacion } from "@/components/devices/CeldaGrabacion";
 import type { EstadoAreas, Area } from "@/app/actions/areas";
 import type { FilaGrabacion } from "@/app/actions/grabaciones";
+import type { Rastreador } from "@/app/actions/gps";
+import { hace } from "@/lib/fechas";
 
 /**
  * Lo que hay en un área, a la derecha del árbol: todos sus equipos (de todos los tipos), con
  * sus sub-áreas como grupos plegables. Se llega eligiendo una carpeta en el árbol.
  */
-export function VistaArea({ estado, areaId, devices, busqueda = "", health = {}, alertasDe = {}, grab = {}, detectando, calculando,
+export function VistaArea({ estado, areaId, devices, busqueda = "", health = {}, alertasDe = {}, grab = {}, gps = {}, detectando, calculando,
     onDetectar, onRetencion, onEditar, onVivo, onCalibrar, onCalibrarIntrusion, onSalud, onElegirArea }: {
     estado: EstadoAreas; areaId: string; devices: any[]; busqueda?: string; health?: Record<string, any>; alertasDe?: Record<string, AlertaEquipo[]>;
     grab?: Record<string, FilaGrabacion>; detectando?: string | null; calculando?: string | null;
+    /** El rastreador de cada equipo de tipo GPS, por id de equipo: su fila muestra lo que un GPS tiene para decir. */
+    gps?: Record<string, Rastreador>;
     onDetectar: (ids: string[]) => void; onRetencion: (id: string) => void; onEditar: (d: any) => void; onVivo?: (d: any) => void;
     onCalibrar: (d: any) => void; onSalud: (d: any) => void; onElegirArea: (id: string) => void;
     /** La analítica de intrusión de una cámara que además lee matrículas (LPR_INTERIOR): la misma cámara puede vigilar un perímetro. */
@@ -39,6 +46,8 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
     for (let cur = area, i = 0; cur && i < 50; i++) { camino.unshift(cur); cur = estado.areas.find((a) => a.id === cur!.padre) || null; }
 
     const lista = todos(areaId);
+    // Las miniaturas salen de la foto guardada (components/devices/fotos-guardadas), no de un pedido a cada cámara.
+    const { fotos } = useFotosDeEquipos(lista.filter((d) => !SIN_FOTO.has(d.deviceType)).map((d) => d.id as string).sort());
     const porTipo = useMemo(() => {
         const base = (function sinFiltro(id: string): any[] {
             const dir = devices.filter((d) => (id === SIN_AREA ? !estado.equipos[d.id] || !estado.areas.some((a) => a.id === estado.equipos[d.id]) : estado.equipos[d.id] === id));
@@ -51,7 +60,10 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
 
     const fila = (d: any) => {
         const h = health[d.id];
-        const on = h ? h.reachable : null;
+        /* Un GPS no se alcanza por red (sale por la celular, con una IP que cambia): «está» si
+           reportó hace poco, no si contesta un ping. Con la salud por red figuraba Off siempre. */
+        const g = d.deviceType === "GPS" ? gps[d.id] : undefined;
+        const on = d.deviceType === "GPS" ? (g ? g.enLinea : null) : h ? h.reachable : null;
         return (
             /* Un div común y no motion.div (22/10, Nico: «el drag and drop no funciona más para colocar
                dispositivos en áreas»): framer-motion se queda con onDragStart para su propio gesto de
@@ -64,10 +76,12 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
                     <GripVertical size={12} className="text-muted-foreground/30 group-hover:text-muted-foreground shrink-0 -ml-1" />
                     {d.deviceType === "NVR" ? (
                         <span className="w-14 h-9 rounded-md bg-sky-500/10 grid place-items-center shrink-0"><IconoTipo tipo="NVR" size={16} /></span>
+                    ) : d.deviceType === "GPS" ? (
+                        <span className="w-14 h-9 rounded-md bg-emerald-500/10 grid place-items-center shrink-0"><IconoTipo tipo="GPS" size={16} /></span>
                     ) : (
                         <span className="relative shrink-0">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={`/api/snapshot/${d.id}?w=160`} alt="" loading="lazy" className="w-14 h-9 rounded-md object-cover bg-black border border-border/40" onError={(e) => { (e.target as HTMLImageElement).style.visibility = "hidden"; }} />
+                            <MiniaturaGuardada id={d.id} t={fotos[d.id]} className="w-14 h-9 rounded-md object-cover bg-black border border-border/40" />
                             <span className={cn("absolute -top-1 -left-1 h-4 w-4 rounded grid place-items-center ring-2 ring-background", d.deviceType === "LPR_CAMERA" ? "bg-amber-500 text-black" : d.deviceType === "CAMERA" ? "bg-red-500 text-white" : "bg-muted")}><IconoTipo tipo={d.deviceType} size={9} className="!text-current" /></span>
                         </span>
                     )}
@@ -75,13 +89,21 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
                         <p className={cn("text-[12.5px] font-semibold truncate")} data-tooltip-id="tt-grab" data-tooltip-content={`${d.name} · ${ICONO_TIPO[d.deviceType]?.t || d.deviceType}`}>{d.name}</p>
                         <div className="flex items-center gap-1 text-[10px] text-muted-foreground">
                             <span className="uppercase font-bold">{String(d.brand || "").slice(0, 3)}</span>
-                            {d.deviceType === "LPR_CAMERA" && d.direction && <span className={cn("px-1 rounded font-bold", d.direction === "EXIT" ? "bg-orange-500/15 text-orange-500" : "bg-emerald-500/15 text-emerald-500")}>{d.direction === "EXIT" ? "SAL" : "ENT"}</span>}
+                            {d.deviceType === "LPR_CAMERA" && d.direction && <span className={cn("px-1 rounded font-bold", d.direction === "EXIT" ? "bg-orange-500/15 text-orange-500" : d.direction === "INTERIOR" ? "bg-violet-500/15 text-violet-500" : "bg-emerald-500/15 text-emerald-500")}>{d.direction === "EXIT" ? "SAL" : d.direction === "INTERIOR" ? "INT" : "ENT"}</span>}
                         </div>
                     </div>
                 </div>
-                <span className="text-[11.5px] font-mono text-muted-foreground truncate">{d.ip}</span>
+                <span className="text-[11.5px] font-mono text-muted-foreground truncate">{d.deviceType === "GPS" ? (g?.matricula || `…${String(d.mac || "").slice(-6)}`) : d.ip}</span>
                 <div className="min-w-0">
-                    {d.deviceType === "NVR" ? <span className="text-[11px] text-muted-foreground">—</span> :
+                    {d.deviceType === "GPS" ? (
+                        g ? (
+                            <span className="block text-[11.5px] truncate">
+                                <b className="font-semibold">{g.encendido ? "Motor encendido" : "Motor apagado"}</b>
+                                {g.voltaje !== null && <span className="text-muted-foreground tabular-nums"> · {g.voltaje.toFixed(1).replace(".", ",")} V</span>}
+                                <span className="text-muted-foreground"> · posición de {hace(g.cuando, "nunca")}</span>
+                            </span>
+                        ) : <span className="text-[11px] text-muted-foreground">Todavía no se presentó</span>
+                    ) : d.deviceType === "NVR" ? <span className="text-[11px] text-muted-foreground">—</span> :
                         <CeldaGrabacion g={grab[d.id]} detectando={detectando === d.id || detectando === "__todas__"} calculando={calculando === d.id} onDetectar={() => onDetectar([d.id])} onRetencion={() => onRetencion(d.id)} />}
                 </div>
                 <span className="inline-flex items-center gap-1 min-w-0">
@@ -99,6 +121,7 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
                     {d.deviceType === "LPR_INTERIOR" && onCalibrarIntrusion && (d.brand === "HIKVISION" || d.brand === "DAHUA") && (
                         <button onClick={() => onCalibrarIntrusion(d)} data-tooltip-id="tt-grab" data-tooltip-content="Calibrar intrusión (analítica de la cámara)" className="h-7 w-7 grid place-items-center rounded-md text-muted-foreground hover:text-red-500 hover:bg-red-500/10"><Crosshair size={14} /></button>
                     )}
+                    <BotonWebEquipo device={d} tt="tt-grab" className="h-7 w-7" />
                     <button onClick={() => onSalud(d)} data-tooltip-id="tt-grab" data-tooltip-content="Historial de salud" className="h-7 w-7 grid place-items-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent"><Activity size={14} /></button>
                     <button onClick={() => onEditar(d)} data-tooltip-id="tt-grab" data-tooltip-content="Editar" className="h-7 w-7 grid place-items-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent"><Settings2 size={14} /></button>
                 </div>

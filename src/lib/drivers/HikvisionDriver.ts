@@ -1,4 +1,6 @@
 import axios from "axios";
+import { altaRostro, altaTarjeta, altaUsuario, modificarUsuario } from "@/lib/rostros-equipo";
+import { bytesDeImagen } from "@/lib/imagen-bytes";
 import { IDeviceDriver, ILprDriver, IFaceDriver, ILogDriver, IUsuariosDriver, ListaCamara } from "./IDeviceDriver";
 import { parsearCuentasHik, parsearSesionesHik, parsearCapacidadesHik, type CuentaLeida, type SesionLeida, type CapacidadesLeidas } from "@/lib/usuarios-equipo/hikvision";
 import { Device, Credential, CredentialType, AuthType } from "@prisma/client";
@@ -10,6 +12,9 @@ import {
     DigestAuthDevice
 } from "../digest-auth";
 import crypto from "crypto";
+
+/** Qué quedó cargado de una persona en un equipo. Lo que no se pudo, se dice. */
+export type SyncPersona = { legajo: string; persona: boolean; tarjetas: number; rostro: boolean; avisos: string[] };
 
 export class HikvisionDriver implements ILprDriver, IFaceDriver, ILogDriver, IUsuariosDriver {
     /**
@@ -99,19 +104,34 @@ export class HikvisionDriver implements ILprDriver, IFaceDriver, ILogDriver, IUs
             authType: device.authType,
         };
         const candidates = [`${channel}01`, `${channel}`, "101", "1"];
-        const seen = new Set<string>();
-        for (const ch of candidates) {
-            if (seen.has(ch)) continue; seen.add(ch);
-            try {
-                const data = await authenticatedRequest(
-                    "GET",
-                    `/ISAPI/Streaming/channels/${ch}/picture${ancho ? `?videoResolutionWidth=${ancho}&videoResolutionHeight=${Math.round(ancho * 9 / 16)}` : ""}`,
-                    authDevice,
-                    { accept: "image/jpeg", responseType: "arraybuffer", timeout: 12000 }
-                );
-                const buf = Buffer.from(data);
-                if (buf && buf.length > 500) return buf; // sanity: real JPEG, not an error page
-            } catch (e) { /* try next channel */ }
+        /*
+         * Dos vueltas: con el tamaño pedido y, si ninguna cámara contestó, sin él.
+         *
+         * 18/11, medido: el portero DS-KV9503 contesta 404 (statusCode 6) a
+         * `/picture?videoResolutionWidth=640` y 200 con 24 KB de JPEG a `/picture` pelado. Ese
+         * modelo no sabe redimensionar. Como el parámetro iba en los cuatro candidatos, los cuatro
+         * fallaban y el portero quedaba sin ninguna foto: la grilla daba 502 y comparar un rostro
+         * decía «no llegó video del portero». El tamaño es una optimización de ancho de banda —si
+         * el equipo no la soporta, se trae la foto entera, que es lo que el operador vino a ver.
+         */
+        const consultas = ancho
+            ? [`?videoResolutionWidth=${ancho}&videoResolutionHeight=${Math.round(ancho * 9 / 16)}`, ""]
+            : [""];
+        for (const q of consultas) {
+            const seen = new Set<string>();
+            for (const ch of candidates) {
+                if (seen.has(ch)) continue; seen.add(ch);
+                try {
+                    const data = await authenticatedRequest(
+                        "GET",
+                        `/ISAPI/Streaming/channels/${ch}/picture${q}`,
+                        authDevice,
+                        { accept: "image/jpeg", responseType: "arraybuffer", timeout: 12000 }
+                    );
+                    const buf = Buffer.from(data);
+                    if (buf && buf.length > 500) return buf; // sanity: real JPEG, not an error page
+                } catch { /* try next channel */ }
+            }
         }
         return null;
     }
@@ -249,6 +269,10 @@ export class HikvisionDriver implements ILprDriver, IFaceDriver, ILogDriver, IUs
                 }
             } catch (error: any) {
                 console.error(`[Hikvision LPR] Error at pos ${start_position}:`, error.message);
+                /* Si falla la PRIMERA página no se leyó nada: devolver [] decía «la cámara está vacía»,
+                   que es otra cosa (26/11: tres cámaras figuraban con 0 y la sincronización quería
+                   cargarles todo). Se avisa el error; a mitad de camino se devuelve lo leído. */
+                if (start_position === 0) throw error;
                 keep_fetching = false;
             }
 
@@ -375,6 +399,7 @@ export class HikvisionDriver implements ILprDriver, IFaceDriver, ILogDriver, IUs
      * evento si la barrera se accionó o no: un «abrió» que no abrió es peor que no decir nada.
      */
     async abrirRele(device: Device): Promise<{ ok: boolean; error?: string }> {
+        if (HikvisionDriver.abrePorCerradura(device)) return this.abrirCerradura(device);
         try {
             await this.request("PUT", `/ISAPI/System/IO/outputs/1/trigger?format=json`, { IOPortData: { outputState: "high" } }, device);
             return { ok: true };
@@ -383,7 +408,37 @@ export class HikvisionDriver implements ILprDriver, IFaceDriver, ILogDriver, IUs
         }
     }
 
+    /**
+     * Un portero o un control de acceso Hikvision no abre por la salida de alarma de una cámara
+     * (System/IO/outputs): abre por su CERRADURA, con el comando de puerta. Visto el 12/11 en el
+     * portero de Otto (DS-KB8113-IME1(B), V2.2.60), sólo leyendo: RemoteControl/door acepta
+     * `open`, `alwaysOpen` y `resume` sobre la puerta 1, y su salida 1 está declarada `electricLock`.
+     * El comando de apertura NO se probó contra el equipo: es la puerta de un cliente.
+     */
+    static abrePorCerradura(device: Pick<Device, "deviceType">): boolean {
+        // 18/11: faltaba el terminal facial, que también abre por cerradura; con la salida de
+        // alarma de una cámara habría contestado 404 y dicho «no abrió» sin saber por qué.
+        return device.deviceType === "DOOR_INTERCOM" || device.deviceType === "ACCESS_CONTROL" || device.deviceType === "FACE_TERMINAL";
+    }
+
+    /** Abre la cerradura (la puerta 1) y dice si el equipo lo aceptó. El tiempo abierto lo pone el equipo (Door/param). */
+    async abrirCerradura(device: Device, puerta = 1): Promise<{ ok: boolean; error?: string }> {
+        const d: DigestAuthDevice = { ip: device.ip, username: device.username || "admin", password: device.password || "", authType: device.authType, httpPort: device.httpPort };
+        const cuerpo = `<?xml version="1.0" encoding="UTF-8"?><RemoteControlDoor version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema"><cmd>open</cmd></RemoteControlDoor>`;
+        try {
+            await authenticatedRequest("PUT", `/ISAPI/AccessControl/RemoteControl/door/${puerta}`, d, { data: cuerpo, contentType: "application/xml", accept: "application/xml", responseType: "text", timeout: 8000 });
+            return { ok: true };
+        } catch (e: any) {
+            return { ok: false, error: e?.response?.status ? `el equipo respondió ${e.response.status}` : (e?.message || "sin respuesta") };
+        }
+    }
+
     async triggerRelay(device: Device): Promise<void> {
+        if (HikvisionDriver.abrePorCerradura(device)) {
+            const r = await this.abrirCerradura(device);
+            if (!r.ok) console.error(`[Hikvision] no abrió la cerradura de ${device.ip}: ${r.error}`);
+            return;
+        }
         try {
             await this.request(
                 "PUT",
@@ -894,82 +949,103 @@ export class HikvisionDriver implements ILprDriver, IFaceDriver, ILogDriver, IUs
         return Math.abs(hash % 1000000).toString();
     }
 
+    /**
+     * Carga a una persona del padrón en un control de acceso Hikvision: su nombre, su tarjeta y
+     * su cara.
+     *
+     * **Esto antes no cargaba ninguna cara y no se quejaba.** Dos defectos que se tapaban entre
+     * sí (medidos el 19 y 20/11 contra el DS-KV9503 del lab y el DS-K1T343 de San Nicolás):
+     *
+     *  · La cara se mandaba a `/AccessControl/Face/Record` y a `/Snapshot/Face`, que en estos
+     *    equipos no existen. El camino real es **PUT** `/Intelligent/FDLib/FDSetUp` multipart,
+     *    con la persona YA creada (si no, `deviceUserNotExist`).
+     *  · La foto sólo se bajaba `if (user.cara.startsWith("http"))`, y la cara de un residente se
+     *    guarda como `face/abc.jpg` en MinIO. El `if` no entraba nunca.
+     *
+     * Y los dos errores terminaban en `.catch(() => {})`, así que la pantalla decía «sincronizado»
+     * igual. Ahora devuelve QUÉ se hizo y QUÉ falló, porque «se cargó» y «se intentó» son cosas
+     * distintas cuando de eso depende que alguien pueda entrar.
+     *
+     * El legajo (`employeeNo`) se elige midiendo, no inventando: ver `legajoParaEquipo`.
+     */
     async syncUserWithFace(user: any, device: Device): Promise<void> {
+        await this.sincronizarPersona(user, device);
+    }
 
-        // Generate a 4-7 digit EmployeeNo from the DB ID
-        const employeeNo = this.getNumericId(user.id);
-
-        // 1. Create/Update User Info
-        const userPayload = {
-            UserInfo: {
-                employeeNo: employeeNo,
-                name: user.name,
-                userType: "normal",
-                Valid: {
-                    enable: true,
-                    beginTime: "2024-01-01T00:00:00",
-                    endTime: "2037-12-31T23:59:59"
-                },
-                doorRight: "1",
-                RightPlan: [{ doorNo: 1, planTemplateNo: "1" }]
-            }
+    /**
+     * Qué número le corresponde a esta persona EN ESTE equipo.
+     *
+     * El número de la persona tiene que ser estable (si cambia, la próxima sincronización crea un
+     * duplicado en vez de actualizar) y, a ser posible, reconocible (los equipos de San Nicolás
+     * usan el número de unidad, y el cruce con el padrón se hace por ahí). Las dos cosas chocan,
+     * así que se resuelve preguntándole al equipo:
+     *
+     *  1. Si el número histórico (el hash del id) YA existe en el equipo, es nuestro: se usa ese.
+     *  2. Si no, y la persona tiene una tarjeta cuyo número está LIBRE en el equipo, se usa ese.
+     *  3. Si no, el hash.
+     *
+     * Nunca se toma un número ocupado por otro: ahí no estaríamos actualizando a nadie, le
+     * estaríamos cambiando el nombre a un vecino.
+     */
+    private async legajoParaEquipo(user: any, device: Device): Promise<string> {
+        const hash = this.getNumericId(user.id);
+        const existe = async (n: string) => {
+            try {
+                const r = await this.request("POST", "/ISAPI/AccessControl/UserInfo/Search?format=json", {
+                    UserInfoSearchCond: { searchID: "oa-legajo", searchResultPosition: 0, maxResults: 1, EmployeeNoList: [{ employeeNo: n }] },
+                }, device);
+                return Number(r?.UserInfoSearch?.numOfMatches || 0) > 0;
+            } catch { return false; }
         };
+        if (await existe(hash)) return hash;
+        const tag = (user.credentials || []).find((c: any) => c.type === "TAG" && /^[0-9]{1,16}$/.test(String(c.value || "")));
+        if (tag && !(await existe(String(tag.value)))) return String(tag.value);
+        return hash;
+    }
 
-        try {
-            await this.request("POST", "/ISAPI/AccessControl/UserInfo/Record?format=json", userPayload, device);
-        } catch (e: any) {
-            await this.request("PUT", "/ISAPI/AccessControl/UserInfo/Modify?format=json", userPayload, device).catch(() => { });
+    /** Lo de arriba, con el resultado a la vista. */
+    async sincronizarPersona(user: any, device: Device): Promise<SyncPersona> {
+        const d = { ip: device.ip, username: device.username, password: device.password, authType: device.authType, httpPort: device.httpPort };
+        const legajo = await this.legajoParaEquipo(user, device);
+        const r: SyncPersona = { legajo, persona: false, tarjetas: 0, rostro: false, avisos: [] };
+
+        /* La persona. `Record` con un legajo que ya existe contesta `employeeNoAlreadyExist`: no
+           es un error, es que había que modificar en vez de crear. */
+        const alta = await altaUsuario(d, legajo, user.name);
+        if (alta.ok) r.persona = true;
+        else {
+            const mod = await modificarUsuario(d, legajo, { nombre: user.name });
+            if (mod.ok) r.persona = true;
+            else r.avisos.push(`la persona no se pudo cargar: ${mod.error || alta.error}`);
         }
 
-        // 2. Sync Card (if any TAG)
-        const tag = user.credentials?.find((c: any) => c.type === 'TAG');
-        if (tag) {
-            const cardPayload = {
-                CardInfo: {
-                    employeeNo: employeeNo,
-                    cardNo: tag.value,
-                    cardType: "normalCard"
-                }
-            };
-            try {
-                await this.request("POST", "/ISAPI/AccessControl/CardInfo/Record?format=json", cardPayload, device);
-            } catch (e) {
-                await this.request("PUT", "/ISAPI/AccessControl/CardInfo/Modify?format=json", cardPayload, device).catch(() => { });
-            }
+        for (const c of (user.credentials || []).filter((x: any) => x.type === "TAG" && x.value)) {
+            const t = await altaTarjeta(d, legajo, String(c.value));
+            if (t.ok) r.tarjetas++;
+            else if (!/alreadyexist/i.test(t.error || "")) r.avisos.push(`la tarjeta ${c.value}: ${t.error}`);
+            else r.tarjetas++;
         }
 
-        // 3. Sync Face Image
         if (user.cara) {
-            try {
-                let imageBuffer: Buffer | null = null;
-                if (user.cara.startsWith("http")) {
-                    const resp = await axios.get(user.cara, { responseType: 'arraybuffer', timeout: 5000 });
-                    imageBuffer = Buffer.from(resp.data);
-                }
-
-                if (imageBuffer) {
-                    const base64Face = imageBuffer.toString('base64');
-                    const facePayload = {
-                        faceId: employeeNo,
-                        faceData: base64Face
-                    };
-                    // URI variation: modern terminals use /ISAPI/AccessControl/Face/Record
-                    await this.request("POST", "/ISAPI/AccessControl/Face/Record?format=json", {
-                        FaceInfo: {
-                            employeeNo: employeeNo,
-                            faceData: base64Face
-                        }
-                    }, device).catch(async () => {
-                        // Legacy/Snapshot variation
-                        await this.request("POST", "/ISAPI/AccessControl/Snapshot/Face?format=json", {
-                            employeeNo: employeeNo,
-                            faceData: base64Face
-                        }, device).catch(e => console.error("Final face sync failure", e.message));
-                    });
-                }
-            } catch (e: any) {
-                console.error(`[Hikvision Sync] Face image download/sync failed:`, e.message);
+            const jpeg = await bytesDeImagen(user.cara);
+            if (!jpeg) r.avisos.push("no se pudo leer la foto de la persona");
+            else {
+                const f = await altaRostro(d, legajo, user.name, jpeg);
+                if (f.ok) r.rostro = true;
+                else r.avisos.push(`el rostro: ${f.error}`);
             }
         }
+
+        /* Se anota con qué número quedó cargada. Sin esto, la persona que OmniAccess acaba de
+           empujar aparecía como «no figura en el padrón» en la base del propio lector, que es
+           exactamente la pregunta que esa pantalla existe para contestar. Guarda el último
+           número usado: si un equipo le tocara otro, el cruce igual tiene sus otras vías. */
+        if (r.persona && user.id) {
+            try {
+                const { prisma } = await import("@/lib/prisma");
+                if (user.legajoEquipos !== legajo) await prisma.user.update({ where: { id: user.id }, data: { legajoEquipos: legajo } });
+            } catch { /* anotar el número no puede hacer fallar la carga, que ya pasó */ }
+        }
+        return r;
     }
 }

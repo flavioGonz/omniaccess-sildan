@@ -22,6 +22,7 @@ import { parseVehicleMeta } from "@/lib/vehicle-details";
 import { fechaCorta, hora, horaSeg } from "@/lib/fechas";
 import { Cronometro, useTranscurrido, leerDuracion } from "@/components/tracking/Cronometro";
 import { Timer } from "lucide-react";
+import { CartelRequerida } from "@/components/CartelRequerida";
 import { MosaicoHistorial, type Vista } from "@/components/history/MosaicoHistorial";
 import type { EmpresaFila, VisionFila } from "@/lib/historial-vision";
 import type { DatosVisor } from "@/components/VisorCuadro";
@@ -54,10 +55,14 @@ export type FilaHistorial = {
     salida?: string | null;
     adentro?: boolean;
     raw: any | null;
+    /** Qué clase de equipo lo registró: decide si la ficha abre con la chapa o con el rostro. */
+    tipoEquipo?: string | null;
     /** Lo que vio OmniVision en la foto, si la lectura ya se analizó (sólo accesos). */
     vision?: VisionFila | null;
     /** La empresa (delivery, taxi…) de esa matrícula a esa hora, con su logo. */
     empresa?: EmpresaFila | null;
+    /** La lista en que está hoy la matrícula, y si la confirmó el Ministerio del Interior (api/history/unified). */
+    lista?: { categoria: "BLACKLISTED" | "SEARCH"; requerida: boolean; motivo: string | null } | null;
     /**
      * Un resultado de la búsqueda por IA (tipo «IA»): lo que OmniVision vio PARECIDO a lo escrito,
      * con cuánto se parece (0-1) y la búsqueda, para abrirlo en OmniVision › Buscar.
@@ -112,8 +117,10 @@ export const RASGOS: Record<string, { Ico: any; rotulo: string; ayuda: string; c
         ayuda: "Una cámara LPR de salida leyó la matrícula y el sistema decidió si abría la barrera.",
     },
     PASO: {
-        Ico: Camera, rotulo: "Avistamiento", chip: "bg-violet-500/15 text-violet-600 dark:text-violet-300 border-violet-500/30", punto: "bg-violet-400",
-        ayuda: "Una cámara interior vio pasar el vehículo. No abre barrera: sólo deja constancia de por dónde pasó.",
+        // «LPR OmniVision» (26/11, Nico: «las capturas de OmniVision LPR también deben figurar»): ya
+        // figuraban, como «Avistamiento», y así no se reconocían como lecturas de matrícula.
+        Ico: Camera, rotulo: "LPR OmniVision", chip: "bg-violet-500/15 text-violet-600 dark:text-violet-300 border-violet-500/30", punto: "bg-violet-400",
+        ayuda: "OmniVision leyó la matrícula en una cámara LPR interior o de seguimiento (lector de OmniAccess, no el ANPR de la cámara). No abre barrera: deja constancia de por dónde pasó el vehículo.",
     },
     ESTACIONADO: {
         Ico: ParkingCircle, rotulo: "Estacionado", chip: "bg-slate-500/20 text-slate-700 dark:text-slate-200 border-slate-400/30", punto: "bg-slate-400",
@@ -211,7 +218,7 @@ function HaceCuanto({ desde }: { desde: string }) {
     return <span className="text-[11.5px] text-muted-foreground tabular-nums">hace {leerDuracion(ms)}</span>;
 }
 
-export function TablaUnificada({ buscar, desde, hasta, tipos, identificacion = "ALL", resultado = "ALL", sentido = "ALL", version = 0, merodeo, color, tipoVeh, camaras, areas = [], filtroArea = null, vision = [], chapa = [], barra, vista = "lista", onMerodeo, onResumen, onCargado, onMotores, omnivision = true, grabador = false, foto = null, sinVehiculo = "ocultar", alVerSinVehiculo }: {
+export function TablaUnificada({ buscar, desde, hasta, tipos, identificacion = "ALL", rostro = "ALL", resultado = "ALL", sentido = "ALL", version = 0, merodeo, color, tipoVeh, camaras, areas = [], filtroArea = null, vision = [], chapa = [], barra, vista = "lista", onMerodeo, onResumen, onCargado, onMotores, omnivision = true, grabador = false, foto = null, sinVehiculo = "ocultar", alVerSinVehiculo }: {
     buscar: string; desde: string; hasta: string; tipos: string[];
     /**
      * Los disparos sin vehículo (sin chapa y OmniVision no vio ningún vehículo): «ocultar» por
@@ -231,6 +238,8 @@ export function TablaUnificada({ buscar, desde, hasta, tipos, identificacion = "
     foto?: { blob: Blob; objeto: "vehiculo" | "persona" } | null;
     /** Los filtros de acceso: con qué se identificó, si abrió, en qué sentido. Viajan al servidor. */
     identificacion?: string; resultado?: string; sentido?: string;
+    /** Filtro de rostros: reconocidos, sin reconocer, registrados o sin registrar (19/11). */
+    rostro?: string;
     /** Subirlo fuerza una recarga desde la primera página (el botón de refrescar, una importación). */
     version?: number;
     /** Matrículas marcadas por merodeo; si viene vacío no se filtra. */
@@ -299,7 +308,7 @@ export function TablaUnificada({ buscar, desde, hasta, tipos, identificacion = "
     const [omni, setOmni] = useState<FranjaOmni | null>(null);
     const camarasClave = (camaras || []).join("\u0001");
     const areasClave = areas.join(",");
-    useEffect(() => { setPagina(0); }, [buscar, desde, hasta, tipos.join(","), identificacion, resultado, sentido, version, visionClave, camarasClave, chapaClave, areasClave, sinVehiculo]);
+    useEffect(() => { setPagina(0); }, [buscar, desde, hasta, tipos.join(","), identificacion, rostro, resultado, sentido, version, visionClave, camarasClave, chapaClave, areasClave, sinVehiculo]);
 
     useEffect(() => {
         let vivo = true;
@@ -310,6 +319,7 @@ export function TablaUnificada({ buscar, desde, hasta, tipos, identificacion = "
         if (hasta) q.set("to", hasta);
         if (tipos.length) q.set("tipos", tipos.join(","));
         if (identificacion !== "ALL") q.set("type", identificacion);
+        if (rostro !== "ALL") q.set("rostro", rostro);
         if (resultado !== "ALL") q.set("decision", resultado);
         if (sentido !== "ALL") q.set("direction", sentido);
         if (visionClave) q.set("vision", visionClave);
@@ -346,7 +356,7 @@ export function TablaUnificada({ buscar, desde, hasta, tipos, identificacion = "
             .finally(() => { if (vivo) setCargando(false); });
         return () => { vivo = false; };
     // `version` entra por el reset de página; si ya estaba en 0 hace falta igual volver a pedir.
-    }, [buscar, desde, hasta, tipos, identificacion, resultado, sentido, pagina, recargar, version, visionClave, camarasClave, chapaClave, areasClave, omnivision, sinVehiculo]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [buscar, desde, hasta, tipos, identificacion, rostro, resultado, sentido, pagina, recargar, version, visionClave, camarasClave, chapaClave, areasClave, omnivision, sinVehiculo]); // eslint-disable-line react-hooks/exhaustive-deps
 
     /*
      * La búsqueda en los grabadores: se pide al dejar de escribir y se sigue su avance (cada grabador
@@ -819,6 +829,9 @@ export function TablaUnificada({ buscar, desde, hasta, tipos, identificacion = "
                         <img src={f.empresa.logo} alt={f.empresa.nombre} title={f.empresa.nombre}
                             className={cn("h-5 w-auto max-w-[64px] object-contain shrink-0", !f.empresa.transparente && "rounded bg-white px-1")} />
                     )}
+                    {/* La lista en que está hoy: una requerida por el Ministerio se tiene que ver en cada uno de sus registros. */}
+                    {f.lista?.requerida ? <CartelRequerida tam="sello" motivo={f.lista.motivo} className="shrink-0" />
+                        : f.lista && <span className={cn("shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em]", f.lista.categoria === "BLACKLISTED" ? "chip-mal" : "chip-aviso")} title={f.lista.motivo || undefined}>{f.lista.categoria === "BLACKLISTED" ? "Lista negra" : "Lista Amarilla"}</span>}
                     {f.plate && f.persona && <span className="text-[11px] text-muted-foreground truncate max-w-[150px]">{f.persona}</span>}
                     {f.plate && (
                         <ChevronRight className={cn("w-3.5 h-3.5 text-muted-foreground/45 shrink-0 transition-transform", abierta === f.id && "rotate-90")} />
@@ -973,8 +986,8 @@ export function TablaUnificada({ buscar, desde, hasta, tipos, identificacion = "
             )}
             {visionTruncado && <span className="tono-aviso">· el filtro OmniVision miró las 5.000 lecturas más nuevas que lo cumplen</span>}
             {sinVehiculo === "ocultar" && ocultosSinVehiculo > 0 && (
-                <span className="inline-flex items-center gap-1 tabular-nums" title="Disparos de la cámara sin chapa en los que OmniVision no vio ningún vehículo en la foto. No son accesos.">
-                    <span className="opacity-50">·</span><Ban size={11} /> {ocultosSinVehiculo.toLocaleString("es-UY")} sin vehículo ocultos
+                <span className="inline-flex items-center gap-1 tabular-nums" title="Disparos de la cámara sin chapa en los que OmniVision no vio ningún vehículo en la foto, y segundos avisos de un vehículo que la cámara sí leyó. No son accesos.">
+                    <span className="opacity-50">·</span><Ban size={11} /> {ocultosSinVehiculo.toLocaleString("es-UY")} sin vehículo o repetidos ocultos
                     {alVerSinVehiculo && <button type="button" onClick={alVerSinVehiculo} className="font-semibold text-[var(--accion)] hover:underline">ver</button>}
                 </span>
             )}
@@ -1051,6 +1064,7 @@ export function TablaUnificada({ buscar, desde, hasta, tipos, identificacion = "
                            visor es uno solo: dibuja lo que le llega y omite lo que no. */
                         direccion: viendo.sentido,
                         tipoAcceso: viendo.raw?.accessType || null,
+                        tipoEquipo: viendo.tipoEquipo || null,
                         detalles: viendo.detalles,
                         permanenciaMs: viendo.permanencia != null ? viendo.permanencia * 1000 : null,
                         rostroUrl: viendo.raw?.user?.cara || null,

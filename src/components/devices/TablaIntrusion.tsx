@@ -1,16 +1,19 @@
 "use client";
 
+import { MiniaturaGuardada, useFotosDeEquipos } from "@/components/devices/fotos-guardadas";
 import { ChipModo } from "@/components/devices/ModoCamara";
+import { BotonWebEquipo } from "@/components/devices/WebEquipo";
 import { modoIntrusionDe } from "@/lib/modo-camara";
 
 import { useEffect, useMemo, useState } from "react";
-import { Radar, Server, BellRing, BellOff, Crosshair, Settings2, Trash2, Search, Loader2, Camera, Activity, PowerOff } from "lucide-react";
+import { Radar, Server, BellRing, BellOff, Crosshair, Settings2, Trash2, Search, Camera, Activity, PowerOff } from "lucide-react";
+import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { Tooltip } from "react-tooltip";
 import { cn } from "@/lib/utils";
 import { getIntrusionCameras, type IntrusionCam } from "@/app/actions/detections";
 import { deleteDevice } from "@/app/actions/devices";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
-import { IntrusionCalibrator } from "@/components/IntrusionCalibrator";
+import { Calibrador } from "@/components/calibrador/Calibrador";
 import { AlertasFila, type AlertaEquipo } from "@/components/devices/AlertasFila";
 import { CeldaGrabacion } from "@/components/devices/CeldaGrabacion";
 import { arrastrarEquipos } from "@/components/devices/ArbolAreas";
@@ -25,6 +28,8 @@ export function TablaIntrusion({ devices, health, analyticsIds, groups, onReload
     devices: any[]; health: Record<string, any>; analyticsIds: Set<string>; groups: any[]; onReload: () => void; onEditar?: (d: any) => void; alertasDe?: Record<string, AlertaEquipo[]>; onVerSalud?: (d: any) => void;
     grab?: Record<string, FilaGrabacion>; detectando?: string | null; calculando?: string | null; onDetectar?: (ids: string[]) => void; onRetencion?: (id: string) => void;
 }) {
+    const idsConFoto = useMemo(() => devices.map((d) => d.id as string).sort(), [devices]);
+    const { fotos } = useFotosDeEquipos(idsConFoto);
     const [cams, setCams] = useState<Record<string, IntrusionCam>>({});
     const [cargando, setCargando] = useState(true);
     const [q, setQ] = useState("");
@@ -85,7 +90,8 @@ export function TablaIntrusion({ devices, health, analyticsIds, groups, onReload
                                         <div className="flex items-center gap-3">
                                             {/* eslint-disable-next-line @next/next/no-img-element */}
                                             <span className="relative shrink-0">
-                                                <img src={`/api/snapshot/${d.id}?w=160`} alt="" loading="lazy" className="w-20 h-11 rounded-md object-cover bg-black border border-border/40" onError={(e) => { (e.target as HTMLImageElement).style.visibility = "hidden"; }} />
+                                                {/* La foto guardada (components/devices/fotos-guardadas): antes cada fila le pedía la suya a su cámara. */}
+                                                <MiniaturaGuardada id={d.id} t={fotos[d.id]} className="w-20 h-11 rounded-md object-cover bg-black border border-border/40" />
                                                 <span className="absolute -top-1.5 -left-1.5 h-5 w-5 rounded-md bg-red-500 text-white grid place-items-center shadow ring-2 ring-background" data-tooltip-id="tt-intr" data-tooltip-content="Cámara de intrusión"><Radar size={11} /></span>
                                             </span>
                                             <div className="min-w-0">
@@ -121,6 +127,7 @@ export function TablaIntrusion({ devices, health, analyticsIds, groups, onReload
                                         <div className="inline-flex items-center gap-1.5">
                                             <button onClick={() => setCalibrando(d)} data-tooltip-id="tt-intr" data-tooltip-content="Calibrar la intrusión: línea, zona, sentido, sensibilidad, objetivo y aviso a OmniAccess, sobre el video en vivo."
                                                 className="h-8 px-2.5 rounded-md bg-red-500/10 text-red-500 border border-red-500/30 hover:bg-red-500/20 text-[11px] font-bold inline-flex items-center gap-1.5"><Crosshair size={13} /> Calibrar</button>
+                                            <BotonWebEquipo device={d} tt="tt-intr" />
                                             <button onClick={() => onVerSalud?.(d)} className="h-8 w-8 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground grid place-items-center" data-tooltip-id="tt-intr" data-tooltip-content="Historial de salud: si respondió, latencia y alertas de las últimas horas"><Activity size={14} /></button>
                                             <button onClick={() => onEditar?.(d)} className="h-8 w-8 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground grid place-items-center" data-tooltip-id="tt-intr" data-tooltip-content="Editar la cámara: nombre, conexión y grabación"><Settings2 size={14} /></button>
                                             <DeleteConfirmDialog id={d.id} title={d.name} description="Se borra de todo OmniAccess: su historial (accesos, detecciones, alarmas, lecturas), sus reglas, su área, su video en vivo y su lugar en OmniVision. Queda sólo el registro en Auditoría. La cámara y su grabación en el NVR no se tocan." onDelete={deleteDevice} onSuccess={onReload}>
@@ -135,7 +142,7 @@ export function TablaIntrusion({ devices, health, analyticsIds, groups, onReload
                 </table>
             </div>
             <Tooltip id="tt-intr" place="top" className="!max-w-[280px] !text-[12px] !rounded-lg !z-[60]" />
-            {calibrando && <IntrusionCalibrator device={calibrando} onClose={() => { setCalibrando(null); cargar(); }} />}
+            {calibrando && <Calibrador device={calibrando} modulo="intrusion" onClose={() => { setCalibrando(null); cargar(); }} />}
         </div>
     );
 }

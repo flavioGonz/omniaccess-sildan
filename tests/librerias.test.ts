@@ -44,6 +44,27 @@ test("sólo lectura: POST de búsqueda y el lente pasan; un PUT de configuració
     assert.ok(!cambiaAlgo("PUT", "/ISAPI/PTZCtrl/channels/1/continuous"));
     assert.ok(cambiaAlgo("PUT", "/ISAPI/Streaming/channels/dualVCA"));
     assert.ok(cambiaAlgo("DELETE", "/ISAPI/Event/notification/httpHosts/1"));
+    // Las búsquedas del control de acceso van por POST y no cambian nada (18/11).
+    assert.ok(!cambiaAlgo("POST", "/ISAPI/AccessControl/AcsEvent?format=json"));
+    assert.ok(!cambiaAlgo("POST", "/ISAPI/AccessControl/UserInfo/Search?format=json"));
+    assert.ok(!cambiaAlgo("POST", "/ISAPI/AccessControl/CardInfo/Search?format=json"));
+    assert.ok(!cambiaAlgo("POST", "/ISAPI/Intelligent/FDLib/FDSearch?format=json"));
+    // La lista de una cámara LPR es una búsqueda (26/11): leerla no cambia nada; cargar una matrícula sí.
+    assert.ok(!cambiaAlgo("POST", "/ISAPI/Traffic/channels/1/searchLPListAudit"));
+    assert.ok(cambiaAlgo("PUT", "/ISAPI/Traffic/channels/1/licensePlateAuditData/record?format=json"));
+    // Pero dar de alta o borrar una persona en el equipo sigue siendo escribir.
+    assert.ok(cambiaAlgo("POST", "/ISAPI/AccessControl/UserInfo/Record?format=json"));
+    assert.ok(cambiaAlgo("PUT", "/ISAPI/AccessControl/UserInfo/Modify?format=json"));
+    assert.ok(cambiaAlgo("PUT", "/ISAPI/System/time"));
+    // Abrir una puerta no es configurar: pasa aunque el equipo sea de sólo lectura (18/11).
+    assert.ok(!cambiaAlgo("PUT", "/ISAPI/AccessControl/RemoteControl/door/1"));
+    // Dahua configura por GET (26/11): leer sigue siendo leer, setConfig es escribir.
+    assert.ok(!cambiaAlgo("GET", "/cgi-bin/configManager.cgi?action=getConfig&name=ChannelTitle"));
+    assert.ok(cambiaAlgo("GET", "/cgi-bin/configManager.cgi?action=setConfig&ChannelTitle[0].Name=x"));
+    assert.ok(cambiaAlgo("GET", "/cgi-bin/recordUpdater.cgi?action=insert&name=AccessControlCard"));
+    assert.doesNotThrow(() => exigirEscritura("192.168.1.86", "PUT", "/ISAPI/AccessControl/RemoteControl/door/2"));
+    // Pero dejarla abierta para siempre por configuración, no.
+    assert.ok(cambiaAlgo("PUT", "/ISAPI/AccessControl/Door/param/1"));
 });
 
 test("cifrado: ida y vuelta, y lo viejo en claro se lee igual", () => {
@@ -66,6 +87,17 @@ test("cifrado: el middleware cifra al escribir un Device sin tocar el objeto de 
     assert.ok(estaCifrado(guardado.password), "en la base va cifrada");
     assert.equal(datos.password, "secreta", "el que llama la sigue teniendo en claro");
     assert.equal(r.password, "secreta", "y al leerla vuelve en claro");
+});
+test("cifrado: todo campo que se cifra al escribir vuelve en claro al leer (la clave de correo de una administración)", async () => {
+    // 25/11: `correoClave` se cifraba al guardar y no se descifraba al leer, y a Gmail le llegaba cifrada.
+    const mw = middlewareCifrado();
+    let guardado: any = null;
+    await mw({ model: "Administracion", action: "update", args: { where: { id: "a" }, data: { correoClave: "abcdabcdabcdabcd" } } }, async (p: any) => { guardado = p.args.data; return null; });
+    assert.ok(estaCifrado(guardado.correoClave), "en la base va cifrada");
+    const leida: any = await mw({ model: "Administracion", action: "findUnique", args: { where: { id: "a" } } }, async () => ({ correoCuenta: "x@gmail.com", correoClave: guardado.correoClave }));
+    assert.equal(leida.correoClave, "abcdabcdabcdabcd", "y al leerla vuelve en claro");
+    const usuario: any = await mw({ model: "User", action: "findMany", args: {} }, async () => [{ claveEquipos: cifrarDato("k") }]);
+    assert.equal(usuario[0].claveEquipos, "k");
 });
 test("cifrado: el upsert cifra create y update; otro modelo no se toca", async () => {
     const mw = middlewareCifrado();

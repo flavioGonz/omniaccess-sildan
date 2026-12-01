@@ -34,7 +34,7 @@ const ROL: Record<string, string> = {
     SECURITY: "Seguridad", OPERATOR: "Operador", ADMIN: "Administrador", WHITELISTED: "Lista blanca", BLACKLISTED: "Lista negra",
 };
 const VIGILANCIA: Record<string, { nombre: string; tono: RegistroMatricula["tono"] }> = {
-    BLACKLISTED: { nombre: "Lista negra", tono: "mal" }, SEARCH: { nombre: "En búsqueda", tono: "mal" },
+    BLACKLISTED: { nombre: "Lista negra", tono: "mal" }, SEARCH: { nombre: "Lista Amarilla", tono: "aviso" },
     VIP: { nombre: "VIP", tono: "info" }, WHITELISTED: { nombre: "Lista blanca", tono: "info" },
 };
 
@@ -82,7 +82,7 @@ export async function dondeEstanMatriculas(plates: string[], opts: { excluirUser
         out[w.p].push({
             donde: "vigilancia", titulo: c.nombre,
             detalle: [w.active ? "activa" : "dada de baja", w.motivo || w.label || null].filter(Boolean).join(" · "),
-            tono: w.active ? c.tono : "quieto", href: "/admin/users?tab=listanegra", categoria: w.category, activa: w.active,
+            tono: w.active ? c.tono : "quieto", href: w.category === "SEARCH" ? "/admin/users?tab=listaamarilla" : "/admin/users?tab=listanegra", categoria: w.category, activa: w.active,
         });
     }
     for (const g of invitados) {

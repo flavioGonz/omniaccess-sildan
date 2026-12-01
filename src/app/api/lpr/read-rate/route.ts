@@ -28,122 +28,62 @@
  * exactamente al revés de lo que el panel tiene que decir. Se informan aparte.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { getSession } from "@/app/actions/auth";
 import { prisma } from "@/lib/prisma";
+import { guardarReinicio, medirTasas, reinicioGuardado } from "@/lib/tasa-lectura-servidor";
+import { quitarReinicio, reiniciar } from "@/lib/tasa-lectura";
 
 export const dynamic = "force-dynamic";
 
-/** Lo que el ANPR escribe cuando disparó y no reconoció nada. */
-const SIN_LEER = ["NO_LEIDA", "unknown", "UNKNOWN", "S/P", ""];
-
-const ZONA = "America/Montevideo";
-
-const pct = (parte: number, total: number) =>
-    total ? Math.round((parte / total) * 1000) / 10 : null;
-
+/*
+ * 26/11 (Nico): «cambiar lo de seguimiento por las cámaras LPR interiores, las que ve OmniVision y las
+ * ANPR también; más pro, exportable, con sugerencias y horas de fallos». La medición vive ahora en
+ * lib/tasa-lectura-servidor (la usa también el Excel): dos grupos —Accesos e Interiores—, cada cámara
+ * con su tasa por hora, sus horas peores, día contra noche y las correcciones sugeridas.
+ */
 export async function GET(req: NextRequest) {
     const days = Math.min(90, Math.max(1, parseInt(req.nextUrl.searchParams.get("days") || "7", 10)));
-    const since = new Date(Date.now() - days * 24 * 3600 * 1000);
+    // `todo=1`: contar también lo anterior al reinicio (30/11). No lo quita: es sólo para mirar.
+    const todo = req.nextUrl.searchParams.get("todo") === "1";
     try {
-        // ── Barrera (ANPR) ──────────────────────────────────────────────────────
-        const perCameraRaw: any[] = await prisma.$queryRaw`
-            SELECT e."deviceId" AS "deviceId", d."name" AS name, d."direction" AS direction,
-                COUNT(*)::int AS total,
-                COUNT(*) FILTER (WHERE e."plateDetected" IS NOT NULL AND e."plateDetected" NOT IN ('NO_LEIDA','unknown','UNKNOWN','S/P',''))::int AS read
-            FROM "AccessEvent" e LEFT JOIN "Device" d ON d."id" = e."deviceId"
-            WHERE e."accessType" = 'PLATE' AND e."timestamp" >= ${since}
-              -- Un disparo sin vehículo no es una chapa que no se leyó: no había auto (24/10). Contarlo
-              -- bajaba la tasa de MATRICULA SALIDA a la mitad por las falsas de la noche.
-              AND e."sinVehiculo" = false
-            GROUP BY e."deviceId", d."name", d."direction"
-            ORDER BY total DESC`;
-        const perHourRaw: any[] = await prisma.$queryRaw`
-            SELECT EXTRACT(HOUR FROM (e."timestamp" AT TIME ZONE 'America/Montevideo'))::int AS hr,
-                COUNT(*)::int AS total,
-                COUNT(*) FILTER (WHERE e."plateDetected" IS NOT NULL AND e."plateDetected" NOT IN ('NO_LEIDA','unknown','UNKNOWN','S/P',''))::int AS read
-            FROM "AccessEvent" e
-            WHERE e."accessType" = 'PLATE' AND e."timestamp" >= ${since} AND e."sinVehiculo" = false
-            GROUP BY hr ORDER BY hr`;
+        return NextResponse.json({ ok: true, ...(await medirTasas(days, { todo })) }, { headers: { "Cache-Control": "no-store" } });
+    } catch (e) {
+        return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : "No se pudo medir la tasa." }, { status: 500 });
+    }
+}
 
-        const perCamera = perCameraRaw.map((r) => {
-            const total = Number(r.total), read = Number(r.read);
-            return { deviceId: r.deviceId, name: r.name || "—", direction: r.direction, total, read, unread: total - read, ratePct: pct(read, total) };
-        }).sort((a, b) => (a.ratePct ?? 101) - (b.ratePct ?? 101)); // peor primero
-
-        const byHour: Record<number, { total: number; read: number }> = {};
-        for (let h = 0; h < 24; h++) byHour[h] = { total: 0, read: 0 };
-        for (const r of perHourRaw) { const h = Number(r.hr); byHour[h] = { total: Number(r.total), read: Number(r.read) }; }
-        const perHour = Array.from({ length: 24 }, (_, h) => ({ hour: h, total: byHour[h].total, read: byHour[h].read, ratePct: pct(byHour[h].read, byHour[h].total) }));
-
-        const total = perCamera.reduce((s, c) => s + c.total, 0);
-        const read = perCamera.reduce((s, c) => s + c.read, 0);
-        const overall = { total, read, unread: total - read, ratePct: pct(read, total) };
-
-        // ── Seguimiento (cámaras comunes + Omni-LPR) ────────────────────────────
-        // El nombre se toma del Device si la cámara sigue existiendo, y si no del que la
-        // pasarela guardó en la muestra: una cámara dada de baja tiene que seguir
-        // apareciendo en su historial con su nombre y no como un identificador suelto.
-        const segCamRaw: any[] = await prisma.$queryRaw`
-            SELECT m."deviceId" AS "deviceId",
-                COALESCE(d."name", MAX(m."nombre")) AS name,
-                SUM(m."disparos")::int     AS disparos,
-                SUM(m."lecturas")::int     AS lecturas,
-                SUM(m."descartes")::int    AS descartes,
-                SUM(m."fueraDeLinea")::int AS "fueraDeLinea",
-                SUM(m."frenados")::int     AS frenados
-            FROM "TrackingCamaraMuestra" m LEFT JOIN "Device" d ON d."id" = m."deviceId"
-            WHERE m."momento" >= ${since}
-            GROUP BY m."deviceId", d."name"`;
-        const segHoraRaw: any[] = await prisma.$queryRaw`
-            SELECT EXTRACT(HOUR FROM (m."momento" AT TIME ZONE 'America/Montevideo'))::int AS hr,
-                SUM(m."disparos")::int AS disparos,
-                SUM(m."lecturas")::int AS lecturas
-            FROM "TrackingCamaraMuestra" m
-            WHERE m."momento" >= ${since}
-            GROUP BY hr ORDER BY hr`;
-
-        const segPorCamara = segCamRaw.map((r) => {
-            const disparos = Number(r.disparos), lecturas = Number(r.lecturas);
-            return {
-                deviceId: r.deviceId,
-                name: r.name || "—",
-                disparos,
-                lecturas,
-                descartes: Number(r.descartes),
-                fueraDeLinea: Number(r.fueraDeLinea),
-                frenados: Number(r.frenados),
-                ratePct: pct(lecturas, disparos),
-            };
-        }).sort((a, b) => (a.ratePct ?? 101) - (b.ratePct ?? 101));
-
-        const segHora: Record<number, { disparos: number; lecturas: number }> = {};
-        for (let h = 0; h < 24; h++) segHora[h] = { disparos: 0, lecturas: 0 };
-        for (const r of segHoraRaw) segHora[Number(r.hr)] = { disparos: Number(r.disparos), lecturas: Number(r.lecturas) };
-        const segPorHora = Array.from({ length: 24 }, (_, h) => ({
-            hour: h, disparos: segHora[h].disparos, lecturas: segHora[h].lecturas,
-            ratePct: pct(segHora[h].lecturas, segHora[h].disparos),
-        }));
-
-        const segDisparos = segPorCamara.reduce((s, c) => s + c.disparos, 0);
-        const segLecturas = segPorCamara.reduce((s, c) => s + c.lecturas, 0);
-        const seguimiento = {
-            // Sin muestras no es lo mismo que cero: puede ser que la pasarela no haya
-            // escrito nunca (recien desplegada) o que no haya cámaras de seguimiento. La
-            // pantalla necesita poder decir "todavía no hay datos" en vez de "0%".
-            hayDatos: segPorCamara.length > 0,
-            overall: {
-                disparos: segDisparos,
-                lecturas: segLecturas,
-                descartes: segPorCamara.reduce((s, c) => s + c.descartes, 0),
-                fueraDeLinea: segPorCamara.reduce((s, c) => s + c.fueraDeLinea, 0),
-                frenados: segPorCamara.reduce((s, c) => s + c.frenados, 0),
-                ratePct: pct(segLecturas, segDisparos),
-            },
-            perCamera: segPorCamara,
-            perHour: segPorHora,
-        };
-
-        return NextResponse.json({ ok: true, days, overall, perCamera, perHour, seguimiento, sinLeer: SIN_LEER, zona: ZONA });
-    } catch (e: any) {
-        return NextResponse.json({ ok: false, error: e?.message || "read-rate error" }, { status: 500 });
+/**
+ * POST { accion: "reiniciar" | "quitar", deviceId? } — empezar a medir desde ahora, o volver a contar
+ * lo anterior (30/11, Nico: «debe permitir resetear, para evaluar sobre los nuevos datos qué tan bien
+ * leen las cámaras»). Sin `deviceId` es para todas las cámaras; con él, para esa sola.
+ *
+ * No borra nada: guarda un instante (lib/tasa-lectura) y la medición cuenta desde ahí. Lo anterior
+ * sigue en la base, se puede mirar con `?todo=1` y vuelve a contar al quitar el reinicio.
+ */
+export async function POST(req: NextRequest) {
+    const s = (await getSession()) as { name?: string; sub?: string } | null;
+    if (!s) return NextResponse.json({ ok: false, error: "Hace falta una sesión del panel." }, { status: 401 });
+    const { permisosDeSesion } = await import("@/lib/permisos");
+    if (!permisosDeSesion(s as never).includes("dispositivos.editar")) return NextResponse.json({ ok: false, error: "Hace falta el permiso Editar dispositivos." }, { status: 403 });
+    const b = await req.json().catch(() => ({}));
+    const accion = b?.accion === "quitar" ? "quitar" : b?.accion === "reiniciar" ? "reiniciar" : null;
+    if (!accion) return NextResponse.json({ ok: false, error: "No se entendió qué hacer." }, { status: 400 });
+    let equipo: { id: string; name: string } | null = null;
+    if (b?.deviceId) {
+        equipo = await prisma.device.findUnique({ where: { id: String(b.deviceId) }, select: { id: true, name: true } });
+        if (!equipo) return NextResponse.json({ ok: false, error: "El equipo no existe." }, { status: 404 });
+    }
+    try {
+        const antes = await reinicioGuardado();
+        const ahora = new Date();
+        const despues = accion === "reiniciar" ? reiniciar(antes, ahora, equipo?.id) : quitarReinicio(antes, equipo?.id);
+        await guardarReinicio(despues);
+        await prisma.accionSistema.create({ data: {
+            quien: String(s.name || s.sub || "panel"), accion: accion === "reiniciar" ? "lpr.tasa.reinicio" : "lpr.tasa.reinicio-quitar", objetivo: equipo?.name || "todas las cámaras", ok: true,
+            detalle: accion === "reiniciar" ? "la tasa de lectura se mide desde este momento; lo anterior no se borra" : "la tasa de lectura vuelve a contar lo anterior",
+        } }).catch(() => { });
+        return NextResponse.json({ ok: true, reinicio: despues }, { headers: { "Cache-Control": "no-store" } });
+    } catch (e) {
+        return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : "No se pudo guardar." }, { status: 500 });
     }
 }

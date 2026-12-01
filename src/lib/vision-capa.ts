@@ -18,8 +18,46 @@ export type ObjetoAnalizado = {
     caja: [number, number, number, number];
     silueta?: Pt[][] | null;
     atributos?: { id: string; nombre: string; valor: string; prob: number; dudoso: boolean }[] | null;
+    /** El ícono elegido para una clase entrenada (ClasePropia.icono): lo suma el servidor en el vivo. */
+    icono?: string | null;
+    /** Desde cuándo (ms) este vehículo está en su lugar: lo suma el servidor en el vivo (lib/vision-estadia). */
+    quietoDesde?: number;
+    /** La matrícula de este vehículo y dónde está su chapa (normalizada): de su estadía abierta o leída en el vivo. `plate` vacío: se encontró la chapa pero no se la pudo leer con certeza (sólo el recuadro). */
+    chapa?: { plate: string; caja: [number, number, number, number] };
+    /**
+     * Algo para avisar sobre este objeto que NO es una alerta de lista: una píldora ámbar encima
+     * («Sin lectura»: la cámara de acceso avisó que pasó un vehículo y no le leyó la matrícula).
+     */
+    aviso?: string;
+    /** Su capa está apagada y sólo se dibuja su matrícula (lib/capas-visibles): sin silueta, sin rótulo, sin toque. */
+    oculto?: boolean;
+    /**
+     * Este vehículo está en una lista de vigilancia: se pinta ENTERO del color de su alerta,
+     * latiendo y con una luz que lo recorre, y lleva este texto encima («Requerida por la
+     * policía», «Lista negra», «Alerta Amarilla»). Lo suma el servidor en el vivo, y el visor en
+     * la foto de la estadía.
+     */
+    alerta?: string | null;
+    /**
+     * De qué lista. `mal` (rojo) es la negra y lo requerido por la policía; `aviso` (ámbar), la
+     * Lista Amarilla —seguimiento, no alarma— (16/11, Nico: «si está en lista amarilla el color
+     * de la silueta debe ser amarilla… para lista negra lo mismo, debemos alinearnos»). Sin esto
+     * es rojo: es lo que había antes de que la amarilla llegara al vivo.
+     */
+    alertaTono?: "mal" | "aviso";
 };
+/** Cómo se llama en pantalla una chapa en seguimiento (PlateWatch SEARCH). */
+export const ALERTA_AMARILLA = "Alerta Amarilla";
+
 export type Analisis = { ancho: number; alto: number; objetos: ObjetoAnalizado[]; tarea?: string;
+    /**
+     * Los rostros del cuadro y el tamaño mínimo que el motor necesita para comparar, como
+     * fracción del alto (lib/caras-vivo). Sólo llega en los canales de porteros y controles de
+     * acceso: ahí el objeto es la cara. `caras` ausente = no se pudo preguntar (y no se dibuja
+     * nada); `caras: []` = se preguntó y no había ninguna.
+     */
+    caras?: { caja: [number, number, number, number]; prob: number; nombre?: string | null; similitud?: number | null; registrado?: boolean }[];
+    caraMin?: number;
     /** Doble verificación: el cuadro propio del canal, sacado unos segundos después (clave en MinIO). */
     propio?: { foto: string; despuesMs: number; ancho: number; alto: number; objetos: ObjetoAnalizado[]; tarea?: string } | null };
 /**

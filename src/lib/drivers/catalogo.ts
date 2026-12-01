@@ -23,7 +23,7 @@
  */
 
 /** Las cosas que un equipo puede hacer por OmniAccess. */
-export type Capacidad = "lpr" | "rostro" | "rfid" | "bitacora" | "relé" | "conteo" | "video" | "usuarios" | "sesiones";
+export type Capacidad = "lpr" | "rostro" | "rfid" | "bitacora" | "relé" | "conteo" | "video" | "usuarios" | "sesiones" | "alarmas" | "analiticas" | "posicion" | "comandos";
 
 export const QUE_ES: Record<Capacidad, string> = {
     lpr: "Cargarle matrículas y que abra por patente",
@@ -35,6 +35,10 @@ export const QUE_ES: Record<Capacidad, string> = {
     video: "Ver su video y sacarle cuadros",
     usuarios: "Leerle las cuentas locales (y, más adelante, crearlas y borrarlas)",
     sesiones: "Ver quién está conectado y desde qué IP",
+    alarmas: "Recibir sus alarmas y traducirlas",
+    analiticas: "Recibir sus analíticas (cruces, zonas, conteos) sin mirarle el video",
+    posicion: "Saber dónde está, por dónde anduvo y cómo está el vehículo que lo lleva",
+    comandos: "Preguntarle y mandarle órdenes por la conexión que él mismo abre, sin gastar un SMS",
 };
 
 export type EstadoDriver = "andando" | "parcial" | "sin hacer";
@@ -47,28 +51,41 @@ export type Soporte = {
     hace: Capacidad[];
     /** Una línea honesta sobre en qué punto está. */
     nota: string;
+    /**
+     * Por dónde avisa el equipo.
+     *
+     * 18/11, Nico: «el driver debe indicar el endpoint hook que expone para cada fabricante». No
+     * es un detalle de programador: es el dato que hay que poner EN EL EQUIPO para que sus
+     * eventos lleguen, y cada marca tiene el suyo. `null` cuando la marca no avisa sola y somos
+     * nosotros los que le preguntamos (Dahua), o cuando no hay integración de eventos.
+     */
+    hook: { ruta: string; como: string } | null;
 };
 
 export const SOPORTE: Soporte[] = [
     {
         marca: "HIKVISION", rotulo: "Hikvision", estado: "andando",
-        hace: ["lpr", "rostro", "bitacora", "relé", "video", "usuarios", "sesiones"],
-        nota: "Es la marca sobre la que se construyó el sistema y la que más cosas tiene probadas. Hoy es la única que sabe cargarle matrículas a un equipo.",
+        hace: ["lpr", "rostro", "rfid", "bitacora", "relé", "video", "usuarios", "sesiones"],
+        hook: { ruta: "POST /api/webhooks/hikvision", como: "En el equipo: Red › Servicios avanzados › HTTP listening (o Event › Notificación por HTTP). Es lo que hay que apuntar a OmniAccess para que sus pasadas lleguen solas." },
+        nota: "Es la marca sobre la que se construyó el sistema y la que más cosas tiene probadas. Hoy es la única que sabe cargarle matrículas a un equipo. Sus controles de acceso y porteros (medidos el 18/11 contra un DS-K1T343MFWX y un DS-KV9503-WBE1) manejan tarjetas y rostros por ISAPI, y la bitácora del terminal se trae al historial. El portero NO tiene bitácora para consultar: avisa en el momento y hay que escucharlo.",
     },
     {
         marca: "AKUVOX", rotulo: "Akuvox", estado: "andando",
         hace: ["rostro", "rfid", "bitacora", "relé"],
+        hook: { ruta: "POST /api/webhooks/akuvox", como: "En el portero: Intercom › Action URL / HTTP Event." },
         nota: "Porteros y terminales de rostro andando. No lee matrículas.",
     },
     {
         marca: "GRANDSTREAM", rotulo: "Grandstream (portero GDS)", estado: "parcial",
         hace: ["video"],
+        hook: { ruta: "POST /api/webhooks/grandstream", como: "En el portero: Alarm Action › HTTP." },
         nota: "Portero IP GDS (GDS3710/37xx). Hoy anda su video por RTSP, y el reconocimiento facial lo hace OmniVision+CompreFace sobre ese stream (modo face). El driver tiene la autenticación challenge/response VERIFICADA contra el equipo real (login con credenciales: ResCode 0) y lee su configuración. El manejo de tarjetas usa /goform/config según la API; falta una tarjeta cargada para confirmar el formato de la lista. Falta probar: abrir la puerta (hay que habilitar «HTTP API Remote Open Door» en el equipo y hacer una prueba controlada), su base de rostros nativa y la bitácora. No simula lo que no probó: esas acciones avisan en vez de hacer de cuenta que funcionaron.",
     },
     {
         marca: "BOSCH", rotulo: "Bosch", estado: "parcial",
-        hace: ["conteo", "video"],
-        nota: "Sólo para contar gente: lee el aforo y los cruces por ONVIF. No maneja credenciales.",
+        hace: ["conteo", "video", "analiticas"],
+        hook: { ruta: "POST /api/webhooks/bosch", como: "En la cámara: Alarm Task Script / HTTP, o el envío de eventos ONVIF." },
+        nota: "Cuenta gente de verdad: el aforo y los cruces salen de SUS analíticas por ONVIF (perfil M, el de metadatos/analítica), no de mirarle el video. Eso es lo que la hace distinta de una cámara genérica: la cámara ya hizo la cuenta y nosotros la leemos. No maneja credenciales ni abre nada.",
     },
     {
         /*
@@ -83,42 +100,103 @@ export const SOPORTE: Soporte[] = [
          * con cualquiera. Lo que decide si sirve no es el fabricante sino el flujo:
          * resolución, códec y cuadros por segundo. Eso lo mide la prueba del canal.
          */
-        marca: "GENERICA", rotulo: "Genérica / ONVIF · sólo RTSP", estado: "parcial",
+        marca: "GENERICA", rotulo: "Genérica · RTSP", estado: "parcial",
         hace: ["video"],
-        nota: "No tiene driver: OmniAccess no le manda nada ni le abre nada. Lo único que hace es leerle el video por RTSP, que es todo lo que necesita una cámara interior de seguimiento. Probá el canal antes de darla de alta: lo que decide si sirve es la resolución y no la marca.",
+        hook: null,
+        nota: "No tiene driver: OmniAccess no le manda nada ni le abre nada, y sólo le lee el video por RTSP — que es todo lo que necesita una cámara interior de seguimiento. (18/11: se llamaba «Genérica / ONVIF», y eso confundía. ONVIF no es una sola cosa: el perfil S es video, y el M es analítica. De una cámara acá no se usa ONVIF para nada; donde sí se usa es en Bosch, para leerle sus analíticas.) Probá el canal antes de darla de alta: lo que decide si sirve es la resolución y no la marca.",
     },
     {
-        marca: "AXIS", rotulo: "Axis", estado: "sin hacer", hace: [],
+        marca: "AXIS", rotulo: "Axis", estado: "sin hacer", hace: [], hook: null,
         nota: "No tiene driver escrito. Si sólo hace falta su video, cargála como genérica.",
     },
     {
         marca: "AVICAM", rotulo: "Avicam", estado: "sin hacer",
         hace: [],
+        hook: { ruta: "POST /api/webhooks/avicam", como: "La ruta existe y recibe; el driver no le manda nada al equipo." },
         nota: "El driver está empezado pero sus funciones están vacías: no le va a llegar nada al equipo.",
     },
     {
-        marca: "DAHUA", rotulo: "Dahua", estado: "sin hacer", hace: [],
+        marca: "DAHUA", rotulo: "Dahua", estado: "parcial",
+        hace: ["video", "analiticas"],
+        hook: null,
+        nota: "Lo que anda es de LECTURA y va al revés que las demás: Dahua no nos avisa por un hook, nosotros le dejamos una conexión abierta y él manda por ahí (dahua-events.js, modelo attach). Con eso llegan sus eventos de intrusión, y se le leen las analíticas IVS y la salud del grabador por RPC2. Lo que NO hace: cargarle credenciales ni abrirle la puerta — esas funciones del driver siguen vacías y avisan en vez de simular. En la rama `sst` hay bastante más hecho para el NVR WizSense (búsqueda IA, vivo y playback por HTTP sin RTSP, clips, PTZ por modelo): está medido allá y todavía no se trajo acá.",
+    },
+    {
+        marca: "INTELBRAS", rotulo: "Intelbras", estado: "sin hacer", hace: [], hook: null,
         nota: "El driver existe pero sus funciones están vacías: no le va a llegar nada al equipo.",
     },
     {
-        marca: "INTELBRAS", rotulo: "Intelbras", estado: "sin hacer", hace: [],
+        marca: "MILESIGHT", rotulo: "Milesight", estado: "sin hacer", hace: [], hook: null,
         nota: "El driver existe pero sus funciones están vacías: no le va a llegar nada al equipo.",
     },
     {
-        marca: "MILESIGHT", rotulo: "Milesight", estado: "sin hacer", hace: [],
+        marca: "UNIFI", rotulo: "Ubiquiti UniFi", estado: "sin hacer", hace: [], hook: null,
         nota: "El driver existe pero sus funciones están vacías: no le va a llegar nada al equipo.",
     },
     {
-        marca: "UNIFI", rotulo: "Ubiquiti UniFi", estado: "sin hacer", hace: [],
+        marca: "UNIVIEW", rotulo: "Uniview", estado: "sin hacer", hace: [], hook: null,
         nota: "El driver existe pero sus funciones están vacías: no le va a llegar nada al equipo.",
     },
     {
-        marca: "UNIVIEW", rotulo: "Uniview", estado: "sin hacer", hace: [],
+        marca: "ZKTECO", rotulo: "ZKTeco", estado: "sin hacer", hace: [], hook: null,
         nota: "El driver existe pero sus funciones están vacías: no le va a llegar nada al equipo.",
     },
     {
-        marca: "ZKTECO", rotulo: "ZKTeco", estado: "sin hacer", hace: [],
-        nota: "El driver existe pero sus funciones están vacías: no le va a llegar nada al equipo.",
+        /*
+         * Paradox faltaba en esta tabla y ya estaba integrado (18/11, Nico: «creo que te faltó la
+         * Paradox alarm hub que ya integramos»). Su integración no se parece a las demás porque
+         * no hay un equipo al que hablarle: es un RECEPTOR que nos habla a nosotros.
+         */
+        marca: "PARADOX", rotulo: "Paradox (central de alarma)", estado: "andando",
+        hace: ["alarmas"],
+        hook: { ruta: "TCP :10011 (ALARMAS_PUERTO_CMS)", como: "En el receptor IPC10: salida a automatización / CMS, apuntada a la IP de OmniAccess. También escucha SIA DC-09 en TCP y UDP :10010 para las centrales que lo hablan." },
+        nota: "Las centrales Paradox con comunicador PCS/IP no hablan SIA DC-09: reportan a su receptor IPC10, y ese receptor le pasa los eventos al software de monitoreo. OmniAccess hace de software de monitoreo: escucha el puerto, contesta ACK a cada trama y traduce el Contact ID (lib-cms-salida). Entiende los tres formatos que saca el IPC10 —Sur-Gard MLR2-DG, Ademco CID-TCP y Ademco 685— y el lector es tolerante a propósito: Paradox no publica la trama exacta, así que se busca el bloque de cuenta, calificador, evento, grupo y zona esté donde esté, y cada trama cruda queda anotada para ajustarlo con la primera real. A la central NO se le manda nada: esto es de una sola mano.",
+    },
+    {
+        /*
+         * Los rastreadores GPS (20/11). Como Paradox, no es una marca del enum sino un PROTOCOLO:
+         * GT06 lo hablan Concox, Jimi y una cantidad de clones sin nombre, y lo que importa para
+         * integrarlos no es quién los fabricó sino qué idioma hablan. Y como Paradox, no hay un
+         * equipo al que ir a buscar: es el rastreador el que se conecta a nosotros.
+         */
+        marca: "GT06", rotulo: "Rastreadores GPS · GT06 (Concox y clones)", estado: "parcial",
+        hace: ["posicion", "comandos", "relé"],
+        hook: {
+            ruta: "TCP :1341 (GPS_PUERTO) — no es HTTP",
+            como: "Por SMS al rastreador: SERVER,0,<IP pública de OmniAccess>,1341,0# y el APN de la SIM con APN,<apn>#. Se verifica con GPRSSET# (qué servidor tiene) y STATUS# (tiene que decir «GPRS:Link Up»). En el router hay que reenviar el TCP 1341 al servidor. El rastreador aparece solo en Dispositivos › GPS la primera vez que se conecta, y ahí se lo da de alta.",
+        },
+        nota: "Probado contra un clon con firmware W16_NP: login, latido (motor, batería, señal), posición con satélites y en movimiento, voltaje del vehículo, sus alarmas (corte de alimentación y vibración llegaron de verdad; SOS todavía no se vio una real), y comandos por GPRS (estado, posición, consulta y accionamiento del relé). El equipo NO pasa del login si el servidor no le contesta el acuse: por SMS dice «GPRS:Link Down» con señal fuerte, y parece roto cuando sólo está esperando. Encima de lo que manda el equipo, OmniAccess detecta que DEJÓ DE REPORTAR (que el equipo no puede avisar), cruza geocercas, marca lo que llegó atrasado y abre un caso en Gestión de alarmas. Medido con 1.000 rastreadores simulados reportando cada 10 s (scripts/carga-gps.js): ninguna posición perdida y acuses en menos de 2 ms. Parcial porque falta: configurar el rastreador a distancia y la posición por antenas cuando no hay satélites. El relé no se acciona con el vehículo andando (lib/gps-rele).",
+    },
+    {
+        /*
+         * El segundo protocolo (21/11). Entra por el mismo puerto que GT06: el receptor los
+         * distingue por los primeros bytes. El rótulo dice «sin probar con un equipo» a propósito
+         * (los estados son tres y ninguno es ése): está escrito contra la documentación del
+         * fabricante y pasa sus tramas de ejemplo, pero un protocolo no está integrado hasta que
+         * un equipo de verdad lo habló.
+         */
+        marca: "TELTONIKA", rotulo: "Rastreadores GPS · Teltonika (Codec 8 y 8E) — sin probar con un equipo", estado: "parcial",
+        hace: ["posicion"],
+        hook: {
+            ruta: "TCP :1341 (GPS_PUERTO) — el mismo que GT06",
+            como: "En el configurador de Teltonika (o por SMS): GPRS › Server Settings con el dominio o la IP pública de OmniAccess, puerto 1341, protocolo TCP, y Data Protocol en Codec 8 o Codec 8 Extended. El rastreador aparece solo en Dispositivos › GPS la primera vez que se conecta.",
+        },
+        nota: "Posición, motor (E/S 239), voltaje del vehículo (66), señal (21) y la salida 1 como relé (179, sólo lectura). Avisa lo que un GT06 no sabe: INHIBIDOR de señal (249), desenchufado (252), remolque (246), choque (247), exceso de velocidad (255) y pánico (prioridad 2 o la E/S 236). Todo lo demás —dejó de reportar, geocercas, consola— es lo mismo que en GT06. NO PROBADO CON UN EQUIPO REAL: escrito contra la documentación pública y verificado con las tramas de ejemplo del fabricante. Falta: comandos (Codec 12), para accionar la salida desde OmniAccess.",
+    },
+    {
+        /*
+         * El tercer protocolo (23/11), y el primero con datos del motor: TOPFLYtech, familia OBD
+         * (cabecera 26 26). A diferencia de Teltonika, éste SÍ pasó por un equipo: un TorchX 110 de
+         * Nico, que el receptor venía cortando por «no habla el protocolo». Lo que dice la nota como
+         * visto, se vio en sus tramas; lo demás está marcado.
+         */
+        marca: "TOPFLY", rotulo: "Rastreadores GPS · TOPFLYtech OBD (TorchX, TLD)", estado: "parcial",
+        hace: ["posicion"],
+        hook: {
+            ruta: "TCP :1341 (GPS_PUERTO) — el mismo que GT06",
+            como: "En el configurador de TOPFLYtech (por USB o Bluetooth): Network › IP1 con la IP pública o el dominio de OmniAccess y el puerto 1341; IP2 queda en 0.0.0.0. Se verifica en Status: IP1 tiene que decir «Connected». El rastreador aparece solo en Dispositivos › GPS la primera vez que se conecta.",
+        },
+        nota: "Probado con un TorchX 110: presentación, posición, hora, motor encendido, voltaje del vehículo, batería interna, corte de alimentación (abre un caso) y los datos de la SIM. Por el conector OBD lee TODO lo que el equipo trae del motor: vueltas, temperatura del refrigerante y del aire, carga, acelerador, presión de admisión, caudal de aire, nivel de combustible (en % o en litros), consumo instantáneo y combustible consumido, cuentakilómetros del equipo, número de chasis y códigos de falla. Se guardan con cada posición y se ven en la ficha del vehículo. Avisa temperatura alta (110 °C), código de falla nuevo, frenada, aceleración y giro bruscos, y choque. VISTO en tramas reales: vueltas, temperatura, carga, acelerador, presión, consumo y chasis. El consumo va en décimas de mililitro (deducido de las tramas: las fuentes dicen mililitros y daba 33 l/h regulando). SIN VER todavía, leído como el códec del fabricante: códigos de falla, conducción brusca, choque, caudal y nivel de combustible (el auto de la prueba no los manda), y las alarmas de pánico, velocidad, remolque, vibración e inhibidor. Informa 5 a 7 satélites andando bien: trae su mínimo (4). Los códigos de alarma van en hexadecimal (0x15 y 0x16 son «arrancó» y «se apagó»). La señal se lee como porcentaje. NO se lee: un mensaje del vehículo que ninguna fuente documenta (se anota en crudo), etiquetas Bluetooth y WiFi. Sin comandos. Las otras familias de la marca (25 25, 27 27) no se leen.",
     },
 ];
 
@@ -140,6 +218,7 @@ export const NECESITA: Record<string, Capacidad[]> = {
     ACCESS_CONTROL: ["rfid"],
     DOOR_INTERCOM: ["relé"],
     QUEUE_COUNTER: ["conteo"],
+    GPS: ["posicion"],
 };
 
 export type Veredicto = {

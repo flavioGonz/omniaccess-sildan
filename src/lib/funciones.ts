@@ -18,7 +18,8 @@ import type { ModuleId } from "@/lib/module-definitions";
  */
 
 export type FuncionId = "LPR_ESTADIAS" | "LPR_OCUPACION" | "LPR_MARCAS" | "LPR_PLAZAS" | "LPR_BUSQUEDA" | "LPR_MIN_INTERIOR"
-    | "FUNC_INTRUSION" | "FUNC_ALARMAS_RECEPCION" | "FUNC_ALARMAS_GESTION" | "EQUIPOS_USUARIOS";
+    | "FUNC_INTRUSION" | "FUNC_ALARMAS_RECEPCION" | "FUNC_ALARMAS_GESTION" | "EQUIPOS_USUARIOS" | "PADRON_CENSO"
+    | "FUNC_FACE" | "FACE_DOBLE_VERIFICACION" | "FUNC_GPS" | "GPS_DIRECCIONES" | "GPS_POR_CALLE";
 
 export interface Funcion {
     id: FuncionId;
@@ -92,9 +93,9 @@ export const FUNCIONES: Funcion[] = [
         id: "LPR_BUSQUEDA",
         alcance: "modulo",
         modulo: "MODULE_LPR",
-        nombre: "Matrículas «En búsqueda»",
-        que: "Un segundo nivel de la lista negra: la matrícula pasa, pero al leerla se avisa con el motivo (ámbar en el monitor y en los avisos).",
-        siSeApaga: "Queda sólo la lista negra (alerta máxima): se deja de ofrecer «En búsqueda» al cargar, desaparece de las listas y de los filtros, y no salta ningún aviso de búsqueda (20/10: San Nicolás no la usa). Las cargadas no se borran.",
+        nombre: "Matrículas «Lista Amarilla»",
+        que: "Una lista aparte de la lista negra, para vehículos en seguimiento: la matrícula pasa, pero al leerla se avisa con el motivo y con cuánto se la vio en la semana (ámbar en el monitor y en los avisos). Cada ficha lleva su bitácora y una fecha de revisión a 30 días. Tiene su pestaña en Usuarios y su entrada en el menú.",
+        siSeApaga: "Queda sólo la lista negra (alerta máxima): desaparecen la pestaña y la entrada del menú «Lista Amarilla», se deja de ofrecer al cargar y no salta ningún aviso de seguimiento. Las fichas cargadas, sus bitácoras y sus fechas de revisión no se borran: vuelven como estaban al prenderla.",
         porDefecto: true,
     },
     {
@@ -139,6 +140,67 @@ export const FUNCIONES: Funcion[] = [
         nombre: "Usuarios de los equipos",
         que: "Lee las cuentas locales de cada equipo compatible (hoy, Hikvision) y quién está conectado y desde dónde. Avisa cuando aparece una cuenta que no creó OmniAccess o una sesión desde una IP desconocida. Las cuentas se ven en la ficha de cada equipo y por área en Dispositivos.",
         siSeApaga: "Se deja de leer a los equipos y desaparecen el bloque de usuarios y el panel de cuentas de las áreas. Lo ya leído no se borra: al prenderla otra vez se ve como estaba y se actualiza en la próxima vuelta.",
+        porDefecto: false,
+    },
+    {
+        id: "PADRON_CENSO",
+        alcance: "instalacion",
+        nombre: "Auto-registro del padrón",
+        que: "Abre /registro: una página pública, pensada para un QR, donde cada lote carga su apellido, su teléfono, sus matrículas y quién le entra seguido. Lo que llega cae en Gestión → Censo y no toca el padrón hasta que alguien lo aprueba.",
+        siSeApaga: "La página deja de existir (404) y no se puede cargar nada nuevo. Lo que ya llegó queda en la bandeja y se puede seguir aprobando o rechazando.",
+        // Apagada de fábrica: prende una URL pública que escribe en la base. Eso se enciende
+        // cuando el barrio lo pidió, no porque vino en la instalación.
+        porDefecto: false,
+    },
+    {
+        id: "FUNC_FACE",
+        alcance: "instalacion",
+        nombre: "Face",
+        que: "Todo lo de rostros: el Monitor Face, la vista en vivo de entrada y salida, los Dispositivos Face, la sección Face de OmniVision, la columna Rostro del padrón y el reconocimiento de caras en las cámaras faciales elegidas.",
+        siSeApaga: "Desaparece del menú y de las pantallas todo lo de rostros, y las cámaras dejan de buscar caras. Los porteros siguen abriendo como siempre (eso lo deciden ellos), y no se borra nada: rostros, capturas e identidades vuelven a verse al prenderla.",
+        // Prendida de fábrica: es como estaba todo antes de que fuera una característica (25/11, Nico:
+        // «Face debe ser un feature activable en Ajustes › Características; al desactivarlo, lo
+        // relacionado a Face debe desaparecer»).
+        porDefecto: true,
+    },
+    {
+        id: "FACE_DOBLE_VERIFICACION",
+        alcance: "instalacion",
+        requiere: "FUNC_FACE",
+        nombre: "Doble verificación de rostros",
+        que: "Pone una al lado de la otra las dos opiniones sobre la misma pasada por un portero o un control de acceso: a quién reconoció el EQUIPO y a quién reconocimos NOSOTROS con OmniVision, y si coinciden. Se mira en OmniVision › Rostros › Doble verificación.",
+        siSeApaga: "La comparación se sigue pudiendo mirar, pero no se usa para nada más: no marca pasadas ni avisa cuando los dos no coinciden.",
+        porDefecto: false,
+    },
+    {
+        id: "FUNC_GPS",
+        alcance: "instalacion",
+        nombre: "Rastreo GPS",
+        que: "Los rastreadores de vehículos: el módulo Rastreo GPS del menú (vehículos, comandos, recorridos, geocercas, reportes), los vehículos en el mapa y la pestaña GPS de Dispositivos.",
+        siSeApaga: "Desaparece del menú, del mapa y de Dispositivos todo lo de los rastreadores, y sus pantallas dicen que está apagado. El receptor sigue escuchando y guardando lo que manden los equipos: al prenderla otra vez está todo, sin huecos.",
+        // Prendida de fábrica: es como estaba antes de ser una característica (25/11, Nico: «el módulo
+        // de rastreo GPS también debe ser similar, activable, como built-in feature»). El menú igual
+        // lo muestra sólo si hay rastreadores.
+        porDefecto: true,
+    },
+    {
+        id: "GPS_DIRECCIONES",
+        alcance: "instalacion",
+        requiere: "FUNC_GPS",
+        nombre: "Direcciones de los lugares",
+        que: "Dice dónde está cada rastreador con palabras —«Cavour 3230, Parque Batlle, Montevideo»— en vez de coordenadas: en el mapa, en el recorrido y en los reportes. Lo averigua un servicio que corre en este mismo equipo (omni-geo, con el mapa de OpenStreetMap); por dónde anda cada vehículo no se le manda a nadie. Al prenderla se instala sola: la primera vez baja el mapa y tarda unos quince minutos.",
+        siSeApaga: "Los lugares vuelven a verse con el nombre de la geocerca o con coordenadas, y el servicio se detiene y libera su memoria. Ni el mapa ni las direcciones ya averiguadas se borran: al prenderla otra vez anda en segundos.",
+        // Apagada de fábrica: ocupa cerca de 1 GB de memoria y 4 GB de disco, y sólo le sirve a quien tiene rastreadores.
+        porDefecto: false,
+    },
+    {
+        id: "GPS_POR_CALLE",
+        alcance: "instalacion",
+        requiere: "FUNC_GPS",
+        nombre: "Recorridos por la calle",
+        que: "Dibuja el trayecto de cada rastreador siguiendo la calle, en vez de unir sus posiciones con líneas rectas que cortan por las manzanas: en el mapa en vivo, en el recorrido y en el informe con mapa. Lo calcula un servicio que corre en este mismo equipo (omni-rutas, con el mapa de OpenStreetMap); por dónde anda cada vehículo no se le manda a nadie. Al prenderla se instala sola: la primera vez baja el mapa y tarda unos minutos.",
+        siSeApaga: "Los trayectos vuelven a dibujarse en línea recta entre posición y posición, y el servicio se detiene y libera su memoria. No se pierde nada: las posiciones guardadas son siempre las que mandó el equipo.",
+        // Apagada de fábrica: ocupa unos 200 MB de memoria y 200 MB de disco, y sólo le sirve a quien tiene rastreadores.
         porDefecto: false,
     },
 ];

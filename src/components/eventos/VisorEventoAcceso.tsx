@@ -1,5 +1,6 @@
 "use client";
 
+import { ETIQUETA_REQUERIDA, esRequerida } from "@/lib/min-interior";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createPortal } from "react-dom";
@@ -49,6 +50,20 @@ type Props = {
     abrirAlMontar?: boolean;
     alCerrar?: () => void;
 };
+
+/** «PlateRect: x/y/w/h» (0-1000) del webhook ANPR, como el recuadro en fracciones que dibuja el visor. */
+function bboxDePlateRect(details?: string | null): string | null {
+    const m = String(details || "").match(/PlateRect:\s*(\d+)\/(\d+)\/(\d+)\/(\d+)/);
+    if (!m) return null;
+    const [x, y, w, h] = m.slice(1).map((n) => Number(n) / 1000);
+    return w > 0 && h > 0 ? JSON.stringify({ x, y, w, h }) : null;
+}
+
+/** «Confianza: 90%» del detalle (ANPR de la cámara u omni-lpr), como fracción. */
+function confianzaDeDetalles(details?: string | null): number | null {
+    const m = String(details || "").match(/Confianza:\s*(\d{1,3})\s*%/i);
+    return m ? Number(m[1]) / 100 : null;
+}
 
 const limpiar = (p?: string | null) => String(p || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
@@ -113,14 +128,19 @@ export function VisorEventoAcceso({ event, children, autoRecording, onRegister, 
      */
     const [refresco, setRefresco] = useState(0);
     useEffect(() => {
-        if (!abierto || !event?.id) { setDatosOmni(null); return; }
+        // Una lectura de OmniVision (sinEvento: LPR interior, 26/11) no es un AccessEvent: la ficha
+        // se pide por la chapa, sin id de evento (que buscaría uno que no existe).
+        if (!abierto || (!event?.id && !conChapa) || (event?.sinEvento && !conChapa)) { setDatosOmni(null); return; }
         let vivo = true;
-        const q = new URLSearchParams({ evento: event.id, momento: new Date(event.timestamp).toISOString() });
+        const q = new URLSearchParams({ momento: new Date(event.timestamp).toISOString() });
+        if (event.id && !event.sinEvento) q.set("evento", event.id);
+        // La lectura de omni-lpr: su recuadro y las siluetas de OmniVision (27/11).
+        if (event.id && event.sinEvento) q.set("lectura", event.id);
         if (conChapa) q.set("plate", chapa);
         fetch(`/api/history/ficha?${q}`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null))
             .then((j) => { if (vivo) setDatosOmni(j); }).catch(() => { });
         return () => { vivo = false; };
-    }, [abierto, conChapa, chapa, event?.id, event?.timestamp, refresco]);
+    }, [abierto, conChapa, chapa, event?.id, event?.sinEvento, event?.timestamp, refresco]);
 
     /** El canal del NVR, que decide si hay grabación y clip. */
     useEffect(() => {
@@ -278,7 +298,8 @@ export function VisorEventoAcceso({ event, children, autoRecording, onRegister, 
     const ficha = useMemo(() => {
         const u = event?.user;
         const vig = vigilada?.category === "BLACKLISTED"
-            ? { etiqueta: "Lista negra", categoria: "BLACKLISTED" }
+            // Con su etiqueta y su motivo: de ahí el visor sabe si es una requerida del Ministerio y cuándo se confirmó.
+            ? { etiqueta: esRequerida((vigilada as any).label, (vigilada as any).motivo) ? ETIQUETA_REQUERIDA : "Lista negra", categoria: "BLACKLISTED", motivo: (vigilada as any).motivo || null }
             : null;
         if (!u && !meta.Marca && !vig) return null;
         return {
@@ -301,7 +322,9 @@ export function VisorEventoAcceso({ event, children, autoRecording, onRegister, 
 
     return (
         <>
-            <span onClick={() => setAbierto(true)} className="contents">{children}</span>
+            {/* Sólo un clic sobre la tarjeta misma: los diálogos que la tarjeta abre en portal (cargar
+                matrícula, Min. Interior) burbujean por el árbol de React hasta acá y no tienen que abrir la ficha. */}
+            <span onClick={(e) => { if ((e.currentTarget as Node).contains(e.target as Node)) setAbierto(true); }} className="contents">{children}</span>
 
             {/* En un portal: el monitor LPR la abre desde tarjetas con transformaciones y desenfoque
                 (animate-in, backdrop-blur), que hacen de caja a un `fixed` y la encerraban adentro
@@ -314,7 +337,8 @@ export function VisorEventoAcceso({ event, children, autoRecording, onRegister, 
                         deviceId: dispositivo?.id || (datosOmni as any)?.deviceId || null,
                         timestamp: event?.timestamp,
                         snapshotUrl: foto,
-                        decision: event?.decision || null,
+                        // Una lectura de OmniVision no decide la barrera: se muestra como lectura, no como acceso.
+                        decision: event?.sinEvento ? null : event?.decision || null,
                         direccion: event?.direction || null,
                         tipoAcceso: event?.accessType || null,
                         permanenciaMs,
@@ -324,6 +348,11 @@ export function VisorEventoAcceso({ event, children, autoRecording, onRegister, 
                             return m ? Number(m[1]) : null;
                         })(),
                         detalles: event?.details || null,
+                        // La chapa en la foto, como en los eventos LPR (27/11): la de omni-lpr trae su
+                        // recuadro; la del ANPR de la cámara, su PlateRect (0-1000 desde arriba a la izquierda).
+                        bbox: event?.sinEvento ? (datosOmni?.lectura?.bbox ?? null) : bboxDePlateRect(event?.details),
+                        reads: event?.sinEvento ? (datosOmni?.lectura?.reads ?? null) : null,
+                        confidence: confianzaDeDetalles(event?.details) ?? (event?.sinEvento ? (datosOmni?.lectura?.confianza ?? null) : null),
                     }}
                     ficha={datosOmni?.ficha ? { ...datosOmni.ficha, vigilancia: (datosOmni.ficha as any).vigilancia ?? ficha?.vigilancia ?? null } : ficha}
                     datos={datosOmni ? { ...datosOmni, empresa: (datosOmni as any).empresa ?? empresa ?? null } as DatosVisor : empresa ? ({ empresa } as any) : null}
@@ -342,7 +371,7 @@ export function VisorEventoAcceso({ event, children, autoRecording, onRegister, 
                         ? `/api/nvr/playback?ch=${canalNvr}&t=${msEvento}&download=1${nvrId ? `&nvr=${nvrId}` : ""}`
                         : null}
                     onClip={canalNvr != null && ventanaClip ? () => setDescarga(true) : undefined}
-                    onExportar={exportar}
+                    onExportar={event?.sinEvento ? undefined : exportar}
                     onListaNegra={conChapa ? pedirLista : undefined}
                     tapado={!!conflicto || !!negra || descarga}
                     enListaNegra={vigilada?.category === "BLACKLISTED"}

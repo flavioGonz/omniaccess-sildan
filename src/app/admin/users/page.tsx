@@ -18,7 +18,9 @@ import { getDevices, getLprSyncMap } from "@/app/actions/devices";
 import { UserRole } from "@prisma/client";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { Users, Plus, Camera, Home, Briefcase, Truck, DoorOpen, Ban } from "lucide-react";
+import { Users, Plus, Camera, Home, Briefcase, Truck, DoorOpen, Ban, Search, Send, Layers } from "lucide-react";
+import { useConfirmar } from "@/components/ui/use-confirmar";
+import { buscadorDeCenso, conInvitacion, type InvitacionResumen } from "@/lib/censo-estado";
 import { CajonUsuario } from "@/components/users/CajonUsuario";
 import { CajonListaNegra } from "@/components/users/CajonListaNegra";
 import { TablaListaNegra } from "@/components/users/TablaListaNegra";
@@ -29,10 +31,15 @@ import { ImportUsersDialog } from "@/components/ImportUsersDialog";
 import { SyncToDevicesDialog } from "@/components/SyncToDevicesDialog";
 import { cn } from "@/lib/utils";
 import { TablaUsuarios } from "@/components/users/TablaUsuarios";
+import { TablaProveedores, ORIGEN } from "@/components/users/TablaProveedores";
+import { CajonLote } from "@/components/lotes/CajonLote";
+import { FormServicio } from "@/components/administraciones/FormServicio";
+import { serviciosReunidos } from "@/app/actions/proveedores";
+import { contarProveedores, filtrarProveedores, reunirProveedores, type FiltroOrigen, type ProveedorReunido, type ServicioDeAdmCrudo, type ServicioDeLoteCrudo } from "@/lib/proveedores-reunidos";
 import { Filtros } from "@/components/ui/filtros";
 import {
-    PESTANIAS, pestaniaDeRol, normalizarComportamiento, COMPORTAMIENTO_DEFECTO, SIN_IDENTIFICAR,
-    type ClavePestania, type ClaveComportamiento, type Comportamiento, type Interruptores,
+    PESTANIAS, pestaniaDeRol, normalizarComportamiento, COMPORTAMIENTO_DEFECTO, SIN_IDENTIFICAR, esPestaniaDeFichas, NIVEL_DE_PESTANIA, estadoRevision,
+    type NivelListaNegra, type ClavePestania, type ClaveComportamiento, type Comportamiento, type Interruptores,
 } from "@/lib/padron";
 
 interface UserWithRelations {
@@ -71,7 +78,7 @@ const PAGINA = 40;
 /** El ícono de cada pestaña: se reconoce de un vistazo antes de leer. La lista negra lleva el de
  *  prohibido, el mismo que la alerta máxima en la tabla y en el cajón. */
 const ICONO_PESTANIA: Record<ClavePestania, React.ComponentType<{ size?: number; className?: string }>> = {
-    residentes: Home, personal: Briefcase, proveedores: Truck, visitas: DoorOpen, listanegra: Ban,
+    residentes: Home, personal: Briefcase, proveedores: Truck, visitas: DoorOpen, listanegra: Ban, listaamarilla: Search,
 };
 
 const TAB_DE_URL = (v: string | null): ClavePestania | null => {
@@ -99,20 +106,87 @@ export default function UsersPage() {
 
     // Lista negra
     const [fichas, setFichas] = useState<FichaListaNegra[]>([]);
-    // Sin «En búsqueda» (función de LPR, apagada en San Nicolás): la pestaña es sólo lista negra.
+    // Sin «Lista Amarilla» (función de LPR, apagada en San Nicolás): la pestaña es sólo lista negra.
     const busquedaOn = useFuncion("LPR_BUSQUEDA");
     const fichasLN = useMemo(() => (busquedaOn ? fichas : fichas.filter((f) => f.nivel !== "SEARCH")), [fichas, busquedaOn]);
+    // La Lista Amarilla es una pestaña sólo con su función prendida; sin ella, ni se ofrece.
+    const pestanias = useMemo(() => PESTANIAS.filter((p) => p.clave !== "listaamarilla" || busquedaOn), [busquedaOn]);
     const [cargandoFichas, setCargandoFichas] = useState(true);
     const [errorFichas, setErrorFichas] = useState<string | null>(null);
     const [fichaAbierta, setFichaAbierta] = useState<FichaListaNegra | null>(null);
-    const [altaFicha, setAltaFicha] = useState<{ plate?: string } | null>(null);
+    const [altaFicha, setAltaFicha] = useState<{ plate?: string; nivel?: NivelListaNegra } | null>(null);
     const [filtroEstado, setFiltroEstado] = useState("activas");
-    const [filtroNivel, setFiltroNivel] = useState("todos");
+    // Lista Amarilla: sólo las que hay que volver a mirar (por vencer y vencidas).
+    const [filtroRevision, setFiltroRevision] = useState("todas");
+    // Una ficha que acaba de pasar de la amarilla a la negra: se abre en su pestaña nueva cuando
+    // la lista termina de recargar.
+    const [abrirClave, setAbrirClave] = useState<string | null>(null);
 
     // Cómo se comporta cada pestaña
     const [comportamiento, setComportamiento] = useState<Comportamiento>(normalizarComportamiento(COMPORTAMIENTO_DEFECTO));
     const [guardandoComp, setGuardandoComp] = useState(false);
     const [avisos, setAvisos] = useState<{ activas: number; total: number; canales: string[] } | null>(null);
+
+    /* La invitación al censo de cada residente (pedido de Nico, 21/11): una columna con en qué está
+       y un botón para mandársela a esa persona. Sólo con la función del censo prendida, y sólo si
+       la sesión puede manejarlo — si el servidor dice que no, la columna no se dibuja. */
+    const censoOn = useFuncion("PADRON_CENSO");
+    /* Con la característica Face apagada (25/11) no hay columna Rostro. */
+    const faceOn = useFuncion("FUNC_FACE");
+    const [censo, setCenso] = useState<{ correoListo: boolean; copiaAdmin: string; aSpam: string | null; invitaciones: InvitacionResumen[] } | null>(null);
+    const [enviandoCenso, setEnviandoCenso] = useState<string | null>(null);
+    const { confirmar, elemento: confirmacion } = useConfirmar();
+    const traerCenso = useCallback(() => {
+        fetch("/api/censo/invitaciones?resumen=1", { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null)).then(setCenso).catch(() => setCenso(null));
+    }, []);
+    useEffect(() => { if (censoOn) traerCenso(); }, [censoOn, traerCenso]);
+    const estadoCenso = useMemo(() => buscadorDeCenso(censo?.invitaciones || []), [censo]);
+
+    /** Le manda la invitación a UNA persona. Pregunta antes: un clic de más es un correo a un vecino. */
+    const enviarCenso = useCallback(async (u: { id: string; name: string; email: string | null }) => {
+        if (!censo) return;
+        if (!censo.correoListo) { toast.error({ title: "Falta el servidor de correo", description: "Cargalo en Ajustes › Notificaciones › Canales › Email SMTP, o cargá la casilla de cada administración." }); return; }
+        const ya = estadoCenso(u).que !== "sin-enviar";
+        const ok = await confirmar({
+            titulo: `${ya ? "Volver a enviarle" : "Enviarle"} la invitación del censo a ${u.name}`,
+            descripcion: [
+                `Sale ahora a ${u.email}, desde la casilla de su administración${censo.copiaAdmin ? `, con copia oculta a esa casilla y a ${censo.copiaAdmin}` : ""}.`,
+                ya ? "Es el mismo enlace y la misma clave que ya tiene." : "",
+                censo.aSpam ? `Ojo: ${censo.aSpam} Mirá el aviso en Censo › Invitaciones antes de mandar.` : "",
+            ].filter(Boolean).join(" "),
+            accion: ya ? "Reenviar" : "Enviar", variante: "accion", icono: Send,
+        });
+        if (!ok) return;
+        setEnviandoCenso(u.id);
+        try {
+            const r = await fetch("/api/censo/invitaciones", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ accion: "persona", userId: u.id }) });
+            const j = await r.json().catch(() => null);
+            if (j?.invitacion) setCenso((c) => (c ? { ...c, invitaciones: conInvitacion(c.invitaciones, j.invitacion) } : c));
+            if (!r.ok || !j?.ok) toast.error({ title: "No se pudo enviar", description: j?.error || `El servidor respondió ${r.status}` });
+            else toast.success({ title: "Invitación enviada", description: `A ${j.invitacion?.email || u.email}.` });
+        } catch { toast.error({ title: "No se pudo enviar", description: "No hubo respuesta del servidor." }); }
+        finally { setEnviandoCenso(null); }
+    }, [censo, estadoCenso, confirmar]);
+    const columnaCenso = useMemo(() => (censoOn && censo && pestania === "residentes"
+        ? { de: estadoCenso, alEnviar: enviarCenso, enviando: enviandoCenso } : undefined), [censoOn, censo, pestania, estadoCenso, enviarCenso, enviandoCenso]);
+
+    /* Proveedores, reunidos (28/11, Nico: «ese panel debe juntarlos y distinguirlos»): a las personas
+       del padrón con rol de proveedor se les suman los servicios de las administraciones y los de
+       cada lote. Vienen en una sola consulta aparte; null es «todavía no llegaron». */
+    const [servicios, setServicios] = useState<{ administraciones: ServicioDeAdmCrudo[]; lotes: ServicioDeLoteCrudo[] } | null>(null);
+    const [errorServicios, setErrorServicios] = useState<string | null>(null);
+    const [origenProv, setOrigenProv] = useState<FiltroOrigen>("todos");
+    const [bajasProv, setBajasProv] = useState(false);
+    /** El lote abierto desde un servicio de lote: su cajón de siempre, donde el servicio se corrige. */
+    const [loteAbierto, setLoteAbierto] = useState<string | null>(null);
+    /** El servicio de una administración que se está corrigiendo, con el cajón de Administraciones. */
+    const [servicioAdm, setServicioAdm] = useState<ServicioDeAdmCrudo | null>(null);
+    const cargarServicios = useCallback(() => {
+        setErrorServicios(null);
+        serviciosReunidos().then(setServicios)
+            .catch((e) => { setServicios({ administraciones: [], lotes: [] }); setErrorServicios(e?.message || "No se pudieron traer los servicios de los lotes y las administraciones."); });
+    }, []);
 
     const searchParams = useSearchParams();
     const router = useRouter();
@@ -132,10 +206,10 @@ export default function UsersPage() {
             setSelectedUser(null);
             setIsFormOpen(true);
             router.replace("/admin/users", { scroll: false });
-        } else if (action === "listanegra") {
-            setPestania("listanegra");
-            setAltaFicha({ plate: plateQ ? decodeURIComponent(plateQ).toUpperCase() : undefined });
-            router.replace("/admin/users?tab=listanegra", { scroll: false });
+        } else if (action === "listanegra" || action === "listaamarilla") {
+            setPestania(action);
+            setAltaFicha({ plate: plateQ ? decodeURIComponent(plateQ).toUpperCase() : undefined, nivel: NIVEL_DE_PESTANIA[action] });
+            router.replace(`/admin/users?tab=${action}`, { scroll: false });
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [searchParams]);
@@ -179,6 +253,7 @@ export default function UsersPage() {
     useEffect(() => {
         loadData();
         cargarFichas();
+        cargarServicios();
         fetchSyncMap();
         getComportamientoPadron().then(setComportamiento).catch(() => { /* queda el defecto, que es lo que el monitor ya hace */ });
         getAvisosListaNegra().then(setAvisos).catch(() => setAvisos({ activas: 0, total: 0, canales: [] }));
@@ -198,14 +273,35 @@ export default function UsersPage() {
     };
 
     const tab = PESTANIAS.find((p) => p.clave === pestania)!;
+    // Con la función apagada no hay pestaña amarilla: quien llegó por un enlace viejo cae en la negra.
+    useEffect(() => { if (busquedaOn === false && pestania === "listaamarilla") setPestania("listanegra"); }, [busquedaOn, pestania]);
+
+    /** Los proveedores de las tres fuentes en una lista, y cuántos hay de cada una. */
+    const proveedores = useMemo(() => reunirProveedores(
+        users.filter((u) => pestaniaDeRol(u.role) === "proveedores"), servicios?.administraciones || [], servicios?.lotes || [],
+    ), [users, servicios]);
+    const cuentasProv = useMemo(() => contarProveedores(proveedores), [proveedores]);
+    const proveedoresVistos = useMemo(() => filtrarProveedores(proveedores, { origen: origenProv, bajas: bajasProv, q: searchQuery }), [proveedores, origenProv, bajasProv, searchQuery]);
+    // Sin bajas no hay filtro de «dejaron de venir»: si la última se reactivó, se vuelve a los que vienen.
+    useEffect(() => { if (bajasProv && cuentasProv.bajas === 0) setBajasProv(false); }, [bajasProv, cuentasProv.bajas]);
+
+    /** Abrir una fila de proveedores donde se corrige: la persona, el lote, o el servicio de la administración. */
+    const abrirProveedor = (f: ProveedorReunido) => {
+        if (f.origen === "barrio") { const u = users.find((x) => x.id === f.id); if (u) { setSelectedUser(u); setIsFormOpen(true); } return; }
+        if (f.origen === "lote") { if (f.de) setLoteAbierto(f.de.id); return; }
+        setServicioAdm(servicios?.administraciones.find((x) => x.id === f.id) || null);
+    };
 
     /** Cuántos hay en cada pestaña, para el número de la pestaña. */
     const cuentas = useMemo(() => {
-        const c: Record<ClavePestania, number> = { residentes: 0, personal: 0, proveedores: 0, visitas: 0, listanegra: 0 };
-        for (const u of users) { const k = pestaniaDeRol(u.role); if (k !== "listanegra") c[k]++; }
-        c.listanegra = fichasLN.filter((f) => f.activa).length;
+        const c: Record<ClavePestania, number> = { residentes: 0, personal: 0, proveedores: 0, visitas: 0, listanegra: 0, listaamarilla: 0 };
+        for (const u of users) { const k = pestaniaDeRol(u.role); if (!esPestaniaDeFichas(k)) c[k]++; }
+        // Proveedores cuenta lo que su pestaña muestra: los del padrón más los servicios vigentes.
+        c.proveedores = cuentasProv.todos;
+        // Cada lista cuenta lo suyo: la negra, la alerta máxima; la amarilla, lo que está en seguimiento.
+        for (const f of fichasLN) if (f.activa) c[f.nivel === "SEARCH" ? "listaamarilla" : "listanegra"]++;
         return c;
-    }, [users, fichasLN]);
+    }, [users, fichasLN, cuentasProv.todos]);
 
     /** Las personas de la pestaña, filtradas por la búsqueda, y recién después recortadas. */
     const filtrados = useMemo(() => {
@@ -217,16 +313,29 @@ export default function UsersPage() {
     }, [users, searchQuery, pestania]);
     const aMostrar = filtrados.slice(0, aLaVista);
     const hayMas = aLaVista < filtrados.length;
-    useEffect(() => { setALaVista(PAGINA); }, [searchQuery, pestania]);
+    useEffect(() => { setALaVista(PAGINA); }, [searchQuery, pestania, origenProv, bajasProv]);
 
     const fichasVisibles = useMemo(() => {
         const q = searchQuery.trim().toUpperCase();
+        // El nivel lo decide la pestaña (antes era un filtro adentro de la lista negra).
+        const nivel = esPestaniaDeFichas(pestania) ? NIVEL_DE_PESTANIA[pestania] : null;
         return fichasLN.filter((f) =>
             (filtroEstado === "todas" || (filtroEstado === "activas" ? f.activa : !f.activa)) &&
-            (filtroNivel === "todos" || f.nivel === filtroNivel) &&
+            (!nivel || f.nivel === nivel) &&
+            (pestania !== "listaamarilla" || filtroRevision === "todas" || (f.activa && estadoRevision(f.revisarEl).estado !== "al-dia")) &&
             (!q || (f.nombre || SIN_IDENTIFICAR).toUpperCase().includes(q) || (f.motivo || "").toUpperCase().includes(q)
                 || f.matriculas.some((m) => m.includes(q.replace(/[^A-Z0-9]/g, ""))) || (f.cargo || "").toUpperCase().includes(q)));
-    }, [fichasLN, searchQuery, filtroEstado, filtroNivel]);
+    }, [fichasLN, searchQuery, filtroEstado, filtroRevision, pestania]);
+
+    /** Cuántas amarillas activas hay para revisar: el número que acompaña al filtro. */
+    const paraRevisar = useMemo(() => fichasLN.filter((f) => f.nivel === "SEARCH" && f.activa && estadoRevision(f.revisarEl).estado !== "al-dia").length, [fichasLN]);
+    useEffect(() => {
+        if (!abrirClave) return;
+        // Hasta que la lista recargue, la ficha sigue figurando amarilla: se espera a verla negra,
+        // o se abriría con los datos viejos.
+        const f = fichas.find((x) => x.clave === abrirClave && x.nivel === "BLACKLISTED");
+        if (f) { setFichaAbierta(f); setAbrirClave(null); }
+    }, [fichas, abrirClave]);
 
     const elegirPestania = (k: ClavePestania) => {
         setPestania(k);
@@ -234,7 +343,7 @@ export default function UsersPage() {
     };
 
     const nuevo = () => {
-        if (pestania === "listanegra") { setAltaFicha({}); return; }
+        if (esPestaniaDeFichas(pestania)) { setAltaFicha({ nivel: NIVEL_DE_PESTANIA[pestania] }); return; }
         setSelectedUser(null); setIsFormOpen(true);
     };
 
@@ -282,22 +391,27 @@ export default function UsersPage() {
                 {/* Las pestañas: una por clase. La pastilla es elección, el número cuántos hay. */}
                 <div className="px-8 pt-4 shrink-0 flex flex-col gap-3">
                     <div className="inline-flex self-start rounded-full border border-border bg-card p-0.5 flex-wrap">
-                        {PESTANIAS.map((p) => {
+                        {pestanias.map((p) => {
                             const Ic = ICONO_PESTANIA[p.clave];
                             const activa = pestania === p.clave;
                             // La lista negra se distingue de las demás aunque no esté elegida: fondo
                             // rojo suave siempre, rojo pleno cuando es la abierta. Es estado (mal),
                             // no acción, así que va con el tono y no con el azul.
+                            // La amarilla, igual pero en ámbar: es el mismo gesto con otro significado
+                            // (en seguimiento, no prohibido), y el color es lo que las separa de lejos.
                             const negra = p.clave === "listanegra";
+                            const amarilla = p.clave === "listaamarilla";
                             return (
                                 <button key={p.clave} type="button" onClick={() => elegirPestania(p.clave)} aria-pressed={activa}
                                     className={cn("h-8 px-3.5 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 border border-transparent",
                                         negra ? (activa ? "pleno-mal" : "chip-mal ml-1 hover:brightness-110")
+                                            : amarilla ? (activa ? "pleno-aviso ml-1" : "chip-aviso ml-1 hover:brightness-110")
                                             : activa ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground")}>
                                     <Ic size={13} />
                                     {p.titulo}
                                     <span className={cn("tabular-nums text-[10px] px-1.5 py-0.5 rounded-md",
-                                        negra ? (activa ? "bg-white/20 text-white" : "pleno-mal") : "bg-muted text-muted-foreground")}>
+                                        negra ? (activa ? "bg-white/20 text-white" : "pleno-mal")
+                                            : amarilla ? (activa ? "bg-black/15" : "pleno-aviso") : "bg-muted text-muted-foreground")}>
                                         {cuentas[p.clave]}
                                     </span>
                                 </button>
@@ -309,10 +423,11 @@ export default function UsersPage() {
                 <main className="flex-1 overflow-hidden px-8 py-4 flex flex-col">
                     {/* «Cómo se comporta», en íconos a la derecha de los filtros (17/10, Nico): ni
                         franja arriba ni debajo de la tabla, que ocupaban un renglón entero. */}
-                    {pestania === "listanegra" ? (
+                    {esPestaniaDeFichas(pestania) ? (
                         <TablaListaNegra
                             fichas={fichasVisibles}
-                            conBusqueda={!!busquedaOn}
+                            conBusqueda={false}
+                            amarilla={pestania === "listaamarilla"}
                             cargando={cargandoFichas}
                             error={errorFichas}
                             alReintentar={cargarFichas}
@@ -322,18 +437,55 @@ export default function UsersPage() {
                                     busqueda={searchQuery} alBuscar={setSearchQuery}
                                     placeholder="Nombre, matrícula, motivo o quién cargó"
                                     grupos={[
-                                        ...(busquedaOn ? [{ clave: "nivel", titulo: "Nivel", valor: filtroNivel, alElegir: setFiltroNivel, opciones: [{ valor: "todos", rotulo: "Todos" }, { valor: "BLACKLISTED", rotulo: "Alerta máxima" }, { valor: "SEARCH", rotulo: "En búsqueda" }] }] : []),
                                         { clave: "estado", titulo: "Estado", valor: filtroEstado, alElegir: setFiltroEstado, opciones: [{ valor: "activas", rotulo: "Activas" }, { valor: "baja", rotulo: "Dadas de baja" }, { valor: "todas", rotulo: "Todas" }] },
+                                        ...(pestania === "listaamarilla" ? [{ clave: "revision", titulo: "Revisión", valor: filtroRevision, alElegir: setFiltroRevision, opciones: [{ valor: "todas", rotulo: "Todas" }, { valor: "revisar", rotulo: paraRevisar ? `Para revisar (${paraRevisar})` : "Para revisar" }] }] : []),
                                     ]}
                                     acciones={comportaEnBarra}
                                 />
                             }
+                        />
+                    ) : pestania === "proveedores" ? (
+                        <TablaProveedores
+                            filas={proveedoresVistos.slice(0, aLaVista)}
+                            cargando={(isLoading && users.length === 0) || servicios === null}
+                            error={error || errorServicios}
+                            alReintentar={() => { if (error) { setError(null); loadData(); } cargarServicios(); }}
+                            hayMas={aLaVista < proveedoresVistos.length}
+                            traerMas={() => setALaVista((n) => n + PAGINA)}
+                            alAbrir={abrirProveedor}
+                            barra={
+                                <Filtros
+                                    busqueda={searchQuery} alBuscar={setSearchQuery}
+                                    placeholder="Nombre, servicio, lote, matrícula o contacto"
+                                    grupos={[
+                                        {
+                                            clave: "origen", titulo: "De quién es cada proveedor", valor: origenProv, alElegir: (v) => setOrigenProv(v as FiltroOrigen),
+                                            opciones: [
+                                                { valor: "todos", rotulo: "Todos", icono: Layers, cuenta: bajasProv ? undefined : cuentasProv.todos },
+                                                ...(["barrio", "administracion", "lote"] as const).map((o) => ({ valor: o, rotulo: ORIGEN[o].rotulo, icono: ORIGEN[o].icono, titulo: ORIGEN[o].que, cuenta: bajasProv ? undefined : cuentasProv[o] })),
+                                            ],
+                                        },
+                                        {
+                                            clave: "bajas", titulo: "Los servicios de lote que se dieron de baja quedan en el registro", valor: bajasProv ? "bajas" : "vienen", alElegir: (v) => setBajasProv(v === "bajas"),
+                                            oculto: cuentasProv.bajas === 0,
+                                            opciones: [{ valor: "vienen", rotulo: "Vienen" }, { valor: "bajas", rotulo: "Dejaron de venir", cuenta: cuentasProv.bajas }],
+                                        },
+                                    ]}
+                                    acciones={comportaEnBarra}
+                                />
+                            }
+                            pie={<span className="tabular-nums">
+                                {proveedoresVistos.length} {proveedoresVistos.length === 1 ? "proveedor" : "proveedores"}
+                                {!bajasProv && origenProv === "todos" && !searchQuery.trim() && <> · {cuentasProv.barrio} {ORIGEN.barrio.plural} · {cuentasProv.administracion} {ORIGEN.administracion.plural} · {cuentasProv.lote} {ORIGEN.lote.plural}</>}
+                            </span>}
                         />
                     ) : (
                         <TablaUsuarios
                             titulo={tab.columna}
                             plural={tab.plural}
                             enListaNegra={enListaNegra}
+                            censo={columnaCenso}
+                            sinRostro={faceOn === false}
                             usuarios={aMostrar}
                             cargando={isLoading}
                             error={error}
@@ -347,6 +499,8 @@ export default function UsersPage() {
                     )}
                 </main>
             </div>
+
+            {confirmacion}
 
             <CajonUsuario
                 open={isFormOpen}
@@ -364,13 +518,23 @@ export default function UsersPage() {
                 }}
             />
 
+            {/* Un servicio de lote se corrige en el cajón de su lote, que es donde vive y donde queda el
+                historial; al cerrarlo se vuelve a traer la lista, por si cambió. */}
+            <CajonLote unitId={loteAbierto} alCerrar={() => { setLoteAbierto(null); cargarServicios(); }} />
+            {servicioAdm && (
+                <FormServicio administracionId={servicioAdm.administracion.id} nombreAdm={servicioAdm.administracion.nombre} s={servicioAdm}
+                    alCerrar={() => setServicioAdm(null)} alGuardar={() => { setServicioAdm(null); cargarServicios(); }} />
+            )}
+
             <CajonListaNegra
                 abierta={!!fichaAbierta || !!altaFicha}
                 ficha={fichaAbierta}
                 chapaInicial={altaFicha?.plate}
+                nivelInicial={altaFicha?.nivel}
                 alCerrar={() => { setFichaAbierta(null); setAltaFicha(null); }}
                 alCambiar={() => { cargarFichas(); loadData(); }}
                 alAbrirPersona={abrirPersona}
+                alPasarANegra={(clave) => { setAbrirClave(clave); elegirPestania("listanegra"); }}
             />
 
             <DeleteConfirmDialog

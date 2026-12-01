@@ -42,10 +42,161 @@ model Unit {
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   parentId     String?
+  /// La administracion (etapa / comision) a la que pertenece el lote. En un complejo hecho por
+  /// etapas el mismo codigo de lote se repite: «A 2» existe en las etapas 1-3 y en las 4-5.
+  administracionId String?
+  administracion   Administracion? @relation(fields: [administracionId], references: [id], onDelete: SetNull)
+  /// Como figura en el plano: manzana, solar, unidad dentro del solar (a, b...) y edificio (Proa 1).
+  manzana      String?
+  solar        String?
+  subunidad    String?
+  edificio     String?
+  areaM2       Float?
+  /// Donde esta el lote en el croquis del complejo (25/11): el punto del numero del solar, en pixeles
+  /// de la imagen guardada en Setting PLANO_LOTES. Con la calibracion de esa misma Setting sale su
+  /// latitud y longitud (que va en `coordinates`).
+  planoX       Float?
+  planoY       Float?
+  /// El titular segun la administracion, como texto: «X - Y» es un matrimonio, «X / Y» propietario
+  /// e inquilino. No es una persona del padron: es lo que dice la lista de gastos comunes.
+  titular      String?
+  /// TERRENO (sin construir) | DESARROLLADOR (sin vender) | SIN_TITULAR | null (una casa con su gente)
+  situacion    String?
   parkingSlots ParkingSlot[]
   parent       Unit?         @relation("SubUnits", fields: [parentId], references: [id])
   children     Unit[]        @relation("SubUnits")
   users        User[]
+  vinculos     UserUnidad[]
+  cambios      CambioLote[]
+  servicios    ServicioLote[]
+  estadoVisto  LoteEstado?
+
+  @@index([administracionId])
+}
+
+/// Lo que cambio en un lote: quien vive, con que matriculas entra, que cargo en el censo y que se
+/// le toco desde el panel (pedido de Nico, 21/11: «auditoria de cambios en cada lote; el objetivo
+/// es saber cuando un residente cambia sus matriculas»).
+///
+/// Las altas y bajas de matriculas y de personas NO las escribe cada pantalla que las toca —son
+/// mas de veinte caminos: el panel, el censo, la planilla, WhatsApp, Telegram, la importacion desde
+/// una camara— sino una comparacion: lo que el lote tiene ahora contra lo ultimo que se le vio
+/// (LoteEstado). Asi no hay camino que se escape, y el que se olvide de avisar igual queda anotado,
+/// sin firma, en la pasada de cada minuto. Ver src/lib/lote-auditoria.ts.
+model CambioLote {
+  id      String   @id @default(cuid())
+  unitId  String
+  unit    Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  cuando  DateTime @default(now())
+  /// MATRICULA_ALTA | MATRICULA_BAJA | PERSONA_ALTA | PERSONA_BAJA | CENSO_CARGA | CENSO_APROBADA |
+  /// CENSO_RECHAZADA | CODIGO_CAMBIADO
+  que     String
+  chapa   String?
+  /// De quien es la matricula, o quien entro o salio del lote. Como texto: tiene que seguir
+  /// diciendo quien era aunque a esa persona se la borre del padron.
+  persona String?
+  userId  String?
+  /// Quien hizo el cambio: el operador del panel, o el residente si fue por el censo. Nulo cuando
+  /// lo encontro la pasada automatica y nadie lo firmo.
+  quien   String?
+  /// panel | censo | padron | sistema
+  origen  String   @default("sistema")
+  detalle String?
+
+  @@index([unitId, cuando])
+  @@index([cuando])
+  @@index([chapa])
+}
+
+/// Lo ultimo que se le vio a un lote: su gente y sus matriculas. Es contra lo que se compara para
+/// saber que cambio. No es un dato del lote: es la memoria de la auditoria.
+model LoteEstado {
+  unitId   String   @id
+  unit     Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  /// [{ id, nombre }]
+  personas Json     @default("[]")
+  /// [{ chapa, userId }]
+  chapas   Json     @default("[]")
+  vistoAt  DateTime @default(now())
+}
+
+/// Una administracion del complejo: la comision de un grupo de lotes. San Nicolas se construyo por
+/// etapas y cada una tiene la suya («Etapas 1, 2 y 3», «Etapas 4 y 5», «6ª Etapa», «7ª Etapa»),
+/// con sus contactos, sus referentes y sus servicios contratados.
+model Administracion {
+  id        String   @id @default(cuid())
+  nombre    String   @unique
+  /// La forma corta que va entre parentesis en el nombre de cada lote: «1-3», «4-5», «6ª», «7ª».
+  sigla     String   @unique
+  notas     String?
+  orden     Int      @default(0)
+  /// La cuenta desde la que esta administracion manda los correos a sus lotes (25/11): una casilla de
+  /// Gmail con su clave de aplicacion. Sin cuenta, a sus lotes no se les manda nada.
+  correoCuenta    String?
+  /// Lo que ve quien recibe como remitente: «San Nicolas · 7a Etapa».
+  correoNombre    String?
+  /// La clave de aplicacion de Gmail. Cifrada en la base (lib/cifrado-datos) y nunca vuelve al navegador.
+  correoClave     String?
+  /// La ultima vez que Gmail acepto la cuenta, y lo que contesto la ultima vez que no.
+  correoProbadoAt DateTime?
+  correoError     String?
+  contactos AdministracionContacto[]
+  servicios AdministracionServicio[]
+  unidades  Unit[]
+  espacios  EspacioComun[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Una persona de la administracion: la administradora, el presidente de la comision, un referente.
+model AdministracionContacto {
+  id               String         @id @default(cuid())
+  administracionId String
+  administracion   Administracion @relation(fields: [administracionId], references: [id], onDelete: Cascade)
+  nombre           String
+  /// Texto libre: «Administradora», «Presidente de la comision», «Referente de seguridad».
+  rol              String         @default("")
+  telefono         String?
+  email            String?
+  notas            String?
+  orden            Int            @default(0)
+  createdAt        DateTime       @default(now())
+
+  @@index([administracionId])
+}
+
+/// Un servicio que contrata esa administracion: jardineria, recoleccion, mantenimiento, seguridad.
+model AdministracionServicio {
+  id               String         @id @default(cuid())
+  administracionId String
+  administracion   Administracion @relation(fields: [administracionId], references: [id], onDelete: Cascade)
+  rubro            String
+  proveedor        String?
+  contacto         String?
+  telefono         String?
+  email            String?
+  /// Cuando viene: «lunes y jueves, 8 a 12».
+  horario          String?
+  notas            String?
+  createdAt        DateTime       @default(now())
+
+  @@index([administracionId])
+}
+
+/// Que es una persona de un lote. Una persona puede tener mas de uno (27 de los 490 contactos de
+/// San Nicolas): `User.unitId` sigue siendo su lote principal, y aca estan todos, con el vinculo.
+model UserUnidad {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  unitId    String
+  unit      Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  /// PROPIETARIO | INQUILINO | OCUPANTE | FAMILIA
+  vinculo   String   @default("PROPIETARIO")
+  createdAt DateTime @default(now())
+
+  @@unique([userId, unitId])
+  @@index([unitId])
 }
 
 model User {
@@ -80,6 +231,8 @@ model User {
   credentials     Credential[]
   parkingSlot     ParkingSlot?  @relation(fields: [parkingSlotId], references: [id])
   unit            Unit?         @relation(fields: [unitId], references: [id])
+  /// Todos sus lotes, con el vinculo (propietario, inquilino...). `unitId` es el principal.
+  vinculos        UserUnidad[]
   vehicles        Vehicle[]
   accessGroups    AccessGroup[] @relation("AccessGroupToUser")
   /// Acceso al panel: el rol de la aplicacion (que pantallas puede abrir). `role` sigue
@@ -97,6 +250,11 @@ model User {
   autorizadoCambio DateTime?
   /// Cuenta en los equipos (openspec usuarios-de-equipos): se marca a mano por persona. La clave es
   /// propia (no la del panel, que está con hash) y se guarda cifrada (lib/cifrado-datos).
+  /// El número con el que esta persona está cargada en los lectores (el `employeeNo` de
+  /// Hikvision). Lo escribe la sincronización cuando la empuja a un equipo, y sirve para
+  /// reconocerla después en la base del lector: sin esto, alguien que OmniAccess acaba de cargar
+  /// figuraba como «no está en el padrón» en su propia pantalla.
+  legajoEquipos       String?
   cuentaEquipos       Boolean @default(false)
   claveEquipos        String?
   claveEquiposVersion Int     @default(0)
@@ -222,6 +380,10 @@ model Device {
   brandLogo       String?
   ip              String
   mac             String?
+  /// Lo que «Comprobar» leyó del equipo (26/11): el firmware y cuándo. Antes quedaba sólo en la
+  /// pantalla y se perdía al cerrar la ficha si no se apretaba «Guardar cambios».
+  firmware        String?
+  comprobadoAt    DateTime?
   port            Int?             // NVR: puerto RTSP (554 por defecto)
   httpPort        Int?             // Puerto HTTP/ISAPI del equipo (vacío = 80). Ver lib/host-http
   location        String?
@@ -254,6 +416,10 @@ model Device {
   // del cuadro. Una linea es mejor que una zona para una calle: dispara en el instante
   // del cruce, y un auto estacionado adentro del encuadre deja de importar.
   trackLine       String?
+  /// Carriles, zonas de captura y líneas de cruce de la lectura de OmniVision (26/11,
+  /// lib-geometria-lpr.js). JSON en fracciones del cuadro entero. Null o `activa:false` = la
+  /// compuerta de siempre (trackRoi / trackLine): las dos conviven.
+  lprGeometria    String?
   trackMinConf    Float?
   trackFps        Float?
   // Una camara interior que mira un ACCESO. La camara no tiene ANPR propio (es de
@@ -293,6 +459,8 @@ model Device {
   accessGroups    AccessGroup[]    @relation("AccessGroupToDevice")
   franja          Franja?
   ocupaciones     Ocupacion[]
+  // Con qué se entra a su web desde OmniAccess, cuando no es lo de la ficha (lib/web-equipo-acceso).
+  accesoWeb       AccesoWebEquipo?
   /// Si es un Alarm Hub: cuenta, clave y estado de la central (alarm-receiver.js).
   central         CentralAlarma?
   cuentasLocales  CuentaEquipo[]
@@ -317,7 +485,15 @@ model AccessEvent {
   createdAt     DateTime        @default(now())
   /// La cámara no leyó chapa y OmniVision no vio ningún vehículo en la foto (Relectura SIN_VEHICULO):
   /// un disparo falso. El historial lo oculta por defecto (23/10). Lo marca vision-relectura.js.
+  /// Desde el 30/11 tambien lo lleva el aviso de mas de un vehiculo que la camara aviso dos veces
+  /// (lib-aviso-doble.js; el porque dice de cual es gemelo): es «una captura que no es un vehiculo
+  /// que contar», y se oculta por el mismo camino.
   sinVehiculo   Boolean         @default(false)
+  /// Por qué se decidió (30/11, lib-decision-lpr.js): la regla que decidió, el camino por el que llegó
+  /// la lectura, de quién es la matrícula, lo que dijo la cámara de su lista y qué pasó con la barrera.
+  /// Es un dato, no una frase: la frase se arma al mostrar (src/lib/decision-lpr.ts). Los eventos
+  /// anteriores quedan en null y la ficha dice que no tienen la explicación guardada.
+  porque        Json?
   device        Device?         @relation(fields: [deviceId], references: [id], map: "AccessEvent_deviceId_fkey_v2")
   user          User?           @relation(fields: [userId], references: [id], onDelete: Cascade)
   bitacora      Bitacora?
@@ -392,6 +568,97 @@ model HardwareMirror {
   device      Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
 
   @@unique([deviceId, hardwareId])
+}
+
+/// Una correccion por prefijo que el sistema HABRIA hecho, en sombra (28/11): no cambia el evento.
+/// Una lectura con un prefijo imposible o raro, que se parece a UNA matricula conocida. Queda anotada
+/// para que alguien mire la foto y diga si acerto; con eso se decide si la correccion se prende.
+model CorreccionSombra {
+  id          String    @id @default(cuid())
+  /// El AccessEvent de la lectura. Sin clave foranea: el historial se depura y esto es una medicion.
+  eventoId    String    @unique
+  cuando      DateTime
+  deviceId    String?
+  leida       String
+  sugerida    String
+  /// La distancia entre las dos (lib/chapas-parecidas): 0,35 una confusion tipica; 1 una letra cualquiera.
+  costo       Float
+  /// sin-departamento | prefijo-raro | formato-extranjero
+  motivo      String
+  /// La sugerida es una matricula del padron (si no, es una que se leyo varias veces).
+  padron      Boolean   @default(false)
+  /// Cuantas veces se habia leido la sugerida cuando se anoto.
+  lecturas    Int       @default(0)
+  /// bien | mal | duda: lo que dijo quien miro la foto. Nulo: sin revisar.
+  /// revisadaPor "OmniVision": lo dijo el segundo lector, que releyo la foto (30/11); si no, una persona.
+  veredicto   String?
+  revisadaPor String?
+  revisadaAt  DateTime?
+  /// Lo que leyo OmniVision en la misma foto, copiado de la Relectura cuando se la encuentra (30/11).
+  /// Se copia porque la relectura se borra a los dias (son fotos) y el veredicto tiene que poder
+  /// explicarse despues. Nulo: OmniVision todavia no la miro, o no la miro nunca.
+  omniEstado    String?
+  omniPlate     String?
+  /// De 0 a 1, como en Relectura.
+  omniConfianza Float?
+  createdAt   DateTime  @default(now())
+
+  @@index([cuando])
+  @@index([veredicto, cuando])
+}
+
+/// Con qué se entra a la web de un equipo desde OmniAccess (lib/web-equipo, 30/11). Nico: «en abrir
+/// la web debo poder indicar el puerto, y debe recordar todos los datos de acceso web».
+/// Es aparte de la ficha a propósito: la ficha es con lo que OmniAccess le lee matrículas y salud, y
+/// la web puede estar en otro puerto (publicado) o entrarse con otro usuario. Lo que acá falta se
+/// toma de la ficha. La clave se guarda como la de la ficha y no vuelve nunca al navegador.
+model AccesoWebEquipo {
+  deviceId  String   @id
+  puerto    Int?
+  usuario   String?
+  clave     String?
+  // Cuando el equipo acepte un ingreso con estos datos, copiarlos a la ficha (usuario, clave y puerto).
+  aFicha    Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+  device    Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+}
+
+/// La salud de lectura de una lectora ANPR, por dia del barrio y por franja (30/11).
+/// Se guarda sumado porque el acuerdo con OmniVision sale de las relecturas, que se borran a los
+/// 7 dias: sin esto no habria base de dos semanas para el aviso ni mes para el informe.
+/// Sin clave foranea al equipo: es una medicion y sobrevive a que se borre la camara.
+model SaludLecturaDia {
+  id             String   @id @default(cuid())
+  deviceId       String
+  /// El dia del barrio, YYYY-MM-DD. La noche de 0 a 6 cuenta para el dia anterior.
+  dia            String
+  /// dia | noche
+  franja         String
+  /// Vehiculos que la lectora aviso (sin los avisos dobles).
+  capturas       Int      @default(0)
+  /// Avisos sin matricula pegados (3 s) a una lectura de la misma camara: es el mismo vehiculo, que
+  /// la camara si leyo. No cuentan como captura ni como sin lectura; se guardan para poder decirlo.
+  dobles         Int      @default(0)
+  /// Las que la camara no leyo (las haya completado despues OmniVision o no).
+  sinLectura     Int      @default(0)
+  /// De las que no leyo, las que completo OmniVision desde la foto.
+  completadas    Int      @default(0)
+  /// Las que la camara leyo y OmniVision releyo segura: solo ahi se puede comparar.
+  comparadas     Int      @default(0)
+  /// De las comparadas, en cuantas leyeron lo mismo.
+  acuerdo        Int      @default(0)
+  /// De las que no coinciden, cuando solo una de las dos es una matricula conocida (padron o leida
+  /// cinco veces): cuantas veces la equivocada fue la camara, y cuantas OmniVision.
+  fallaCamara    Int      @default(0)
+  fallaOmni      Int      @default(0)
+  corregidasMano Int      @default(0)
+  corregidasOmni Int      @default(0)
+  confianzaSuma  Int      @default(0)
+  confianzaN     Int      @default(0)
+  updatedAt      DateTime @updatedAt
+
+  @@unique([deviceId, dia, franja])
+  @@index([dia])
 }
 
 model Setting {
@@ -546,6 +813,9 @@ enum DeviceType {
   QUEUE_COUNTER
   /// Central de alarma que reporta por SIA DC-09 (alarm-receiver.js). Ver model CentralAlarma.
   ALARM_HUB
+  /// Rastreador GPS de un vehiculo o de una persona (pedido 17/11). Por ahora se da de alta y se
+  /// agrupa como los demas equipos; no consume ningun flujo ni se le pide nada a la red.
+  GPS
 }
 
 enum DeviceBrand {
@@ -581,6 +851,9 @@ enum DoorStatus {
 enum DeviceDirection {
   ENTRY
   EXIT
+  /// Camara LPR de adentro (seguimiento, 26/11): sus lecturas quedan registradas pero no cuentan
+  /// como entrada ni como salida (aforo, quien esta adentro, visitas).
+  INTERIOR
 }
 
 enum AccessDecision {
@@ -787,10 +1060,33 @@ model PlateWatch {
   /// La ficha de la pestaña Lista negra a la que pertenece: las matriculas de una misma ficha
   /// (una persona, o un vehiculo sin identificar) comparten este id. Null = entrada suelta.
   ficha         String?
+  /// Lista Amarilla: cuando hay que volver a mirar si sigue valiendo la pena seguirla. Vencer
+  /// NO da de baja ni apaga el aviso: es un recordatorio para quien administra (el estado se
+  /// calcula al leer, lib/padron › estadoRevision). Null en lista negra y en VIP.
+  revisarEl     DateTime?
 
   @@index([userId])
   @@index([active, category])
   @@index([ficha])
+}
+
+/// La bitacora de una ficha de la Lista Amarilla: lo que se fue sabiendo y lo que se hizo con
+/// ella, en orden. Un asiento no se corrige ni se borra: se agrega otro.
+/// `fichaClave` es la clave de la ficha en pantalla (f:<id> | p:<filaId> | u:<userId>). Guardar
+/// una matricula suelta desde la pestana la convierte en ficha y le CAMBIA la clave: ese es el
+/// unico lugar donde los asientos se mudan (actions/padron › guardarFichaListaNegra).
+model NotaVigilancia {
+  id         String   @id @default(cuid())
+  fichaClave String
+  // NOTA (la escribe el operador) | ALTA | RENOVACION | NIVEL | BAJA | REACTIVACION
+  tipo       String   @default("NOTA")
+  texto      String
+  /// Nombre del operador o numero de WhatsApp: el mismo texto que PlateWatch.createdBy. No es
+  /// una relacion porque quien carga por el bot no es un usuario del panel.
+  autor      String?
+  createdAt  DateTime @default(now())
+
+  @@index([fichaClave, createdAt])
 }
 
 /// Avistamiento de una matricula en una camara, con la posicion de esa camara
@@ -835,6 +1131,11 @@ model PlateSighting {
   // Si la estadia ya se cerro (el vehiculo se fue). Un auto que se va no genera ninguna
   // lectura: se nota por ausencia, y lo cierra el barrendero.
   estCerrada Boolean   @default(false)
+
+  /// Los votos de la chapa de una estadia: { "SDH1707": { n: lecturas, c: confianza acumulada } }.
+  /// La fila lleva la mas leida (src/lib/votos-chapa.ts); antes llevaba la de "mejor confianza",
+  /// que con la confianza siempre en el mismo techo era la primera en llegar.
+  votos Json?
 
   passId String?
   pass   VehiclePass? @relation(fields: [passId], references: [id], onDelete: SetNull)
@@ -993,6 +1294,8 @@ model Ocupacion {
   plate      String?
   plateConf  Float?
   sightingId String?
+  /// Los votos de la chapa del ocupante, igual que PlateSighting.votos (src/lib/votos-chapa.ts).
+  votos      Json?
 
   desde   DateTime
   hasta   DateTime
@@ -1239,6 +1542,68 @@ model AccionSistema {
   @@index([cuando])
 }
 
+/// Una persona vista por su cara (modo face, lib-rostros.js). Nace sola la primera vez que una cara
+/// nítida no se parece a ninguna conocida; cada vez que vuelve a aparecer se le suma. Mientras nadie
+/// la registra es anónima («R-0042») y se olvida sola a los FACE_ANONIMOS_DIAS sin verla.
+model Rostro {
+  id           String   @id @default(cuid())
+  /// El número corto con el que se la nombra en pantalla: R-0042.
+  numero       Int      @unique @default(autoincrement())
+  /// Cómo se llama esta identidad en el motor (CompreFace): «rostro-<id>» si nació sola, o el
+  /// nombre de la persona si se enroló a mano en el padrón.
+  sujeto       String   @unique
+  /// La persona del padrón, cuando alguien dijo quién es. Sin relación a propósito: borrar a la
+  /// persona no borra lo visto, la identidad vuelve a ser anónima (se limpia al leer).
+  userId       String?
+  /// Un nombre puesto a mano sin crear una persona («el del reparto de agua»).
+  apodo        String?
+  /// La mejor cara, en el bucket de visión (rostros/<id>.jpg): no vence con la retención.
+  foto         String?
+  /// Alto de la cara de esa foto, en px: con qué calidad se la conoce.
+  calidad      Int      @default(0)
+  primeraVez   DateTime
+  ultimaVez    DateTime
+  /// Visitas: verla de nuevo dentro de los 10 minutos es la misma visita.
+  veces        Int      @default(1)
+  /// El nombre de la cámara que la vio por última vez.
+  ultimaCamara String?
+  /// Cuántas caras suyas tiene el motor para compararla.
+  ejemplos     Int      @default(1)
+  /// La identidad a la que se pareció al nacer sin llegar al umbral: la sugerencia de unirlas.
+  parecidaA    String?
+  parecido     Float?
+  /// Alguien miró la sugerencia y dijo que no son la misma: no se vuelve a ofrecer.
+  noEs         String[] @default([])
+  createdAt    DateTime @default(now())
+  pasadas      RostroPasada[]
+
+  @@index([ultimaVez])
+  @@index([userId])
+}
+
+/// Cada vez que una cámara vio a un Rostro. Varias seguidas hacen una visita (Rostro.veces).
+model RostroPasada {
+  id        String   @id @default(cuid())
+  rostroId  String
+  rostro    Rostro   @relation(fields: [rostroId], references: [id], onDelete: Cascade)
+  deviceId  String?
+  camara    String?
+  cuando    DateTime
+  /// Cuánto se pareció a la identidad. Null en la pasada que la fundó.
+  similitud Float?
+  /// Alto de la cara en px y confianza de la detección, para volver a medir los umbrales.
+  px        Int?
+  prob      Float?
+  /// El recorte de la cara y el cuadro de esa pasada: viven lo que la retención de detecciones.
+  cara      String?
+  cuadro    String?
+  /// El acceso FACE que se escribió por esta pasada.
+  eventoId  String?
+
+  @@index([rostroId, cuando])
+  @@index([cuando])
+}
+
 /// Lo que vio el detector de objetos (omni-vision) en el registro de detecciones: UNA fila por
 /// pista de seguimiento, no por cuadro. Una persona que cruza la cámara en 12 s es una fila con
 /// su mejor recorte, el cuadro de ese momento, sus atributos y su recorrido; contarla doce veces
@@ -1271,6 +1636,11 @@ model ObjetoVisto {
   /// Texto que omni-vision leyó en el vehículo (rotulado): [{texto, confianza, tipo}]. La empresa
   /// se cruza con el catálogo al mostrarlo.
   textos     Json?
+  /// Una persona dijo que esta detección está mal (no era eso). Sale del registro y de la
+  /// búsqueda, pero la fila queda hasta que la venza la retención: se puede deshacer y contar.
+  falsa      Boolean  @default(false)
+  falsaPor   String?
+  falsaAt    DateTime?
   createdAt  DateTime @default(now())
 
   huella     HuellaObjeto?
@@ -1416,12 +1786,18 @@ model MuestraZona {
   fuente        String
   /// Lo que omni-vision ve en el recorte (siluetas y nombres), para mostrarlo al etiquetar
   analisis      Json?
+  /// La foto del conjunto de entrenamiento de objetos de la que salio esta muestra, si no la tomo
+  /// el worker (pedido 16/11: las fotos disparadas de un lado sirven del otro). Sin relacion: la
+  /// foto se puede borrar y la muestra ya no depende de ella. El unico por zona evita traer dos
+  /// veces la misma foto.
+  fotoId        String?
   /// "pos" | "neg" | null (sin etiquetar). Las etiquetadas no vencen.
   etiqueta      String?
   etiquetadoPor String?
   etiquetadoAt  DateTime?
   createdAt     DateTime       @default(now())
 
+  @@unique([zonaId, fotoId])
   @@index([zonaId, createdAt])
   @@index([zonaId, etiqueta])
 }
@@ -1434,6 +1810,12 @@ model ClasePropia {
   nombre      String
   /// Cómo reconocerla, para quien dibuja: qué entra en el recuadro y qué no.
   descripcion String?
+  /// El ícono al lado del nombre en el vivo: una clave de ICONOS_CLASE (lib/detector-propio),
+  /// «img:<url>» si se subió una imagen, o null = el de siempre.
+  icono       String?
+  /// Desde qué confianza (0-1) se DIBUJA en el vivo y la grabación. Sólo pantalla: las reglas y
+  /// el registro siguen con el umbral medido del modelo.
+  umbralPantalla Float @default(0.59)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }
@@ -1447,7 +1829,8 @@ model FotoEntrenamiento {
   clave     String
   ancho     Int
   alto      Int
-  /// CAMARA (cuadro HD tomado desde la pantalla) | SUBIDA | REGISTRO (cuadro del registro de detecciones)
+  /// CAMARA (cuadro HD tomado desde la pantalla) | SUBIDA | REGISTRO (cuadro del registro de
+  /// detecciones) | ZONA (recorte de una muestra de una analitica entrenable)
   origen    String
   deviceId  String?
   /// [{ clase: ClasePropia.id, caja: [x1, y1, x2, y2] normalizada 0-1 }]
@@ -1455,10 +1838,48 @@ model FotoEntrenamiento {
   /// La miró una persona y dibujó todo lo que había (o dijo que no había nada).
   revisada  Boolean  @default(false)
   revisadaPor String?
+  /// La muestra de una analitica entrenable de la que salio esta foto (MuestraZona.id), si vino
+  /// de ahi. Unico: mandar dos veces la misma muestra no deja dos fotas iguales en el conjunto.
+  muestraId String?  @unique
+  /// La programación de capturas que la tomó (CapturaProgramada.id), o null si entró a mano.
+  /// Sin relación: borrar la programación no borra sus fotos, y la marca queda.
+  programaId String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([revisada, createdAt])
+  @@index([programaId, revisada])
+}
+
+/// Una programación de capturas para el conjunto de entrenamiento (openspec
+/// capturas-programadas-entrenamiento): cada `cadaMin` minutos, una foto de cada cámara, que entra
+/// a «Sin dibujar» si la escena cambió. El reloj es vision-capturas.js; la foto la toma la aplicación.
+model CapturaProgramada {
+  id        String    @id @default(cuid())
+  nombre    String
+  /// Ids de equipo o de canal de grabador («nvrch-<nvr>-<ch>»), como FotoEntrenamiento.deviceId
+  camaras   String[]
+  cadaMin   Int       @default(30)
+  /// { desde: "HH:MM", hasta: "HH:MM" } o null = todo el día. Hora de Uruguay.
+  horario   Json?
+  /// Cuántas fotos toma como mucho. Cuenta las tomadas, no las que quedan: descartar no devuelve cupo.
+  tope      Int       @default(200)
+  hasta     DateTime?
+  activa    Boolean   @default(true)
+  /// «Tomar ahora»: el reloj la toma en su próxima pasada, sin esperar a `proximaAt`
+  forzarAt  DateTime?
+  proximaAt DateTime  @default(now())
+  guardadas Int       @default(0)
+  salteadas Int       @default(0)
+  /// Lo que escribe la vuelta: { enVueltaDesde, camaras: { [id]: { huella, ultimaAt, guardadas, salteadas, fallos, error, errorDesde, dif } } }
+  estado    Json      @default("{}")
+  /// Por qué terminó: "tope" | "fecha"; null mientras sigue
+  terminada String?
+  creadaPor String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([activa, proximaAt])
 }
 
 /// Un entrenamiento del detector propio. Lo corre scripts/entrenador.js (pm2) en el contenedor
@@ -1755,4 +2176,506 @@ model ConsultaMinInterior {
   quien     String?
 
   @@index([matricula, creadoEn])
+}
+
+/// Un clip pedido con «Grabar» en el vivo. Es la tarea (en cola → armando → listo o falló) y, cuando
+/// termina, el clip: se arma en el servidor aunque se cierre la pestaña (src/lib/clips-grabados.ts).
+model ClipGrabado {
+  id        String    @id @default(cuid())
+  /// Quién lo pidió (el `sub` de la sesión) y cómo se llama, para mostrarlo.
+  usuarioId String
+  usuario   String?
+  /// en-cola | esperando | trayendo | uniendo | editando | guardando | listo | fallo
+  estado    String    @default("en-cola")
+  /// Por dónde va: { tramo, de, proximo (ms: cuándo se le vuelve a pedir al grabador) }
+  avance    Json?
+  /// [{ deviceId?, nvrId?, ch?, desde, hasta, nombre? }], en milisegundos: con esto se puede rehacer.
+  tramos    Json
+  rotulo    String?
+  /// Listo: el archivo (carpeta de clips, vive minutos), su copia en el almacén y la portada.
+  nombre    String?
+  guardado  String?
+  foto      String?
+  segundos  Int?
+  camaras   Int?
+  salteados Int?
+  /// Falló: por qué.
+  motivo    String?
+  /// Late mientras alguien lo arma. Si deja de latir (se reinició la web), se retoma.
+  latido    DateTime?
+  intentos  Int       @default(0)
+  /// Quitado de la bandeja por quien lo pidió. El clip sigue en el almacén.
+  oculto    Boolean   @default(false)
+  creado    DateTime  @default(now())
+  terminado DateTime?
+
+  @@index([usuarioId, creado])
+  @@index([estado, latido])
+}
+
+/// Una carga del censo del barrio: lo que manda un residente desde el QR (src/lib/registro-padron.ts).
+/// NO es padron: es una solicitud. Entra por una URL publica y sin sesion, asi que nada de esto
+/// toca al padron hasta que alguien la aprueba desde el panel.
+/// Una invitacion al censo: un lote, su correo y su clave. La administracion carga la planilla,
+/// el sistema manda un correo por lote con copia a la administracion, y esa copia es la prueba
+/// de que el registro se mando (pedido de Nico, 18/11, para San Nicolas).
+model InvitacionCenso {
+  id         String    @id @default(cuid())
+  /// Por si manana hay mas de un barrio con su propio censo. Vacio = el unico de esta instalacion.
+  sitio      String    @default("")
+  /// El lote como se lee («F 5 (4-5)»); si la persona tiene varios, todos, separados por coma.
+  lote       String
+  email      String
+  nombre     String    @default("")
+  /// El lote de la invitacion: [{ unitId, nombre, vinculo }]. Desde el 25/11 la invitacion es POR
+  /// LOTE (Nico: «es un codigo por lote, no por cada integrante; cada lote tiene un correo
+  /// principal»): un solo elemento. Antes era por persona, con todos sus lotes.
+  lotes      Json      @default("[]")
+  /// El lote al que pertenece (uno solo; ver `lotes`). Null = invitacion vieja, por persona.
+  unitId     String?
+  /// La persona principal del lote, a quien le llega el correo.
+  userId     String?
+  /// El principal lo eligio alguien a mano en el cajon del lote: la planilla no lo cambia.
+  aMano      Boolean   @default(false)
+  /// La clave que viaja en el enlace y en el correo. Unica: es la que identifica al lote.
+  clave      String    @unique
+  enviadoAt  DateTime?
+  /// La cuenta desde la que salio: la de la administracion de sus lotes (25/11), o la general.
+  enviadoDesde String?
+  /// Cuantas veces se intento mandar y que dijo el servidor de correo la ultima vez.
+  intentos   Int       @default(0)
+  error      String?
+  /// Cuando se uso para cargar. Una invitacion usada no se bloquea: el lote puede corregir.
+  usadoAt    DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  /// Los demas residentes del lote a quienes tambien se les manda ESTE codigo (25/11).
+  copias     CopiaCenso[]
+
+  @@unique([sitio, unitId])
+  @@index([sitio, email])
+  @@index([enviadoAt])
+}
+
+/// El codigo del lote, mandado a otro residente del mismo lote (25/11). Nico: «necesito que se
+/// envie el correo del censo a todos los residentes, no a uno por lote, con el mismo esquema».
+/// El codigo es el del lote (el de la invitacion); esta fila es solo el envio a otra persona, con
+/// su propio estado, y el enlace la nombra (?de=<id>) para saber quien cargo.
+model CopiaCenso {
+  id           String          @id @default(cuid())
+  invitacionId String
+  invitacion   InvitacionCenso @relation(fields: [invitacionId], references: [id], onDelete: Cascade)
+  /// La persona del padron a quien le llega.
+  userId       String?
+  email        String
+  nombre       String          @default("")
+  enviadoAt    DateTime?
+  /// La casilla desde la que salio (la de la administracion del lote, o la general).
+  enviadoDesde String?
+  intentos     Int             @default(0)
+  error        String?
+  /// Cuando cargo el censo entrando por su enlace.
+  usadoAt      DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@unique([invitacionId, email])
+  @@index([enviadoAt])
+}
+
+model SolicitudPadron {
+  id         String    @id @default(cuid())
+  /// Por si manana hay mas de un barrio con su propio QR. Vacio = el unico de esta instalacion.
+  sitio      String    @default("")
+  lote       String
+  apellido   String
+  nombre     String    @default("")
+  /// PROPIETARIO | INQUILINO
+  tenencia   String    @default("PROPIETARIO")
+  /// Solo digitos y con el pais, como lo manda WhatsApp (598...). Es el unico dato por el que se
+  /// le puede volver a hablar al residente.
+  telefono   String
+  email      String    @default("")
+  /// [{ chapa, tipo: PROPIO|FAMILIAR|PROVEEDOR, marca?, color?, quien? }]
+  vehiculos  Json      @default("[]")
+  /// [{ tipo: JARDINERO|PISCINERO|LIMPIEZA|OTRO, nombre?, dias[], desde?, hasta?, chapa? }]
+  servicios  Json      @default("[]")
+  comentario String    @default("")
+  /// Donde queda el lote en el mapa, si la persona lo marco (GPS del telefono o un punto elegido
+  /// a mano). Opcional: el censo nunca obliga a dar ubicacion, y una carga sin punto vale igual.
+  lat        Float?
+  lng        Float?
+  /// La clave de la invitacion con la que entro, si el censo pide clave por lote.
+  clave      String?
+  /// El lote del padron para el que es esta carga, cuando lo trae la invitacion. Con lotes que se
+  /// repiten entre etapas, el texto de `lote` solo no alcanza para saber cual es.
+  unitId     String?
+  /// A quien le llego el enlace con el que se cargo (una copia del codigo del lote, 25/11). Sirve
+  /// para saber de quien es la carga cuando el codigo del lote lo tienen varios.
+  paraUserId String?
+  /// pendiente | aprobada | rechazada
+  estado     String    @default("pendiente")
+  revisadaPor String?
+  revisadaAt DateTime?
+  /// Por que se rechazo, o que se cambio al aprobar.
+  nota       String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([estado, createdAt])
+  @@index([lote])
+}
+
+/// Un rastreador GPS que se conecto a gps-receiver.js. Se crea solo la primera vez que el equipo
+/// se presenta (su login trae el IMEI): asi un rastreador nuevo aparece sin que nadie lo cargue,
+/// y despues se lo ata a un vehiculo. Guarda lo ULTIMO que se supo; el recorrido esta en
+/// GpsPosicion.
+model GpsEquipo {
+  /// El IMEI: es como el equipo se identifica a si mismo en el protocolo.
+  imei         String    @id
+  nombre       String?
+  /// El Device de tipo GPS que lo representa en el arbol de equipos, si lo dieron de alta.
+  deviceId     String?
+  /// El vehiculo del padron que lleva este rastreador, SI esa matricula esta en el padron. Sin
+  /// relacion a proposito: borrar el vehiculo no borra por donde anduvo.
+  vehicleId    String?
+  /// La matricula del vehiculo que lo lleva, sin espacios y en mayusculas. Es del rastreador: no
+  /// hace falta que este en el padron (ahi un vehiculo es siempre de una persona, y una camioneta
+  /// de la empresa no es de ningun residente). De aca la leen el mapa, los reportes y el cruce con
+  /// las camaras.
+  matricula    String?
+  protocolo    String    @default("GT06")
+  lat          Float?
+  lon          Float?
+  velocidad    Int?
+  rumbo        Int?
+  /// La hora de la ultima posicion CON satelites. Null si todavia no mando ninguna.
+  cuando       DateTime?
+  /// Motor encendido (ACC), segun el ultimo latido.
+  encendido    Boolean?
+  /// 0 = sin bateria ... 6 = llena, como lo informa el equipo.
+  bateria      Int?
+  /// 0 = sin senal ... 4 = fuerte.
+  senal        Int?
+  ultimoLatido DateTime?
+  ultimaIp     String?
+  /// El voltaje de la alimentacion que informa el equipo: la bateria DEL VEHICULO.
+  voltaje      Float?
+  /// El ICCID de la SIM que lleva puesta.
+  iccid        String?
+  /// Rastreadores OBD: el numero de chasis que el equipo leyo del vehiculo.
+  vin          String?
+  /// El cuentakilometros que lleva el equipo, en metros.
+  odometro     Int?
+  /// Lo ultimo que leyo del motor, con su hora: { rpm, agua, carga, acelerador, ..., cuando }.
+  motor        Json?
+  /// Los codigos de falla que el vehiculo tiene guardados, segun el equipo: { codigos, norma, cuando }.
+  fallas       Json?
+  /// El tanque, para ESTIMAR cuanto queda cuando el vehiculo no informa el nivel: la capacidad en
+  /// litros (la carga una persona) y cuanto llevaba consumido el motor la ultima vez que se lleno.
+  tanqueLitros      Float?
+  tanqueLlenoEn     Float?
+  tanqueLlenoCuando DateTime?
+  /// Como esta configurado el equipo, segun el mismo lo informa en cada posicion (los que lo hacen):
+  /// { andando, detenido, angulo, distancia, velocidad, latido, remolque }.
+  ajustes           Json?
+  /// Con que dibujo se lo ve en el mapa: auto | camion | moto | persona | punto.
+  icono        String?
+  /// El rele del equipo esta accionado (corte de combustible o de alimentacion), segun el latido.
+  cortado      Boolean?
+  /// Desde cuando figura el motor como esta ahora. Un motor "encendido" hace nueve horas en un
+  /// vehiculo que no se movio es un cable ACC mal conectado, no un motor en marcha.
+  encendidoDesde  DateTime?
+  /// Si se aviso que dejo de reportar: el ultimo contacto que se tuvo. Null mientras reporta.
+  sinReporteDesde DateTime?
+  /// De que lado de cada geocerca esta: { <geocercaId>: true|false }. El receptor lo guarda para
+  /// que un reinicio no le haga olvidar donde estaba cada vehiculo.
+  lados           Json?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+/// Una posicion reportada por un rastreador. Una fila por reporte con satelites.
+model GpsPosicion {
+  id        String   @id @default(cuid())
+  imei      String
+  /// La hora que dice el equipo (UTC).
+  cuando    DateTime
+  /// La hora en que llego la trama: si difiere en horas enteras de `cuando`, es el huso del equipo.
+  llego     DateTime @default(now())
+  lat       Float
+  lon       Float
+  velocidad Int
+  rumbo     Int
+  satelites Int
+  encendido Boolean?
+  /// El codigo de alarma si esta posicion vino con una (SOS, corte de alimentacion...).
+  alarma    Int?
+  /// Pocos satelites PARA ESE EQUIPO (cada protocolo trae su minimo): queda guardada y no se usa
+  /// para el mapa, el recorrido, los viajes ni los reportes.
+  pobre     Boolean  @default(false)
+  /// Lo que el rastreador le leyo al motor en ese momento, si es de los que se enchufan al
+  /// conector OBD: { rpm, agua, carga, acelerador, presion, aire, combustible }.
+  motor     Json?
+
+  @@index([imei, cuando])
+}
+
+/// Algo que le paso a un rastreador: una alarma que aviso el equipo (SOS, corte de alimentacion)
+/// o una que se dedujo de lo que manda (bateria del vehiculo baja, se mueve con el motor apagado).
+model GpsEvento {
+  id        String   @id @default(cuid())
+  imei      String
+  /// GPS_SOS | GPS_CORTE | GPS_BATERIA | GPS_MOVIMIENTO | ... (lib-gps-eventos.js)
+  tipo      String
+  cuando    DateTime @default(now())
+  lat       Float?
+  lon       Float?
+  /// Lo que hace falta para entenderlo sin ir a buscar: «11,6 V», «32 km/h».
+  detalle   String?
+  /// Cuando llego la noticia. `cuando` es la hora en que PASO segun el equipo: si el rastreador
+  /// estuvo sin senal, las dos pueden diferir en varios minutos.
+  llego     DateTime @default(now())
+  /// Segundos de demora entre que paso y que llego, si fueron mas de dos minutos. Null = a tiempo.
+  tarde     Int?
+  /// 1 (critica) a 5: si tiene prioridad, es una alarma para la consola del operador
+  /// (lib-gps-eventos.js, PRIORIDAD). Null = queda en el historial del rastreador y nada mas.
+  prioridad Int?
+  /// Donde fue, en palabras, segun las geocercas: «en Base», «a 300 m de Taller».
+  lugar     String?
+
+  @@index([imei, cuando])
+  @@index([cuando])
+}
+
+/// Un comando que se le mando a un rastreador desde el panel, y lo que contesto (23/11). Es el
+/// historial que se ve en Gestion GPS: quien le cambio el intervalo, cuando, y que dijo el equipo.
+/// Se guarda tambien lo que NO se mando (la regla del rele lo freno, el equipo no estaba en linea):
+/// un intento de cortar un motor que fallo tambien es algo que paso.
+model GpsComando {
+  id        String   @id @default(cuid())
+  imei      String
+  /// La clave del catalogo (lib/gps-comandos): estado | reporte.intervalo | rele.accionar ...
+  clave     String
+  /// El texto que viajo al equipo, tal cual: "TIMER,10,10#".
+  texto     String
+  /// El equipo contesto. No dice que haya aceptado: eso lo dice `respuesta`.
+  ok        Boolean
+  /// Lo que contesto el equipo, textual. Si no se mando o no contesto, el motivo.
+  respuesta String?
+  /// Como quedo: la respuesta a la consulta que se le hace despues de una escritura.
+  quedo     String?
+  /// Quien lo mando.
+  quien     String
+  cuando    DateTime @default(now())
+
+  @@index([imei, cuando])
+}
+
+/// Un enlace para que alguien de afuera vea por donde va UN rastreador, por un rato (22/11). Quien
+/// lo abre no tiene sesion: el token es todo lo que lo autoriza, y por eso vence solo, se puede
+/// cortar antes, y muestra nada mas que ese vehiculo desde que se compartio. Nunca el historial
+/// de antes ni los demas rastreadores.
+model GpsCompartido {
+  id          String    @id @default(cuid())
+  /// Lo que viaja en la direccion (/seguir/<token>). Al azar y largo: no se puede adivinar.
+  token       String    @unique
+  imei        String
+  /// Como se le presenta a quien lo abre: «Camioneta 3». No el IMEI ni la matricula, salvo que
+  /// quien comparte los escriba.
+  nombre      String
+  venceAt     DateTime
+  /// Si ademas del punto se ve el camino hecho desde que se compartio.
+  conRecorrido Boolean  @default(true)
+  creadoPor   String
+  revocadoAt  DateTime?
+  vistas      Int       @default(0)
+  ultimaVista DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([imei])
+}
+
+/// Una direccion ya averiguada: que calle hay en un punto del mapa (23/11). Se guarda para no
+/// volver a preguntarle al servicio de direcciones por el mismo lugar: un vehiculo vuelve todos
+/// los dias a los mismos sitios, y un reporte de un mes pregunta por miles de puntos.
+/// `texto` vacio quiere decir que se pregunto y no hay nada que decir (agua, campo sin caminos):
+/// tambien se guarda, para no insistir.
+model GeoDireccion {
+  /// El punto, redondeado a cuatro decimales (unos once metros): "-34.8893,-56.1440".
+  clave     String   @id
+  texto     String
+  calle     String?
+  barrio    String?
+  ciudad    String?
+  createdAt DateTime @default(now())
+}
+
+/// Una zona sobre el mapa para los rastreadores GPS: avisa cuando uno entra o sale. Es un circulo
+/// (centro y radio) o, con `puntos`, una zona de forma libre. El receptor las vuelve a leer cada
+/// medio minuto. La cuenta de que es «adentro» esta en lib-gps-geocercas.js.
+model GpsGeocerca {
+  id        String   @id @default(cuid())
+  nombre    String
+  lat       Float
+  lon       Float
+  /// Radio en metros.
+  radio     Int
+  /// A que rastreadores les vale (IMEI). Vacio = a todos.
+  imeis     String[] @default([])
+  /// Zona de forma libre: los vertices [[lat, lon], ...]. Null = circulo. Cuando hay vertices,
+  /// lat/lon/radio guardan el circulo que los contiene (para encuadrar y rotular).
+  puntos    Json?
+  /// Cuando vigila: { dias: [0..6] (0 = domingo), desde: "HH:MM", hasta: "HH:MM" }. Null = siempre.
+  horario   Json?
+  /// Que cruce avisa: ambos | entra | sale.
+  avisa     String   @default("ambos")
+  activa    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Un espacio comun: el SUM, la piscina, una cancha, los parrilleros, un parque (25/11). Nico: «agrega
+/// una tab SUM y otra Espacios comunes, desarrollalas premium». De una administracion, o del complejo
+/// entero si administracionId es null.
+model EspacioComun {
+  id               String          @id @default(cuid())
+  administracionId String?
+  administracion   Administracion? @relation(fields: [administracionId], references: [id], onDelete: SetNull)
+  /// SUM | PISCINA | CANCHA | PARRILLERO | GIMNASIO | PARQUE | OTRO
+  tipo             String          @default("OTRO")
+  nombre           String
+  descripcion      String?
+  capacidad        Int?
+  /// Cuando se puede usar, como se dice: «Todos los dias de 9 a 23».
+  horario          String?
+  /// El reglamento entero, en texto.
+  reglamento       String?
+  /// Lo que hay adentro: «40 sillas, 8 mesas, parrilla, heladera».
+  inventario       String?
+  responsable      String?
+  /// Se reserva por turnos (el SUM, la cancha, un parrillero). La piscina o el parque, no.
+  reservable       Boolean         @default(false)
+  /// ABIERTO | CERRADO | MANTENIMIENTO, con una nota para la guardia.
+  estado           String          @default("ABIERTO")
+  estadoNota       String?
+  estadoAt         DateTime?
+  estadoPor        String?
+  orden            Int             @default(0)
+  reservas         ReservaEspacio[]
+  tareas           TareaEspacio[]
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@index([administracionId])
+}
+
+/// Un turno reservado de un espacio comun. Lo carga la administracion desde el panel (25/11).
+model ReservaEspacio {
+  id          String       @id @default(cuid())
+  espacioId   String
+  espacio     EspacioComun @relation(fields: [espacioId], references: [id], onDelete: Cascade)
+  /// El lote que reserva (si es de uno) y como se lee.
+  unitId      String?
+  lote        String       @default("")
+  responsable String
+  telefono    String?
+  motivo      String?
+  invitados   Int?
+  inicio      DateTime
+  fin         DateTime
+  /// PEDIDA | CONFIRMADA | CANCELADA
+  estado      String       @default("CONFIRMADA")
+  nota        String?
+  creadaPor   String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([espacioId, inicio])
+}
+
+/// Mantenimiento, limpieza, una reparacion o un reclamo de un espacio comun (25/11).
+model TareaEspacio {
+  id          String       @id @default(cuid())
+  espacioId   String
+  espacio     EspacioComun @relation(fields: [espacioId], references: [id], onDelete: Cascade)
+  titulo      String
+  detalle     String?
+  /// MANTENIMIENTO | LIMPIEZA | REPARACION | RECLAMO
+  tipo        String       @default("MANTENIMIENTO")
+  /// NORMAL | URGENTE
+  prioridad   String       @default("NORMAL")
+  responsable String?
+  vence       DateTime?
+  /// PENDIENTE | EN_CURSO | HECHA
+  estado      String       @default("PENDIENTE")
+  hechaAt     DateTime?
+  creadaPor   String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([espacioId, estado])
+}
+
+/// Lo que pide un residente desde su portal (26/11): sumar o sacar una matricula. No toca el padron
+/// hasta que la administracion lo aprueba, en la bandeja del censo (un formulario en internet no abre
+/// un porton solo).
+model PedidoResidente {
+  id          String    @id @default(cuid())
+  userId      String
+  unitId      String?
+  /// MATRICULA_ALTA | MATRICULA_BAJA
+  tipo        String
+  chapa       String?
+  /// Lo que acompana el pedido: tipo de vehiculo, marca, color, de quien es.
+  detalle     Json      @default("{}")
+  nota        String?
+  /// PENDIENTE | APROBADO | RECHAZADO
+  estado      String    @default("PENDIENTE")
+  resueltoPor String?
+  resueltoAt  DateTime?
+  motivo      String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([estado, createdAt])
+  @@index([userId])
+}
+
+/// Un proveedor de servicio de un lote: su jardinero, su piscinero, la limpieza (26/11). Nico: «cada
+/// lote tiene que tener sus propios servicios, asociados a su lote, para identificar a proveedores de
+/// servicio». Identifica (quien es, que dias viene, en que vehiculo); NO es una autorizacion de entrada.
+model ServicioLote {
+  id        String   @id @default(cuid())
+  unitId    String
+  unit      Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  /// JARDINERO | PISCINERO | LIMPIEZA | OTRO (los del censo)
+  tipo      String   @default("OTRO")
+  /// Quien es: la persona o la empresa.
+  nombre    String   @default("")
+  telefono  String?
+  documento String?
+  /// La matricula con la que viene, si viene en vehiculo.
+  chapa     String?
+  /// Que dias viene: ["lun","jue"]
+  dias      Json     @default("[]")
+  desde     String?
+  hasta     String?
+  notas     String?
+  /// ACTIVO | INACTIVO (dejo de venir; queda en el registro)
+  estado    String   @default("ACTIVO")
+  /// De donde salio: panel | censo | portal
+  origen    String   @default("panel")
+  creadoPor String?
+  /// Entrada habilitada por matricula, solo en sus dias y horario (26/11). La decide el servidor
+  /// (lib-proveedores.js), no la lista blanca de la camara: la camara no sabe de dias ni horas.
+  autorizado    Boolean   @default(false)
+  autorizadoPor String?
+  autorizadoAt  DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([unitId])
+  @@index([chapa])
+  @@index([chapa, autorizado])
 }

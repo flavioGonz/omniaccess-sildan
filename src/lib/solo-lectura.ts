@@ -51,12 +51,43 @@ export function esSoloLectura(ip: string): boolean {
 const POST_DE_LECTURA = [
     /AsynSearchByTextTask/i, /SearchTextTaskStatus/i, /DeleteAsynSearchByTextTask/i, /searchByPic/i, /\/ContentMgmt\/search/i,
     /logSearch/i, /\/test(\?|$)/i, /TestPicSearchBy\w*Channel/i, /SearchEventRuleAndTriggerParams/i, /SearchAcuSeekTarget/i, /\/capabilities/i,
+    /*
+     * Las búsquedas del control de acceso (18/11). En ISAPI se piden por POST porque llevan un
+     * cuerpo con el filtro, pero no cambian nada en el equipo: son la bitácora, las personas, las
+     * tarjetas y los rostros. Sin esta línea, traer la bitácora de un equipo de sólo lectura
+     * fallaba con «este servidor no puede cambiar su configuración», que además de bloquear lo
+     * que corresponde hacer decía algo que no era cierto.
+     */
+    /\/AccessControl\/AcsEvent/i, /\/AccessControl\/\w+\/Search/i, /\/FDLib\/FDSearch/i, /\/FaceDataRecord\/Search/i,
+    /*
+     * La lista de matrículas de una cámara LPR (26/11). Se pide por POST con un filtro y no cambia
+     * nada. Sin esta línea, en un equipo de sólo lectura la lectura fallaba callada y la cámara
+     * figuraba con 0 matrículas: la sincronización proponía «agregar 374» a cámaras que ya las tenían.
+     */
+    /\/Traffic\/channels\/\d+\/searchLPListAudit/i,
 ];
-/** Lo que se deja cambiar igual: el lente (ver arriba). */
-const PERMITIDO = [/\/PTZCtrl\/channels\/\d+\/continuous/i, /\/System\/Video\/inputs\/channels\/\d+\/focus/i, /onepushfoucs/i];
+/**
+ * Lo que se deja hacer igual: el lente (ver arriba) y ABRIR UNA PUERTA.
+ *
+ * La regla que guarda este archivo es «desde acá no se CONFIGURA un equipo de otro barrio». Abrir
+ * una puerta no configura nada: es la operación para la que existe OmniAccess, dura los segundos
+ * que el equipo tenga puestos, ya pide el permiso de puertas y queda en Auditoría con quién la
+ * abrió. Sin esta línea, un portero dado de alta en una red marcada de sólo lectura se ve, se
+ * prueba y nunca abre — que es lo contrario de lo que el guardia necesita. (18/11)
+ */
+const PERMITIDO = [
+    /\/PTZCtrl\/channels\/\d+\/continuous/i, /\/System\/Video\/inputs\/channels\/\d+\/focus/i, /onepushfoucs/i,
+    /\/AccessControl\/RemoteControl\/door\/\d+/i,
+];
 
 export function cambiaAlgo(metodo: string, ruta: string): boolean {
     const m = metodo.toUpperCase();
+    /*
+     * Dahua configura por GET (26/11): `configManager.cgi?action=setConfig&…`, `recordUpdater.cgi?
+     * action=insert`, `magicBox.cgi?action=reboot`. Contar todo GET como lectura dejaba pasar esas
+     * escrituras a una red de sólo lectura sin que nadie se enterara.
+     */
+    if ((m === "GET" || m === "HEAD") && /[?&]action=(setConfig|deleteConfig|setTime|reboot|shutdown|insert|update|remove|clear|reset)\b/i.test(ruta)) return !PERMITIDO.some((r) => r.test(ruta));
     if (m === "GET" || m === "HEAD" || m === "OPTIONS") return false;
     if (m === "POST" && POST_DE_LECTURA.some((r) => r.test(ruta))) return false;
     return !PERMITIDO.some((r) => r.test(ruta));

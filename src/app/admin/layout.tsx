@@ -1,53 +1,15 @@
 "use client";
 
 import { useFuncion } from "@/lib/funciones-cliente";
+import { hayEquiposDeAcceso } from "@/app/actions/monitor-face";
 import React, { useState, useEffect } from "react";
-import { pantallaInicio } from "@/lib/landing";
 import { useSessionRole } from "@/hooks/useSessionRole";
 import { OnlineUsersWidget } from "@/components/OnlineUsersWidget";
 import { GpuPulso } from "@/components/GpuPulso";
 import { OmniLogo } from "@/components/brand/OmniLogo";
 import LiveEdgeKeeper from "@/components/LiveEdgeKeeper";
-import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import {
-    LayoutDashboard,
-    Radar,
-    Siren, Cctv,
-    Users,
-    Car,
-    Settings,
-    ShieldCheck,
-    History,
-    DoorOpen,
-    HelpCircle,
-    LayoutGrid,
-    Map,
-    Video,
-    ScanFace,
-    Calendar,
-    ChevronLeft,
-    ChevronRight,
-    Menu,
-    Activity,
-    CreditCard,
-    AlignHorizontalJustifyCenter,
-    TrendingUp,
-    Bell,
-    Send,
-    FileBarChart, Clock,
-    Rows3,
-    LogOut,
-    SlidersHorizontal,
-    Building2,
-    Map as MapIcon,
-    Sparkles,
-    Ticket,
-    MonitorPlay,
-    Ban,
-    FileSearch,
-    ScanEye, ClipboardList,
-} from "lucide-react";
+import { ShieldCheck, PanelLeftClose, PanelLeftOpen, Pin, PinOff, ChevronRight, LogOut } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { cn } from "@/lib/utils";
 import { getEnabledModules, type ModuleId } from "@/app/actions/modules";
@@ -60,45 +22,21 @@ import { AvisosLpr } from "@/components/avisos/AvisosLpr";
 import { CargarMarcasCamara } from "@/components/CargarMarcasCamara";
 import { VivoProvider } from "@/components/vivo/PanelVivo";
 
-interface SidebarItemProps {
-    icon: React.ReactNode;
-    label: string;
-    href: string;
-    active: boolean;
-    collapsed: boolean;
-}
+import { contarListaNegra, contarListaAmarilla } from "@/app/actions/watchlist";
+import { contarCensoPendiente } from "@/app/actions/censo";
+import { hayRastreadoresGps } from "@/app/actions/gps";
+import { activoDe, armarMenu, hojasDe } from "@/lib/menu";
+import { MenuLateral } from "@/components/menu/MenuLateral";
+import { Buscador } from "@/components/menu/Buscador";
+import { useMenuLateral } from "@/hooks/useMenuLateral";
+import { useMenuFijados } from "@/hooks/useMenuFijados";
+import { hojasFijadas } from "@/lib/menu-fijados";
+import { DONDE_VALE } from "@/lib/menu-estado";
+import { Pista } from "@/components/ui/pista";
 
-function SidebarItem({ icon, label, href, active, collapsed, insignia }: SidebarItemProps & { insignia?: number }) {
-    return (
-        <Link
-            href={href}
-            className={cn(
-                "flex items-center gap-3 px-3 py-2 text-xs font-medium rounded-lg transition-all group relative",
-                active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                collapsed && "justify-center px-2"
-            )}
-        >
-            <div className={cn("shrink-0", active ? "text-blue-500" : "group-hover:text-blue-400")}>
-                {icon}
-            </div>
-            {!collapsed && (
-                <span className="whitespace-nowrap transition-opacity duration-300">{label}</span>
-            )}
-            {/* Una cuenta que importa (lista negra): a la derecha, en rojo; plegado, un punto sobre el ícono. */}
-            {!!insignia && (collapsed
-                ? <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-[var(--mal)]" />
-                : <span className="ml-auto min-w-[18px] h-[18px] px-1.5 rounded-full pleno-mal text-[10px] font-bold tabular-nums grid place-items-center">{insignia > 99 ? "99+" : insignia}</span>)}
-            {collapsed && (
-                <div className="absolute left-full top-1/2 -translate-y-1/2 ml-2 bg-popover border border-border text-popover-foreground text-[10px] uppercase font-bold px-2 py-1 rounded opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity z-50 whitespace-nowrap">
-                    {label}
-                </div>
-            )}
-        </Link>
-    );
-}
-
-import { getSetting } from "@/app/actions/settings";
-import { contarListaNegra } from "@/app/actions/watchlist";
+/** Los botones que mueven el menú, en el pie: 36 px, sin fondo hasta que se les pasa por encima. */
+const BOTON_MENU = "grid h-9 w-9 place-items-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-[var(--accion)]";
+import { SECCIONES_OMNIVISION } from "@/components/vision/NavOmniVision";
 
 export default function AdminLayout({
     children,
@@ -108,21 +46,33 @@ export default function AdminLayout({
     const pathname = usePathname();
     // «Plazas de parking» es una función de LPR que se apaga (20/10: San Nicolás no la usa).
     const plazasOn = useFuncion("LPR_PLAZAS");
+    /* Face es una característica (25/11): apagada, su grupo del menú y su sección de OmniVision no se muestran. */
+    const faceOn = useFuncion("FUNC_FACE");
+    const gpsOn = useFuncion("FUNC_GPS");
     // Intrusión y alarmas son funciones de la instalación, no del modo (openspec alarmas-como-funciones):
     // valen igual en Matrículas, Rostro y Filas. `null` (todavía no se sabe) cuenta como apagada.
     const intrusionOn = useFuncion("FUNC_INTRUSION") === true;
     const recepcionOn = useFuncion("FUNC_ALARMAS_RECEPCION") === true;
     const gestionOn = useFuncion("FUNC_ALARMAS_GESTION") === true;
     const searchParams = useSearchParams();
-    // La pestaña Lista negra tiene su entrada en el menú: las dos viven en /admin/users.
-    const enListaNegra = pathname === "/admin/users" && searchParams?.get("tab") === "listanegra";
+    // Y la Lista Amarilla la suya (12/11, Nico), sólo con la función de LPR prendida.
+    const amarillaOn = useFuncion("LPR_BUSQUEDA") === true;
+    const censoOn = useFuncion("PADRON_CENSO") === true;
+    /* La bitácora de equipos sólo si hay alguno: una sección vacía en un barrio sin porteros es
+       una promesa que no se cumple. Se pregunta una vez al entrar. */
+    const [hayAccesos, setHayAccesos] = useState(false);
+    useEffect(() => { hayEquiposDeAcceso().then(setHayAccesos).catch(() => { }); }, []);
+    /* Gestión GPS, lo mismo: aparece donde hay algún rastreador (23/11). Se vuelve a preguntar al
+       cambiar de pantalla, así aparece sola después de dar de alta el primero en Dispositivos. */
+    const [hayGps, setHayGps] = useState(false);
+    useEffect(() => { hayRastreadoresGps().then(setHayGps).catch(() => { }); }, [pathname]);
     const router = useRouter();
-    const [collapsed, setCollapsed] = useState(false);
-    const { role: sessionRole, loaded: roleLoaded, tiene, puede } = useSessionRole();
-    const isAdmin = sessionRole === "ADMIN";
+    /* El menú lateral: a la vista, sólo íconos u oculto, según la pantalla y lo que la persona haya
+       elegido (lib/menu-estado.ts tiene la regla; hooks/useMenuLateral, el ir y venir cuando flota). */
+    const { estado: estadoMenu, clase: claseMenu, celular, sinMenu, asomado, plegado: collapsed, elegir: elegirMenu, asomar, cerrar: cerrarMenu, animar } = useMenuLateral(pathname || "", searchParams?.toString() || "");
     // El menú se arma por permiso del rol de aplicación (lib/permisos), no por "es admin":
-    // cada ítem pregunta por la clave de su pantalla. `ve` es sólo azúcar para leerlo.
-    const ve = tiene;
+    // cada entrada pregunta si el rol puede abrir su pantalla (lib/menu.ts).
+    const { loaded: roleLoaded, tiene, puede, name: quien, rolApp } = useSessionRole();
     const [loggingOut, setLoggingOut] = useState(false);
     const [modules, setModules] = useState<Record<ModuleId, boolean>>({
         MODULE_LPR: true,
@@ -140,8 +90,14 @@ export default function AdminLayout({
     // La insignia de Lista negra: se relee al cambiar de pantalla (marcar o sacar una matrícula
     // pasa en Usuarios, y al volver al menú ya se ve) y cada minuto.
     const [enListaNegraN, setEnListaNegraN] = useState(0);
+    const [enListaAmarillaN, setEnListaAmarillaN] = useState(0);
+    const [censoPendienteN, setCensoPendienteN] = useState(0);
     useEffect(() => {
-        const leer = () => contarListaNegra().then(setEnListaNegraN).catch(() => { });
+        const leer = () => {
+            contarListaNegra().then(setEnListaNegraN).catch(() => { });
+            contarListaAmarilla().then(setEnListaAmarillaN).catch(() => { });
+            contarCensoPendiente().then(setCensoPendienteN).catch(() => { });
+        };
         leer();
         const iv = setInterval(leer, 60_000);
         return () => clearInterval(iv);
@@ -149,6 +105,22 @@ export default function AdminLayout({
     useEffect(() => {
         getEnabledModules().then(setModules).catch(() => { }).finally(() => setModulosListos(true));
     }, []);
+
+    /* El menú de esta instalación para este rol (lib/menu.ts tiene el árbol y el porqué de su orden).
+       Se arma en cada dibujo: son cincuenta renglones, y memorizarlo pediría que `puede` no cambiara. */
+    const arbol = armarMenu({
+        modos: { lpr: modules.MODULE_LPR, rostro: modules.MODULE_FACE, filas: modules.MODULE_QUEUE, guardia: modules.MODULE_GUARD },
+        func: { intrusion: intrusionOn, recepcion: recepcionOn, amarilla: amarillaOn, censo: censoOn, plazas: plazasOn === true, face: faceOn !== false, gps: gpsOn !== false },
+        hay: { accesos: hayAccesos, gps: hayGps },
+        cuentas: { negra: enListaNegraN, amarilla: enListaAmarillaN, censo: censoPendienteN },
+        puede, tiene,
+        omnivision: SECCIONES_OMNIVISION.map((x) => ({ href: x.href, rotulo: x.rotulo })),
+    });
+    const activoMenu = activoDe(arbol, pathname || "", searchParams?.toString() || "");
+    /* Las pantallas que este puesto fijó arriba del menú (lib/menu-fijados; de fábrica, el Monitor LPR). */
+    const { fijados, alternar: alternarFijado } = useMenuFijados();
+    /* Hasta saber el modo y los permisos no hay menú que mostrar, ni pantallas que buscar. */
+    const listoMenu = modulosListos && roleLoaded;
 
     const handleLogout = async () => {
         setLoggingOut(true);
@@ -180,205 +152,116 @@ export default function AdminLayout({
          */
         <VivoProvider>
         <div className="flex min-h-screen bg-background text-foreground font-sans">
-            {/* Sidebar */}
+            {/* El menú oculto: una franja invisible en el borde izquierdo lo llama al acercar el mouse, y una
+                pestaña fina a media altura dice que está (y sirve para el dedo, que no «pasa por encima»). */}
+            {sinMenu && !asomado && (
+                <>
+                    <div aria-hidden="true" onMouseEnter={asomar} className="fixed left-0 top-0 z-30 h-full w-1.5" />
+                    <button type="button" onMouseEnter={asomar} onClick={asomar} aria-label="Mostrar el menú" title="Menú"
+                        className="group fixed left-0 top-1/2 -translate-y-1/2 z-30 h-20 w-3.5 hover:w-6 rounded-r-[10px] grid place-items-center bg-card/70 backdrop-blur-md border border-l-0 border-border text-muted-foreground hover:text-foreground transition-[width,color] duration-200">
+                        <ChevronRight size={13} className="opacity-60 group-hover:opacity-100 transition-opacity" />
+                    </button>
+                </>
+            )}
+            {/* Con el dedo no hay «sacar el mouse»: tocar afuera lo cierra. */}
+            {sinMenu && asomado && <div aria-hidden="true" onClick={cerrarMenu} className="fixed inset-0 z-[39]" />}
             <aside
+                data-menu={estadoMenu}
                 className={cn(
-                    "border-r border-border flex flex-col fixed h-full bg-card/80 backdrop-blur-xl z-20 transition-all duration-300 ease-in-out",
-                    collapsed ? "w-[70px]" : "w-64"
+                    "border-border flex flex-col fixed h-full bg-card/80 backdrop-blur-xl",
+                    animar ? "transition-[width,translate] duration-300 ease-in-out" : "transition-none",
+                    collapsed ? "w-[70px]" : "w-64",
+                    // Oculto: fuera de la pantalla, sin borde; asomado, flota sobre lo que haya.
+                    sinMenu ? cn("z-40 border-r-0", asomado ? "translate-x-0 shadow-[var(--sombra-flotante)]" : "-translate-x-full pointer-events-none")
+                        /* `max-sm:`: lo que el servidor manda no sabe si es un celular, y hasta que el navegador
+                           toma la página el menú salía fijo, ocupando dos tercios de la pantalla del teléfono. */
+                        : "z-20 border-r max-sm:-translate-x-full max-sm:pointer-events-none"
                 )}
             >
-                <div className="p-4 border-b border-border bg-foreground/[0.02] flex items-center justify-between h-[60px]">
-                    <div className={cn("flex items-center gap-2 overflow-hidden transition-all", collapsed ? "w-0 opacity-0" : "w-auto opacity-100")}>
-                        <OmniLogo size={24} className="shrink-0" />
-                        <div className="whitespace-nowrap">
-                            <h2 className="text-xs font-bold text-foreground uppercase tracking-[0.2em]">
-                                OmniAccess
-                            </h2>
-                            <p className={cn("text-[8px] font-bold uppercase tracking-widest", modules.MODULE_QUEUE ? "text-violet-500" : "text-muted-foreground")}>
-                                {modules.MODULE_QUEUE ? "Control de Filas" : "Control y acceso"}
-                            </p>
+                {/* Arriba, sólo de quién es esto. Los botones que mueven el menú bajaron al pie (23/11): acá
+                    arriba quedaban pegados al nombre, y en la columna de íconos el de achicar ocupaba el
+                    lugar del logo —el menú angosto no decía de qué programa era—. */}
+                <div className={cn("flex h-[60px] shrink-0 items-center gap-2 border-b border-border px-4", collapsed && "justify-center px-0")}>
+                    <OmniLogo size={24} className="shrink-0" />
+                    {!collapsed && (
+                        <div className="min-w-0 whitespace-nowrap">
+                            {/* El nombre escrito normal y la bajada en gris: sin mayúsculas espaciadas ni un color por modo. */}
+                            <h2 className="text-[14px] font-semibold leading-tight text-foreground">OmniAccess</h2>
+                            <p className="text-[11.5px] leading-tight text-muted-foreground">{modules.MODULE_QUEUE ? "Control de filas" : "Control y acceso"}</p>
                         </div>
-                    </div>
-
-                    <button
-                        onClick={() => setCollapsed(!collapsed)}
-                        className={cn(
-                            "p-1.5 rounded-lg hover:bg-accent text-muted-foreground transition-colors",
-                            collapsed && "mx-auto"
-                        )}
-                    >
-                        {collapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
-                    </button>
+                    )}
                 </div>
 
-                <nav className="flex-1 p-3 space-y-1 overflow-y-auto custom-scrollbar">
-                    {!(modulosListos && roleLoaded) ? <EsqueletoMenu collapsed={collapsed} /> : (<>
-                    {modules.MODULE_QUEUE ? (
-                        puede("/admin/monitor-queue") && (<SidebarItem icon={<LayoutDashboard size={18} />} label="Monitor en Vivo" href="/admin/monitor-queue" active={pathname === "/admin/monitor-queue"} collapsed={collapsed} />)
-                    ) : modules.MODULE_FACE ? (
-                        puede("/admin/monitor-face") && (<SidebarItem icon={<LayoutDashboard size={18} />} label="Monitor en Vivo" href="/admin/monitor-face" active={pathname === "/admin/monitor-face"} collapsed={collapsed} />)
-                    ) : (
-                        puede("/admin/monitor-lpr") && (<SidebarItem icon={<LayoutDashboard size={18} />} label="Monitor LPR" href="/admin/monitor-lpr" active={pathname === "/admin/monitor-lpr"} collapsed={collapsed} />)
+                <nav className="flex-1 overflow-y-auto px-2 pb-3 pt-2 custom-scrollbar" aria-label="Menú de OmniAccess">
+                    {!listoMenu ? <EsqueletoMenu collapsed={collapsed} /> : (
+                        /* Qué entradas hay lo dice lib/menu.ts; cómo se ven, components/menu/MenuLateral. */
+                        <MenuLateral menu={arbol} activo={activoMenu} plegado={collapsed} fijadas={hojasFijadas(arbol, fijados)} fijar={{ ids: fijados, alternar: alternarFijado }} />
                     )}
-                    {/* Los monitores juntos y en este orden (21/10, Nico): LPR, Intrusión, CCTV. */}
-                    {intrusionOn && puede("/admin/monitor-intrusion") && (<SidebarItem icon={<Radar size={18} />} label="Monitor Intrusión" href="/admin/monitor-intrusion" active={pathname === "/admin/monitor-intrusion"} collapsed={collapsed} />)}
-                    {!modules.MODULE_QUEUE && (
-                        puede("/admin/monitor-cctv") && (<SidebarItem icon={<Cctv size={18} />} label="Monitor CCTV" href="/admin/monitor-cctv" active={pathname === "/admin/monitor-cctv"} collapsed={collapsed} />)
-                    )}
-                    {/* Gestión de alarmas también junta lo de LPR (atención, presencia): sigue en Matrículas y Rostro
-                        como antes, y en Filas aparece si hay intrusión o centrales. */}
-                    {(!modules.MODULE_QUEUE || intrusionOn || recepcionOn) && puede("/admin/alarmas") && (<SidebarItem icon={<Siren size={18} />} label="Gestión de alarmas" href="/admin/alarmas" active={pathname === "/admin/alarmas"} collapsed={collapsed} />)}
-                    {modules.MODULE_QUEUE ? (
-                        puede("/admin/flujo-filas") && (<SidebarItem icon={<TrendingUp size={18} />} label="Flujo de Filas" href="/admin/flujo-filas" active={pathname === "/admin/flujo-filas"} collapsed={collapsed} />)
-                    ) : (
-                        puede("/admin/history") && (<SidebarItem icon={<History size={18} />} label="Historial de Acceso" href="/admin/history" active={pathname === "/admin/history"} collapsed={collapsed} />)
-                    )}
-                    {modules.MODULE_QUEUE && (
-                        puede("/admin/mapas") && (<SidebarItem icon={<MapIcon size={18} />} label="Mapas" href="/admin/mapas" active={pathname === "/admin/mapas"} collapsed={collapsed} />)
-                    )}
-                    {/* Con Filas, Monitores sigue arriba (ese barrio no tiene sección Gestión); si no, va en Gestión. */}
-                    {modules.MODULE_QUEUE && puede("/admin/monitores") && (<SidebarItem icon={<MonitorPlay size={18} />} label="Monitores" href="/admin/monitores" active={pathname === "/admin/monitores"} collapsed={collapsed} />)}
-
-                    {!modules.MODULE_QUEUE && (
-                        <>
-                            {!collapsed && <div className="pt-3 pb-1 px-3 text-[9px] font-semibold text-muted-foreground uppercase tracking-wider transition-opacity">Gestión</div>}
-                            {collapsed && <div className="my-2 border-t border-border" />}
-                            {puede("/admin/users") && (<SidebarItem icon={<Users size={18} />} label="Usuarios & Residentes" href="/admin/users" active={pathname === "/admin/users" && !enListaNegra} collapsed={collapsed} />)}
-                            {/* Monitores y Mapa pasaron a Gestión (21/10, Nico): arriba quedan sólo los monitores en vivo. */}
-                            {puede("/admin/monitores") && (<SidebarItem icon={<MonitorPlay size={18} />} label="Monitores" href="/admin/monitores" active={pathname === "/admin/monitores"} collapsed={collapsed} />)}
-                            {puede("/admin/mapa") && (<SidebarItem icon={<MapIcon size={18} />} label="Mapa" href="/admin/mapa" active={pathname === "/admin/mapa"} collapsed={collapsed} />)}
-                            {/* Entrada propia (San Nicolás, 15/10): desde que la «Lista de vigilancia» pasó a ser una pestaña
-                                de Usuarios, la guardia no la encontraba. Es lo que más se busca con apuro. */}
-                            {puede("/admin/users") && (<SidebarItem icon={<Ban size={18} />} label="Lista negra" href="/admin/users?tab=listanegra" active={enListaNegra} collapsed={collapsed} insignia={enListaNegraN} />)}
-                            {puede("/admin/units") && (<SidebarItem icon={<DoorOpen size={18} />} label="Unidades / Lotes" href="/admin/units" active={pathname === "/admin/units"} collapsed={collapsed} />)}
-                            {/* Una sola entrada para toda la flota.
-                                Antes había tres —una por módulo—, y cada una llevaba su propio
-                                `?type=`. O sea que desde el menú NUNCA se llegaba a la lista
-                                completa: se entraba siempre filtrado, y la pestaña "Todos" había
-                                que ir a buscarla. Además el `active` de las tres comparaba
-                                `pathname` contra "type=LPR", y usePathname() no devuelve la query
-                                — asi que ninguna de las tres se marcaba nunca como elegida.
-                                Los dispositivos no son de un módulo: son el parque. */}
-                            {puede("/admin/devices") && (<SidebarItem icon={<Video size={18} />} label="Dispositivos" href="/admin/devices" active={!!pathname?.startsWith("/admin/devices")} collapsed={collapsed} />)}
-                            {puede("/admin/calendar") && (<SidebarItem icon={<Calendar size={18} />} label="Calendario" href="/admin/calendar" active={pathname === "/admin/calendar"} collapsed={collapsed} />)}
-                            {modules.MODULE_LPR && puede("/admin/invitados") && (<SidebarItem icon={<Ticket size={18} />} label="Invitados" href="/admin/invitados" active={pathname === "/admin/invitados"} collapsed={collapsed} />)}
-                        </>
-                    )}
-
-                    {modules.MODULE_LPR && !modules.MODULE_QUEUE && (
-                        <>
-                            {!collapsed && <div className="pt-2 pb-0.5 px-3 text-[8px] font-bold text-amber-500/60 uppercase tracking-widest">LPR</div>}
-                            {puede("/admin/vehicles") && (<SidebarItem icon={<Car size={18} />} label="Vehículos / Matrículas" href="/admin/vehicles" active={pathname === "/admin/vehicles" || pathname === "/admin/credentials"} collapsed={collapsed} />)}
-                            {puede("/admin/lecturas-camara") && (<SidebarItem icon={<FileSearch size={18} />} label="Lecturas de cámara" href="/admin/lecturas-camara" active={pathname === "/admin/lecturas-camara"} collapsed={collapsed} />)}
-                            {/* «Búsqueda inteligente» salió del menú (21/10): mezclaba la búsqueda propia con la del grabador.
-                                Ahora vive en el buscador del Historial, con un botón por motor (OmniVision, Grabador IA). */}
-                        </>
-                    )}
-
-                    {modules.MODULE_FACE && !modules.MODULE_QUEUE && (
-                        <>
-                            {!collapsed && <div className="pt-2 pb-0.5 px-3 text-[8px] font-bold text-teal-500/60 uppercase tracking-widest">Face</div>}
-                        </>
-                    )}
-
-                    {modules.MODULE_QUEUE && (
-                        <>
-                            {!collapsed && <div className="pt-2 pb-0.5 px-3 text-[8px] font-bold text-violet-500/60 uppercase tracking-widest">Filas</div>}
-                            {puede("/admin/filas") && (<SidebarItem icon={<Rows3 size={18} />} label="Filas" href="/admin/filas" active={pathname === "/admin/filas"} collapsed={collapsed} />)}
-                            {puede("/admin/despachos") && (<SidebarItem icon={<Send size={18} />} label="Despachos" href="/admin/despachos" active={pathname === "/admin/despachos"} collapsed={collapsed} />)}
-                            {puede("/admin/reportes-queue") && (<SidebarItem icon={<FileBarChart size={18} />} label="Reportes" href="/admin/reportes-queue" active={pathname === "/admin/reportes-queue"} collapsed={collapsed} />)}
-                            {puede("/admin/horarios-filas") && (<SidebarItem icon={<Calendar size={18} />} label="Horarios de Filas" href="/admin/horarios-filas" active={pathname === "/admin/horarios-filas"} collapsed={collapsed} />)}
-                            {puede("/admin/kiosko") && (<SidebarItem icon={<LayoutGrid size={18} />} label="Pantalla / Kiosko" href="/admin/kiosko" active={pathname === "/admin/kiosko"} collapsed={collapsed} />)}
-                            {puede("/admin/calibracion-aforo") && (<SidebarItem icon={<SlidersHorizontal size={18} />} label="Calibración" href="/admin/calibracion-aforo" active={pathname === "/admin/calibracion-aforo"} collapsed={collapsed} />)}
-                        </>
-                    )}
-
-                    {!modules.MODULE_QUEUE && (
-                        <>
-                            {puede("/admin/rfid") && (<SidebarItem icon={<CreditCard size={18} />} label="Tags RFID" href="/admin/rfid" active={pathname === "/admin/rfid"} collapsed={collapsed} />)}
-                            {puede("/admin/groups") && (<SidebarItem icon={<Users size={18} />} label="Grupos de Acceso" href="/admin/groups" active={pathname === "/admin/groups"} collapsed={collapsed} />)}
-                        </>
-                    )}
-
-                    {modules.MODULE_LPR && !modules.MODULE_QUEUE && (
-                        puede("/admin/plazas") && plazasOn && (<SidebarItem icon={<LayoutGrid size={18} />} label="Plazas de Parking" href="/admin/plazas" active={pathname === "/admin/plazas"} collapsed={collapsed} />)
-                    )}
-
-                    {modules.MODULE_LPR && modules.MODULE_GUARD && (
-                        <>
-                            {!collapsed && <div className="pt-3 pb-1 px-3 text-[9px] font-semibold text-muted-foreground uppercase tracking-wider transition-opacity">Guardia</div>}
-                            {collapsed && <div className="my-2 border-t border-border" />}
-                            {ve("guardia") && (<SidebarItem icon={<ShieldCheck size={18} />} label="Consola de Guardia" href="/guard" active={pathname === "/guard"} collapsed={collapsed} />)}
-                            {puede("/admin/bitacora") && (<SidebarItem icon={<FileBarChart size={18} />} label="Bitácora" href="/admin/bitacora" active={pathname === "/admin/bitacora"} collapsed={collapsed} />)}
-                            {puede("/admin/visitas") && (<SidebarItem icon={<Clock size={18} />} label="Visitas" href="/admin/visitas" active={pathname === "/admin/visitas"} collapsed={collapsed} />)}
-                            {puede("/admin/consolas") && (<SidebarItem icon={<ShieldCheck size={18} />} label="Consola / Puesto" href="/admin/consolas" active={pathname === "/admin/consolas"} collapsed={collapsed} />)}
-                        </>
-                    )}
-
-                    <div className="my-2 border-t border-border" />
-                    {/* Manuales salió de acá (21/10, Nico): es una entrada del menú de Configuración, y
-                        mientras se está en él queda marcada Configuración. */}
-                    {/* OmniVision y Auditoría viven dentro de Configuración; quien los tiene sin Ajustes (un
-                        operador de monitoreo, un auditor) no tendría por dónde entrar (roles-y-permisos). */}
-                    {!puede("/admin/settings") && puede("/admin/vision") && (<SidebarItem icon={<ScanEye size={18} />} label="OmniVision" href="/admin/vision" active={!!pathname?.startsWith("/admin/vision")} collapsed={collapsed} />)}
-                    {!puede("/admin/settings") && puede("/admin/audit") && (<SidebarItem icon={<ClipboardList size={18} />} label="Auditoría" href="/admin/audit" active={pathname === "/admin/audit"} collapsed={collapsed} />)}
-                    {puede("/admin/settings") && (<SidebarItem icon={<Settings size={18} />} label="Configuración" href="/admin/settings" active={pathname === "/admin/settings" || pathname === "/admin/manuales"} collapsed={collapsed} />)}
-                                    </>)}
                 </nav>
 
-                <div className="p-3 border-t border-border space-y-2">
+                <div className="shrink-0 space-y-2 border-t border-border p-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))]">
                     {/* Quien esta mirando y cuanto esta trabajando la placa, en la misma
                         linea: son las dos cosas que se miran de reojo sin entrar a ningun lado. */}
                     <div className={cn("flex items-center gap-2", collapsed && "flex-col gap-1.5")}>
                         <div className="flex-1 min-w-0"><OnlineUsersWidget collapsed={collapsed} /></div>
                         <GpuPulso collapsed={collapsed} />
                     </div>
-                    <div className={cn("flex items-center gap-3 group p-2 rounded-2xl hover:bg-accent/50 transition-colors", collapsed && "justify-center p-0 hover:bg-transparent")}>
-                        <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-blue-600 flex items-center justify-center text-white font-bold text-xs shadow-lg shadow-blue-500/20 shrink-0">
-                            A
-                        </div>
+                    {/* Quién entró. Decía «Admin User · Super Admin» escrito a mano, para cualquiera que
+                        entrara: un operador veía que era súper administrador. Ahora es el nombre y el rol
+                        de la sesión, y mientras no se sabe no dice nada. */}
+                    <div className={cn("flex items-center gap-2.5 px-1", collapsed && "flex-col gap-1.5 px-0")}>
+                        <span aria-hidden="true" className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-muted text-[12px] font-semibold uppercase text-foreground">{(quien || "").trim().charAt(0) || "·"}</span>
                         {!collapsed && (
-                            <div className="overflow-hidden">
-                                <p className="text-sm font-bold text-foreground leading-tight truncate">Admin User</p>
-                                <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-tighter truncate">Super Admin</p>
+                            <div className="min-w-0 flex-1">
+                                <p className="truncate text-[13px] font-medium leading-tight text-foreground">{quien || " "}</p>
+                                <p className="truncate text-[11.5px] leading-tight text-muted-foreground">{rolApp || " "}</p>
                             </div>
                         )}
-                        {!collapsed && (
-                            <div className="ml-auto flex items-center gap-1.5">
-                                {/* Sin campana: contaba alertas de equipos y llevaba a Notificaciones, que no
-                                    las muestra. Las notificaciones viven en Configuración → Notificaciones. */}
-                                <ThemeToggle />
-                                <button
-                                    onClick={handleLogout}
-                                    disabled={loggingOut}
-                                    className="p-1.5 rounded-lg text-muted-foreground hover:text-red-400 hover:bg-red-500/10 transition-colors"
-                                    title="Cerrar sesión"
-                                >
-                                    <LogOut size={14} />
+                        <button onClick={handleLogout} disabled={loggingOut} title="Cerrar sesión" aria-label="Cerrar sesión" className={cn(BOTON_MENU, "shrink-0 disabled:opacity-50")}>
+                            <LogOut size={15} />
+                        </button>
+                    </div>
+                    {/*
+                      * Los dos botones que mueven el menú, abajo y en las puntas como en el de Cloudflare:
+                      * a la izquierda, achicarlo a íconos; a la derecha, soltarlo (se oculta y aparece al
+                      * acercar el mouse) o clavarlo. Lo que se elige vale para la clase de pantalla en la
+                      * que se está, y el cartel lo dice: sin eso, ocultarlo en un monitor y encontrarlo
+                      * a la vista en Residentes parecería que «no lo guardó».
+                      * En un celular no están: ahí el menú siempre flota. Entre los dos, el tema claro u oscuro.
+                      */}
+                    {/* En la columna de íconos van al revés, así el de achicar queda en el mismo lugar —abajo de todo—
+                        y se lo puede volver a tocar sin mover el mouse. */}
+                    <div className={cn("flex items-center gap-0.5", collapsed && "flex-col-reverse")}>
+                        {/* Achicarlo a íconos sólo tiene sentido cuando está fijo. */}
+                        {!sinMenu && (
+                            <Pista lado={collapsed ? "derecha" : "arriba"} texto={collapsed ? "Mostrar los nombres" : `Achicar a íconos ${DONDE_VALE[claseMenu]}`}>
+                                <button type="button" onClick={() => elegirMenu(collapsed ? "vista" : "iconos")} aria-label={collapsed ? "Mostrar los nombres del menú" : "Achicar el menú a íconos"} className={BOTON_MENU}>
+                                    {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
                                 </button>
-                            </div>
+                            </Pista>
+                        )}
+                        {/* Sin campana: contaba alertas de equipos y llevaba a Notificaciones, que no
+                            las muestra. Las notificaciones viven en Configuración → Notificaciones. */}
+                        <span className={cn(!collapsed && "ml-auto")}><ThemeToggle discreto /></span>
+                        {!collapsed && !celular && (
+                            <Pista lado="arriba"
+                                titulo={sinMenu ? "Dejarlo a la vista" : "Ocultarlo"}
+                                texto={sinMenu ? `El menú queda fijo ${DONDE_VALE[claseMenu]}.` : `El menú se va ${DONDE_VALE[claseMenu]} y la pantalla ocupa todo el ancho. Vuelve al acercar el mouse al borde izquierdo.`}>
+                                <button type="button" onClick={() => elegirMenu(sinMenu ? "vista" : "oculto")} aria-label={sinMenu ? "Dejar el menú a la vista" : "Ocultar el menú"} className={BOTON_MENU}>
+                                    {sinMenu ? <Pin size={15} /> : <PinOff size={15} />}
+                                </button>
+                            </Pista>
                         )}
                     </div>
-                    {collapsed && (
-                        <div className="w-full flex justify-center mb-1"><ThemeToggle /></div>
-                    )}
-                    {collapsed && (
-                        <button
-                            onClick={handleLogout}
-                            disabled={loggingOut}
-                            className="w-full flex justify-center p-2 rounded-lg text-muted-foreground hover:text-red-400 hover:bg-red-500/10 transition-colors"
-                            title="Cerrar sesión"
-                        >
-                            <LogOut size={16} />
-                        </button>
-                    )}
                 </div>
             </aside>
 
             <main
                 className={cn(
-                    "flex-1 overflow-y-auto custom-scrollbar transition-all duration-300 ease-in-out font-sans h-screen",
-                    collapsed ? "ml-[70px]" : "ml-64"
+                    /* `dvh` donde exista: en un celular, 100vh incluye la barra del navegador y el final de la página queda tapado. */
+                    "flex-1 overflow-y-auto custom-scrollbar font-sans h-screen supports-[height:100dvh]:h-dvh",
+                    animar ? "transition-[margin] duration-300 ease-in-out" : "transition-none",
+                    sinMenu ? "ml-0" : collapsed ? "sm:ml-[70px]" : "sm:ml-64"
                 )}
             >
                 {/* El corte real lo hace el middleware (redirige a /admin/sin-permiso); esto es
@@ -400,6 +283,9 @@ export default function AdminLayout({
             {/* Los eventos de las centrales de alarma: su propia ficha, que se trata (22/10). */}
             {gestionOn && <AlertaCentralGlobal />}
             {/* Los avisos de toda la app, en una sola pila abajo al centro (20/10): intrusión, lista negra, merodeo, patrones y OmniVision. */}
+            {/* El buscador de pantallas (Ctrl K): sale del mismo árbol que el menú, así que no ofrece nada que el rol no
+                vea ahí. No tiene botón en el menú: Nico lo sacó de ahí el mismo día (23/11). */}
+            {listoMenu && <Buscador hojas={hojasDe(arbol)} />}
             <AvisosLpr />
             <PilaAvisos />
             <CargarMarcasCamara />

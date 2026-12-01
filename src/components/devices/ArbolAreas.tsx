@@ -6,15 +6,22 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Tooltip } from "react-tooltip";
 import {
     ChevronRight, Folder, FolderOpen, FolderPlus, Pencil, Trash2, Layers, Inbox, Car, Radar, HardDrive, Cpu,
+    KeyRound, Satellite, Siren, DoorOpen, ScanFace, Users,
     Eye, EyeOff, ChevronsDownUp, ChevronsUpDown, GripVertical, Check, X, Palette, MousePointerClick, PanelLeftClose, PanelLeftOpen,
-    Power, PowerOff, Loader2, ShieldCheck, Plus,
+    Power, PowerOff, ShieldCheck, Plus,
 } from "lucide-react";
+import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Cajon, CajonContenido } from "@/components/ui/cajon";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 /** Igual que en lib/apagado (no se importa de ahí: ese archivo usa la base y esto corre en el navegador). */
 const APAGADO_SIN_AREA = "__sin_area";
 import { sileo as toast } from "sileo";
-import { crearArea, editarArea, borrarArea, moverArea, asignarEquipos, apagarGrupo, type Area, type EstadoAreas } from "@/app/actions/areas";
+import { crearArea, editarArea, borrarArea, borrarEquiposDeArea, resumenParaBorrar, leerAreas, moverArea, asignarEquipos, apagarGrupo, type Area, type EstadoAreas, type EquipoABorrar } from "@/app/actions/areas";
+
+/** Lo que contesta `resumenParaBorrar`: cuántos son y cuáles, para poder mirarlos antes de borrar. */
+type Resumen = { total: number; conDatos: number; vacios: number; equipos: EquipoABorrar[] };
 
 /**
  * Árbol de áreas para agrupar equipos. Todo por arrastrar y soltar:
@@ -31,10 +38,24 @@ export const SIN_AREA = "__sin__";
 export const TODAS = "__todas__";
 const COLORES = ["#6366f1", "#10b981", "#f59e0b", "#ef4444", "#0ea5e9", "#8b5cf6", "#ec4899", "#14b8a6"];
 
+/**
+ * El ícono de cada tipo, con el mismo color que su vista en Dispositivos (TYPE_META).
+ *
+ * Estaban sólo los tres primeros y el resto caía en el engranaje genérico: en el árbol, «Centrales
+ * de alarma» y «Porteros» se veían iguales (17/11). Un tipo que no esté acá sigue andando con el
+ * genérico; esto es sólo cómo se ve.
+ */
 export const ICONO_TIPO: Record<string, { I: any; c: string; t: string }> = {
     LPR_CAMERA: { I: Car, c: "text-amber-500", t: "Cámara LPR" },
+    LPR_INTERIOR: { I: Car, c: "text-amber-500", t: "LPR interior" },
     CAMERA: { I: Radar, c: "text-red-500", t: "Cámara de intrusión" },
     NVR: { I: HardDrive, c: "text-sky-500", t: "NVR" },
+    FACE_TERMINAL: { I: ScanFace, c: "text-teal-500", t: "Acceso facial" },
+    QUEUE_COUNTER: { I: Users, c: "text-violet-500", t: "Contador de filas" },
+    ALARM_HUB: { I: Siren, c: "text-red-500", t: "Central de alarma" },
+    DOOR_INTERCOM: { I: DoorOpen, c: "text-cyan-500", t: "Portero" },
+    ACCESS_CONTROL: { I: KeyRound, c: "text-indigo-500", t: "Control de acceso" },
+    GPS: { I: Satellite, c: "text-emerald-500", t: "GPS" },
 };
 /** `tipoActual` cuando no hay un tipo elegido: el árbol cuenta todos los equipos. */
 export const TODOS_LOS_TIPOS = "*";
@@ -79,12 +100,14 @@ type Zona = "antes" | "dentro" | "despues";
  * anda mal, un punto rojo. El interruptor y las acciones aparecen al pasar el mouse, y un área
  * apagada lo dice con un ícono chico, que es lo único que distingue su estado.
  */
-export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActual, seleccion, onSeleccion, onAbrirEquipo, health = {}, alertasDe = {}, tipos = [], onTipo, colapsado = false, onColapsar }: {
+export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActual, seleccion, onSeleccion, onAbrirEquipo, health = {}, alertasDe = {}, tipos = [], onTipo, colapsado = false, onColapsar, alBorrarEquipos }: {
     estado: EstadoAreas; setEstado: (e: EstadoAreas) => void; devices: any[]; tiposVisibles: string[]; tipoActual: string;
     seleccion: string; onSeleccion: (id: string) => void; onAbrirEquipo?: (d: any) => void; health?: Record<string, any>; alertasDe?: Record<string, any[]>;
     /** Filtros por tipo de equipo (debajo de las áreas). */
     tipos?: { tipo: string; rotulo: string; cuenta: number; alertas?: number }[]; onTipo?: (t: string) => void;
     colapsado?: boolean; onColapsar?: (v: boolean) => void;
+    /** Se borraron equipos desde el árbol: la pantalla vuelve a traer la lista. */
+    alBorrarEquipos?: () => void;
 }) {
     const [abiertas, setAbiertas] = useState<Set<string>>(new Set());
     const [verEquipos, setVerEquipos] = useState(true);
@@ -95,6 +118,11 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
     const arrastrandoArea = useRef<string | null>(null);
     /** Lo que se está por apagar o prender (área, «Sin área» o tipo), esperando la confirmación. */
     const [pidiendo, setPidiendo] = useState<{ clave: string; titulo: string; apagar: boolean } | null>(null);
+    /** Borrar un área con equipos adentro, o los equipos sin área: va con cartel, no con el «¿Borrar?» chico. */
+    const [borrarPedido, setBorrarPedido] = useState<{ areaId: string | null; titulo: string; n: number } | null>(null);
+    const [borrandoAhora, setBorrandoAhora] = useState<"vacios" | "todos" | null>(null);
+    /** El resumen de lo que se va a borrar, con su clave: el cajón sólo lo dibuja (así se puede ver sin base). */
+    const [resumenBorrar, setResumenBorrar] = useState<{ clave: string; r: Resumen } | null>(null);
     const [aplicando, setAplicando] = useState(false);
     const apagadas = useMemo(() => new Set(estado.apagadas || []), [estado.apagadas]);
     /** El área de arriba que está apagada (si la hay): las de abajo quedan apagadas con ella. */
@@ -129,6 +157,24 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
     /** ¿El equipo entra en el tipo elegido? Sin tipo elegido (TODOS_LOS_TIPOS), todos. */
     const deTipo = (d: any) => tipoActual === TODOS_LOS_TIPOS || d.deviceType === tipoActual;
     const contar = (areaId: string) => visibles.filter((d) => deTipo(d) && enArea(estado, d.id, areaId)).length;
+    /**
+     * Cuántos equipos se llevaría borrar esa rama: TODOS los del árbol, no los del tipo que se está
+     * mirando ni los de las vistas visibles. Borrar no respeta filtros, y el número del cartel tiene
+     * que ser el que de verdad se va a borrar.
+     */
+    const aBorrar = (areaId: string | null) => devices.filter((d) => enArea(estado, d.id, areaId ?? SIN_AREA)).length;
+
+    // Qué tiene guardado cada uno de los que se van a borrar. Se pide al abrir el cajón.
+    const claveBorrar = borrarPedido ? String(borrarPedido.areaId) : "";
+    useEffect(() => {
+        if (!borrarPedido) return;
+        let vivo = true;
+        resumenParaBorrar(borrarPedido.areaId)
+            .then((r) => { if (vivo) setResumenBorrar({ clave: claveBorrar, r }); })
+            .catch(() => { if (vivo) setResumenBorrar({ clave: claveBorrar, r: { total: 0, conDatos: 0, vacios: 0, equipos: [] } }); });
+        return () => { vivo = false; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [claveBorrar]);
 
     const ejecutar = async (p: Promise<EstadoAreas>, ok?: string) => {
         try { const e = await p; setEstado(e); if (ok) toast.success({ title: ok }); }
@@ -250,7 +296,8 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
                                 <button type="button" onClick={() => nueva(a.id)} data-tooltip-id="tt-areas" data-tooltip-content="Nueva sub-área" className="h-6 w-6 grid place-items-center rounded text-muted-foreground hover:text-foreground hover:bg-background"><FolderPlus size={12.5} /></button>
                                 <button type="button" onClick={() => setEditando(a.id)} data-tooltip-id="tt-areas" data-tooltip-content="Renombrar (o doble clic)" className="h-6 w-6 grid place-items-center rounded text-muted-foreground hover:text-foreground hover:bg-background"><Pencil size={12} /></button>
                                 <button type="button" onClick={() => setPaleta(paleta === a.id ? null : a.id)} data-tooltip-id="tt-areas" data-tooltip-content="Color" className="h-6 w-6 grid place-items-center rounded text-muted-foreground hover:text-foreground hover:bg-background"><Palette size={12} /></button>
-                                <button type="button" onClick={() => setBorrando(a.id)} data-tooltip-id="tt-areas" data-tooltip-content="Borrar el área (los equipos no se borran: suben al área de arriba)" className="h-6 w-6 grid place-items-center rounded text-muted-foreground hover:text-red-500 hover:bg-background"><Trash2 size={12} /></button>
+                                <button type="button" onClick={() => { const n = aBorrar(a.id); if (n) setBorrarPedido({ areaId: a.id, titulo: a.nombre, n }); else setBorrando(a.id); }}
+                                    data-tooltip-id="tt-areas" data-tooltip-content="Borrar el área. Si tiene equipos, pregunta si se borran con ella o quedan sin área." className="h-6 w-6 grid place-items-center rounded text-muted-foreground hover:text-red-500 hover:bg-background"><Trash2 size={12} /></button>
                             </span>
                             <span className="flex items-center gap-1.5 group-hover:hidden">
                                 {!apagada && conProblema.has(a.id) && <Punto titulo="Hay equipos con alertas o sin respuesta" />}
@@ -304,7 +351,7 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
         );
     };
 
-    const raiz = (id: string, I: any, titulo: string, cuenta: number, ayuda: string, claveApagado?: string): React.ReactNode => {
+    const raiz = (id: string, I: any, titulo: string, cuenta: number, ayuda: string, claveApagado?: string, alBorrar?: () => void): React.ReactNode => {
         const z = sobre?.id === id;
         const apagada = !!claveApagado && apagadas.has(claveApagado);
         return (
@@ -315,6 +362,11 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
                 <I size={15} className="text-muted-foreground shrink-0" />
                 <span className={cn("flex-1 text-[12.5px] font-semibold", apagada && "text-muted-foreground")}>{titulo}</span>
                 {apagada && <PowerOff size={11} className="text-muted-foreground/70 group-hover:hidden" aria-label="Apagado" />}
+                {alBorrar && (
+                    <button type="button" onClick={(e) => { e.stopPropagation(); alBorrar(); }} data-tooltip-id="tt-areas"
+                        data-tooltip-content="Borrar estos equipos de OmniAccess. Son los que quedaron sueltos al borrar sus áreas."
+                        className="hidden group-hover:grid h-6 w-6 place-items-center rounded text-muted-foreground hover:text-red-500 hover:bg-background"><Trash2 size={12} /></button>
+                )}
                 <span className={cn(claveApagado && "group-hover:hidden")}><Cuenta n={cuenta} /></span>
                 {claveApagado && <span className="hidden group-hover:flex"><MiniInterruptor prendido={!apagada} titulo={apagada ? `Apagado: OmniAccess no consume estos equipos. Tocá para reactivar.` : `Apagar «${titulo}»: OmniAccess deja de consumir estos equipos`}
                     onClick={() => setPidiendo({ clave: claveApagado, titulo, apagar: !apagada })} /></span>}
@@ -399,12 +451,43 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
                     </div>
                 )}
                 <div className="pt-1 mt-1 border-t border-border/50">
-                    {raiz(SIN_AREA, Inbox, "Sin área", sinArea.filter(deTipo).length, "Equipos que todavía no están en ningún área. Soltá un equipo acá para sacarlo de su área.", APAGADO_SIN_AREA)}
+                    {raiz(SIN_AREA, Inbox, "Sin área", sinArea.filter(deTipo).length, "Equipos que todavía no están en ningún área. Soltá un equipo acá para sacarlo de su área.", APAGADO_SIN_AREA,
+                        aBorrar(null) ? () => setBorrarPedido({ areaId: null, titulo: "Sin área", n: aBorrar(null) }) : undefined)}
                     {verEquipos && seleccion === SIN_AREA && sinArea.slice(0, 200).map((d) => <Fragment key={d.id}>{hoja(d, 0)}</Fragment>)}
                 </div>
             </div>
             {filtros}
             <ModalApagado pedido={pidiendo} equipos={pidiendo ? afectados(pidiendo.clave) : []} aplicando={aplicando} onConfirmar={confirmar} onCancelar={() => !aplicando && setPidiendo(null)} />
+            <CajonBorrar pedido={borrarPedido} borrando={!!borrandoAhora} cual={borrandoAhora}
+                resumen={resumenBorrar?.clave === claveBorrar ? resumenBorrar.r : null}
+                onCancelar={() => !borrandoAhora && setBorrarPedido(null)}
+                onSoloArea={async () => {
+                    const p = borrarPedido; if (!p?.areaId) return;
+                    setBorrarPedido(null);
+                    await ejecutar(borrarArea(p.areaId), "Área borrada: sus equipos quedaron sin área");
+                    if (seleccion === p.areaId) onSeleccion(TODAS);
+                }}
+                onConEquipos={async (soloVacios) => {
+                    const p = borrarPedido; if (!p) return;
+                    setBorrandoAhora(soloVacios ? "vacios" : "todos");
+                    try {
+                        if (p.areaId && !soloVacios) {
+                            const e = await borrarArea(p.areaId, true);
+                            setEstado(e);
+                            toast.success({ title: `«${p.titulo}» borrada`, description: `Se borraron sus ${p.n} ${p.n === 1 ? "equipo" : "equipos"} de OmniAccess.` });
+                            if (seleccion === p.areaId) onSeleccion(TODAS);
+                        } else {
+                            const r = await borrarEquiposDeArea(p.areaId, soloVacios);
+                            if (r.error) throw new Error(r.error);
+                            // Borrar un equipo también lo saca del ajuste de áreas: el árbol se vuelve a leer.
+                            setEstado(await leerAreas());
+                            toast.success({ title: `${r.borrados} ${r.borrados === 1 ? "equipo borrado" : "equipos borrados"}`, description: r.fallaron ? `${r.fallaron} no se pudieron borrar.` : undefined });
+                        }
+                        alBorrarEquipos?.();
+                    } catch (e: any) {
+                        toast.error({ title: "No se borró", description: e?.message });
+                    } finally { setBorrandoAhora(null); setBorrarPedido(null); }
+                }} />
             <TooltipAreas />
         </aside>
     );
@@ -572,5 +655,120 @@ function ModalApagado({ pedido, equipos, aplicando, onConfirmar, onCancelar }: {
                 </div>
             </DialogContent>
         </Dialog>
+    );
+}
+
+/**
+ * Borrar un área con equipos adentro, o los equipos que quedaron sin área.
+ *
+ * Existe porque borrar un área NO borraba equipos y eso sorprende (17/11, Nico: «eliminé áreas
+ * enteras, pero veo que aún siguen persistiendo equipos de esas áreas»). El «¿Borrar?» chico de
+ * al lado del área alcanzaba para una carpeta vacía; con equipos adentro hay dos cosas distintas
+ * que se pueden querer, y la segunda no se deshace. Así que se pregunta cuál, con el número de
+ * equipos a la vista y qué se lleva cada uno.
+ */
+export function CajonBorrar({ pedido, borrando, cual, resumen, onSoloArea, onConEquipos, onCancelar }: {
+    pedido: { areaId: string | null; titulo: string; n: number } | null;
+    borrando: boolean;
+    /** Cuál de los dos borrados está corriendo: el spinner va en el botón que se apretó, no en los dos. */
+    cual: "vacios" | "todos" | null;
+    /** Lo lee el árbol; acá sólo se dibuja. Null = todavía no llegó. */
+    resumen: Resumen | null;
+    onSoloArea: () => void; onConEquipos: (soloVacios: boolean) => void; onCancelar: () => void;
+}) {
+    const esArea = !!pedido?.areaId;
+    const n = pedido?.n || 0;
+    const equipos = `${n} ${n === 1 ? "equipo" : "equipos"}`;
+    const conDatos = resumen?.equipos.filter((e) => e.datos) || [];
+    const vacios = resumen?.equipos.filter((e) => !e.datos) || [];
+
+    return (
+        <Cajon open={!!pedido} onOpenChange={(o) => { if (!o && !borrando) onCancelar(); }}>
+            <CajonContenido ancho="angosto" sinCerrar={borrando}
+                titulo={esArea ? `Borrar «${pedido?.titulo}»` : `Borrar los ${equipos} sin área`}
+                descripcion={esArea
+                    ? `Tiene ${equipos} adentro, contando sus sub-áreas.`
+                    : "Son los que no están en ningún área — entre ellos, los que quedaron sueltos al borrar sus áreas."}
+                pie={
+                    <div className="flex flex-col gap-2 w-full">
+                        {/* La limpieza segura primero cuando hay de los dos: es lo que casi siempre se quiere. */}
+                        {!!resumen?.vacios && !!resumen?.conDatos && (
+                            <Button onClick={() => onConEquipos(true)} disabled={borrando} className="h-10 w-full rounded-full">
+                                {cual === "vacios" ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                                Borrar sólo {resumen.vacios === 1 ? "el vacío" : `los ${resumen.vacios} vacíos`}
+                            </Button>
+                        )}
+                        <button type="button" onClick={() => onConEquipos(false)} disabled={borrando}
+                            className="h-10 w-full rounded-full pleno-mal text-[13px] font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60">
+                            {cual === "todos" ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                            {esArea ? <>Borrar el área y sus {equipos}</> : <>Borrar los {equipos}</>}
+                        </button>
+                        {esArea && (
+                            <button type="button" onClick={onSoloArea} disabled={borrando}
+                                className="h-10 w-full rounded-full border border-border text-[13px] font-semibold hover:bg-accent disabled:opacity-60">
+                                Borrar sólo el área (los equipos quedan sin área)
+                            </button>
+                        )}
+                        <button type="button" onClick={onCancelar} disabled={borrando}
+                            className="h-9 w-full rounded-full text-[13px] font-semibold text-muted-foreground hover:bg-accent disabled:opacity-60">Cancelar</button>
+                    </div>
+                }>
+                <div className="space-y-3">
+                    <p className="text-[12.5px] leading-snug">
+                        Borrar un equipo lo saca de <b>todo OmniAccess</b>: sus eventos y lecturas, sus detecciones,
+                        sus reglas de OmniVision, su lugar en el mapa y sus streams. Queda sólo el registro en
+                        Auditoría. <b className="tono-mal">No se puede deshacer.</b>
+                    </p>
+
+                    {resumen === null ? (
+                        <p className="text-[12px] text-muted-foreground inline-flex items-center gap-1.5">
+                            <Loader2 size={11} className="animate-spin" /> Mirando qué tiene guardado cada uno…
+                        </p>
+                    ) : (
+                        <>
+                            {/* Los que tienen datos, con nombre: es lo que separa una limpieza de un destrozo, y
+                                un número solo no deja mirarlos. */}
+                            {conDatos.length > 0 && (
+                                <section className="rounded-[10px] border border-[color-mix(in_oklab,var(--aviso)_34%,transparent)] overflow-hidden">
+                                    <div className="chip-aviso rounded-none border-0 px-3 py-2 text-[11.5px] font-bold uppercase tracking-wider">
+                                        {conDatos.length} con datos guardados
+                                    </div>
+                                    <div className="divide-y divide-border max-h-56 overflow-y-auto">
+                                        {conDatos.map((e) => <FilaEquipo key={e.id} e={e} />)}
+                                    </div>
+                                    <p className="px-3 py-2 text-[12px] leading-snug text-muted-foreground border-t border-border">
+                                        Tienen lecturas, eventos, detecciones o entrenamientos. Entre los sueltos suele
+                                        haber cámaras que están trabajando.
+                                    </p>
+                                </section>
+                            )}
+
+                            {vacios.length > 0 && (
+                                <section className="rounded-[10px] border border-border overflow-hidden">
+                                    <div className="px-3 py-2 text-[11.5px] font-bold uppercase tracking-wider text-muted-foreground bg-muted/40">
+                                        {vacios.length} {vacios.length === 1 ? "vacío" : "vacíos"} · nunca registraron nada
+                                    </div>
+                                    <div className="divide-y divide-border max-h-40 overflow-y-auto">
+                                        {vacios.map((e) => <FilaEquipo key={e.id} e={e} />)}
+                                    </div>
+                                </section>
+                            )}
+
+                            {n > 10 && <p className="text-[12px] text-muted-foreground">Son {equipos}: puede tardar un rato.</p>}
+                        </>
+                    )}
+                </div>
+            </CajonContenido>
+        </Cajon>
+    );
+}
+
+function FilaEquipo({ e }: { e: EquipoABorrar }) {
+    return (
+        <div className="flex items-center gap-2 px-3 py-1.5">
+            <IconoTipo tipo={e.tipo} size={13} className="shrink-0" />
+            <span className="flex-1 min-w-0 truncate text-[12.5px] font-semibold">{e.nombre}</span>
+            {e.ip && <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">{e.ip}</span>}
+        </div>
     );
 }

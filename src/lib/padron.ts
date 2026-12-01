@@ -18,7 +18,11 @@
  * Este archivo no habla con la base: lo usan la página, el monitor y las acciones por igual.
  */
 
-export type ClavePestania = "residentes" | "personal" | "proveedores" | "visitas" | "listanegra";
+export type ClavePestania = "residentes" | "personal" | "proveedores" | "visitas" | "listanegra" | "listaamarilla";
+
+/** Las dos pestañas que no son gente del padrón sino fichas de vigilancia. */
+export type PestaniaDeFichas = "listanegra" | "listaamarilla";
+export const esPestaniaDeFichas = (k: ClavePestania): k is PestaniaDeFichas => k === "listanegra" || k === "listaamarilla";
 
 export type Tono = "neutro" | "bien" | "aviso" | "mal" | "info" | "quieto";
 
@@ -47,7 +51,14 @@ export const PESTANIAS: Pestania[] = [
     { clave: "proveedores", columna: "Proveedor",  nuevo: "Nuevo proveedor",  titulo: "Proveedores", singular: "proveedor", plural: "proveedores", roles: ["PROVIDER"], rolNuevo: "PROVIDER", tono: "aviso" },
     { clave: "visitas", columna: "Visita",  nuevo: "Nueva visita",  titulo: "Visitas", singular: "visita", plural: "visitas", roles: ["VISITOR", "TEMPORARY_VISITOR"], rolNuevo: "VISITOR", tono: "quieto" },
     { clave: "listanegra", columna: "Quién",  nuevo: "Nueva ficha",  titulo: "Lista negra", singular: "ficha", plural: "fichas", roles: [], rolNuevo: null, tono: "mal" },
+    // La Lista Amarilla tiene su pestaña (12/11, Nico): era un «nivel» escondido adentro de la
+    // lista negra, detrás de un filtro, y un vehículo en seguimiento no es uno prohibido: se
+    // buscan por separado y se cargan por separado. Sólo existe con la función LPR_BUSQUEDA.
+    { clave: "listaamarilla", columna: "Quién",  nuevo: "Nueva ficha amarilla",  titulo: "Lista Amarilla", singular: "ficha", plural: "fichas", roles: [], rolNuevo: null, tono: "aviso" },
 ];
+
+/** El nivel de vigilancia que muestra cada pestaña de fichas. */
+export const NIVEL_DE_PESTANIA: Record<PestaniaDeFichas, "BLACKLISTED" | "SEARCH"> = { listanegra: "BLACKLISTED", listaamarilla: "SEARCH" };
 
 /** La pestaña de una persona según su rol. Un rol desconocido cae en Residentes, que es el defecto del alta. */
 export function pestaniaDeRol(rol: string | null | undefined): ClavePestania {
@@ -67,7 +78,7 @@ export type NivelListaNegra = "BLACKLISTED" | "SEARCH";
 
 export const NIVELES: Record<NivelListaNegra, { titulo: string; corto: string; tono: Tono; resumen: string }> = {
     BLACKLISTED: { titulo: "Alerta máxima", corto: "alerta máxima", tono: "mal", resumen: "Se deniega siempre y suena la alarma." },
-    SEARCH: { titulo: "En búsqueda", corto: "en búsqueda", tono: "aviso", resumen: "Pasa, pero se avisa con el motivo." },
+    SEARCH: { titulo: "Lista Amarilla", corto: "lista amarilla", tono: "aviso", resumen: "Pasa, pero se avisa con el motivo." },
 };
 
 /** Cómo se llama a una ficha sin nombre: el vehículo existe, la persona no se sabe. */
@@ -94,7 +105,7 @@ export const ESTILO_MONITOR: Record<ClaseMonitor, { etiqueta: string; badge: str
     // VIP en verde: es PERMITIDO. Se distingue del personal por la etiqueta y por el anillo doble.
     vip: { etiqueta: "VIP", badge: "bg-emerald-500/15 text-emerald-300 border border-emerald-500/40", ring: "ring-2 ring-emerald-400/70", dot: "bg-emerald-400" },
     alerta: { etiqueta: "Lista negra", badge: "bg-red-500/15 text-red-300 border border-red-500/40", ring: "ring-2 ring-red-500/70", dot: "bg-red-500" },
-    busqueda: { etiqueta: "En búsqueda", badge: "bg-amber-500/20 text-amber-200 border border-amber-500/50", ring: "ring-2 ring-amber-400/70", dot: "bg-amber-400" },
+    busqueda: { etiqueta: "Lista Amarilla", badge: "bg-amber-500/20 text-amber-200 border border-amber-500/50", ring: "ring-2 ring-amber-400/70", dot: "bg-amber-400" },
 };
 
 /** Sin color propio: la etiqueta se sigue viendo (el guardia necesita saber quién es), en gris. */
@@ -115,8 +126,53 @@ export function claseDeLectura(user: { role?: string | null; vip?: boolean | nul
     if (rol === "BLACKLISTED") return "alerta";
     if (user.vip || rol === "WHITELISTED") return "vip";
     const p = pestaniaDeRol(rol);
-    return p === "listanegra" ? "alerta" : p;
+    // Por rol nunca se cae en la amarilla (sus fichas no son usuarios); se nombra para cerrar el tipo.
+    return p === "listanegra" ? "alerta" : p === "listaamarilla" ? "busqueda" : p;
 }
+
+// ── La revisión de la Lista Amarilla ───────────────────────────────────────────────────────
+
+/**
+ * Cada cuánto hay que volver a mirar una ficha amarilla, y con cuánta anticipación se avisa
+ * (openspec seguimiento-lista-amarilla). Fijos en esta etapa: si un barrio pide otro plazo, se
+ * vuelve ajuste; hasta entonces un número con nombre vale más que una opción que nadie tocó.
+ */
+export const REVISION_DIAS = 30;
+export const REVISION_AVISO_DIAS = 5;
+const DIA_MS = 86_400_000;
+
+export const proximaRevision = (ahora: Date = new Date()) => new Date(ahora.getTime() + REVISION_DIAS * DIA_MS);
+
+export type EstadoRevision = {
+    estado: "al-dia" | "por-vencer" | "vencida";
+    /** Los días que faltan (0 = vence hoy) o, vencida, los que pasaron (0 = venció hoy). */
+    dias: number;
+};
+
+/**
+ * El estado de la revisión NO se guarda: se calcula al leer. Vencer no da de baja ni apaga el
+ * aviso — es un recordatorio —, así que no hay nada que un proceso tenga que cambiar de noche.
+ * Sin fecha (no debería pasar en una amarilla activa) cuenta como vencida: es el lado seguro,
+ * pide que alguien la mire.
+ */
+export function estadoRevision(revisarEl: string | Date | null | undefined, ahora: Date = new Date()): EstadoRevision {
+    const t = revisarEl ? new Date(revisarEl).getTime() : NaN;
+    if (!Number.isFinite(t)) return { estado: "vencida", dias: 0 };
+    const falta = t - ahora.getTime();
+    if (falta < 0) return { estado: "vencida", dias: Math.floor(-falta / DIA_MS) };
+    const dias = Math.ceil(falta / DIA_MS);
+    return { estado: dias <= REVISION_AVISO_DIAS ? "por-vencer" : "al-dia", dias };
+}
+
+/** Cómo se dice en la tabla y en la ficha. */
+export function textoRevision(e: EstadoRevision): string {
+    const d = (n: number) => `${n} día${n === 1 ? "" : "s"}`;
+    if (e.estado === "vencida") return e.dias === 0 ? "vencida hoy" : `vencida hace ${d(e.dias)}`;
+    if (e.estado === "por-vencer") return e.dias === 0 ? "vence hoy" : `vence en ${d(e.dias)}`;
+    return `en ${d(e.dias)}`;
+}
+
+export const TONO_REVISION: Record<EstadoRevision["estado"], Tono> = { "al-dia": "quieto", "por-vencer": "aviso", vencida: "mal" };
 
 // ── Los interruptores ─────────────────────────────────────────────────────────────────────
 
@@ -167,7 +223,7 @@ export function normalizarComportamiento(x: unknown): Comportamiento {
  * Lo que pasa siempre, sin interruptor. Tiene que decir lo que el sistema hace: si cambia el
  * comportamiento, cambia el texto en el mismo commit.
  */
-export const LO_FIJO: Record<Exclude<ClavePestania, "listanegra">, { barrera: string; monitores: string }> = {
+export const LO_FIJO: Record<Exclude<ClavePestania, PestaniaDeFichas>, { barrera: string; monitores: string }> = {
     residentes: {
         barrera: "Pasa con su credencial (matrícula, tag, PIN o rostro), según sus grupos y horarios.",
         monitores: "En Control LPR se ve con su nombre y su lote.",

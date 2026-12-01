@@ -7,11 +7,12 @@ import "leaflet/dist/leaflet.css";
 import L from "leaflet";
 import {
     MousePointer2, Hexagon, Video, Trash2, Save, Pencil, X, Check,
-    Loader2, MapPin, Undo2, Radio, Pencil as PencilIcon, LandPlot,
+    MapPin, Undo2, Radio, Pencil as PencilIcon, LandPlot,
     Layers3, ChevronDown, Plus, Minus, Crosshair, Maximize2, Minimize2, Search, Eye, EyeOff, SquareParking, Move, RotateCw,
     Camera as CamIco, Hexagon as PerimIco, Shield as GuardIco, Type as TypeIco, LandPlot as LoteIco,
     BookText, LocateFixed, Tag, User as UserIcon, Fence, Car, Clock, StickyNote, Palette, Compass, Home, Route, ShieldAlert, Volume2, VolumeX, Play, Activity, ListFilter,
 } from "lucide-react";
+import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { sileo as toast } from "sileo";
@@ -21,7 +22,8 @@ import { getSlotDetail, type SlotDetail } from "@/app/actions/plazas";
 import { getBitacoraPage } from "@/app/actions/bitacora";
 import { io } from "socket.io-client";
 import { FlowAnims, FlowColumn, useFlow } from "@/components/barrio/FlowLayer";
-import { LogIn, LogOut } from "lucide-react";
+import { CircleDashed, LogIn, LogOut } from "lucide-react";
+import { pedirGeocerca, useHayRastreadores } from "@/lib/gps-puente";
 import { getDevices } from "@/app/actions/devices";
 import { getIntrusionCameras, getAnalyticsGeometryBatch, ackAlarms, getDetectionHistory, getTodayIntrusionCounts, type IntrusionCam } from "@/app/actions/detections";
 import { LiveModal } from "@/components/intrusion/LiveModal";
@@ -30,6 +32,9 @@ import { motion, AnimatePresence } from "framer-motion";
 import { montarVivo } from "@/lib/vivo";
 import { BotonFijar, useVivo } from "@/components/vivo/PanelVivo";
 import { useRouter } from "next/navigation";
+import { CapaGps } from "@/components/mapa/CapaGps";
+import { useFuncion } from "@/lib/funciones-cliente";
+import { CapaUbicacionLotes } from "@/components/mapa/CapaUbicacionLotes";
 
 type Tool = "select" | "perimeter" | "camera" | "lote" | "division" | "street";
 type LL = [number, number];
@@ -650,6 +655,8 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     const [selected, setSelected] = useState<{ type: SelKind; id: string } | null>(null);
     const [saving, setSaving] = useState(false);
     const [ctx, setCtx] = useState<{ x: number; y: number; type: CtxKind; id: string } | null>(null);
+    /** Hay rastreadores GPS en el mapa: el menú del plano ofrece sus geocercas. */
+    const hayGps = useHayRastreadores();
     const mapRef = useRef<L.Map | null>(null);
     const wrapRef = useRef<HTMLDivElement | null>(null);
     const [guards, setGuards] = useState<any[]>([]);
@@ -658,11 +665,15 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     const [base, setBase] = useState<Base>("Satélite");
     const [menuCapas, setMenuCapas] = useState(false);
     // Por rendimiento: por defecto NO se dibujan los polígonos de lotes, solo los nombres.
-    const [show, setShow] = useState({ cameras: true, lotes: false, loteNames: false, divisions: true, perimeter: true, guards: true, names: true, intrusion: true, fov: false });
+    /* Con la característica Rastreo GPS apagada (25/11), los vehículos no se dibujan. */
+    const gpsOn = useFuncion("FUNC_GPS");
+    const [show, setShow] = useState({ cameras: true, lotes: false, loteNames: false, ubicLotes: true, divisions: true, perimeter: true, guards: true, names: true, intrusion: true, fov: false });
     const [mapBounds, setMapBounds] = useState<L.LatLngBounds | null>(null);
     const [openCamPopup, setOpenCamPopup] = useState<string | null>(null); // cámara con popup de video abierto (lazy)
     const [pantalla, setPantalla] = useState(false);
     const [q, setQ] = useState("");
+    /** El buscador vive en la barra de arriba, plegado en un ícono: abajo le pisaba el panel del recorrido del GPS (21/11). */
+    const [buscando, setBuscando] = useState(false);
     const [zoom, setZoom] = useState(16);
     const [movingCam, setMovingCam] = useState<string | null>(null);
     const [located, setLocated] = useState<{ type: "lote" | "camera"; id: string } | null>(null);
@@ -1098,6 +1109,8 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         { key: "fov", label: "Campo de visiÃ³n", Icon: Eye },
         { key: "lotes", label: "Lotes (polígonos)", Icon: LoteIco },
         { key: "loteNames", label: "Nombres de lotes", Icon: TypeIco },
+        /* Los lotes del padrón en su ubicación (25/11). La capa «Ubicación del censo» se retiró el 30/11. */
+        { key: "ubicLotes", label: "Lotes del padrón", Icon: TypeIco },
         { key: "divisions", label: "Divisiones", Icon: Fence },
         { key: "perimeter", label: "Perímetro", Icon: PerimIco },
         { key: "guards", label: "Guardias", Icon: GuardIco },
@@ -1167,6 +1180,8 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     <ViewPersist />
                     <ZoomTracker onZoom={setZoom} />
                     <BoundsTracker onBounds={setMapBounds} />
+                    {/* Los rastreadores GPS: se dibujan solos donde estén, aunque sea lejos del barrio. */}
+                    {gpsOn !== false && <CapaGps />}
                     {(movingCam || extendDiv || intrDraw || (editing && tool !== "select")) && <ClickHandler onClick={onMapClick} />}
                     <MapCtxMenu onCtx={(oe) => setCtx({ x: oe.clientX, y: oe.clientY, type: "map", id: "" })} />
 
@@ -1180,6 +1195,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     {show.perimeter && data.perimeter.length >= 3 && <Polygon positions={data.perimeter} pathOptions={{ color: "#22c55e", weight: 2, fillOpacity: 0.08, className: "perim-breath" }} />}
                     {draftPerimeter.length > 0 && <Polyline positions={draftPerimeter} pathOptions={{ color: "#22c55e", weight: 2, dashArray: "6 6" }} />}
 
+                    {modo === "panel" && show.ubicLotes && <CapaUbicacionLotes zoom={zoom} bounds={mapBounds} />}
                     {(show.lotes || show.loteNames) && (
                         <LotesLayer lotes={lotes} selectedId={selected?.type === "lote" ? selected.id : null} showNames={show.loteNames} showPolys={show.lotes} zoom={zoom} bounds={mapBounds}
                             locatedId={locatedLoteId} onSelect={onSelectLote} onEdit={editLote} onCtx={onCtxLote} />
@@ -1437,6 +1453,20 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                                 <Tooltip><TooltipTrigger asChild><button onClick={toggleVivo} disabled={!data.cameras.length} className={cn(gbtn, vivoTodas && "bg-red-600 text-white hover:bg-red-500 hover:text-white")}>{vivoTodas ? <EyeOff size={16} /> : <Eye size={16} />}</button></TooltipTrigger><TooltipContent>{vivoTodas ? "Apagar las cámaras en vivo" : "Ver todas las cámaras en vivo"}</TooltipContent></Tooltip>
                                 <Tooltip><TooltipTrigger asChild><button onClick={() => setAutoResaltar((v) => !v)} className={cn(gbtn, autoResaltar && "bg-emerald-600 text-white hover:bg-emerald-500 hover:text-white")}><Home size={16} /></button></TooltipTrigger><TooltipContent>{autoResaltar ? "Auto: resalta la casa al detectar matrícula (ON)" : "Resaltar la casa automáticamente al detectar matrícula"}</TooltipContent></Tooltip>
                                 <Tooltip><TooltipTrigger asChild><button onClick={alternarPantalla} className={gbtn}>{pantalla ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button></TooltipTrigger><TooltipContent>{pantalla ? "Salir de pantalla completa" : "Pantalla completa"}</TooltipContent></Tooltip>
+                                {/* El buscador: un ícono que se despliega acá mismo. Escape o la cruz lo cierran y limpian lo buscado. */}
+                                {buscando ? (
+                                    <div className="flex items-center gap-1 h-9 pl-2.5 pr-1 rounded-xl border border-border bg-background/70">
+                                        <Search size={14} className="text-muted-foreground shrink-0" />
+                                        <input autoFocus value={q} onChange={(e) => setQ(e.target.value.toUpperCase())}
+                                            onKeyDown={(e) => { if (e.key === "Enter") buscar(); if (e.key === "Escape") { setBuscando(false); setQ(""); setLocated(null); } }}
+                                            placeholder="Lote, cámara o calle…" aria-label="Buscar en el mapa"
+                                            className="w-[190px] bg-transparent outline-none text-xs font-medium placeholder:text-muted-foreground/60" />
+                                        <button onClick={buscar} aria-label="Ir" className="h-7 w-7 rounded-lg bg-blue-600 text-white grid place-items-center hover:bg-blue-500 transition-colors"><LocateFixed size={13} /></button>
+                                        <button onClick={() => { setBuscando(false); setQ(""); setLocated(null); }} aria-label="Cerrar el buscador" className="h-7 w-7 rounded-lg grid place-items-center text-muted-foreground hover:text-foreground hover:bg-accent"><X size={14} /></button>
+                                    </div>
+                                ) : (
+                                    <Tooltip><TooltipTrigger asChild><button onClick={() => setBuscando(true)} className={gbtn}><Search size={16} /></button></TooltipTrigger><TooltipContent>Buscar un lote, una cámara o una calle</TooltipContent></Tooltip>
+                                )}
                                 <div className="w-px h-6 bg-border mx-0.5" />
                                 <button onClick={() => { setMenuCapas(false); setVivoTodas(false); setEditing(true); }} className="h-9 px-3.5 flex items-center gap-1.5 rounded-xl text-xs font-bold bg-blue-600 text-white hover:bg-blue-500 transition-colors"><Pencil size={14} /> Editar mapa</button>
                             </>
@@ -1469,19 +1499,6 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                         </div>
                     )}
                 </div>}
-
-                {/* Buscador inferior glass */}
-                {!editing && !pared && (
-                    <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-[520] w-[min(520px,calc(100%-2rem))]">
-                        <div className="flex items-center gap-2 bg-card/90 backdrop-blur-2xl border border-border rounded-2xl shadow-2xl px-3 h-12">
-                            <Search size={16} className="text-muted-foreground shrink-0" />
-                            <input value={q} onChange={(e) => setQ(e.target.value.toUpperCase())} onKeyDown={(e) => { if (e.key === "Enter") buscar(); }}
-                                placeholder="Lote, cámara o calle…" className="flex-1 bg-transparent outline-none text-sm font-medium placeholder:text-muted-foreground/60" />
-                            {q && <button onClick={() => { setQ(""); setLocated(null); }} className="text-muted-foreground hover:text-foreground"><X size={15} /></button>}
-                            <button onClick={buscar} className="h-8 px-2.5 rounded-lg bg-blue-600 text-white flex items-center gap-1 text-xs font-bold hover:bg-blue-500 transition-colors"><LocateFixed size={14} /></button>
-                        </div>
-                    </div>
-                )}
 
                 {/* Panel contextual de edición */}
                 {editing && (
@@ -1546,6 +1563,16 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                             <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground">Intrusión</div>
                             <button onClick={() => { setEditing(true); setIntrDrawer("line"); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Route size={13} className="text-sky-400" /> Definir cruce de línea</button>
                             <button onClick={() => { setEditing(true); setIntrDrawer("zone"); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><ShieldAlert size={13} className="text-sky-400" /> Definir zona de intrusión</button>
+                            {/* Geocercas de los rastreadores GPS (22/11): desde el clic derecho en el plano, con el
+                                centro —o el primer vértice— donde se hizo clic. Sólo si hay rastreadores: sin
+                                ninguno no hay a quién avisarle que entró o salió. */}
+                            {hayGps && (<>
+                                <div className="h-px bg-border my-1" />
+                                <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground">Geocercas GPS</div>
+                                <button onClick={() => { pedirGeocerca({ que: "circulo", x: ctx.x, y: ctx.y }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><CircleDashed size={13} className="text-violet-400" /> Nueva geocerca acá</button>
+                                <button onClick={() => { pedirGeocerca({ que: "libre", x: ctx.x, y: ctx.y }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Hexagon size={13} className="text-violet-400" /> Nueva de forma libre, desde acá</button>
+                                <button onClick={() => { pedirGeocerca({ que: "ver" }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-muted-foreground">Ver las geocercas</button>
+                            </>)}
                         </>) : ctx.type === "intr" ? (() => {
                             const g = ((data as any).intrusions || []).find((x: any) => x.id === ctx.id);
                             if (!g) return <button onClick={() => { removeIntr(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-red-400"><Trash2 size={13} /> Borrar</button>;

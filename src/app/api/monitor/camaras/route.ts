@@ -1,8 +1,10 @@
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+import { conMismaFuente } from "@/lib/go2rtc-fuentes";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { esRequerida } from "@/lib/min-interior";
 import { autorizarMonitor, SIN_CACHE } from "@/lib/monitor/servidor";
 import { getNvrChannels, type CanalNvr } from "@/app/actions/nvr";
 import { registrarCanalNvr } from "@/lib/go2rtc-sync";
@@ -81,13 +83,18 @@ async function canalesDe(nvr: { id: string; ip: string; username: string | null;
     }, { ok: false, channels: [], pendiente: true });
 }
 
-async function streamsEnGo2rtc(): Promise<Set<string> | null> {
+/** Los nombres de los streams, y cuáles tienen la alta calidad en el mismo flujo que el subflujo (lib/go2rtc-fuentes). */
+type Streams = Set<string> & { mismaFuente?: Set<string> };
+async function streamsEnGo2rtc(): Promise<Streams | null> {
     try {
         const c = new AbortController(); const t = setTimeout(() => c.abort(), 4000);
         const r = await fetch(`${GO2RTC}/api/streams`, { cache: "no-store", signal: c.signal });
         clearTimeout(t);
         if (!r.ok) return null;
-        return new Set(Object.keys(await r.json()));
+        const j = await r.json();
+        const nombres: Streams = new Set(Object.keys(j));
+        nombres.mismaFuente = conMismaFuente(j);
+        return nombres;
     } catch { return null; }
 }
 
@@ -101,6 +108,8 @@ export type CanalPared = {
     online: boolean | null;
     /** Nombre del stream en go2rtc; el HD es `${stream}_hd`. */
     stream: string;
+    /** La alta calidad es el mismo flujo de la cámara que el subflujo: no hay otro que abrir (lib/go2rtc-fuentes). */
+    hdIgual?: boolean;
     /** Si es un equipo de OmniAccess: sus detecciones llegan con este id. */
     equipoId: string | null;
     /** El área de Dispositivos (la del equipo; un canal sin equipo toma la de su NVR). Para filtrar la pared. */
@@ -117,10 +126,83 @@ export type CanalPared = {
     geom: { line: { x: number; y: number }[]; field: { x: number; y: number }[] } | null;
     /** La última detección de las últimas 24 h, aunque ya no esté en alerta. */
     ultima: { id: string; tipo: string; ts: string; foto?: string | null } | null;
-    lecturas: { id: string; ts: string; plate: string | null; decision: string; sentido: string; listaNegra: boolean }[];
+    lecturas: {
+        id: string; ts: string; plate: string | null; decision: string; sentido: string; listaNegra: boolean; foto: string | null;
+        /** En qué lista de vigilancia está esa chapa, si está en alguna (ver `vigilanciaDeLecturas`). */
+        lista?: "negra" | "amarilla"; requerida?: boolean;
+        /** Si esa cámara la sigue viendo (tiene una estadía abierta), y cuándo fue la última vez que la vio. */
+        sigue?: boolean; vistaHasta?: string | null;
+    }[];
     /** Si OmniVision analiza esta cámara (VISION_CAMARAS) y cuántos análisis por segundo le cuesta, medido. */
     vision?: { analiza: boolean; porSeg: number | null };
 };
+
+/**
+ * Qué lecturas de las cámaras son de una chapa vigilada, y si la cámara la sigue viendo.
+ *
+ * Es lo que necesita el seguimiento visual del vivo para avisar en la cámara vecina (16/11,
+ * Nico: «las minicámaras, cuando detectan una matrícula en lista negra o amarilla… debe indicar
+ * si lo sigue viendo o ya no lo ve, con la fecha exacta»). «La sigue viendo» no se adivina del
+ * reloj: es tener una estadía abierta de esa chapa en esa cámara, que es lo mismo que mira el
+ * vivo para escribirle la matrícula a un auto estacionado.
+ *
+ * Cuesta dos consultas y sólo cuando hay algo: sin chapas vigiladas entre las lecturas, ninguna.
+ */
+async function vigilanciaDeLecturas(porEquipo: Map<string, CanalPared["lecturas"]>) {
+    const chapas = [...new Set([...porEquipo.values()].flat().map((l) => l.plate).filter((p): p is string => !!p))];
+    if (!chapas.length) return;
+    const vigiladas = await prisma.plateWatch.findMany({ where: { active: true, category: { in: ["BLACKLISTED", "SEARCH"] }, plate: { in: chapas } }, select: { plate: true, category: true, label: true, motivo: true } }).catch(() => []);
+    if (!vigiladas.length) return;
+    const porChapa = new Map<string, { lista: "negra" | "amarilla"; requerida: boolean }>();
+    for (const v of vigiladas) {
+        const esNegra = v.category === "BLACKLISTED";
+        // La negra manda sobre la amarilla: es la que hay que atender.
+        if (esNegra || !porChapa.has(v.plate)) porChapa.set(v.plate, { lista: esNegra ? "negra" : "amarilla", requerida: esNegra && esRequerida(v.label, v.motivo) });
+    }
+    const pares: { deviceId: string; plate: string }[] = [];
+    for (const [id, ls] of porEquipo) for (const l of ls) if (l.plate && porChapa.has(l.plate)) pares.push({ deviceId: id, plate: l.plate });
+    if (!pares.length) return;
+    const avistamientos = await prisma.plateSighting.findMany({
+        where: { OR: pares.map((p) => ({ deviceId: p.deviceId, plate: p.plate })) },
+        orderBy: { timestamp: "desc" }, take: 200, select: { deviceId: true, plate: true, timestamp: true, estado: true, estCerrada: true, estHasta: true },
+    }).catch(() => []);
+    const ultima = new Map<string, { ts: Date; sigue: boolean }>();
+    for (const a of avistamientos) {
+        const k = `${a.deviceId}|${a.plate}`;
+        const abierta = a.estado === "ESTACIONADO" && a.estCerrada === false;
+        // De una estadía la última vez que se la vio es `estHasta`, que se va corriendo mientras
+        // el auto siga ahí; `timestamp` es cuándo empezó, que para «todavía lo ve» diría de menos.
+        const ts = (abierta && a.estHasta) || a.timestamp;
+        const antes = ultima.get(k);
+        if (!antes) ultima.set(k, { ts, sigue: abierta });
+        else if (abierta && !antes.sigue) ultima.set(k, { ts, sigue: true });
+    }
+    for (const [id, ls] of porEquipo) {
+        porEquipo.set(id, ls.map((l) => {
+            const v = l.plate ? porChapa.get(l.plate) : undefined;
+            if (!v) return l;
+            const u = ultima.get(`${id}|${l.plate}`);
+            return { ...l, lista: v.lista, requerida: v.requerida, sigue: !!u?.sigue, vistaHasta: (u?.ts || new Date(l.ts)).toISOString() };
+        }));
+    }
+}
+
+/**
+ * Los avisos «lista negra a la vista» sin atender (lib/lista-negra-vista), para que la pared
+ * resalte el cuadro aunque se haya abierto después del aviso. Son pocos: uno por chapa.
+ */
+async function listaALaVista(): Promise<{ clave: string; deviceId: string | null; camara: string | null; plate: string; requerida: boolean; ts: string }[]> {
+    const filas = await prisma.avisoGuardia.findMany({ where: { tipo: "LISTA_NEGRA_VISTA", atendidoAt: null }, orderBy: { creado: "desc" }, take: 20, select: { id: true, plate: true, camara: true, creado: true, datos: true } }).catch(() => []);
+    const conChapa = filas.filter((f) => f.plate);
+    if (!conChapa.length) return [];
+    // Si es requerida se mira AHORA en la lista, no en el aviso: pudo confirmarse en el Ministerio después de que saltó.
+    const lista = await prisma.plateWatch.findMany({ where: { active: true, category: "BLACKLISTED", plate: { in: conChapa.map((f) => f.plate as string) } }, select: { plate: true, label: true, motivo: true } }).catch(() => []);
+    const requeridas = new Set(lista.filter((w) => esRequerida(w.label, w.motivo)).map((w) => w.plate));
+    return conChapa.map((f) => {
+        const d = (f.datos || {}) as { deviceId?: string | null };
+        return { clave: `a:${f.id}`, deviceId: d.deviceId || null, camara: f.camara, plate: f.plate as string, requerida: requeridas.has(f.plate as string), ts: f.creado.toISOString() };
+    });
+}
 
 export async function GET() {
     const p = await autorizarMonitor("/api/monitor/camaras");
@@ -174,9 +256,10 @@ export async function GET() {
     const funcionDe = (id: string): CanalPared["funcion"] => (lee.has(id) ? "lpr" : detecta.has(id) || tieneGeom(id) ? "intrusion" : null);
     const lecturasPorEquipo = new Map<string, CanalPared["lecturas"]>();
     await Promise.all([...lee].map(async (id) => {
-        const filas = await prisma.accessEvent.findMany({ where: { deviceId: id }, orderBy: { timestamp: "desc" }, take: LECTURAS_POR_CAMARA, select: { id: true, timestamp: true, plateDetected: true, decision: true, direction: true, details: true } }).catch(() => []);
-        lecturasPorEquipo.set(id, filas.map((f) => ({ id: f.id, ts: f.timestamp.toISOString(), plate: f.plateDetected || null, decision: String(f.decision), sentido: String(f.direction), listaNegra: /lista negra/i.test(f.details || "") })));
+        const filas = await prisma.accessEvent.findMany({ where: { deviceId: id }, orderBy: { timestamp: "desc" }, take: LECTURAS_POR_CAMARA, select: { id: true, timestamp: true, plateDetected: true, decision: true, direction: true, details: true, snapshotPath: true, imagePath: true } }).catch(() => []);
+        lecturasPorEquipo.set(id, filas.map((f) => ({ id: f.id, ts: f.timestamp.toISOString(), plate: f.plateDetected || null, decision: String(f.decision), sentido: String(f.direction), listaNegra: /lista negra/i.test(f.details || ""), foto: f.snapshotPath || f.imagePath || null })));
     }));
+    await vigilanciaDeLecturas(lecturasPorEquipo);
     const extrasDe = (id: string) => {
         const funcion = funcionDe(id);
         const g = funcion === "intrusion" && tieneGeom(id) ? { line: geoms[id].line || [], field: geoms[id].field || [], lines: geoms[id].lines || [], fields: geoms[id].fields || [] } : null;
@@ -234,6 +317,7 @@ export async function GET() {
     marcar("go2rtc", tReg);
 
     // Lo que vio OmniVision en las capturas de las detecciones en curso (pocas: las de 2 minutos).
+    if (streams?.mismaFuente?.size) for (const c of canales) if (streams.mismaFuente.has(c.stream)) c.hdIgual = true;
     const enCurso = canales.map((c) => c.alerta?.id).filter(Boolean) as string[];
     if (enCurso.length) {
         const v = await verificacionesDe(enCurso, geoms).catch(() => new Map());
@@ -267,6 +351,8 @@ export async function GET() {
         puedeEditar,
         go2rtc: !!streams,
         ventanaAlertaMs: VENTANA_ALERTA_MS,
+        // Chapas de la lista negra a la vista en una cámara y todavía sin atender: la pared resalta ese cuadro.
+        listaALaVista: await listaALaVista(),
         ahora: new Date().toISOString(),
         // Faltan grabadores o líneas que se siguen leyendo de fondo: el cliente vuelve a pedir enseguida.
         incompleto,

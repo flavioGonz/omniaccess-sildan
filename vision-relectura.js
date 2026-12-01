@@ -26,6 +26,8 @@
 
 const sharp = require("sharp");
 const { normalizarChapa } = require("./lib-chapa");
+const { reevaluar, corregirPorRelectura } = require("./lib-decision-lpr");
+const { juntarSinLeer } = require("./lib-aviso-doble");
 const http = require("http");
 
 /**
@@ -180,6 +182,8 @@ async function leerRecorte(jpeg) {
 }
 
 /** La cámara leyó una chapa: esta relectura es la doble verificación, no la de una NO_LEIDA. */
+/** Desde qué confianza una lectura alternativa de OmniVision se compara con el padrón (la mejor siempre). */
+const ALTERNATIVA_MIN = 0.6;
 const esDoble = (ev) => !!ev.chapa && !NO_LEIDAS.includes(ev.chapa);
 
 function iniciar({ prisma, subir, ajuste, log, vision, activa, permitidas = () => null }) {
@@ -243,6 +247,10 @@ function iniciar({ prisma, subir, ajuste, log, vision, activa, permitidas = () =
             const r = await prisma.accessEvent.updateMany({ where: { id, plateDetected: { in: NO_LEIDAS } }, data: { sinVehiculo: true } }).catch(() => ({ count: 0 }));
             if (r.count) emitir("lectura_descartada", { accessEventId: id, motivo: "sin-vehiculo" });
         }
+        /* La relectura está lista (30/11): el monitor la va a buscar en el momento. Antes le preguntaba
+           al servidor cada 3 s por cada lectura que la esperaba. Sólo va el id: lo que se muestra (de
+           quién es la chapa, si está en la lista negra, las fotos) lo arma la aplicación al pedirla. */
+        emitir("relectura_lista", { accessEventId: id, estado: datos.estado });
     }
 
     /**
@@ -260,6 +268,78 @@ function iniciar({ prisma, subir, ajuste, log, vision, activa, permitidas = () =
             const b = Buffer.from(await r.arrayBuffer());
             return b.length > 1000 ? { jpeg: b } : { falta: true };
         } catch { return null; }
+    }
+
+    /**
+     * OmniVision como apoyo del ANPR (26/11, Nico): «el ANPR de la cámara no detecta pero OmniVision
+     * sí, y encuentra al residente: con esa condición no debe dudar, debe darla como válida y
+     * computarla ok». Antes la relectura de una NO_LEIDA era sólo una sugerencia y el evento quedaba
+     * DENEGADO hasta que el guardia cargaba la matrícula a mano.
+     *
+     * Lo que saca la duda es la coincidencia EXACTA con el padrón: que un OCR que se equivocó lea
+     * justo la chapa de otro residente es casi imposible, así que vale aunque la confianza sea
+     * «dudosa». Se prueba la mejor lectura y, si no es del padrón, las alternativas con buena
+     * confianza (el OCR a veces pone primero la que confunde un 8 con una B).
+     *
+     * La regla de acceso es la única (lib-decision-lpr.js, 30/11), la misma de la lectora y de
+     * «Cargar matrícula»: acá había otra copia, que sólo miraba el padrón. Se decide con el instante
+     * del evento y el porqué guarda que la leyó OmniVision. Con el ajuste de la regla única apagado
+     * valida lo mismo que antes (alguien del padrón, en modo lista blanca, fuera de la lista negra);
+     * prendido, también al proveedor de un lote en su horario y al invitado vigente.
+     * Sólo se reescribe el REGISTRO: la barrera no se abre desde acá (el auto ya pasó o se fue;
+     * abrir por OmniVision es lprAbre, otra decisión).
+     */
+    async function validarPorPadron(id, mejor, otras) {
+        const candidatas = [mejor, ...(otras || []).filter((o) => (o.confianza || 0) >= ALTERNATIVA_MIN)].filter(Boolean).map((o) => String(o.plate || "").toUpperCase().replace(/[^A-Z0-9]/g, "")).filter(Boolean);
+        // Con qué confianza leyó OmniVision cada candidata: va al porqué del evento (la cámara no leyó nada).
+        const confianzaDe = new Map([mejor, ...(otras || [])].filter(Boolean).map((o) => [String(o.plate || "").toUpperCase().replace(/[^A-Z0-9]/g, ""), o.confianza != null ? Math.round(o.confianza * 100) : null]).reverse());
+        for (const plate of [...new Set(candidatas)]) {
+            const r = await reevaluar(prisma, { eventoId: id, chapa: plate, camino: "RELECTURA", lectura: { lector: "omnivision", confianza: confianzaDe.get(plate) } });
+            if (!r) return null;
+            if (r.noSeguir) {
+                log(`relectura: ${plate} no se valida (${r.regla})`);
+                return null;
+            }
+            if (r.decision !== "GRANT") continue;
+            const u = r.credencial && r.credencial.user;
+            const quien = u ? `matrícula de ${u.name}` : [r.textos.proveedor, r.textos.invitado].filter(Boolean).join(" ") || "permitida";
+            const nota = `Leída por OmniVision (la cámara no leyó): ${plate}, ${quien}${/[.!]$/.test(quien) ? "" : "."} Computada como válida.`;
+            // Sólo si sigue sin lectura: si el guardia ya la cargó a mano, manda lo suyo.
+            const w = await prisma.accessEvent.updateMany({
+                where: { id, plateDetected: { in: NO_LEIDAS } },
+                data: { ...r.datos, details: `${r.previo.details ? r.previo.details + " | " : ""}${nota}`.slice(0, 900) },
+            });
+            if (!w.count) return null;
+            emitir("lectura_validada", { accessEventId: id, plate, decision: r.decision, user: u ? { id: u.id, name: u.name, role: u.role, vip: u.vip, unit: u.unit ? { id: u.unit.id, name: u.unit.name } : null } : null, proveedor: r.proveedor, de: r.de, details: nota });
+            contadores.validadas = (contadores.validadas || 0) + 1;
+            return plate;
+        }
+        return null;
+    }
+
+    /**
+     * La cámara leyó una matrícula que no es de nadie y OmniVision, en la misma foto, leyó otra
+     * parecida que sí es de alguien: se corrige sola (30/11). Cuándo corresponde lo decide
+     * lib-decision-lpr (`corregirPorRelectura`, con el porqué y las mediciones); acá sólo se
+     * escribe. La lectura de la cámara no se pierde: queda en el porqué del evento y en `details`.
+     */
+    async function corregirPorPadron(id, mejor) {
+        const c = await corregirPorRelectura(prisma, { eventoId: id, omni: mejor.plate, confianza: mejor.confianza != null ? Math.round(mejor.confianza * 100) : null });
+        if (!c.aplicar) return null;
+        const r = c.r, plate = r.datos.plateDetected;
+        const u = r.credencial && r.credencial.user;
+        const quien = u ? `matrícula de ${u.name}` : [r.textos.proveedor, r.textos.invitado].filter(Boolean).join(" ") || "permitida";
+        const nota = `Corregida por OmniVision: la cámara leyó ${r.porque.corregida ? r.porque.corregida.leida : c.camara} y en la misma foto OmniVision leyó ${plate}, ${quien}${/[.!]$/.test(quien) ? "" : "."}`;
+        // Sólo si el evento sigue con lo que leyó la cámara: si el guardia ya lo corrigió, manda lo suyo.
+        const w = await prisma.accessEvent.updateMany({
+            where: { id, plateDetected: c.camara, credentialId: null },
+            data: { ...r.datos, details: `${r.previo.details ? r.previo.details + " | " : ""}${nota}`.slice(0, 900) },
+        });
+        if (!w.count) return null;
+        emitir("lectura_validada", { accessEventId: id, plate, decision: r.decision, user: u ? { id: u.id, name: u.name, role: u.role, vip: u.vip, unit: u.unit ? { id: u.unit.id, name: u.unit.name } : null } : null, proveedor: r.proveedor, de: r.de, porque: r.porque, details: nota });
+        contadores.corregidas = (contadores.corregidas || 0) + 1;
+        log(`relectura: evento corregido por OmniVision (${r.regla})`);
+        return plate;
     }
 
     async function relectura(ev) {
@@ -333,6 +413,23 @@ function iniciar({ prisma, subir, ajuste, log, vision, activa, permitidas = () =
             candidatos: { otras: unicas, acuerdo: mejor?.acuerdo ?? null, fina: mejor?.fina || null, caja: mejor ? cajaChapa : null },
             vehiculo, vehiculos: vehiculos.length, recorte, recorteChapa, ms: Date.now() - t0,
         }, ev.rid, esDoble(ev));
+        if (mejor && (estado === "LEIDA" || estado === "DUDOSA")) {
+            // La cámara no leyó: se valida con lo que leyó OmniVision. La cámara leyó otra cosa: se corrige, si corresponde.
+            try {
+                if (esDoble(ev)) await corregirPorPadron(ev.id, mejor);
+                else {
+                    // ¿Es el segundo aviso de un vehículo que la cámara sí leyó? Entonces no hay nada que
+                    // completar: se oculta y queda anotado en la lectura (lib-aviso-doble.js).
+                    const j = await juntarSinLeer(prisma, ev.id, mejor.plate);
+                    if (j) {
+                        contadores.dobles = (contadores.dobles || 0) + 1;
+                        emitir("lectura_descartada", { accessEventId: j.dobleId, motivo: "aviso-doble", de: j.gemeloId });
+                        log(`relectura: aviso doble, es el mismo vehículo que una lectura a ${Math.abs(j.seg)} s`);
+                    } else await validarPorPadron(ev.id, mejor, unicas);
+                }
+            }
+            catch (e) { log("relectura: no se pudo validar por padrón:", e.message); }
+        }
         contadores.hechas++; contadores.msUltima = Date.now() - t0;
         if (estado === "LEIDA") contadores.leidas++; else if (estado === "DUDOSA") contadores.dudosas++;
         else if (estado === "SIN_CHAPA") contadores.sinChapa++; else contadores.sinVehiculo++;

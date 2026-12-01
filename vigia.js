@@ -97,6 +97,8 @@ const RECORDAR_MIN = Number(process.env.VIGIA_RECORDAR_MIN || 30);
 const PM2_APPS = ["omniaccess-web", "omniaccess-webhooks", "tracking-worker", "dispatch-worker", "vision-worker"];
 const LECTOR = process.env.OMNI_LPR_URL || "http://127.0.0.1:8000";
 const VISION = process.env.VISION_URL || "http://127.0.0.1:8010";
+const GEO = `http://127.0.0.1:${process.env.OMNI_GEO_PUERTO || 8020}`;
+const RUTAS = `http://127.0.0.1:${process.env.OMNI_RUTAS_PUERTO || 8021}`;
 const WEB = process.env.INTERNAL_BASE_URL || "http://127.0.0.1:10001";
 const WEBHOOKS = process.env.WEBHOOK_URL || "http://127.0.0.1:10000";
 
@@ -161,6 +163,19 @@ async function porDocker(nombre) {
     } catch (e) {
         return { ok: false, detalle: `no se pudo consultar docker: ${e.message}` };
     }
+}
+
+const GPS_CONTROL = `http://127.0.0.1:${process.env.GPS_PUERTO_CONTROL || 10013}`;
+async function hayGps() {
+    try { const { stdout } = await correr("pm2 jlist", { timeout: 15_000, maxBuffer: 16 * 1024 * 1024 }); return JSON.parse(stdout).some((a) => a.name === "gps-receiver"); }
+    catch { return false; }
+}
+async function porGps() {
+    try {
+        const r = await fetch(`${GPS_CONTROL}/salud`, { signal: AbortSignal.timeout(5000) });
+        const j = await r.json();
+        return { ok: r.ok && j.ok === true, detalle: j.ok ? `escuchando · ${j.enLinea} en línea` : "no está escuchando en su puerto" };
+    } catch (e) { return { ok: false, detalle: (e && e.message) || "no contestó" }; }
 }
 
 async function porBase() {
@@ -236,6 +251,64 @@ async function visionEnPausa() {
         const p = JSON.parse(await ajuste("VISION_PAUSA", "null"));
         return p && Date.parse(p.hasta) > Date.now() ? (p.motivo || "pausa") : null;
     } catch { return null; }
+}
+
+/**
+ * omni-geo (las direcciones de los lugares) se vigila sólo si la función está prendida Y el
+ * contenedor existe: apagada la función se lo detiene a propósito, y una instalación que nunca la
+ * prendió no lo tiene. En ninguno de los dos casos está «caído».
+ */
+async function hayGeo() {
+    if ((await ajuste("GPS_DIRECCIONES", "false")) !== "true") return false;
+    try { await correr("docker inspect omni-geo --format '{{.Id}}'", { timeout: 15_000 }); return true; }
+    catch { return false; }
+}
+/**
+ * ¿Ya terminó de prepararse? La primera vez baja el mapa y lo importa (un cuarto de hora) y en ese
+ * rato no contesta. Eso no es una caída: lo deja dicho en /datos/estado, y hasta que diga «listo»
+ * a la API no se le pide nada. Sin esto el vigía lo reiniciaría en medio de la importación, que
+ * volvería a empezar, y así para siempre.
+ */
+async function geoListo() {
+    try { const { stdout } = await correr("docker exec omni-geo cat /datos/estado", { timeout: 15_000 }); return stdout.trim() === "listo"; }
+    catch { return false; }
+}
+async function levantarGeo() {
+    try {
+        await correr("docker start omni-geo", { timeout: 90_000 });
+        return "contenedor levantado";
+    } catch (e) {
+        if (!/failed to create task|EOF|Unavailable/i.test(e.message || "")) throw e;
+        log("omni-geo no pudo crear su tarea; se recrea el contenedor");
+        await correr("SIN_BUILD=1 sh /opt/OmniAccess/services/omni-geo/run.sh", { timeout: 180_000 });
+        return "contenedor recreado";
+    }
+}
+
+/**
+ * omni-rutas (los recorridos por la calle), con la misma regla que omni-geo: se vigila sólo si la
+ * función está prendida y el contenedor existe, y a la API no se le pide nada hasta que el arranque
+ * deja dicho «listo» —mientras prepara el mapa no contesta, y reiniciarlo ahí lo haría empezar de nuevo—.
+ */
+async function hayRutas() {
+    if ((await ajuste("GPS_POR_CALLE", "false")) !== "true") return false;
+    try { await correr("docker inspect omni-rutas --format '{{.Id}}'", { timeout: 15_000 }); return true; }
+    catch { return false; }
+}
+async function rutasListo() {
+    try { const { stdout } = await correr("docker exec omni-rutas cat /datos/estado", { timeout: 15_000 }); return stdout.trim() === "listo"; }
+    catch { return false; }
+}
+async function levantarRutas() {
+    try {
+        await correr("docker start omni-rutas", { timeout: 90_000 });
+        return "contenedor levantado";
+    } catch (e) {
+        if (!/failed to create task|EOF|Unavailable/i.test(e.message || "")) throw e;
+        log("omni-rutas no pudo crear su tarea; se recrea el contenedor");
+        await correr("SIN_BUILD=1 sh /opt/OmniAccess/services/omni-rutas/run.sh", { timeout: 180_000 });
+        return "contenedor recreado";
+    }
 }
 
 /**
@@ -361,6 +434,12 @@ async function vuelta() {
     await atender("webhooks", "los webhooks", () => porHttp(`${WEBHOOKS}/health`), levantarPm2("omniaccess-webhooks"));
     await atender("lector:contenedor", "el contenedor del lector", () => porDocker("omni-lpr"), levantarLector);
     await atender("lector:api", "la API del lector", () => porHttp(`${LECTOR}/api/health`), levantarLector);
+    /* El receptor de GPS, donde lo haya (una instalación sin rastreadores no lo corre). Se le
+       pregunta a ÉL si está escuchando: «online» en pm2 no dice que el puerto esté abierto. Es el
+       proceso que detecta que un rastreador dejó de reportar; si se cae él, se caen todos sin que
+       nadie avise. */
+    if (await hayGps()) await atender("gps", "el receptor de GPS", porGps, levantarPm2("gps-receiver"));
+
     const pausa = await visionEnPausa();
     if (pausa) {
         // Parado a propósito (un entrenamiento usa la GPU): no se levanta ni se avisa. Se dice
@@ -369,6 +448,16 @@ async function vuelta() {
     } else if (await hayVision()) {
         await atender("vision:contenedor", "el contenedor de omni-vision", () => porDocker("omni-vision"), levantarVision);
         await atender("vision:api", "la API de omni-vision", () => porHttp(`${VISION}/salud`), levantarVision);
+    }
+
+    if (await hayGeo()) {
+        await atender("geo:contenedor", "el contenedor de omni-geo", () => porDocker("omni-geo"), levantarGeo);
+        if (await geoListo()) await atender("geo:api", "la API de omni-geo", () => porHttp(`${GEO}/status`), () => correr("docker restart omni-geo", { timeout: 120_000 }).then(() => "contenedor reiniciado"));
+    }
+
+    if (await hayRutas()) {
+        await atender("rutas:contenedor", "el contenedor de omni-rutas", () => porDocker("omni-rutas"), levantarRutas);
+        if (await rutasListo()) await atender("rutas:api", "la API de omni-rutas", () => porHttp(`${RUTAS}/nearest/v1/driving/-56.16,-34.9`), () => correr("docker restart omni-rutas", { timeout: 120_000 }).then(() => "contenedor reiniciado"));
     }
 
     await publicarEstado();

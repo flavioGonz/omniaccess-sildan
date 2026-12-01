@@ -73,7 +73,8 @@ function imagePathFor(snapshotPath, deviceId) {
 // El logo para la foto de las alertas por WhatsApp, o null si está apagado (MARCA_AGUA_WHATSAPP=false).
 async function marcaAguaFoto() {
     if ((await getSetting("MARCA_AGUA_WHATSAPP", "true")) === "false") return null;
-    const fp = require("path").join(__dirname, "public", "marca-agua-omniaccess.png");
+    // El logo de la marca vigente (= ARCHIVO_MARCA_AGUA de src/lib/clips.ts; el anterior era marca-agua-omniaccess.png).
+    const fp = require("path").join(__dirname, "public", "marca-omniaccess-v2.png");
     return fs.existsSync(fp) ? fp : null;
 }
 
@@ -94,7 +95,7 @@ function fetchLocalBase64(path) {
                         const sharp = require("sharp");
                         let img = sharp(await sharp(buf).rotate().resize({ width: 1280, withoutEnlargement: true }).toBuffer());
                         // Logo de OmniAccess (Ajustes → Video del evento; = AJUSTE_MARCA_AGUA y
-                        // MARCA_AGUA_ANCHO/MARGEN de lib/clips). Con placa oscura: se lee sobre cualquier fondo.
+                        // MARCA_AGUA_ANCHO/MARGEN de lib/clips). Trae su sombra: se lee sobre cualquier fondo.
                         const marca = await marcaAguaFoto();
                         if (marca) {
                             const { width = 1280, height = 720 } = await img.metadata();
@@ -179,7 +180,9 @@ async function conjuntoAGrabar() {
     try { mapa = JSON.parse(await getSetting("NVR_CHANNEL_MAP", "{}")) || {}; } catch {}
     // Sólo las reglas que mandan por un canal que lleva video (un aviso por correo no pide clip).
     const reglas = (await prisma.notificationRule.findMany({ where: { enabled: true }, select: { deviceId: true, modulo: true, channels: true } }))
-        .filter((r) => /whatsapp|telegram/.test(String(r.channels || "")));
+        // Las reglas de GPS no llevan video: sin esto, una regla atada a un rastreador pondría a
+        // grabar un flujo RTSP que no existe.
+        .filter((r) => r.modulo !== "GPS" && /whatsapp|telegram/.test(String(r.channels || "")));
     const ids = new Set();
     const tipos = new Set();
     for (const r of reglas) {
@@ -437,7 +440,14 @@ async function handle(job) {
             let clip = null;
             let notaVideo = null;
             // Sin cámara (una prueba de canal, un aviso de sistema) no hay video que pedir ni nada que anotar.
-            if (animated && dj.deviceId && (dj.channel === "whatsapp" || dj.channel === "telegram")) {
+            // Un clip ya grabado por el operador (boton «Grabar» del vivo, api/clip/grabar): se manda
+            // ESE, este o no prendido el video de las alertas. Solo un nombre de archivo de la carpeta
+            // de clips. Si ya vencio (se guardan unos minutos) se dice, y sale con la foto.
+            const hecho = typeof p.clipHecho === "string" && /^[\w.\-]{1,200}\.mp4$/.test(p.clipHecho) ? p.clipHecho : null;
+            if (hecho && (dj.channel === "whatsapp" || dj.channel === "telegram")) {
+                if (fs.existsSync(path.join(DIR_CLIPS, hecho))) clip = { ok: true, nombre: hecho, fuente: "grabado" };
+                else notaVideo = "sin video: el clip grabado ya no esta (se guardan unos minutos para el envio)";
+            } else if (animated && dj.deviceId && (dj.channel === "whatsapp" || dj.channel === "telegram")) {
                 {
                     const inst = Date.parse(p.instante || p.timestamp || "") || Number(p.alertTs) || new Date(dj.createdAt).getTime();
                     const r = await pedirClip(dj.deviceId, inst);
@@ -608,6 +618,49 @@ function sweepClips() {
 }
 sweepClips();
 setInterval(sweepClips, 60000);
+
+/**
+ * El envío de a poco de las invitaciones del censo (21/11). Cada medio minuto se le pide a la
+ * aplicación una vuelta: manda UNA invitación si toca (está en marcha, en horario y ya pasó la
+ * pausa), y si no, no hace nada. El ritmo y el horario se eligen en el Censo; acá sólo está el
+ * reloj, y vive en este proceso porque es el que manda todo lo demás que sale del sistema. Si el
+ * censo no está en uso, la vuelta contesta «apagado» y listo.
+ */
+setInterval(async () => {
+    const r = await getInternal("/api/censo/invitaciones/goteo").catch(() => null);
+    if (!r || !r.ok) return;
+    try { const j = JSON.parse(r.body); if (j.que === "enviado" || j.que === "fallo" || j.que === "terminado") console.log(`[censo] envío de a poco: ${j.que}${j.error ? ` (${j.error})` : ""}`); } catch { /* respuesta rara: la próxima vuelta dirá */ }
+}, 30000);
+
+/**
+ * La auditoría de los lotes (21/11). Cada minuto se le pide a la aplicación que compare cada lote
+ * con su última foto: lo que cambió por un camino que no avisa —el bot de Telegram, WhatsApp, una
+ * importación— queda igual en el historial del lote, sin firma. Lo que cambia desde el panel o por
+ * el censo ya se anotó en el momento, firmado; esta pasada no encuentra nada que hacer con eso.
+ */
+setInterval(async () => {
+    const r = await getInternal("/api/lotes/vuelta").catch(() => null);
+    if (!r || !r.ok) return;
+    try { const j = JSON.parse(r.body); if (j.cambios > 0) console.log(`[lotes] ${j.cambios} cambios sin firma en ${j.lotes} lotes`); else if (j.primera) console.log(`[lotes] primera foto: ${j.lotes} lotes`); } catch { /* respuesta rara: la próxima vuelta dirá */ }
+}, 60000);
+
+/**
+ * Los prefijos de matrícula observados y la corrección por prefijo en sombra (28/11). Cada cinco
+ * minutos se le pide a la aplicación una vuelta: cuenta qué prefijos se leen de verdad y anota
+ * —sin tocar ningún evento— las lecturas que habría corregido, para revisarlas con la foto en
+ * Procesamiento LPR. Si la aplicación no contesta, se saltea y prueba en la siguiente.
+ */
+const vueltaPrefijos = async () => {
+    const r = await getInternal("/api/lpr/prefijos/vuelta").catch(() => null);
+    if (!r || !r.ok) return;
+    try {
+        const j = JSON.parse(r.body);
+        if (j.anotadas > 0) console.log(`[prefijos] ${j.anotadas} correcciones en sombra (${j.mirados} eventos mirados${j.alDia ? "" : ", todavía con atraso"})`);
+        if (j.juzgadas > 0) console.log(`[prefijos] OmniVision dio el veredicto de ${j.juzgadas} correcciones en sombra`);
+    } catch { /* respuesta rara */ }
+};
+setTimeout(vueltaPrefijos, 90_000);
+setInterval(vueltaPrefijos, 5 * 60_000);
 
 worker.on("completed", (j) => console.log(`[dispatch-worker] ✅ completed ${j.id}`));
 worker.on("failed", (j, e) => console.error(`[dispatch-worker] ❌ failed ${j && j.id}: ${e && e.message}`));

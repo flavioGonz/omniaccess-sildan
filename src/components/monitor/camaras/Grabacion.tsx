@@ -1,15 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Play, Pause, SkipBack, SkipForward, Rewind, FastForward, Download, Radio, Loader2, CalendarDays, Clock, Car, User, PawPrint, Sparkles, Boxes } from "lucide-react";
+import { Play, Pause, SkipBack, SkipForward, Rewind, FastForward, Download, Radio, CalendarDays, Clock, Car, User, PawPrint, Boxes, ZoomIn, ZoomOut, ChevronLeft, Server, History, VideoOff, GripHorizontal } from "lucide-react";
+import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { CapaAnalisis } from "@/components/vision/CapaAnalisis";
 import { geomDeIntrusion } from "@/lib/vision-capa";
 import { Scrub, type MarcaScrub, type BandaScrub, type ScrubMando } from "@/components/Scrub";
 import { tip } from "./TipVisor";
+import { MenuDeCapas } from "./MenuDeCapas";
+import { objetosVisibles, pideAnalisis, type CapasVisibles, type ClaveCapa } from "@/lib/capas-visibles";
 import { nombrePropio, useNombresPropios } from "@/lib/nombres-propios";
 import { metaDe } from "@/components/intrusion/comun";
 import { DescargaClip, type VentanaClip } from "@/components/video/DescargaClip";
 import { ZONA } from "@/lib/fechas";
+import { useVideoQueSeSuelta } from "@/lib/video-soltar";
+import { RotuloVisor } from "./RotuloVisor";
 import { Vivo, vivoDe, fotoDe, type Canal } from "./piezas";
 import { cn } from "@/lib/utils";
 
@@ -50,15 +55,47 @@ const SALTO_MS = 30_000;
 const SILUETAS_CADA_MS = 400;
 const SILUETAS_ANCHO = 640;
 /**
- * La escala de la regla en la grabación, en px por minuto (la del visor es 2). Arrastrar en
+ * Las escalas de la regla en la grabación, en px por minuto (la del visor es 2). Arrastrar en
  * cualquier parte del cuadro ES arrastrar la regla (pedido 15/10: «cuando arrastro la pantalla,
- * debe moverse también la barra de tiempo»): misma escala, mismo sentido, misma inercia. Antes el
- * cuadro tenía su propia escala (2 min por pantalla) y la regla se corría 4 px: parecía suelta.
- * A 6 px/min, 100 px son ~17 min y el paso de 15 s queda en 1,5 px; lo fino, con ← → y ±30 s.
+ * debe moverse también la barra de tiempo»): misma escala, mismo sentido, misma inercia.
+ *
+ * Por qué hay tres (13/11, Nico: «la línea de tiempo y la hora central no se mueven mientras
+ * transcurre el video»). La única que había era 6 px por minuto: la regla sí seguía al video, pero
+ * a una décima de píxel por segundo —un píxel cada diez segundos— y con la hora del centro sin
+ * segundos: a la vista, quieta. Ahora la hora lleva segundos y la regla abre en la escala del
+ * medio (24 px/min: en una pantalla entra más o menos una hora y se la ve correr); la de 6 queda
+ * para recorrer horas de un tirón, y la de 96 para buscar el segundo. `paso` es dónde se asienta
+ * la regla al soltarla, en minutos: siempre un par de píxeles.
  */
-const PX_POR_MINUTO = 6;
-/** El paso al soltar la regla: 15 s. Al minuto, un arrastre corto no se movía. */
-const PASO_REGLA = "0.25";
+const ESCALAS = [
+    { px: 6, paso: "0.25", rotulo: "horas" },
+    { px: 24, paso: "0.083333", rotulo: "una hora" },
+    { px: 96, paso: "0.016667", rotulo: "minutos" },
+] as const;
+const ESCALA_INICIAL = 1;
+/** Dónde recuerda este navegador la escala elegida (una comodidad de quien mira, no un dato). */
+const CLAVE_ESCALA = "oa.grabacion.escala";
+/**
+ * El vivo chico sobre la grabación: cuánto mide y a qué distancia está del borde derecho y del de
+ * abajo. Por defecto va a la derecha y A LA ALTURA de la fila de botones (13/11, Nico: «por defecto
+ * colocala del lado derecho en la misma fila»): antes quedaba un renglón más arriba, sobre la imagen.
+ */
+type Pip = { der: number; abajo: number; ancho: number };
+const PIP_DEFECTO: Pip = { der: 16, abajo: 142, ancho: 200 };
+const PIP_ANCHO_MIN = 150, PIP_ANCHO_MAX = 720;
+const CLAVE_PIP = "oa.grabacion.vivo-chico";
+/** Dentro de la pantalla y entre los tamaños que tienen sentido. */
+function acotarPip(p: Pip): Pip {
+    const W = typeof window === "undefined" ? 1920 : window.innerWidth, H = typeof window === "undefined" ? 1080 : window.innerHeight;
+    const ancho = Math.round(Math.max(PIP_ANCHO_MIN, Math.min(PIP_ANCHO_MAX, W * 0.6, p.ancho))), alto = (ancho * 9) / 16;
+    return { ancho, der: Math.round(Math.max(4, Math.min(W - ancho - 4, p.der))), abajo: Math.round(Math.max(4, Math.min(H - alto - 4, p.abajo))) };
+}
+/** A cuántos píxeles de la marca de un evento la regla se le pega al soltarla (ver `iman` en Scrub). */
+const IMAN_PX = 16;
+/** Cuánto queda a la vista la nota de apertura una vez que el video arrancó. */
+const NOTA_MS = 7000;
+/** Cada cuánto se le avisa a la regla que el video avanzó. Con un segundo, en la escala fina saltaba de a dos píxeles. */
+const AVANCE_MS = 450;
 /**
  * Cuánto se pinta cada evento en la regla cuando no trae su fin (la cámara y el lector dicen
  * un instante). Y eventos de la misma clase a menos de JUNTAR_MS se pintan como un solo tramo.
@@ -107,13 +144,22 @@ function Boton({ children, onClick, titulo, disabled, grande, activo }: { childr
     );
 }
 
-export function Grabacion({ c, h265, hls, desdeMs, visibles, alVivo, deviceIdEnvio }: {
+export function Grabacion({ c, h265, hls, desdeMs, visibles, alVivo, deviceIdEnvio, nota = null, vis, alVis }: {
     c: Canal; h265: boolean; hls: boolean;
     /** Dónde arranca (el instante de la alerta, o un minuto atrás). */
     desdeMs: number;
     /** Los controles del cuadro están a la vista (el mouse se movió hace poco). */
     visibles: boolean;
     alVivo: () => void;
+    /** Algo que decir al abrir (lo de «Ver cuándo llegó»): va en el centro, sobre el video, mientras busca y unos segundos más. */
+    nota?: string | null;
+    /**
+     * Las siluetas, prendidas o no: es EL MISMO interruptor que el del vivo (el ícono de arriba).
+     * Antes la grabación tenía el suyo, y el de arriba —que sigue a la vista— no hacía nada acá
+     * (13/11, Nico: «el botón de retirar las siluetas del playback creo que no anda»).
+     */
+    /** Las capas que se dibujan (el mismo menú que el vivo): acá, las siluetas por grupo y la línea de la cámara. */
+    vis: CapasVisibles; alVis: (v: CapasVisibles) => void;
     /** Con cámara (y sesión) el cajón de exportar ofrece WhatsApp; sin ella, sólo bajar. */
     deviceIdEnvio?: string;
 }) {
@@ -125,10 +171,42 @@ export function Grabacion({ c, h265, hls, desdeMs, visibles, alVivo, deviceIdEnv
     const [convertir, setConvertir] = useState(!h265);
     const [intento, setIntento] = useState(0);
     const pausado = useRef(false);
-    const video = useRef<HTMLVideoElement>(null);
+    // Cada salto pone un <video> nuevo (lleva `key`): el anterior se suelta, o su descarga —y el
+    // ffmpeg que la alimenta desde el NVR— sigue abierta sin que nadie la mire (lib/video-soltar).
+    const [video, ponerVideo] = useVideoQueSeSuelta();
+    /**
+     * Quién pide: un nombre al azar de este visor, que va en cada pedido (`v`). El servidor corta el
+     * tramo anterior del mismo visor antes de abrir el nuevo: aunque el navegador tarde en soltar
+     * una descarga, al NVR se le pide una sola reproducción por pantalla.
+     */
+    const visor = useRef(`g${Math.random().toString(36).slice(2, 12)}`).current;
+    // La nota de apertura se lee mientras busca y NOTA_MS más, desde que el video arranca; después se va sola.
+    const [verNota, setVerNota] = useState(true);
+    useEffect(() => { setVerNota(true); }, [nota]);
+    useEffect(() => { if (!nota || estado !== "viendo") return; const k = setTimeout(() => setVerNota(false), NOTA_MS); return () => clearTimeout(k); }, [nota, estado === "viendo"]); // eslint-disable-line react-hooks/exhaustive-deps
+    // El vivo chico: dónde está y cuánto mide (ver PIP_DEFECTO). `agarre` es el arrastre en curso.
+    const [pip, setPipEstado] = useState<Pip>(PIP_DEFECTO);
+    const pipRef = useRef(pip);
+    const setPip = useCallback((p: Pip) => { pipRef.current = p; setPipEstado(p); }, []);
+    const guardarPip = useCallback((p: Pip) => { try { localStorage.setItem(CLAVE_PIP, JSON.stringify(p)); } catch { /* no se recuerda, nada más */ } }, []);
+    const agarre = useRef<{ x: number; y: number; de: Pip; modo: "mover" | "tamano"; movido: boolean } | null>(null);
+    useEffect(() => {
+        try { const g = JSON.parse(localStorage.getItem(CLAVE_PIP) || "null"); if (g && [g.der, g.abajo, g.ancho].every((n: unknown) => typeof n === "number" && Number.isFinite(n))) { setPip(acotarPip(g)); return; } } catch { /* lo guardado no sirve: el de siempre */ }
+        // En una pantalla angosta los controles ocupan dos renglones: el cuadro va más arriba para no taparlos.
+        if (window.innerWidth < 640) setPip(acotarPip({ ...PIP_DEFECTO, ancho: 160, abajo: 230 }));
+    }, [setPip]);
+    const [escala, setEscala] = useState(ESCALA_INICIAL);
+    useEffect(() => {
+        // Sin nada guardado no se toca: Number(null) es 0, y eso era abrir siempre en la escala más amplia.
+        try { const g = localStorage.getItem(CLAVE_ESCALA), n = g == null ? NaN : Number(g); if (Number.isInteger(n) && n >= 0 && n < ESCALAS.length) setEscala(n); } catch { /* sin almacenamiento: la del medio */ }
+    }, []);
+    const cambiarEscala = useCallback((paso: 1 | -1) => setEscala((e) => {
+        const n = Math.max(0, Math.min(ESCALAS.length - 1, e + paso));
+        try { localStorage.setItem(CLAVE_ESCALA, String(n)); } catch { /* no se recuerda, nada más */ }
+        return n;
+    }), []);
     // Siluetas sobre la grabación: el navegador manda el cuadro que muestra (ver POST de
     // /api/monitor/camaras/siluetas). Prendidas por defecto; se apagan con el ícono de abajo.
-    const [verSiluetas, setVerSiluetas] = useState(true);
     const [siluetas, setSiluetas] = useState<{ analisis: any; ms: number } | null>(null);
     const [linea, setLinea] = useState<Linea | null>(null);
     const [descarga, setDescarga] = useState(false);
@@ -213,7 +291,7 @@ export function Grabacion({ c, h265, hls, desdeMs, visibles, alVivo, deviceIdEnv
     // Un tramo nuevo empieza invisible: el cuadro congelado queda arriba hasta su primer cuadro.
     useEffect(() => { setNuevoListo(false); }, [cargaT, intento]);
     const url = c.nvrId && c.ch != null && !sinGrabacionAhi
-        ? `/api/nvr/playback?ch=${c.ch}&nvr=${encodeURIComponent(c.nvrId)}&t=${Math.floor(cargaT)}&pre=0` + (hls ? `&whole=1&dur=${TRAMO_SAFARI_SEG}` : `&dur=${TRAMO_SEG}${convertir ? "" : "&hevc=1"}`)
+        ? `/api/nvr/playback?ch=${c.ch}&nvr=${encodeURIComponent(c.nvrId)}&t=${Math.floor(cargaT)}&pre=0` + (hls ? `&whole=1&dur=${TRAMO_SAFARI_SEG}` : `&dur=${TRAMO_SEG}${convertir ? "" : "&hevc=1"}&v=${visor}`)
         : null;
     useEffect(() => { if (sinGrabacionAhi) setEstado("sin"); }, [sinGrabacionAhi]);
 
@@ -235,6 +313,7 @@ export function Grabacion({ c, h265, hls, desdeMs, visibles, alVivo, deviceIdEnv
      * el anterior no volvió, se espera. Un 429 (tope entre todas las pantallas) espera un segundo.
      * En pausa se mira una sola vez: el cuadro no cambia.
      */
+    const verSiluetas = pideAnalisis(vis, false);
     useEffect(() => {
         if (!verSiluetas) { setSiluetas(null); return; }
         let vivo = true, enVuelo = false, ultimo = -1, esperarHasta = 0;
@@ -262,6 +341,9 @@ export function Grabacion({ c, h265, hls, desdeMs, visibles, alVivo, deviceIdEnv
         const iv = setInterval(vuelta, SILUETAS_CADA_MS);
         return () => { vivo = false; clearInterval(iv); };
     }, [verSiluetas]);
+    // Lo que se dibuja de lo que llegó: sin las capas apagadas (en la grabación no hay matrículas).
+    const siluetasVis = useMemo(() => (siluetas ? { ...siluetas.analisis, objetos: objetosVisibles(siluetas.analisis.objetos, { ...vis, chapas: false }) } : null), [siluetas, vis]);
+    const filasDeCapas = useMemo<ClaveCapa[]>(() => ["persona", "vehiculo", "animal", "propio", ...(c.geom ? ["camara" as const] : [])], [c.geom]);
     // Un salto deja las siluetas del cuadro anterior: se borran hasta que llegue el nuevo análisis.
     useEffect(() => { setSiluetas(null); }, [cargaT]);
 
@@ -276,19 +358,32 @@ export function Grabacion({ c, h265, hls, desdeMs, visibles, alVivo, deviceIdEnv
     const anterior = [...eventos].reverse().find((e) => e.ts - ANTES_DE_MARCA_MS < ahora - 3000) || null;
     const irAMarca = (e: Evento | null) => { if (e) saltar(e.ts - ANTES_DE_MARCA_MS, ahora); };
 
+    /**
+     * Las teclas. El oyente se pone UNA vez y llama a la versión de este render (por la referencia).
+     * Antes se sacaba y se volvía a poner en cada render, y eso se comía teclas (13/11, visto al
+     * probar la escala: el primer «+» con los controles apagados no hacía nada). La ficha también
+     * escucha el teclado —para volver a mostrar los controles— y está anotada antes: su cambio de
+     * estado redibuja EN MEDIO del reparto de esa misma tecla, el redibujo sacaba este oyente y
+     * ponía uno nuevo, y un oyente puesto durante el reparto no recibe la tecla en curso. Era la
+     * razón de que, con los controles apagados, la barra espaciadora pausara recién al segundo toque.
+     */
+    const tecla = useRef<(e: KeyboardEvent) => void>(() => { });
+    tecla.current = (e: KeyboardEvent) => {
+        const el = e.target as HTMLElement | null;
+        if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) return;
+        if (e.key === " ") { e.preventDefault(); alternarPlay(); }
+        else if (e.key === "ArrowLeft") { e.preventDefault(); saltar(ahora - 10_000, ahora); }
+        else if (e.key === "ArrowRight") { e.preventDefault(); saltar(ahora + 10_000, ahora); }
+        else if (e.key === ",") irAMarca(anterior);
+        else if (e.key === ".") irAMarca(siguiente);
+        else if (e.key === "+") cambiarEscala(1);
+        else if (e.key === "-") cambiarEscala(-1);
+    };
     useEffect(() => {
-        const k = (e: KeyboardEvent) => {
-            const el = e.target as HTMLElement | null;
-            if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) return;
-            if (e.key === " ") { e.preventDefault(); alternarPlay(); }
-            else if (e.key === "ArrowLeft") { e.preventDefault(); saltar(ahora - 10_000, ahora); }
-            else if (e.key === "ArrowRight") { e.preventDefault(); saltar(ahora + 10_000, ahora); }
-            else if (e.key === ",") irAMarca(anterior);
-            else if (e.key === ".") irAMarca(siguiente);
-        };
+        const k = (e: KeyboardEvent) => tecla.current(e);
         window.addEventListener("keydown", k);
         return () => window.removeEventListener("keydown", k);
-    });
+    }, []);
 
     // ── La regla: la misma rueda del visor (Scrub), con los tramos y las marcas de este día ──
     const cajaRegla = useRef<HTMLDivElement>(null);
@@ -366,11 +461,11 @@ export function Grabacion({ c, h265, hls, desdeMs, visibles, alVivo, deviceIdEnv
                         estado === "buscando" ? "blur-[6px] brightness-[0.75]" : estado === "sin" ? "blur-[10px] brightness-50" : "")} />
             )}
             {url && (
-                <video key={`${url}#${intento}`} ref={video} src={url} muted playsInline autoPlay preload="auto" disablePictureInPicture
+                <video key={`${url}#${intento}`} ref={ponerVideo} src={url} muted playsInline autoPlay preload="auto" disablePictureInPicture
                     onPlay={() => setJugando(true)} onPause={() => setJugando(false)}
                     onPlaying={() => { setEstado("viendo"); setJugando(true); setNuevoListo(true); }}
                     onLoadedData={() => { if (!pausado.current) video.current?.play().catch(() => { }); }}
-                    onTimeUpdate={(e) => { const ms = cargaT + e.currentTarget.currentTime * 1000; if (Math.abs(ms - (posMs ?? 0)) >= 900) setPosMs(ms); }}
+                    onTimeUpdate={(e) => { const ms = cargaT + e.currentTarget.currentTime * 1000; if (Math.abs(ms - (posMs ?? 0)) >= AVANCE_MS) setPosMs(ms); }}
                     onEnded={(e) => {
                         // Terminó el tramo: se sigue desde donde quedó, salvo pausa o que haya muerto enseguida.
                         const v = e.currentTarget;
@@ -381,8 +476,8 @@ export function Grabacion({ c, h265, hls, desdeMs, visibles, alVivo, deviceIdEnv
                     onError={() => { if (!convertir && !hls) { setConvertir(true); setIntento((i) => i + 1); } else setEstado("sin"); }}
                     className={cn("absolute inset-0 w-full h-full object-contain transition-opacity duration-300", nuevoListo ? "opacity-100" : "opacity-0")} />
             )}
-            {verSiluetas && siluetas && estado === "viendo" && (
-                <CapaAnalisis analisis={siluetas.analisis} geom={geomDeIntrusion(c.geom)} ajuste="contain" className="pointer-events-none" />
+            {verSiluetas && siluetasVis && estado === "viendo" && (
+                <CapaAnalisis analisis={siluetasVis} geom={vis.camara ? geomDeIntrusion(c.geom) : null} ajuste="contain" className="pointer-events-none" />
             )}
             </div>
             </div>
@@ -438,35 +533,32 @@ export function Grabacion({ c, h265, hls, desdeMs, visibles, alVivo, deviceIdEnv
                 );
             })()}
 
-            {/* El vivo, chico, en una esquina: un toque vuelve a él. */}
-            <button type="button" onClick={alVivo} {...tip("Volver al vivo")}
-                className={cn("absolute right-4 bottom-[200px] sm:bottom-[176px] w-[180px] sm:w-[240px] aspect-video rounded-[10px] overflow-hidden ring-1 ring-white/25 bg-black transition-opacity", !sigueVisible && "opacity-0 pointer-events-none")}>
-                <Vivo src={vivoDe(c.stream, !h265, hls)} className="absolute inset-0 w-full h-full object-cover" />
-                <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-bold text-white"><Radio size={11} className="text-[var(--mal)] animate-pulse" /> Vivo</span>
-            </button>
-
-            {/* Estado en el centro: buscando o sin grabación (con la salida). */}
-            {estado !== "viendo" && (
-                <div className="absolute inset-x-0 top-0 bottom-[190px] grid place-items-center pointer-events-none">
-                    {estado === "buscando" ? (
-                        // Chico y sobre el cuadro congelado: un cartel grande en el medio cortaba la sensación de movimiento.
-                        <span className="inline-flex items-center gap-2 rounded-full visor-panel px-3.5 py-1.5 text-white/90 text-[13px] font-semibold"><Loader2 size={14} className="animate-spin" /> Buscando en el NVR</span>
-                    ) : (
-                        <span className="flex flex-col items-center gap-2 text-center visor-sombra-texto pointer-events-auto">
-                            <span className="text-white text-[18px] font-bold">Sin grabación a esta hora</span>
+            {/* En el centro: buscando (y la nota de por qué se abrió acá), o sin grabación con su salida.
+                Con la letra de los rótulos de las detecciones, sin caja (ver RotuloVisor). */}
+            {(estado !== "viendo" || (nota && verNota)) && (
+                <div className="absolute inset-x-0 top-0 bottom-[210px] grid place-items-center pointer-events-none px-6">
+                    {estado === "sin" ? (
+                        <span className="flex flex-col items-center gap-3 pointer-events-auto">
+                            <RotuloVisor Icono={VideoOff} texto="Sin grabación a esta hora" />
                             {proximoTramo != null && (
                                 <button type="button" onClick={() => saltar(proximoTramo, ahora)} className="h-10 px-4 rounded-full bg-white/15 hover:bg-white/25 text-white text-[14px] font-semibold">
                                     Ir a la próxima grabación · {horaCorta(proximoTramo)}
                                 </button>
                             )}
                         </span>
+                    ) : estado === "buscando" ? (
+                        <RotuloVisor Icono={Server} texto="Buscando en el NVR" esperando nota={verNota ? nota : null} />
+                    ) : (
+                        <RotuloVisor Icono={History} texto="Ver cuándo llegó" nota={nota} />
                     )}
                 </div>
             )}
 
-            {/* Abajo, sobre el video: arriba los controles, y al pie la regla. */}
-            <div className={cn("absolute bottom-0 inset-x-0 px-3 sm:px-6 pb-2 pt-16 bg-gradient-to-t from-black/90 via-black/55 to-transparent transition-opacity duration-300", !sigueVisible && "opacity-0 pointer-events-none")}>
-                <div className="flex flex-wrap items-center justify-center gap-2">
+            {/* Abajo, sobre el video: arriba los controles, después la regla y, al pie, qué es cada color.
+                La franja no recibe el mouse (sólo sus controles): el degradé de arriba es cuadro, y
+                arrastrar ahí tiene que arrastrar la regla como en el resto. */}
+            <div className={cn("absolute bottom-0 inset-x-0 px-3 sm:px-6 pb-1.5 pt-16 bg-gradient-to-t from-black/90 via-black/55 to-transparent transition-opacity duration-300 pointer-events-none", !sigueVisible && "opacity-0")}>
+                <div className={cn("flex flex-wrap items-center justify-center gap-2", sigueVisible && "[&>*]:pointer-events-auto")}>
                     <button type="button" onClick={alVivo} {...tip("Volver al vivo  ( Esc )")}
                         className="h-10 px-3.5 rounded-full visor-panel text-white text-[13px] font-semibold inline-flex items-center gap-1.5"><Radio size={14} className="text-[var(--mal)]" /> Vivo</button>
 
@@ -496,26 +588,25 @@ export function Grabacion({ c, h265, hls, desdeMs, visibles, alVivo, deviceIdEnv
                     </span>
 
                     <span className="visor-panel rounded-full p-1 inline-flex items-center">
-                        <Boton onClick={() => setVerSiluetas((x) => !x)} activo={verSiluetas}
-                            titulo={verSiluetas ? `Siluetas de OmniVision sobre la grabación${siluetas ? ` · ${siluetas.ms} ms por cuadro` : ""} · tocar para apagar` : "Mostrar las siluetas de OmniVision sobre la grabación"}><Sparkles size={17} /></Boton>
+                        <MenuDeCapas valor={vis} alCambiar={alVis} filas={filasDeCapas}
+                            estado={verSiluetas ? `Siluetas de OmniVision sobre la grabación${siluetas ? ` · ${siluetas.ms} ms por cuadro` : ""}` : "OmniVision no está mirando la grabación: no hay ninguna de sus capas prendida"}
+                            claseBoton={(activo) => cn("w-10 h-10 rounded-full grid place-items-center transition-colors", activo ? "bg-white text-black" : "text-white/85 hover:text-white hover:bg-white/15")} />
                         <Boton onClick={() => setDescarga(true)} titulo="Exportar un clip de este momento"><Download size={17} /></Boton>
                     </span>
 
-                    <span className="hidden lg:inline-flex items-center gap-3 text-[12px] text-white/60 ml-1">
-                        {estado === "viendo" && !convertir && <span title="El servidor no la convierte: la pasa tal cual la grabó el NVR">H.265 directo</span>}
-                        {tramosMin && <span className="inline-flex items-center gap-1"><span className="w-3.5 h-1.5 bg-[var(--bien)]" /> grabación</span>}
-                        {tramosMin && <span className="inline-flex items-center gap-1"><span className="w-3.5 h-1.5 bg-[var(--mal)]" /> sin grabación</span>}
-                        {eventos.some((e) => e.clase === "deteccion") && <span className="inline-flex items-center gap-1"><span className="w-3.5 h-1.5 bg-[var(--aviso)]" /> cámara</span>}
-                        {eventos.some((e) => e.clase === "vision" && e.tipo !== "propio") && <span className="inline-flex items-center gap-1"><span className="w-3.5 h-1.5 bg-[var(--accion-en-oscuro)]" /> OmniVision</span>}
-                        {eventos.some((e) => e.clase === "vision" && e.tipo === "propio") && <span className="inline-flex items-center gap-1"><span className="w-3.5 h-1.5 bg-[#c084fc]" /> entrenado</span>}
-                        {eventos.some((e) => e.clase === "lectura") && <span className="inline-flex items-center gap-1"><span className="w-3.5 h-1.5 bg-white" /> lectura</span>}
+                    {/* La escala de la regla: más lejos para recorrer horas, más cerca para buscar el segundo. */}
+                    <span className="visor-panel rounded-full p-1 inline-flex items-center">
+                        <Boton onClick={() => cambiarEscala(-1)} disabled={escala === 0} titulo={escala === 0 ? "La línea de tiempo ya está en su escala más amplia" : `Alejar la línea de tiempo: ${ESCALAS[escala - 1].rotulo}  ( - )`}><ZoomOut size={17} /></Boton>
+                        <Boton onClick={() => cambiarEscala(1)} disabled={escala === ESCALAS.length - 1} titulo={escala === ESCALAS.length - 1 ? "La línea de tiempo ya está en su escala más fina" : `Acercar la línea de tiempo: ${ESCALAS[escala + 1].rotulo}  ( + )`}><ZoomIn size={17} /></Boton>
                     </span>
+
+                    {estado === "viendo" && !convertir && <span className="hidden lg:inline text-[12px] text-white/60 ml-1" title="El servidor no la convierte: la pasa tal cual la grabó el NVR">H.265 directo</span>}
                 </div>
 
                 {/* La regla de siempre (la del visor): la hora grande arriba, se arrastra, y las marcas se tocan. */}
-                <div ref={cajaRegla} className="mt-1">
-                    <Scrub step={PASO_REGLA} momentum={30} format="24h" width={ancho} difuminado={8} value={minRel(ahora)} start={minRel(ahora)}
-                        sinEnvolver pxPorMinuto={PX_POR_MINUTO} mando={mando}
+                <div ref={cajaRegla} className={cn("mt-1", sigueVisible && "pointer-events-auto")}>
+                    <Scrub step={ESCALAS[escala].paso} momentum={30} format="24h" width={ancho} difuminado={8} value={minRel(ahora)} start={minRel(ahora)}
+                        sinEnvolver pxPorMinuto={ESCALAS[escala].px} mando={mando} conSegundos iman={IMAN_PX}
                         alArrastrar={(m) => setEnRegla(m == null ? null : medianoche + m * 60_000)}
                         onChange={(mins) => {
                             // Minutos desde la medianoche del día que se mira, sin envolver: negativos son
@@ -525,6 +616,49 @@ export function Grabacion({ c, h265, hls, desdeMs, visibles, alVivo, deviceIdEnv
                         }}
                         marcas={marcas} onMarca={irAMarcaScrub} tramos={tramosMin || undefined} rangoTramos={rangoTramos} bandas={bandas} />
                 </div>
+
+                {/* Qué es cada color de la regla: al pie, centrado, pegado al borde (13/11, Nico). Antes iba
+                    al lado de los botones y sólo en pantallas anchas: lejos de la franja que explica. */}
+                {(tramosMin || eventos.length > 0) && (
+                    <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-0.5 text-[11.5px] leading-none text-white/65 visor-sombra-texto">
+                        {tramosMin && <span className="inline-flex items-center gap-1.5"><span className="w-3.5 h-1.5 bg-[var(--bien)]" /> grabación</span>}
+                        {tramosMin && <span className="inline-flex items-center gap-1.5"><span className="w-3.5 h-1.5 bg-[var(--mal)]" /> sin grabación</span>}
+                        {eventos.some((e) => e.clase === "deteccion") && <span className="inline-flex items-center gap-1.5"><span className="w-3.5 h-1.5 bg-[var(--aviso)]" /> cámara</span>}
+                        {eventos.some((e) => e.clase === "vision" && e.tipo !== "propio") && <span className="inline-flex items-center gap-1.5"><span className="w-3.5 h-1.5 bg-[var(--accion-en-oscuro)]" /> OmniVision</span>}
+                        {eventos.some((e) => e.clase === "vision" && e.tipo === "propio") && <span className="inline-flex items-center gap-1.5"><span className="w-3.5 h-1.5 bg-[#c084fc]" /> entrenado</span>}
+                        {eventos.some((e) => e.clase === "lectura") && <span className="inline-flex items-center gap-1.5"><span className="w-3.5 h-1.5 bg-white" /> lectura</span>}
+                    </div>
+                )}
+            </div>
+
+            {/* El vivo, chico: tocarlo vuelve a él, como quien vuelve atrás. Se arrastra a donde moleste
+                menos y se agranda desde su esquina (13/11, Nico); el navegador recuerda dónde quedó.
+                Va DESPUÉS de la franja de controles: la franja mide más de lo que parece —su degradé sube
+                64 px por encima de los botones— y, dibujada después, tapaba los dos tercios de abajo de
+                este cuadro: el toque caía en la franja y no pasaba nada. */}
+            <div role="button" tabIndex={0} aria-label="Volver al vivo (se puede arrastrar)" data-vivo-chico
+                style={{ right: pip.der, bottom: pip.abajo, width: pip.ancho }}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); alVivo(); } }}
+                onPointerDown={(e) => { if (e.button !== 0) return; try { e.currentTarget.setPointerCapture(e.pointerId); } catch { } agarre.current = { x: e.clientX, y: e.clientY, de: pip, modo: "mover", movido: false }; }}
+                onPointerMove={(e) => {
+                    const a = agarre.current; if (!a) return;
+                    const dx = e.clientX - a.x, dy = e.clientY - a.y;
+                    if (!a.movido && Math.abs(dx) + Math.abs(dy) < 6) return;
+                    a.movido = true;
+                    setPip(a.modo === "mover" ? acotarPip({ ...a.de, der: a.de.der - dx, abajo: a.de.abajo - dy }) : acotarPip({ ...a.de, ancho: a.de.ancho - dx }));
+                }}
+                onPointerUp={() => { const a = agarre.current; agarre.current = null; if (!a) return; if (a.movido) guardarPip(pipRef.current); else if (a.modo === "mover") alVivo(); }}
+                onPointerCancel={() => { agarre.current = null; }}
+                className={cn("group absolute aspect-video rounded-[10px] overflow-hidden ring-1 ring-white/25 bg-black transition-opacity cursor-grab active:cursor-grabbing touch-none select-none hover:ring-2 hover:ring-white/70 focus-visible:ring-2 focus-visible:ring-[var(--accion-en-oscuro)] outline-none", !sigueVisible && "opacity-0 pointer-events-none")}>
+                <Vivo src={vivoDe(c.stream, !h265, hls)} className="absolute inset-0 w-full h-full object-cover pointer-events-none" />
+                <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-bold text-white pointer-events-none"><Radio size={11} className="text-[var(--mal)] animate-pulse" /> Vivo</span>
+                {/* Lo que hace, escrito: el mismo «Volver» del cuadro de origen del seguimiento visual. */}
+                <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 h-7 pl-1.5 pr-2.5 rounded-full bg-[var(--accion)] text-white text-[12px] font-semibold pointer-events-none"><ChevronLeft size={14} /> Volver al vivo</span>
+                {/* La esquina de arriba a la izquierda cambia el tamaño (la de abajo a la derecha queda fija). */}
+                <span aria-hidden onPointerDown={(e) => { if (e.button !== 0) return; e.stopPropagation(); try { e.currentTarget.parentElement?.setPointerCapture(e.pointerId); } catch { } agarre.current = { x: e.clientX, y: e.clientY, de: pip, modo: "tamano", movido: false }; }}
+                    className="absolute top-0 left-0 w-8 h-8 grid place-items-center cursor-nwse-resize text-white/0 group-hover:text-white/85 transition-colors">
+                    <GripHorizontal size={14} className="rotate-45" />
+                </span>
             </div>
 
             {descarga && <DescargaClip instante={ahora} ventana={ventana} href={hrefDescarga} onClose={() => setDescarga(false)} deviceId={deviceIdEnvio} camara={c.nombre} />}

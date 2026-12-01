@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { FolderTree, Server, VideoOff, ChevronLeft, ChevronRight, ChevronDown, Cpu, Zap, Image as ImageIcon, Loader2, ShieldAlert, Car, Check, Plus, Pencil, AppWindow, Monitor, Timer, LogIn, LogOut, LayoutGrid, Rows3, Columns2, Gauge, X, Maximize2, History, Camera, ScanEye, Crosshair, ScanSearch } from "lucide-react";
+import { FolderTree, Server, VideoOff, ChevronLeft, ChevronRight, ChevronDown, Cpu, Zap, Image as ImageIcon, ShieldAlert, Car, Check, Plus, Pencil, AppWindow, Monitor, Timer, LogIn, LogOut, LayoutGrid, Rows3, Columns2, Gauge, X, Maximize2, History, Camera, ScanEye, Crosshair, ScanSearch } from "lucide-react";
+import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { useMarco, BarraDelMarco } from "@/components/monitor/MarcoMonitor";
 import { fondoDe, type TonoFondo } from "@/lib/monitor/fondos";
+import type { ClaseBusqueda } from "@/lib/vivo-menu";
 import { BuscarEnPared, canalesParaBuscar } from "@/components/monitor/camaras/BuscarEnPared";
 import type { RutasParecidos } from "@/components/visor/BuscarParecidos";
 import { sembrarAreas } from "@/lib/use-areas";
@@ -27,8 +29,26 @@ import { PasoVisionCanal, type PasoVision } from "@/components/monitor/camaras/P
 import { EnlacesBaldosa, cuadroCover, aCuadro, type Enlace } from "@/components/monitor/camaras/EnlacesBaldosa";
 import { setVisualTrackLinks, type TrackLink } from "@/app/actions/detections";
 import { EditorVista } from "@/components/monitor/camaras/Editor";
+import { guardarVistaCamaras } from "@/app/actions/monitores";
 import { abrirVentana, listarPantallas, hayVariasPantallasApi, clavePrefs, type Pantalla } from "@/components/monitor/camaras/ventanas";
+import { proximoIntento, esCorteGeneral } from "@/lib/vivo-reintento";
 import { cn } from "@/lib/utils";
+import { useAlertasDeLista, CapaAlertaLista, MenuCanal, type AlertaLista, type ALaVista, type OpcionCanal, type AccionAlertaLista } from "@/components/monitor/camaras/AlertaDeLista";
+import { ConfirmarAccion } from "@/components/DeleteConfirmDialog";
+
+const NO_SE_GUARDO = "No se pudo guardar la decisión. Probá de nuevo o hacelo desde Gestión de alarmas.";
+/** Decidir una alarma: lo mismo que en Gestión de alarmas (queda quién y cuándo en su bitácora). */
+async function gestionarAlarma(id: string, cuerpo: Record<string, unknown>): Promise<boolean> {
+    const r = await fetch("/api/alarmas", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, atender: true, ...cuerpo }) }).catch(() => null);
+    return !!r?.ok;
+}
+import { IconoPolicia } from "@/components/IconoPolicia";
+import { MinInteriorDialog } from "@/components/MinInteriorDialog";
+import { retirarDeListaNegra } from "@/app/actions/watchlist";
+import { BandejaDeClips, useClipsGrabados } from "@/components/monitor/camaras/BandejaDeClips";
+import { useFuncion } from "@/lib/funciones-cliente";
+import { BellOff, Ban, CircleCheck, CircleX, Route } from "lucide-react";
+import { SeguimientoChapa } from "@/components/seguimiento/SeguimientoChapa";
 
 /**
  * La pared de video: los canales de los NVR y las cámaras sueltas, como en un NVR.
@@ -59,6 +79,8 @@ const REPEDIR_INCOMPLETO_MS = 2500;
 const ESQUELETO_MAX = 16;
 /** Después de esto sin datos, el esqueleto dice qué se está esperando. */
 const ESQUELETO_AVISO_MS = 1500;
+/** Cada cuánto se revisa si a algún vivo que falló ya le toca probar de nuevo (cuánto espera cada uno: lib/vivo-reintento). */
+const REVISAR_FALLOS_MS = 2_000;
 /** Tope de baldosas convertidas por pantalla cuando el navegador no reproduce H.265. */
 const MAX_CONVERTIDOS = 4;
 const PAGINA_SEG = [10, 20, 40] as const;
@@ -80,6 +102,8 @@ type Datos = {
     vision?: { total: number; tope: number; medido: boolean; cuantas: number; puedeCambiar: boolean };
     canales: Canal[]; errores: { nvr: string; error: string }[]; go2rtc: boolean;
     /** Las áreas de Dispositivos, en el orden del árbol. */
+    /** Chapas de la lista negra a la vista y sin atender (api/monitor/camaras). */
+    listaALaVista?: ALaVista[];
     areas?: { id: string; nombre: string; padre: string | null; color: string; nivel: number }[]; ventanaAlertaMs: number; ahora: string; vistas: VistaGuardada[]; puedeEditar: boolean;
     /** Las páginas web para las casillas `web:` (openspec pared-vms). */
     fuentes?: FuenteWeb[];
@@ -88,7 +112,19 @@ type Datos = {
     /** Faltó algún grabador o alguna línea (se siguen leyendo de fondo): se vuelve a pedir enseguida. */
     incompleto?: boolean };
 /** colMovil: en el celular la pared es una lista que se desliza, de 1 o 2 columnas. */
-type Prefs = { vista: string; disposicion: string; pagSeg: number; pausa: boolean; nvr: string; area: string; colMovil: 1 | 2 };
+type Prefs = { vista: string; disposicion: string; pagSeg: number; pausa: boolean; nvr: string; area: string; colMovil: 1 | 2; tipo?: TipoCanal; /** Cámaras puestas a mano en casillas vacías de la vista automática (además de las que filtra). */ extras?: string[] };
+/**
+ * Por lo que hace la cámara (27/11, Nico: «no puedo filtrar y mostrar las cámaras LPR de
+ * OmniVision; elijo el área LPR y falta una»). El área es dónde está; una LPR interior que vive en
+ * el área de su calle no aparecía en «LPR». «Lee matrículas» junta las LPR de la cámara (ANPR) y
+ * las que lee OmniVision por RTSP.
+ */
+type TipoCanal = "todos" | "lpr" | "intrusion";
+const TIPOS_CANAL: { id: TipoCanal; rotulo: string }[] = [
+    { id: "todos", rotulo: "Todos los tipos" },
+    { id: "lpr", rotulo: "Leen matrículas (ANPR y OmniVision)" },
+    { id: "intrusion", rotulo: "Vigilan una línea o una zona" },
+];
 type Celda = { casilla: Casilla; canal: Canal | null; claveFaltante?: string | null };
 
 const PREFS_INICIALES: Prefs = { vista: AUTO, disposicion: DISPOSICION_POR_DEFECTO, pagSeg: 20, pausa: false, nvr: "todos", area: "todas", colMovil: 1 };
@@ -193,8 +229,14 @@ const PASO_VISION_MIN_MS = 1400;
 const PASO_VISION_LISTO_MS = 2600;
 const PASO_VISION_ERROR_MS = 9000;
 
-function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alTocar, alResultado, hls, libre, dormida, alGrabacion, alVentana, alVision, pasoVision = null, alCerrarPaso, enlaces = [], editandoSeg = false, alSeguir, alSoltarCanal, alCambiarEnlaces }: {
+function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alTocar, alResultado, hls, libre, dormida, alGrabacion, alVentana, alVision, pasoVision = null, alCerrarPaso, enlaces = [], editandoSeg = false, alSeguir, alSoltarCanal, alCambiarEnlaces, lista = null, alMenu, alElegirVacia, alSoltarEnVacia }: {
+    /** Casilla vacía: abrir las cámaras para elegir una, o soltar una arrastrada (27/11). */
+    alElegirVacia?: () => void; alSoltarEnVacia?: (clave: string) => void;
     celda: Celda; modo: Modo; alerta: Alerta | null; lecturas: Lectura[]; destello: Lectura | null;
+    /** Una chapa de la lista negra en este canal: se resalta y se dibuja su vehículo en vivo (ver AlertaDeLista). */
+    lista?: AlertaLista | null;
+    /** El menú del canal (clic derecho): dónde se pidió. */
+    alMenu?: (x: number, y: number) => void;
     alTocar: () => void; alResultado: (c: Canal, modo: Modo, ok: boolean) => void;
     hls: boolean;
     /** El códec de origen del canal (H.265/H.264), de go2rtc. Se muestra junto al modo GPU/CPU. */
@@ -229,9 +271,24 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
     const c = celda.canal;
     const grande = celda.casilla.w > 1;
     if (!c) {
+        /* Una casilla vacía invita a llenarla (27/11, Nico: «un canal vacío tendrá un botón en el centro
+           para abrir el cajón de cámaras y poder elegir o arrastrar canales»). */
         return (
-            <div style={estiloCasilla(celda.casilla)} className="relative min-h-0 rounded-[10px] bg-muted/60 ring-1 ring-border grid place-items-center text-[12px] text-muted-foreground/70">
-                {celda.claveFaltante ? "El canal de esta casilla ya no está" : ""}
+            <div style={estiloCasilla(celda.casilla)}
+                onDragOver={alSoltarEnVacia ? (e) => { if (e.dataTransfer.types.includes(TIPO_ARRASTRE)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; if (!encima) setEncima(true); } } : undefined}
+                onDragLeave={() => setEncima(false)}
+                onDrop={alSoltarEnVacia ? (e) => { e.preventDefault(); setEncima(false); const k = e.dataTransfer.getData(TIPO_ARRASTRE); if (k) alSoltarEnVacia(k); } : undefined}
+                className={cn("relative min-h-0 rounded-[10px] grid place-items-center text-[12px] text-muted-foreground/70 transition-colors",
+                    encima ? "bg-[color-mix(in_oklab,var(--accion)_14%,transparent)] ring-2 ring-[var(--accion)]" : "bg-muted/60 ring-1 ring-border")}>
+                <div className="flex flex-col items-center gap-2 px-3 text-center">
+                    {celda.claveFaltante && <span>El canal de esta casilla ya no está</span>}
+                    {alElegirVacia && (
+                        <button type="button" onClick={alElegirVacia} className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--accion)] px-4 text-[13px] font-semibold text-white">
+                            <Plus size={16} /> Elegir cámara
+                        </button>
+                    )}
+                    {alElegirVacia && <span className="text-[11.5px] text-muted-foreground">o arrastrá una acá</span>}
+                </div>
             </div>
         );
     }
@@ -243,7 +300,8 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
     const r = MODO_ROTULO[modo];
     const okDestello = destello ? destello.decision === "GRANT" && !destello.listaNegra : null;
     return (
-        <motion.div role="button" tabIndex={0} layout="position" onClick={alTocar} onKeyDown={(e) => { if (e.key === "Enter") alTocar(); }} transition={SUAVE} aria-label={`Abrir ${c.nombre}`} style={libre ? undefined : estiloCasilla(celda.casilla)}
+        <motion.div role="button" tabIndex={0} layout="position" onClick={alTocar} onKeyDown={(e) => { if (e.key === "Enter") alTocar(); }} transition={SUAVE}
+            onContextMenu={alMenu ? (e) => { e.preventDefault(); alMenu(e.clientX, e.clientY); } : undefined} aria-label={`Abrir ${c.nombre}`} style={libre ? undefined : estiloCasilla(celda.casilla)}
             className={cn("group relative rounded-[10px] overflow-hidden bg-neutral-950 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accion-en-oscuro)]", libre ? "aspect-video w-full" : "min-h-0", tocable,
                 alerta ? "ring-4 ring-[var(--mal)]" : destello ? (okDestello ? "ring-4 ring-[var(--bien)]" : "ring-4 ring-[var(--mal)]") : "ring-1 ring-white/10")}>
             {caido ? (
@@ -256,11 +314,12 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
             </>) : (<>
                 {modo === "directo" && !vivoListo && foto && <Foto src={foto} ms={FOTO_MS} className="absolute inset-0 w-full h-full object-cover" />}
                 {modo === "directo" && senal?.estado === "debil" && <span title={`Llegan ${senal.kbps} kbps desde la cámara: pocos cuadros por segundo. Es la cámara o su enlace al NVR.`} className="absolute left-2 bottom-2 z-[5] rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-semibold text-amber-300">Señal débil en origen</span>}
-                <Vivo src={vivoDe(c.stream, modo === "convertido", hls)} reintentar={modo === "directo"}
+                <Vivo src={vivoDe(c.stream, modo === "convertido", hls)}
                     alResultado={(ok) => { setVivoListo(ok); alResultado(c, modo, ok); }} alMedir={(w, h) => { if (w && h) setAspecto(w / h); }}
                     className={cn("absolute inset-0 w-full h-full object-cover", modo === "directo" && !vivoListo && "opacity-0")} />
             </>)}
             {c.geom && !caido && <Geometria geom={c.geom} alerta={!!alerta} ajuste="cover" />}
+            {lista && !caido && !dormida && <CapaAlertaLista stream={c.stream} a={lista} grande={grande} />}
             {captura && <CapturaConSiluetas key={captura.id} a={captura} geom={c.geom} ancho={grande ? 960 : 640} />}
             {/* Editando el seguimiento: la baldosa entera se arrastra (lleva su canal) y recibe a las
                 otras; donde se suelta, queda el ícono. Es una capa encima y no el motion.div, porque
@@ -396,7 +455,44 @@ export function VistaCamaras() {
 
     // Cuántos vivos arrancaron y cuántos no, por canal y modo: la prueba de verdad.
     const [resultados, setResultados] = useState<Record<string, boolean>>({});
-    const alResultado = useCallback((c: Canal, modo: Modo, ok: boolean) => setResultados((r) => { const k = `${c.clave}|${modo}`; return r[k] === ok ? r : { ...r, [k]: ok }; }), []);
+    /**
+     * Los vivos que fallaron: cuándo, cuántas veces seguidas y con qué azar (de eso sale cuándo se
+     * prueba de nuevo: lib/vivo-reintento). `probando` = ya se lo está probando otra vez; la cuenta
+     * de veces se conserva hasta que arranque, para que la espera crezca.
+     */
+    const fallos = useRef<Map<string, { desde: number; veces: number; azar: number; probando: boolean }>>(new Map());
+    /** Si ahora mismo es un corte general (se calcula más abajo, con lo que hay en pantalla). */
+    const corteGeneralRef = useRef(false);
+    const alResultado = useCallback((c: Canal, modo: Modo, ok: boolean) => {
+        const k = `${c.clave}|${modo}`;
+        if (ok) {
+            fallos.current.delete(k);
+            // Arrancó una en medio de un corte general: volvió el video. Las demás no esperan su turno
+            // (que tras un corte largo ya era de minutos): se prueban en la próxima revisión.
+            if (corteGeneralRef.current) for (const f of fallos.current.values()) if (!f.probando) { f.veces = 1; f.desde = 0; }
+        } else {
+            const veces = (fallos.current.get(k)?.veces || 0) + 1;
+            fallos.current.set(k, { desde: Date.now(), veces, azar: Math.random(), probando: false });
+        }
+        setResultados((r) => (r[k] === ok ? r : { ...r, [k]: ok }));
+    }, []);
+    // Un vivo que no arrancó una vez no queda en foto hasta el próximo F5 (12/11: la pared tiene que
+    // aguantar 24 horas). Cumplida su espera se olvida el fallo y la baldosa vuelve a intentar en vivo.
+    useEffect(() => {
+        const iv = setInterval(() => {
+            const ahora = Date.now();
+            const vencidos = [...fallos.current].filter(([, f]) => !f.probando && ahora > proximoIntento(f, corteGeneralRef.current)).map(([k]) => k);
+            if (!vencidos.length) return;
+            for (const k of vencidos) fallos.current.get(k)!.probando = true;
+            setResultados((r) => { const n = { ...r }; for (const k of vencidos) delete n[k]; return n; });
+        }, REVISAR_FALLOS_MS);
+        return () => clearInterval(iv);
+    }, []);
+    /** Probar ya todos los vivos que fallaron (el botón del aviso de corte general): lo que antes se hacía recargando la página. */
+    const reintentarVivos = useCallback(() => {
+        fallos.current.clear();
+        setResultados((r) => Object.fromEntries(Object.entries(r).filter(([, ok]) => ok)));
+    }, []);
 
     // Lo que llega por el socket, sin esperar la próxima vuelta.
     const [alertasVivas, setAlertasVivas] = useState<Record<string, Alerta>>({});
@@ -414,7 +510,7 @@ export function VistaCamaras() {
     useTiempoReal("access_event", (e: any) => {
         const dev = e?.deviceId || e?.device?.id;
         if (!e?.id || !dev) return;
-        const l: Lectura = { id: e.id, ts: e.timestamp || new Date().toISOString(), plate: (e.plateDetected || e.plateNumber || "").toUpperCase() || null, decision: e.decision || "DENY", sentido: e.direction || "ENTRY", listaNegra: /lista negra/i.test(e.details || "") };
+        const l: Lectura = { id: e.id, ts: e.timestamp || new Date().toISOString(), plate: (e.plateDetected || e.plateNumber || "").toUpperCase() || null, decision: e.decision || "DENY", sentido: e.direction || "ENTRY", listaNegra: /lista negra/i.test(e.details || ""), foto: e.snapshotPath || e.imagePath || null };
         setLecturasVivas((p) => ({ ...p, [dev]: [l, ...(p[dev] || []).filter((x) => x.id !== l.id)].slice(0, CHAPAS_GRANDE * 2) }));
         setDestellos((p) => ({ ...p, [dev]: l }));
         setTimeout(() => setDestellos((p) => { if (p[dev]?.id !== l.id) return p; const n = { ...p }; delete n[dev]; return n; }), DESTELLO_MS);
@@ -435,6 +531,68 @@ export function VistaCamaras() {
     }, [lecturasVivas]);
 
     const todos = datos?.canales || [];
+    // Lista negra en un canal: cuál se resalta, y el menú del canal (clic derecho).
+    const { porEquipo: listas, quitar: quitarLista } = useAlertasDeLista(datos?.listaALaVista, todos);
+    const [menuCanal, setMenuCanal] = useState<{ x: number; y: number; clave: string } | null>(null);
+    const [consultaMin, setConsultaMin] = useState<string | null>(null);
+    /** «Seguirlo»: la matrícula cuyo seguimiento está abierto (components/seguimiento). */
+    const [siguiendo, setSiguiendo] = useState<string | null>(null);
+    // Los clips de «Grabar»: los arma el servidor y quedan en la bandeja de quien los pidió (una pantalla de pared no graba).
+    const grabados = useClipsGrabados(!pantalla);
+    /** Por qué está abierto el seguimiento cuando nadie lo pidió (ver «se abre solo», más abajo). */
+    const [siguiendoPorque, setSiguiendoPorque] = useState<string | null>(null);
+    /** Retirar de la lista negra desde el vivo: se confirma en un cajón (ahí no hay segundo clic como en el menú del cuadro). */
+    const [retirando, setRetirando] = useState<{ plate: string; l: AlertaLista | null; canal: string } | null>(null);
+    const seguirChapa = useCallback((plate: string) => { setSiguiendoPorque(null); setSiguiendo(plate); }, []);
+    /*
+     * Las decisiones sobre una alerta de lista, en un solo lugar: las usan el menú del cuadro y el
+     * menú del vehículo en el vivo (14/11). Devuelven null si salió bien, o qué pasó.
+     * `desde` es dónde se decidió («la pared de cámaras (LPR Entrada)»): va a la bitácora.
+     */
+    /** Desactivar. Ya aceptada como real: se apaga la alarma activa. Si no, se da por atendida sin veredicto. */
+    const desactivarLista = useCallback(async (l: AlertaLista, desde: string): Promise<string | null> => {
+        const ok = l.real
+            ? !!(await fetch("/api/avisos/activas", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: l.clave }) }).catch(() => null))?.ok
+            : await gestionarAlarma(l.clave, { nota: `Desactivada desde ${desde}` });
+        if (!ok) return l.real ? "No se pudo desactivar la alarma." : NO_SE_GUARDO;
+        quitarLista(l.clave);
+        return null;
+    }, [quitarLista]);
+    /** Retirar la chapa de la lista negra (pide el permiso «vigilancia»: sin él la acción no llega a correr y la llamada falla). */
+    const retirarLista = useCallback(async (plate: string, l: AlertaLista | null, desde: string): Promise<string | null> => {
+        if (!plate) return "Todavía no se le leyó la matrícula.";
+        const r = await retirarDeListaNegra(plate, desde).catch(() => ({ ok: false, error: "No se pudo retirar: tu rol no tiene permiso sobre las listas, o se cortó la conexión.", por: undefined as string | undefined }));
+        if (!r.ok) return r.error || "No se pudo retirar de la lista negra.";
+        if (l) { await gestionarAlarma(l.clave, { nota: `Retirada de la lista negra por ${r.por || "el operador"}` }); quitarLista(l.clave); }
+        return null;
+    }, [quitarLista]);
+    /*
+     * «Seguirlo» se abre solo cuando aparece una REQUERIDA (13/11, Nico: «un seguimiento más
+     * cercano sobre esa detección»; 14/11: lo que faltaba de la v1). Con una chapa confirmada por
+     * el Ministerio no se espera a que el guardia busque el menú: el cajón dice dónde está, desde
+     * cuándo y por dónde pasó, y de ahí se abre la cámara o la llegada.
+     *
+     * Con medida:
+     *   - sólo las que llegan con la pantalla abierta (`enVivo`): al entrar a la pared no salta un
+     *     cajón por cada alerta que ya estaba pendiente — esas ya resaltan su cuadro;
+     *   - una vez por alerta: cerrado, no vuelve a abrirse por la misma;
+     *   - no pisa un seguimiento que ya está abierto, ni se abre en una pantalla de pared sin
+     *     operador (nadie lo cerraría).
+     */
+    const yaAbiertas = useRef<Set<string>>(new Set());
+    useEffect(() => {
+        if (pantalla) return;
+        for (const [dev, l] of Object.entries(listas)) {
+            if (!l.requerida || !l.enVivo || !l.plate || yaAbiertas.current.has(l.clave)) continue;
+            yaAbiertas.current.add(l.clave);
+            if (siguiendo) continue;
+            const canal = todos.find((k) => k.equipoId === dev)?.nombre;
+            setSiguiendoPorque(`Se abrió solo: ${canal ? `${canal} acaba de leerla` : "acaba de leerse"} y está requerida.`);
+            setSiguiendo(l.plate);
+            break;
+        }
+    }, [listas]); // eslint-disable-line react-hooks/exhaustive-deps
+    const ministerioOn = useFuncion("LPR_MIN_INTERIOR") === true;
     const porClave = useMemo(() => new Map(todos.map((c) => [c.clave, c])), [todos]);
     const nvrs = useMemo(() => [...new Set(todos.map(grupoDe))], [todos]);
     const guardada = prefs && prefs.vista !== AUTO ? datos?.vistas.find((v) => v.id === prefs.vista) || null : null;
@@ -453,14 +611,21 @@ export function VistaCamaras() {
         return m;
     }, [areas]);
     const enArea = useCallback((c: Canal, area: string) => area === "todas" ? true : area === SIN_AREA ? !c.areaId || !bajoArea.has(c.areaId) : !!c.areaId && !!bajoArea.get(area)?.has(c.areaId), [bajoArea]);
-    const nombreArea = areaSel === "todas" ? null : areaSel === SIN_AREA ? "Sin área" : areas.find((a) => a.id === areaSel)?.nombre || null;
+    const tipoSel: TipoCanal = prefs?.tipo === "lpr" || prefs?.tipo === "intrusion" ? prefs.tipo : "todos";
+    const deTipo = useCallback((c: Canal, t: TipoCanal) => t === "todos" || c.funcion === t, []);
+    const nombreArea = [areaSel === "todas" ? null : areaSel === SIN_AREA ? "Sin área" : areas.find((a) => a.id === areaSel)?.nombre || null,
+        tipoSel === "lpr" ? "LPR" : tipoSel === "intrusion" ? "Intrusión" : null].filter(Boolean).join(" · ") || null;
 
     // Automática: las que detectan van primero (a la casilla grande, si hay); el resto en el orden del NVR.
     const ordenados = useMemo(() => {
-        const f = todos.filter((c) => (filtro === "todos" || grupoDe(c) === filtro) && enArea(c, areaSel));
+        const base = todos.filter((c) => (filtro === "todos" || grupoDe(c) === filtro) && enArea(c, areaSel) && deTipo(c, tipoSel));
+        // Las elegidas a mano para una casilla vacía (ver CajonCanales) van además de las del filtro.
+        const ya = new Set(base.map((c) => c.clave));
+        const f = [...base, ...(prefs?.extras || []).map((k) => todos.find((c) => c.clave === k)).filter((c): c is Canal => !!c && !ya.has(c.clave))];
         const con = f.filter((c) => alertaDe(c)).sort((a, b) => +new Date(alertaDe(b)!.ts) - +new Date(alertaDe(a)!.ts));
         return [...con, ...f.filter((c) => !alertaDe(c))];
-    }, [todos, filtro, alertaDe, enArea, areaSel]);
+    }, [todos, filtro, alertaDe, enArea, areaSel, deTipo, tipoSel, prefs?.extras]);
+    const enVista = useMemo(() => new Set((modoVista === "guardada" && guardada ? guardada.canales.filter(Boolean) as string[] : ordenados.map((c) => c.clave))), [modoVista, guardada, ordenados]);
     const porPagina = disp.casillas.length;
     const paginas = modoVista === "auto" ? Math.max(1, Math.ceil(ordenados.length / porPagina)) : 1;
     const [pagina, setPagina] = useState(0);
@@ -469,7 +634,10 @@ export function VistaCamaras() {
     /** Editando el seguimiento visual (arrastrar cámaras unas sobre otras): la página no pasa sola. */
     const [editandoSeg, setEditandoSeg] = useState(false);
     /** «Buscar parecidos» abierto (y desde qué canal): mientras tanto la página no pasa sola. Ver más abajo. */
-    const [buscar, setBuscar] = useState<{ canal: Canal | null } | null>(null);
+    // `clase` y `caja`: abierto desde el menú de un objeto tocado en el vivo (ya se sabe qué es y dónde está).
+    const [buscar, setBuscar] = useState<{ canal: Canal | null; clase?: ClaseBusqueda; caja?: number[] } | null>(null);
+    // La ficha a pantalla completa, por clave (así se actualiza con cada vuelta de datos).
+    const [abiertaClave, setAbiertaClave] = useState<string | null>(null);
     useEffect(() => { if (hayAlerta) setPagina(0); }, [hayAlerta]);
     // Mismo criterio de fondo que las demás paredes (lib/monitor/fondos): una detección en pantalla es
     // ámbar (hay que mirarla); si OmniVision confirmó que hay alguien, roja (hay que atenderla).
@@ -477,11 +645,14 @@ export function VistaCamaras() {
         : ordenados.some((c) => alertaDe(c)?.verif?.veredicto === VEREDICTO_CONFIRMADO) ? "mal" : "aviso";
     useEffect(() => { setFondo(fondoDe(tonoPared)); }, [tonoPared, setFondo]);
     useEffect(() => () => setFondo(null), [setFondo]);
+    // Con una ficha abierta la página tampoco pasa sola (13/11): la pared seguía rotando DEBAJO de la
+    // ficha —cada vuelta, una docena de vivos nuevos que nadie ve— y al cerrar se volvía a otra
+    // página, con todas las baldosas recién abiertas. La ficha se cierra sola a los 3 min sin tocar.
     useEffect(() => {
-        if (modoVista !== "auto" || paginas <= 1 || pausada || hayAlerta || editandoSeg || buscar) return;
+        if (modoVista !== "auto" || paginas <= 1 || pausada || hayAlerta || editandoSeg || buscar || abiertaClave) return;
         const iv = setInterval(() => setPagina((p) => (p + 1) % paginas), (prefs?.pagSeg || 20) * 1000);
         return () => clearInterval(iv);
-    }, [modoVista, paginas, pausada, hayAlerta, prefs?.pagSeg, editandoSeg, buscar]);
+    }, [modoVista, paginas, pausada, hayAlerta, prefs?.pagSeg, editandoSeg, buscar, abiertaClave]);
     const pag = Math.min(pagina, paginas - 1);
 
     const celdas: Celda[] = useMemo(() => {
@@ -516,12 +687,24 @@ export function VistaCamaras() {
         return m;
     }, [celdas, h265, resultados, movil, lista, aLaVista]);
 
+    // Hay cámaras, pero los filtros de grabador y área no dejan ninguna.
+    const sinPorFiltro = modoVista === "auto" && !!datos && datos.canales.length > 0 && ordenados.length === 0 && (filtro !== "todos" || areaSel !== "todas" || tipoSel !== "todos");
+    // Cuántas baldosas de la pantalla están sin su vivo porque falló: las que tienen un fallo anotado
+    // y no están reproduciendo en el modo que les tocó. No cuentan las que van en foto por el tope de
+    // convertidas, ni la que no abre directo pero sí convertida. La que se está probando de nuevo
+    // sigue contando hasta que arranque: si no, el corte «se terminaba» cada vez que se reintentaba.
+    const sinVideo = enPantalla.filter((c) => {
+        if (c.online === false || !(fallos.current.has(`${c.clave}|directo`) || fallos.current.has(`${c.clave}|convertido`))) return false;
+        const m = modos.get(c.clave) || "foto";
+        return m === "foto" || resultados[`${c.clave}|${m}`] !== true;
+    }).length;
+    const corteGeneral = esCorteGeneral(sinVideo, enPantalla.length);
+    corteGeneralRef.current = corteGeneral;
+
     const directos = Object.entries(resultados).filter(([k]) => k.endsWith("|directo")).map(([, v]) => v);
     const directosOk = directos.filter(Boolean).length;
     const directosMal = directos.filter((x) => !x).length;
 
-    // La ficha a pantalla completa, por clave (así se actualiza con cada vuelta de datos).
-    const [abiertaClave, setAbiertaClave] = useState<string | null>(null);
     /** Si la ficha se abrió desde el control «grabación» de una baldosa: el instante donde arranca. */
     const [grabacionInicial, setGrabacionInicial] = useState<number | null>(null);
     /** De qué cámara se vino por el seguimiento visual (para volver). */
@@ -554,6 +737,8 @@ export function VistaCamaras() {
     const fuentesPorId = useMemo(() => new Map((datos?.fuentes || []).map((f) => [f.id, f])), [datos?.fuentes]);
     const [pantallas, setPantallas] = useState<Pantalla[] | null>(null);
     const [aviso, setAviso] = useState<string | null>(null);
+    /** El panel para llenar una casilla vacía (ver CajonCanales) y la casilla elegida. */
+    const [cajonCanales, setCajonCanales] = useState<{ casilla: number | null } | null>(null);
     /** Por canal: en qué paso está su entrada o salida de OmniVision (se dibuja en el canal mismo). */
     const [pasosVision, setPasosVision] = useState<Record<string, PasoVision>>({});
     /**
@@ -663,6 +848,18 @@ export function VistaCamaras() {
     const haySinArea = todos.some((c) => enArea(c, SIN_AREA));
     const opcionesArea = (
         <>
+            <p className="px-2 pt-1 pb-1 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Qué hacen</p>
+            {TIPOS_CANAL.map((t) => {
+                const n = todos.filter((c) => deTipo(c, t.id) && enArea(c, areaSel)).length;
+                if (t.id !== "todos" && !n) return null;
+                return (
+                    <OpcionMenu key={t.id} onClick={() => { setPrefs({ tipo: t.id }); setPagina(0); setMenu(null); }} elegida={tipoSel === t.id}>
+                        <span className="flex-1 truncate">{t.rotulo}</span>
+                        <span className="text-[12px] text-muted-foreground tabular-nums">{n}</span>
+                    </OpcionMenu>
+                );
+            })}
+            <p className="mt-1 border-t border-border px-2 pt-2 pb-1 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Dónde están</p>
             <OpcionMenu onClick={() => { setPrefs({ area: "todas" }); setPagina(0); setMenu(null); }} elegida={areaSel === "todas"}>
                 <span className="flex-1 truncate">Todas las áreas</span>
                 <span className="text-[12px] text-muted-foreground tabular-nums">{todos.length}</span>
@@ -680,6 +877,11 @@ export function VistaCamaras() {
                     </OpcionMenu>
                 );
             })}
+            {(prefs?.extras?.length || 0) > 0 && (
+                <OpcionMenu onClick={() => { setPrefs({ extras: [] }); setPagina(0); setMenu(null); }} elegida={false}>
+                    <span className="flex-1 truncate text-muted-foreground">Quitar las {prefs!.extras!.length} puestas a mano</span>
+                </OpcionMenu>
+            )}
             {haySinArea && (
                 <OpcionMenu onClick={() => { setPrefs({ area: SIN_AREA }); setPagina(0); setMenu(null); }} elegida={areaSel === SIN_AREA}>
                     <span className="flex-1 truncate text-muted-foreground">Sin área</span>
@@ -688,7 +890,6 @@ export function VistaCamaras() {
             )}
         </>
     );
-    const hayAreas = areas.length > 0;
 
     /**
      * Mandar a OmniVision o retirar (PUT /api/vision/camaras/<id>, permiso Ajustes). El servidor
@@ -713,12 +914,36 @@ export function VistaCamaras() {
         setTimeout(() => setPasosVision((s) => (s[c.clave]?.fase === "listo" || s[c.clave]?.fase === "retirado" ? (({ [c.clave]: _, ...resto }) => resto)(s) : s)), PASO_VISION_LISTO_MS);
     };
 
+    /*
+     * Poner una cámara en una casilla vacía (27/11). En una vista guardada se guarda en ESA casilla (si
+     * se puede editar); en la automática se suma a la lista, además de lo que deja el filtro.
+     */
+    const ponerEnCasilla = async (i: number | null, clave: string) => {
+        if (modoVista === "guardada" && guardada) {
+            if (!datos?.puedeEditar) { setAviso("Esta vista la puede cambiar quien edita las vistas."); return; }
+            const canales = [...guardada.canales];
+            const destino = i ?? canales.findIndex((x) => !x || !porClave.get(x));
+            if (destino < 0) { setAviso("No hay casillas vacías en esta vista."); return; }
+            const j = canales.indexOf(clave); if (j >= 0 && j !== destino) canales[j] = null;
+            canales[destino] = clave;
+            const r = await guardarVistaCamaras({ ...guardada, canales }).catch(() => null);
+            if (!r || (r as { ok?: boolean }).ok === false) { setAviso("No se pudo guardar la vista."); return; }
+            await recargar();
+        } else if (modoVista === "auto") {
+            if (ordenados.some((c) => c.clave === clave)) { setAviso("Esa cámara ya está en la vista."); return; }
+            setPrefs({ extras: [...(prefs?.extras || []), clave] });
+        }
+        setCajonCanales(null);
+    };
+
     const baldosa = (celda: Celda, i: number, libre = false) => !celda.canal && esClaveWeb(celda.claveFaltante) ? (
         <CasillaWeb key={`${celda.claveFaltante}-${i}`} casilla={celda.casilla} clave={celda.claveFaltante} libre={libre} fuente={fuentesPorId.get(idDeClaveWeb(celda.claveFaltante)) || null} />
     ) : (
         <Baldosa key={celda.canal?.clave || `vacia-${i}`} celda={celda} modo={celda.canal ? modos.get(celda.canal.clave) || "foto" : "foto"} codec={celda.canal ? (codecs[celda.canal.stream] ?? null) : null} senal={celda.canal ? senales[celda.canal.stream] : undefined} hls={hls} libre={libre}
             dormida={!senalLista || (libre && !!celda.canal && !aLaVista.has(celda.canal.clave))}
             alerta={celda.canal ? alertaDe(celda.canal) : null} lecturas={celda.canal ? lecturasDe(celda.canal) : []}
+            lista={celda.canal?.equipoId ? listas[celda.canal.equipoId] || null : null}
+            alMenu={celda.canal && !editandoSeg ? (x, y) => setMenuCanal({ x, y, clave: celda.canal!.clave }) : undefined}
             destello={celda.canal?.equipoId ? destellos[celda.canal.equipoId] || null : null}
             alTocar={() => { if (celda.canal && !editandoSeg) { setGrabacionInicial(null); setAbiertaClave(celda.canal.clave); } }} alResultado={alResultado}
             enlaces={celda.canal ? enlacesDe(celda.canal) : []} editandoSeg={editandoSeg && !libre}
@@ -727,8 +952,12 @@ export function VistaCamaras() {
             alCambiarEnlaces={(n) => { if (celda.canal) void guardarSeg(celda.canal, n); }}
             alGrabacion={celda.canal?.nvrId && celda.canal.ch != null ? () => { const k = celda.canal!; const a = alertaDe(k); setGrabacionInicial(a ? +new Date(a.ts) - 5000 : Date.now() - 60_000); setAbiertaClave(k.clave); } : undefined}
             alVentana={!movil && celda.canal ? () => { const k = celda.canal!; if (!abrirVentana({ canal: k.clave }, `canal-${k.clave}`, null)) setAviso("El navegador bloqueó la ventana: permití las ventanas emergentes para este sitio."); } : undefined}
-            alVision={datos?.vision?.puedeCambiar && celda.canal ? () => ponerEnVision(celda.canal!) : undefined} pasoVision={celda.canal ? pasosVision[celda.canal.clave] || null : null}
-            alCerrarPaso={celda.canal ? () => ponerPaso(celda.canal!.clave, null) : undefined} />
+            /* Sin el botón de agregar/retirar de OmniVision en la pared (27/11, Nico: «no ayuda ahí, se pueden
+               cometer errores»): queda en la ficha del canal. */
+            pasoVision={celda.canal ? pasosVision[celda.canal.clave] || null : null}
+            alCerrarPaso={celda.canal ? () => ponerPaso(celda.canal!.clave, null) : undefined}
+            alElegirVacia={!celda.canal && !libre && modoVista !== "solo" ? () => setCajonCanales({ casilla: i }) : undefined}
+            alSoltarEnVacia={!celda.canal && !libre && modoVista !== "solo" ? (k) => void ponerEnCasilla(i, k) : undefined} />
     );
 
     const estados = (
@@ -749,6 +978,10 @@ export function VistaCamaras() {
     return (
         <div className="absolute inset-0 flex flex-col">
             <LiveEdgeKeeper />
+            {cajonCanales && !movil && (
+                <CajonCanales canales={todos} enVista={enVista} casilla={cajonCanales.casilla}
+                    alPoner={(k) => void ponerEnCasilla(cajonCanales.casilla, k)} alCerrar={() => setCajonCanales(null)} />
+            )}
             {/* Escritorio: los controles van en el encabezado del marco, en la misma fila que el título y la hora. */}
             {!movil && (
                 <BarraDelMarco>
@@ -778,11 +1011,11 @@ export function VistaCamaras() {
                                         </div>
                                     </Flotante>
                                 </div>
-                                {hayAreas && modoVista === "auto" && (
+                                {modoVista === "auto" && (
                                     <div className="relative shrink-0">
-                                        <BotonBarra onClick={() => alternar("area")} activo={menu === "area"} titulo="Mostrar las cámaras de un área de Dispositivos">
-                                            <FolderTree size={15} className={areaSel === "todas" ? "text-muted-foreground" : "text-[var(--accion-en-oscuro)]"} />
-                                            <span className="max-w-[160px] truncate">{nombreArea || "Todas las áreas"}</span>
+                                        <BotonBarra onClick={() => alternar("area")} activo={menu === "area"} titulo="Mostrar las cámaras de un tipo (LPR, intrusión) o de un área de Dispositivos">
+                                            <FolderTree size={15} className={areaSel === "todas" && tipoSel === "todos" ? "text-muted-foreground" : "text-[var(--accion-en-oscuro)]"} />
+                                            <span className="max-w-[160px] truncate">{nombreArea || "Todas las cámaras"}</span>
                                             <ChevronDown size={14} className="text-muted-foreground" />
                                         </BotonBarra>
                                         <Flotante abierto={menu === "area"} alCerrar={cerrarMenu} className="w-[280px] max-h-[60vh] overflow-y-auto">{opcionesArea}</Flotante>
@@ -860,10 +1093,26 @@ export function VistaCamaras() {
                     </div>
                 </div>
             )}
-            {(aviso || (datos && !datos.go2rtc) || (!canalSolo && prefs && prefs.vista !== AUTO && !guardada && datos)) && (
+            {(aviso || corteGeneral || sinPorFiltro || (datos && !datos.go2rtc) || (!canalSolo && prefs && prefs.vista !== AUTO && !guardada && datos)) && (
                 <div className="shrink-0 px-3 pt-3 flex flex-col gap-2">
                     {aviso && <div className="rounded-[10px] chip-aviso border px-3 py-2 text-[13px]">{aviso}</div>}
+                    {/* Muchas a la vez no es una cámara: es el servidor de video sin llegar a ellas. Se dice, y se
+                        ofrece lo que antes se resolvía con F5. (Si go2rtc directamente no responde, lo dice el aviso de abajo.) */}
+                    {corteGeneral && !(datos && !datos.go2rtc) && (
+                        <div role="status" className="rounded-[10px] chip-aviso border px-3 py-2 text-[13px] flex items-center gap-3">
+                            <span className="flex-1">No llega el video de {sinVideo} de las {enPantalla.length} cámaras de esta pantalla. Se vuelve a probar solo cada 20 segundos; no hace falta recargar.</span>
+                            <button type="button" onClick={reintentarVivos} className="h-8 px-3 rounded-[6px] bg-[var(--accion)] text-white text-[12.5px] font-semibold shrink-0">Reintentar ahora</button>
+                        </div>
+                    )}
                     {datos && !datos.go2rtc && <div className="rounded-[10px] chip-mal border px-3 py-2 text-[13px]">El servidor de video (go2rtc) no responde: los vivos no van a abrir.</div>}
+                    {/* Los dos filtros juntos no dejan ninguna cámara (13/11: grabador de un barrio con el área de otro
+                        → la pared quedaba con todas las casillas vacías y sin una palabra; pareció que el módulo no andaba). */}
+                    {sinPorFiltro && (
+                        <div role="status" className="rounded-[10px] chip-aviso border px-3 py-2 text-[13px] flex items-center gap-3">
+                            <span className="flex-1">Ninguna cámara coincide con lo elegido arriba ({[filtro !== "todos" ? `grabador «${filtro}»` : null, areaSel !== "todas" ? `área «${areaSel === SIN_AREA ? "sin área" : areas.find((x) => x.id === areaSel)?.nombre || "elegida"}»` : null, tipoSel !== "todos" ? `tipo «${tipoSel === "lpr" ? "LPR" : "intrusión"}»` : null].filter(Boolean).join(" y ")}).</span>
+                            <button type="button" onClick={() => setPrefs({ nvr: "todos", area: "todas", tipo: "todos" })} className="h-8 px-3 rounded-[6px] bg-[var(--accion)] text-white text-[12.5px] font-semibold shrink-0">Ver todas las cámaras</button>
+                        </div>
+                    )}
                     {!canalSolo && prefs && prefs.vista !== AUTO && !guardada && datos && <div className="rounded-[10px] chip-aviso border px-3 py-2 text-[13px]">Esa vista ya no existe: se muestra la automática.</div>}
                 </div>
             )}
@@ -890,7 +1139,7 @@ export function VistaCamaras() {
                     items={[
                         { k: "vista", Icono: LayoutGrid, rotulo: guardada ? guardada.nombre : "Vista", activo: menu === "vista", onClick: () => alternar("vista") },
                         { k: "col", Icono: prefs?.colMovil === 2 ? Columns2 : Rows3, rotulo: prefs?.colMovil === 2 ? "2 columnas" : "1 columna", onClick: () => setPrefs({ colMovil: prefs?.colMovil === 2 ? 1 : 2 }) },
-                        ...(modoVista === "auto" && hayAreas ? [{ k: "area", Icono: FolderTree, rotulo: nombreArea || "Áreas", activo: menu === "area", onClick: () => alternar("area") }] : []),
+                        ...(modoVista === "auto" ? [{ k: "area", Icono: FolderTree, rotulo: nombreArea || "Áreas", activo: menu === "area", onClick: () => alternar("area") }] : []),
                         ...(modoVista === "auto" && hayNvrs ? [{ k: "nvr", Icono: Server, rotulo: filtro === "todos" ? "NVR" : filtro, activo: menu === "nvr", onClick: () => alternar("nvr"), punto: nvrsCaidos.length > 0 }] : []),
                         { k: "buscar", Icono: ScanSearch, rotulo: "Buscar", activo: !!buscar, onClick: () => setBuscar({ canal: null }) },
                         { k: "recursos", Icono: Gauge, rotulo: "Servidor", activo: menu === "recursos", onClick: () => alternar("recursos") },
@@ -905,7 +1154,66 @@ export function VistaCamaras() {
                 </Hoja>
             )}
 
-            <FichaCanal c={abierta && senales[abierta.stream]?.estado === "sin" ? { ...abierta, sinVideo: true } as any : abierta} grabacionInicial={grabacionInicial} h265={!!h265 && (abierta ? resultados[`${abierta.clave}|directo`] !== false : true)} hls={hls}
+            {/* El menú del canal (clic derecho en un cuadro). Lo de la alerta primero; lo del canal, después. */}
+            {menuCanal && (() => {
+                const c = porClave.get(menuCanal.clave);
+                if (!c) return null;
+                const l = c.equipoId ? listas[c.equipoId] || null : null;
+                const a = alertaDe(c);
+                const gestionar = async (id: string, cuerpo: Record<string, unknown>) => { const ok = await gestionarAlarma(id, cuerpo); if (!ok) setAviso(NO_SE_GUARDO); return ok; };
+                const ops: OpcionCanal[] = [];
+                // Una pantalla de pared (sin sesión de operador) no decide nada: sólo navega.
+                if (!pantalla && l) {
+                    if (!l.real) ops.push({ clave: "aceptar", rotulo: "Aceptar la alerta: es real", Icono: CircleCheck, tono: "bien", alElegir: () => gestionar(l.clave, { resultado: "real" }) });
+                    ops.push({
+                        clave: "desactivar", rotulo: "Desactivar la alerta", Icono: BellOff,
+                        alElegir: async () => { const m = await desactivarLista(l, `la pared de cámaras (${c.nombre})`); if (m) setAviso(m); },
+                    });
+                    ops.push({
+                        clave: "retirar", rotulo: `Retirar ${l.plate} de la lista negra`, Icono: Ban, tono: "mal", confirmar: `¿Sacar ${l.plate} de la lista negra? Confirmar`,
+                        alElegir: async () => { const m = await retirarLista(l.plate, l, `la pared de cámaras (${c.nombre})`); if (m) setAviso(m); },
+                    });
+                    if (ministerioOn) ops.push({ clave: "ministerio", rotulo: `Consultar ${l.plate} al Ministerio`, Icono: IconoPolicia, alElegir: () => setConsultaMin(l.plate) });
+                }
+                // Seguir: la chapa en alerta o, si no hay, la última que leyó este canal.
+                const chapaParaSeguir = l?.plate || lecturasDe(c).find((x) => x.plate)?.plate || null;
+                if (chapaParaSeguir) ops.push({ clave: "seguir", rotulo: `Seguir ${chapaParaSeguir}`, Icono: Route, alElegir: () => seguirChapa(chapaParaSeguir) });
+                if (!pantalla && a) {
+                    const m = metaDe(a.tipo);
+                    ops.push({ clave: "real", rotulo: `${m.label}: es real`, Icono: CircleCheck, tono: "bien", separa: ops.length > 0, alElegir: () => gestionar(`d:${a.id}`, { resultado: "real" }) });
+                    ops.push({ clave: "falsa", rotulo: `${m.label}: falsa alarma`, Icono: CircleX, alElegir: () => gestionar(`d:${a.id}`, { resultado: "falsa" }) });
+                }
+                ops.push({ clave: "abrir", rotulo: "Abrir a pantalla completa", Icono: Maximize2, separa: ops.length > 0, alElegir: () => { setGrabacionInicial(null); setAbiertaClave(c.clave); } });
+                if (c.nvrId && c.ch != null) ops.push({ clave: "grabacion", rotulo: "Ver la grabación", Icono: History, alElegir: () => { setGrabacionInicial(a ? +new Date(a.ts) - 5000 : l ? +new Date(l.ts) - 15_000 : Date.now() - 60_000); setAbiertaClave(c.clave); } });
+                if (!movil) ops.push({ clave: "ventana", rotulo: "Abrir en otra ventana", Icono: AppWindow, alElegir: () => { if (!abrirVentana({ canal: c.clave }, `canal-${c.clave}`, null)) setAviso("El navegador bloqueó la ventana: permití las ventanas emergentes para este sitio."); } });
+                return <MenuCanal x={menuCanal.x} y={menuCanal.y} titulo={c.nombre} sub={l ? `${l.requerida ? "Requerida por la policía" : "Lista negra"} · ${l.plate}` : a ? metaDe(a.tipo).label : ubicacion(c)} opciones={ops} alCerrar={() => setMenuCanal(null)} />;
+            })()}
+            {consultaMin && <MinInteriorDialog plate={consultaMin} open onOpenChange={(o) => { if (!o) setConsultaMin(null); }} />}
+            {retirando && (
+                <ConfirmarAccion id={retirando.plate} open onOpenChange={(o) => { if (!o) setRetirando(null); }}
+                    title={`Retirar ${retirando.plate} de la lista negra`} etiquetaAccion="Retirar de la lista negra"
+                    description={`${retirando.plate} deja de estar en la lista negra: no vuelve a dar alerta y se quita de las cámaras que la tienen cargada. Queda anotado quién la retiró y desde dónde.`}
+                    onDelete={async () => { const m = await retirarLista(retirando.plate, retirando.l, `el vivo de ${retirando.canal}`); return m ? { success: false, error: m } : { success: true }; }}
+                    onSuccess={() => setRetirando(null)} />
+            )}
+            {siguiendo && (
+                <SeguimientoChapa plate={siguiendo} porque={siguiendoPorque} alCerrar={() => { setSiguiendo(null); setSiguiendoPorque(null); }}
+                    alVer={(deviceId, instante) => {
+                        const k = todos.find((x) => x.equipoId === deviceId);
+                        if (!k) { setAviso("Esa cámara no está entre los canales de la pared."); return; }
+                        setGrabacionInicial(instante); setAbiertaClave(k.clave);
+                    }} />
+            )}
+            {!pantalla && <BandejaDeClips clips={grabados.clips} alQuitar={grabados.quitar} alReintentar={grabados.reintentar} elevada={!!abierta} />}
+            <FichaCanal alSeguirChapa={seguirChapa} alGrabado={pantalla ? undefined : grabados.encolar} tecladoAjeno={!!retirando} c={abierta && senales[abierta.stream]?.estado === "sin" ? { ...abierta, sinVideo: true } as any : abierta}
+                lista={abierta?.equipoId ? listas[abierta.equipoId] || null : null}
+                alAlertaLista={abierta ? async (accion: AccionAlertaLista, plate: string) => {
+                    const l = abierta.equipoId ? listas[abierta.equipoId] || null : null;
+                    if (accion === "retirar") { setRetirando({ plate: plate || l?.plate || "", l, canal: abierta.nombre }); return null; }
+                    if (!l) return "Esa alerta ya no está activa.";
+                    if (accion === "aceptar") return (await gestionarAlarma(l.clave, { resultado: "real" })) ? null : NO_SE_GUARDO;
+                    return desactivarLista(l, `el vivo de ${abierta.nombre}`);
+                } : undefined} grabacionInicial={grabacionInicial} h265={!!h265 && (abierta ? resultados[`${abierta.clave}|directo`] !== false : true)} hls={hls}
                 alerta={abierta ? alertaDe(abierta) : null} lecturas={abierta ? lecturasDe(abierta) : []}
                 alCerrar={() => { setAbiertaClave(null); setOrigenClave(null); }} alMover={enPantalla.length > 1 ? mover : null}
                 canales={todos} seguimiento={seguimiento} alGuardarSeguimiento={(id, n) => setSegLocal((s) => ({ ...s, [id]: n }))} puedeEditar={!!datos?.puedeEditar} alertaDe={alertaDe}
@@ -915,10 +1223,10 @@ export function VistaCamaras() {
                 alSoltarOrigen={() => setOrigenClave(null)}
                 alVision={datos?.vision?.puedeCambiar && abierta ? () => ponerEnVision(abierta) : undefined}
                 pasoVision={abierta ? pasosVision[abierta.clave] || null : null} alCerrarPaso={abierta ? () => ponerPaso(abierta.clave, null) : undefined}
-                alBuscar={abierta ? () => setBuscar({ canal: abierta }) : undefined}
+                alBuscar={abierta ? (de) => setBuscar({ canal: abierta, clase: de?.clase, caja: de?.caja }) : undefined}
                 alVentana={!movil && abierta ? () => { if (!abrirVentana({ canal: abierta.clave }, `canal-${abierta.clave}`, null)) setAviso("El navegador bloqueó la ventana: permití las ventanas emergentes para este sitio."); } : undefined} />
 
-            <BuscarEnPared abierto={!!buscar} canalInicial={buscar?.canal || null} rutas={rutasBuscar} alCerrar={() => setBuscar(null)}
+            <BuscarEnPared abierto={!!buscar} canalInicial={buscar?.canal || null} claseInicial={buscar?.clase || null} cajaInicial={buscar?.caja || null} rutas={rutasBuscar} alCerrar={() => setBuscar(null)}
                 canales={canalesParaBuscar(enPantalla.length ? [...enPantalla, ...todos] : todos)} />
         </div>
     );
@@ -997,5 +1305,63 @@ function Esqueleto({ casillas, movil }: { casillas: number; movil: boolean }) {
                 )}
             </AnimatePresence>
         </>
+    );
+}
+
+/**
+ * Las cámaras, en un panel al costado que NO tapa la pared (27/11): se busca, se toca una para
+ * ponerla en la casilla vacía que se eligió, o se la arrastra a cualquier casilla vacía. No es un
+ * cajón modal a propósito: con uno modal no se puede soltar sobre la pared.
+ */
+function CajonCanales({ canales, enVista, casilla, alPoner, alCerrar }: {
+    canales: Canal[]; enVista: Set<string>; casilla: number | null;
+    alPoner: (clave: string) => void; alCerrar: () => void;
+}) {
+    const [q, setQ] = useState("");
+    const lista = useMemo(() => {
+        const t = q.trim().toLowerCase();
+        return canales.filter((c) => !t || `${c.nombre} ${c.nvr || ""}`.toLowerCase().includes(t))
+            .sort((a, b) => Number(enVista.has(a.clave)) - Number(enVista.has(b.clave)) || a.nombre.localeCompare(b.nombre));
+    }, [canales, q, enVista]);
+    return (
+        <aside className="absolute right-3 top-3 bottom-3 z-40 flex w-[320px] flex-col overflow-hidden rounded-[14px] border border-border bg-popover/95 shadow-[var(--sombra-flotante)] backdrop-blur-xl">
+            <div className="flex items-center gap-2 border-b border-border px-3.5 py-3">
+                <div className="min-w-0 flex-1">
+                    <p className="text-[13.5px] font-bold">Elegir cámara</p>
+                    <p className="text-[11.5px] text-muted-foreground">{casilla != null ? "Tocá una para ponerla en la casilla, o arrastrala a otra vacía." : "Arrastrá una cámara a una casilla vacía."}</p>
+                </div>
+                <button type="button" onClick={alCerrar} title="Cerrar" className="grid h-8 w-8 place-items-center rounded-full hover:bg-muted"><X size={16} /></button>
+            </div>
+            <div className="px-3 pt-3">
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nombre o NVR" autoFocus
+                    className="h-9 w-full rounded-[6px] border border-border bg-background px-3 text-[13px] outline-none focus:border-[var(--accion)]" />
+            </div>
+            <ul className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-3">
+                {lista.map((c) => {
+                    const ya = enVista.has(c.clave);
+                    const foto = fotoDe(c, 320);
+                    return (
+                        <li key={c.clave}>
+                            <button type="button" draggable={!ya} disabled={ya}
+                                onDragStart={(e) => { e.dataTransfer.setData(TIPO_ARRASTRE, c.clave); e.dataTransfer.effectAllowed = "copy"; }}
+                                onClick={() => alPoner(c.clave)}
+                                className={cn("flex w-full items-center gap-2.5 rounded-[10px] p-1.5 text-left transition-colors", ya ? "opacity-45" : "cursor-grab hover:bg-muted active:cursor-grabbing")}>
+                                <span className="relative h-12 w-20 shrink-0 overflow-hidden rounded-[6px] bg-neutral-900">
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    {foto && <img src={foto} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover" />}
+                                    {c.online === false && <span className="absolute inset-0 grid place-items-center bg-black/60 text-white/70"><VideoOff size={14} /></span>}
+                                </span>
+                                <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-[13px] font-semibold">{c.nombre}</span>
+                                    <span className="block truncate text-[11.5px] text-muted-foreground">{ya ? "Ya está en la vista" : ubicacion(c)}</span>
+                                </span>
+                                {c.funcion && <span className="shrink-0 text-muted-foreground" title={c.funcion === "lpr" ? "Lee matrículas" : "Vigila una línea o una zona"}>{c.funcion === "lpr" ? <Car size={14} /> : <ShieldAlert size={14} />}</span>}
+                            </button>
+                        </li>
+                    );
+                })}
+                {!lista.length && <li className="px-2 py-6 text-center text-[12.5px] text-muted-foreground">Ninguna cámara coincide.</li>}
+            </ul>
+        </aside>
     );
 }

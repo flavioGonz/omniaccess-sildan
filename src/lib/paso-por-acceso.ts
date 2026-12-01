@@ -1,9 +1,10 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { avisarPorSocket } from "@/lib/avisar";
 import { notificarEvento } from "@/lib/reglas-notificacion";
 import { alLeerMatricula } from "@/lib/visitas/motor";
-import { estaEnListaNegra, detalleListaNegra } from "@/lib/lista-negra";
 import { abrirPorLectura } from "@/lib/barrera-omnivision";
+import { anotarRepeticion, barreraDeServidor, evaluar } from "@/lib/decision-lpr";
 
 /**
  * Una lectura del contenedor en una cámara que mira un ACCESO se convierte en un evento
@@ -17,12 +18,17 @@ import { abrirPorLectura } from "@/lib/barrera-omnivision";
  * que se sepa cómo se leyó, y la confianza del OCR va al lado, porque una lectura al 62 %
  * no vale lo mismo que una al 97 %.
  *
- * La decisión se toma como en server.js para las lectoras: la matrícula está cargada
- * como credencial → PERMITIDO (o DENEGADO si el modo LPR es lista negra); si no, DENEGADO.
+ * La decisión NO se toma acá: la toma la regla única (lib-decision-lpr.js, 30/11), la misma que
+ * usa la lectora. Antes este archivo tenía su propia copia —lista negra, padrón y modo, sin
+ * proveedores ni invitados— y el jardinero que la lectora dejaba pasar acá quedaba denegado.
+ * Mientras el ajuste DECISION_LPR_UNICA esté apagado se escribe la decisión de antes y el porqué
+ * anota cuál sería la nueva (etapa de sombra).
+ *
  * Por defecto esta cámara no abre nada: "permitido" acá significa "vehículo conocido", igual
  * que en la barrera cuando la decide el servidor y no la cámara. Desde el 14/10 se puede elegir
  * que abra (modo «Lectura OmniVision» con «Abre la barrera», ver lib/barrera-omnivision.ts), y
- * lo que pasó con la barrera queda escrito en el evento.
+ * lo que pasó con la barrera queda escrito en el evento: en `details`, como siempre, y como dato
+ * en el porqué.
  */
 
 /** Cómo se leyó la chapa; aparece en `details` como `Metodo: …`. */
@@ -45,6 +51,8 @@ type Lectura = {
     reads: number | null | undefined;
     snapshotUrl: string | null | undefined;
     timestamp: Date;
+    /** Cómo salió la lectura de la ráfaga (cuadros, caracteres en duda, corregidos por la forma): va al porqué. */
+    voto?: { cuadros?: number | null; dudas?: unknown; molde?: unknown } | null;
 };
 
 /** Devuelve el id del AccessEvent creado, o null si no correspondía. Nunca lanza. */
@@ -59,27 +67,28 @@ export async function registrarPasoPorAcceso(l: Lectura): Promise<string | null>
             where: { deviceId: device.id, plateDetected: l.plate, timestamp: { gte: desde } },
             select: { id: true },
         });
-        if (repetido) return repetido.id;
-
-        const credential = await prisma.credential.findFirst({
-            where: { type: "PLATE", value: l.plate },
-            include: { user: { include: { unit: true } } },
-        });
-        // La lista negra manda sobre la credencial y el modo (misma regla que server.js).
-        const negra = await estaEnListaNegra(l.plate);
-        let decision: "GRANT" | "DENY" = "DENY";
-        if (negra.negra) decision = "DENY";
-        else if (credential) {
-            const modo = (await prisma.setting.findUnique({ where: { key: "MODE_LPR" } }))?.value || "WHITELIST";
-            decision = modo === "BLACKLIST" ? "DENY" : "GRANT";
+        if (repetido) {
+            // No abre un evento nuevo: queda anotado en el que ya estaba que el antirrebote actuó.
+            void anotarRepeticion(prisma, repetido.id, "pasada", l.timestamp);
+            return repetido.id;
         }
+
+        const d = await evaluar(prisma, {
+            chapa: l.plate, instante: l.timestamp, camino: "RTSP",
+            // Con qué se leyó: va al porqué, además del texto de `details`.
+            lectura: { lector: "omnivision", confianza: l.confidence != null ? Math.round(Number(l.confidence) * 100) : null, lecturas: l.reads, cuadros: l.voto?.cuadros, dudas: l.voto?.dudas, molde: l.voto?.molde },
+        });
+        const { decision, credencial: credential, negra } = d;
 
         // Antes de escribir: el auto está esperando frente a la barrera.
         const barrera = await abrirPorLectura(device.id, decision).catch((e) => `no se pudo abrir: ${e?.message || e}`);
+        const porque = { ...d.porque, barrera: barreraDeServidor(decision, barrera) };
 
         const confianza = l.confidence != null ? Math.round(Number(l.confidence) * 100) : null;
         const details = [
-            negra.negra ? detalleListaNegra(negra.motivo) : null,
+            d.textos.negra,
+            // Sólo con la regla única prendida: quién es el proveedor o el invitado al que se le permitió.
+            d.textos.proveedor, d.textos.invitado,
             `Metodo: ${METODO_RTSP}`,
             confianza != null ? `Confianza: ${confianza}%` : null,
             l.reads != null ? `Lecturas: ${l.reads}` : null,
@@ -96,6 +105,7 @@ export async function registrarPasoPorAcceso(l: Lectura): Promise<string | null>
                 accessType: "PLATE",
                 direction: l.eventType,
                 decision,
+                porque: porque as unknown as Prisma.InputJsonValue,
                 snapshotPath: l.snapshotUrl || null,
                 plateNumber: l.plate,
                 plateDetected: l.plate,
@@ -106,16 +116,18 @@ export async function registrarPasoPorAcceso(l: Lectura): Promise<string | null>
 
         // La misma forma que emite server.js para las lectoras: el monitor no distingue.
         const watch = negra.watch ? { label: negra.watch.label, category: negra.watch.category, color: negra.watch.color, source: negra.watch.origen === "rol" ? "role" : "manual", motivo: negra.watch.motivo } : null;
-        avisarPorSocket("access_event", { ...event, device, user: credential?.user || null, direction: event.direction, watch, guest: null });
+        avisarPorSocket("access_event", { ...event, device, user: credential?.user || null, direction: event.direction, watch, guest: null, proveedor: d.proveedor });
         notificarEvento({
             modulo: "LPR",
-            evento: credential ? (decision === "GRANT" ? "ALLOW" : "DENY") : "UNKNOWN",
+            // El tipo de evento sale de la regla, no de si hay credencial: un invitado permitido es
+            // ALLOW y no «desconocido» (en sombra, como antes).
+            evento: d.evento,
             deviceId: device.id, deviceName: device.name,
             plate: l.plate, direction: event.direction, snapshotPath: event.snapshotPath,
             instante: l.timestamp.getTime(),
         }).catch(() => 0);
         // Visitas y patrones (cámara interior / de acceso del contenedor). Sin await, como arriba.
-        void alLeerMatricula({ modulo: "LPR", evento: credential ? (decision === "GRANT" ? "ALLOW" : "DENY") : "UNKNOWN", deviceId: device.id, deviceName: device.name, plate: l.plate, direction: event.direction, instante: l.timestamp.getTime(), accessEventId: event.id });
+        void alLeerMatricula({ modulo: "LPR", evento: d.evento, deviceId: device.id, deviceName: device.name, plate: l.plate, direction: event.direction, instante: l.timestamp.getTime(), accessEventId: event.id });
         if (negra.watch && (negra.watch.category === "BLACKLISTED" || negra.watch.category === "SEARCH")) {
             notificarEvento({
                 modulo: "LPR", evento: "WATCHLIST", deviceId: device.id, deviceName: device.name,

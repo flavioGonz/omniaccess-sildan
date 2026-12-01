@@ -212,7 +212,8 @@ export async function updateDevice(id: string, formData: FormData) {
     }
     const seguimiento = camposSeguimiento(formData);
     // Sólo la cámara de seguimiento le pide cuadros a la pasarela: al dejar de serlo, se apaga.
-    if (deviceType && String(deviceType) !== "LPR_INTERIOR") (seguimiento as any).trackEnabled = false;
+    // (Un portero también puede leer matrículas: se prende en su ficha, actions/portero.ts, y guardar no se lo apaga.)
+    if (deviceType && !["LPR_INTERIOR", "DOOR_INTERCOM", "ACCESS_CONTROL"].includes(String(deviceType))) (seguimiento as any).trackEnabled = false;
 
     await prisma.device.update({
         where: { id },
@@ -363,6 +364,38 @@ export async function testDeviceConnection(id: string) {
     }
 }
 
+/**
+ * Lo que «Comprobar» leyó del equipo, guardado en el momento (26/11). Nico: «el botón de comprobar
+ * debe guardar los datos comprobados cuando se obtienen». Antes el modelo, la MAC y el firmware
+ * quedaban en la pantalla y se perdían si se cerraba la ficha sin «Guardar cambios». Sólo se
+ * escribe lo que vino (un campo vacío no borra el guardado) y nunca el nombre ni las credenciales:
+ * eso sigue siendo del formulario.
+ */
+export async function guardarComprobado(id: string, datos: { mac?: string | null; deviceModel?: string | null; firmware?: string | null; authType?: string | null }) {
+    const { getSession } = await import("@/app/actions/auth");
+    const { permisosDeSesion } = await import("@/lib/permisos");
+    const s: any = await getSession().catch(() => null);
+    if (!s || !permisosDeSesion(s).includes("dispositivos.editar")) return { ok: false, error: "Hace falta el permiso Editar dispositivos." };
+    const limpio = (v?: string | null) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 120) : undefined);
+    const auth = datos.authType === "DIGEST" || datos.authType === "BASIC" || datos.authType === "NONE" ? (datos.authType as AuthType) : undefined;
+    await prisma.device.update({ where: { id }, data: { mac: limpio(datos.mac), deviceModel: limpio(datos.deviceModel), firmware: limpio(datos.firmware), authType: auth, comprobadoAt: new Date() } });
+    return { ok: true };
+}
+
+/**
+ * Lo que el calibrador único necesita saber de un equipo para decidir qué módulos ofrece (26/11):
+ * tipo, marca, modos y si tiene video. Los que lo abren a veces pasan un objeto recortado (el
+ * monitor de intrusión manda id, nombre y tipo): el calibrador pregunta acá y no adivina.
+ */
+export async function equipoParaCalibrar(id: string) {
+    const { getSession } = await import("@/app/actions/auth");
+    if (!(await getSession())) return null;
+    const d = await prisma.device.findUnique({ where: { id }, select: { id: true, name: true, deviceType: true, brand: true, deviceModel: true, direction: true, trackAcceso: true, lprVerifica: true, lprAbre: true, intrusionModo: true, ip: true, rtspUrl: true } });
+    if (!d) return null;
+    const { rtspUrl, ...resto } = d;
+    return { ...resto, deviceType: String(d.deviceType), brand: String(d.brand), direction: String(d.direction), tieneRtsp: !!rtspUrl };
+}
+
 export async function probeDeviceInfo(input: { ip: string; username?: string; password?: string; authType?: string; brand?: string; }) {
     const ip = (input.ip || "").trim();
     if (!ip) return { ok: false, error: "IP requerida" };
@@ -461,8 +494,11 @@ export async function triggerDeviceRelay(id: string) {
 
         if (device.brand === "HIKVISION") {
             const driver = new HikvisionDriver();
-            await driver.triggerRelay(device);
-            return { success: true, message: "Comando de apertura enviado a Hikvision" };
+            // abrirRele dice si el equipo aceptó (triggerRelay se traga el error): «enviado» a una
+            // puerta que no abrió es peor que decir que no se pudo.
+            const r = await driver.abrirRele(device);
+            const que = HikvisionDriver.abrePorCerradura(device) ? "la cerradura" : "el relé";
+            return r.ok ? { success: true, message: `El equipo aceptó abrir ${que}` } : { success: false, message: `No abrió ${que}: ${r.error}` };
         }
 
         return { success: false, message: "Marca no compatible con disparo remoto" };

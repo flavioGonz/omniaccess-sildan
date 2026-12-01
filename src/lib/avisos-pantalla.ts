@@ -46,10 +46,17 @@ export type Aviso = {
     foto?: string | null;
     /** Rótulo chico, en mayúsculas espaciadas: «Lista negra», «Intrusión real en curso». */
     rotulo: string;
+    /**
+     * La sirena en vez del ícono del tipo: una matrícula que el Ministerio del Interior confirmó
+     * como requerida. Sigue siendo «lista negra» (mismo color, mismas decisiones); cambia quién lo dice.
+     */
+    sirena?: boolean;
     /** Lo que se reconoce: la matrícula o la cámara. */
     titulo: string;
     /** «Cámara · sentido · motivo». */
     detalle?: string | null;
+    /** Lista Amarilla: cuánto se la vio antes, ya redactado (lib-contexto-vigilancia). */
+    contexto?: string | null;
     /** Quién la atiende, si alguien la tomó. */
     operador?: string | null;
     /** Veces que se repitió (misma matrícula o cámara en pocos minutos). */
@@ -71,7 +78,7 @@ export const FONDO_TIPO: Record<TipoAviso, { fondo: string; texto: string; nombr
     "lista-negra": { fondo: "var(--mal)", texto: "#fff", nombre: "Lista negra" },
     "intrusion-real": { fondo: "var(--mal)", texto: "#fff", nombre: "Intrusión real" },
     intrusion: { fondo: "color-mix(in oklab, var(--mal) 82%, black)", texto: "#fff", nombre: "Intrusión" },
-    busqueda: { fondo: "var(--aviso)", texto: "#16120a", nombre: "En búsqueda" },
+    busqueda: { fondo: "var(--aviso)", texto: "#16120a", nombre: "Lista Amarilla" },
     merodeo: { fondo: "var(--aviso)", texto: "#16120a", nombre: "Merodeo" },
     vision: { fondo: "var(--quieto)", texto: "#fff", nombre: "OmniVision" },
     patron: { fondo: "var(--info)", texto: "#fff", nombre: "Patrones" },

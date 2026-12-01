@@ -3,7 +3,9 @@
 import { Switch } from "@/components/ui/switch";
 import { MatriculaEnBase, useMatriculasEnBase } from "@/components/registro/MatriculaEnBase";
 import { useEffect, useMemo, useState } from "react";
-import { Ban, Bell, BellOff, ChevronRight, Loader2, Plus, RotateCcw, Search, ShieldAlert, ShieldX, Siren, Cctv, Star, X } from "lucide-react";
+import { Ban, Bell, BellOff, CalendarClock, ChevronRight, Plus, RotateCcw, Search, ShieldAlert, ShieldX, Siren, Cctv, Star, X } from "lucide-react";
+import { Girando as Loader2 } from "@/components/brand/CargaOmni";
+import { REVISION_DIAS } from "@/lib/padron";
 import { Tooltip } from "react-tooltip";
 import "react-tooltip/dist/react-tooltip.css";
 import { useFuncion } from "@/lib/funciones-cliente";
@@ -27,7 +29,7 @@ import { NIVELES } from "@/lib/padron";
  *  - La matrícula se ve como una matrícula (placa), no como un texto en negrita.
  *  - Cada categoría con su ícono y su tono: lista negra en rojo con prohibido, VIP en verde
  *    con estrella (es PERMITIDO: el violeta no decía nada), en búsqueda en ámbar con lupa.
- *  - En búsqueda, el motivo es lo importante —qué se busca y por qué— y es lo que se muestra
+ *  - Lista Amarilla, el motivo es lo importante —qué se busca y por qué— y es lo que se muestra
  *    en la captura del monitor cuando la cámara la lee: se pide así desde la carga.
  *  - Ninguna marca: «lectoras LPR», no el fabricante.
  *  - Cada fila abre el expediente (FichaVigilancia): desde cuándo, quién, dónde se la vio,
@@ -84,18 +86,24 @@ function avisarCamaras(camaras?: { ok: any[]; fallo: any[] }) {
     else toast.success({ title: "Lectoras LPR actualizadas", description: texto });
 }
 
-export function WatchlistDialog({ onClose, plateInicial }: {
+export function WatchlistDialog({ onClose, plateInicial, categoriaInicial = "BLACKLISTED", motivoInicial = "" }: {
     onClose: () => void;
     /** Viene del «Registrar» del monitor: la matrícula ya escrita, sólo falta el motivo y la categoría. */
     plateInicial?: string;
+    /**
+     * Con qué lista abre. El vivo de una cámara lo abre en la Lista Amarilla («etiquetar como
+     * sospechoso», 13/11) y con un motivo propuesto —dónde y desde cuándo—, que el operador completa.
+     */
+    categoriaInicial?: WatchCategory;
+    motivoInicial?: string;
 }) {
     const [rows, setRows] = useState<FilaVigilancia[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
     const [plate, setPlate] = useState(plateInicial || "");
-    const [motivo, setMotivo] = useState("");
-    const [category, setCategory] = useState<WatchCategory>("BLACKLISTED");
+    const [motivo, setMotivo] = useState(motivoInicial);
+    const [category, setCategory] = useState<WatchCategory>(categoriaInicial);
     const [notify, setNotify] = useState(true);
     const [query, setQuery] = useState("");
     const [verInactivas, setVerInactivas] = useState(false);
@@ -111,7 +119,7 @@ export function WatchlistDialog({ onClose, plateInicial }: {
     async function onAdd(force = false) {
         const p = plate.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
         if (!p) return;
-        if (category === "SEARCH" && !motivo.trim()) { toast.warning({ title: "Falta el motivo", description: "En búsqueda, el motivo es lo que ve el guardia en la captura: qué se busca y por qué." }); return; }
+        if (category === "SEARCH" && !motivo.trim()) { toast.warning({ title: "Falta el motivo", description: "Lista Amarilla, el motivo es lo que ve el guardia en la captura: qué se busca y por qué." }); return; }
         setSaving(true);
         try {
             const r = await addWatch({ plate: p, label: motivo.trim(), motivo: motivo.trim() || undefined, category, notify, force });
@@ -127,7 +135,7 @@ export function WatchlistDialog({ onClose, plateInicial }: {
     // La misma chapa, activa en la misma lista: cargarla otra vez sólo pisaba el motivo sin avisar.
     const enBase = useMatriculasEnBase([plate]);
     const yaEnEsta = (enBase.datos[plate.trim().toUpperCase().replace(/[^A-Z0-9]/g, "")] || []).some((r) => r.donde === "vigilancia" && r.activa && r.categoria === category);
-    // Sin «En búsqueda» (función de LPR, apagada en San Nicolás) queda sólo la lista negra.
+    // Sin «Lista Amarilla» (función de LPR, apagada en San Nicolás) queda sólo la lista negra.
     const busquedaOn = useFuncion("LPR_BUSQUEDA");
     const categorias = WATCH_CATEGORY_LIST.filter((c) => busquedaOn || c.value !== "SEARCH");
     useEffect(() => { if (!busquedaOn && category === "SEARCH") setCategory("BLACKLISTED"); }, [busquedaOn, category]);
@@ -148,36 +156,43 @@ export function WatchlistDialog({ onClose, plateInicial }: {
      * Lo que dice arriba es lo que el sistema HACE (WATCH_EFECTOS), no lo que uno desearía.
      */
     const TT = "tt-lista-negra";
-    const efectos = [
+    // La Lista Amarilla (SEARCH) no deniega: es seguimiento. Los efectos cambian según la categoría.
+    const efectos = negra ? [
         { Ic: ShieldX, t: "Barrera", d: WATCH_EFECTOS.BLACKLISTED.barrera },
         { Ic: Cctv, t: "Lectoras LPR", d: WATCH_EFECTOS.BLACKLISTED.camaras },
         { Ic: Siren, t: "Monitor", d: "Cada vez que una cámara la lee salta como alerta crítica, en rojo y con sonido, hasta que alguien decida si es real." },
         { Ic: Bell, t: "Avisos", d: "Con «Avisa» prendido, además se manda a la guardia por Telegram y dispara las reglas de Notificaciones (WATCHLIST)." },
+    ] : [
+        { Ic: Cctv, t: "Lectoras LPR", d: "Pasa normalmente: la Lista Amarilla no deniega el paso. Se registra la lectura como siempre." },
+        { Ic: Siren, t: "Monitor", d: "Cada vez que una cámara la lee salta en amarillo con el motivo y con cuánto se la vio: «3.ª lectura en 7 días · anterior: ayer 22:14»." },
+        { Ic: Bell, t: "Avisos", d: "Con «Avisa» prendido, además se manda a la guardia por Telegram y dispara las reglas de Notificaciones (WATCHLIST)." },
+        { Ic: CalendarClock, t: "Revisión", d: `Se revisa a los ${REVISION_DIAS} días: desde su ficha se renueva, se pasa a lista negra o se da de baja. Vencida sigue avisando.` },
     ];
     const campo = "w-full h-10 rounded-[8px] bg-white/12 border border-white/20 text-white placeholder:text-white/55 px-3 text-[13px] outline-none focus:border-white focus:bg-white/18";
 
     return (
         <>
             <Cajon open={!abierta} onOpenChange={(o) => { if (!o && !abierta) onClose(); }}>
-                <CajonContenido ancho="intermedio" titulo="Lista negra" sinCabecera
-                    descripcion="Cargar una matrícula para que la barrera la deniegue siempre y salte como alerta."
-                    className="tema-rojo !bg-[var(--mal)] text-white !border-l-0">
+                <CajonContenido ancho="intermedio" titulo={negra ? "Lista negra" : "Lista Amarilla"} sinCabecera
+                    descripcion={negra ? "Cargar una matrícula para que la barrera la deniegue siempre y salte como alerta." : "Cargar una matrícula sospechosa para seguirla: pasa, pero cada lectura avisa con el motivo."}
+                    className={cn(negra ? "tema-rojo !bg-[var(--mal)]" : "tema-ambar !bg-[var(--ambar-cajon)]", "text-white !border-l-0")}>
                     <Tooltip id={TT} place="bottom" positionStrategy="fixed" className="!max-w-[280px] !text-[12px] !rounded-lg !z-[9999]" />
 
                     {/* ── Qué es esto ── */}
                     <header className="px-6 pt-6 pb-5 border-b border-white/15">
                         <div className="flex items-start gap-3">
-                            <span className="grid h-11 w-11 place-items-center rounded-full bg-white/15 shrink-0"><Ban size={22} /></span>
+                            <span className="grid h-11 w-11 place-items-center rounded-full bg-white/15 shrink-0">{negra ? <Ban size={22} /> : <Search size={22} />}</span>
                             <div className="min-w-0 flex-1">
-                                <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-white/75">Alerta máxima</div>
-                                <h2 className="text-[24px] font-extrabold leading-none tracking-[-0.02em] mt-1">Lista negra</h2>
+                                <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-white/75">{negra ? "Alerta máxima" : "Seguimiento"}</div>
+                                <h2 className="text-[24px] font-extrabold leading-none tracking-[-0.02em] mt-1">{negra ? "Lista negra" : "Lista Amarilla"}</h2>
                             </div>
                             <span className="h-7 px-2.5 rounded-full bg-white/15 text-[12px] font-bold tabular-nums inline-flex items-center shrink-0"
                                 data-tooltip-id={TT} data-tooltip-content="Matrículas activas en la lista negra">{activas} activa{activas === 1 ? "" : "s"}</span>
                             <button type="button" onClick={onClose} aria-label="Cerrar" className="h-8 w-8 rounded-full grid place-items-center hover:bg-white/15 shrink-0"><X size={17} /></button>
                         </div>
                         <p className="mt-4 text-[13.5px] leading-relaxed text-white/95">
-                            Acá se carga una matrícula para <b>negarle el paso</b>. Desde que se agrega, en cada lectura:
+                            {negra ? <>Acá se carga una matrícula para <b>negarle el paso</b>. Desde que se agrega, en cada lectura:</>
+                                : <>Acá se carga una matrícula sospechosa para <b>seguirla</b> (no se le niega el paso). Desde que se agrega, en cada lectura:</>}
                         </p>
                         <ul className="mt-3 space-y-2">
                             {efectos.map(({ Ic, t, d }) => (
@@ -189,7 +204,7 @@ export function WatchlistDialog({ onClose, plateInicial }: {
                         </ul>
                         <p className="mt-3 text-[11.5px] text-white/75 leading-snug">
                             Es la carga rápida del monitor. La ficha completa (nombre, foto, varias matrículas, dónde se la vio) está en{" "}
-                            <Link href="/admin/users?tab=listanegra" className="font-bold underline underline-offset-2 hover:text-white">Usuarios → Lista negra</Link>.
+                            <Link href={negra ? "/admin/users?tab=listanegra" : "/admin/users?tab=listaamarilla"} className="font-bold underline underline-offset-2 hover:text-white">Usuarios → {negra ? "Lista negra" : "Lista Amarilla"}</Link>.
                         </p>
                     </header>
 
@@ -227,6 +242,10 @@ export function WatchlistDialog({ onClose, plateInicial }: {
 
                         <input value={motivo} onChange={(e) => setMotivo(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") onAdd(); }}
                             autoFocus={!!plateInicial} placeholder={MOTIVO_PISTA[category]} className={campo} />
+                        {/* Abierto desde el vivo sin chapa leída: lo que falta es la matrícula, y se dice. */}
+                        {motivoInicial && !plateInicial && !plate.trim() && (
+                            <p className="text-[12px] text-white/90 leading-snug">El sistema no leyó la matrícula de este vehículo: escribila como se ve en el video.</p>
+                        )}
 
                         {conflicto && (
                             <div className="rounded-[10px] bg-black/25 p-3 text-[12px] space-y-2">
@@ -247,8 +266,8 @@ export function WatchlistDialog({ onClose, plateInicial }: {
                                 <Switch checked={notify} onCheckedChange={setNotify} aria-label="Avisar por Telegram y Notificaciones" />
                             </label>
                             <button onClick={() => onAdd()} disabled={saving || !plate.trim() || yaEnEsta}
-                                className="flex-1 h-11 rounded-[8px] bg-white text-[var(--mal)] text-[14px] font-extrabold flex items-center justify-center gap-1.5 disabled:opacity-50 hover:bg-white/90">
-                                {saving ? <Loader2 size={15} className="animate-spin" /> : <Ban size={15} />} {yaEnEsta ? (negra ? "Ya está en la lista negra" : "Ya está en búsqueda") : negra ? "Cargar en la lista negra" : "Cargar en búsqueda"}
+                                className={cn("flex-1 h-11 rounded-[8px] bg-white text-[14px] font-extrabold flex items-center justify-center gap-1.5 disabled:opacity-50 hover:bg-white/90", negra ? "text-[var(--mal)]" : "text-[var(--aviso)]")}>
+                                {saving ? <Loader2 size={15} className="animate-spin" /> : (negra ? <Ban size={15} /> : <Search size={15} />)} {yaEnEsta ? (negra ? "Ya está en la lista negra" : "Ya está en la Lista Amarilla") : negra ? "Cargar en la lista negra" : "Cargar en la Lista Amarilla"}
                             </button>
                         </div>
                     </section>
@@ -287,7 +306,7 @@ export function WatchlistDialog({ onClose, plateInicial }: {
                                                 className={cn("group flex items-center gap-3 px-6 py-3 cursor-pointer bg-black/0 hover:bg-black/15 transition-colors", !r.active && "opacity-55")}>
                                                 <Placa p={r.plate} />
                                                 <div className="min-w-0 flex-1">
-                                                    {busqueda && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/15 text-[10.5px] font-bold mb-1"><Search size={11} /> En búsqueda</span>}
+                                                    {busqueda && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/15 text-[10.5px] font-bold mb-1"><Search size={11} /> Lista Amarilla</span>}
                                                     <p className="text-[13px] font-semibold truncate">
                                                         {r.motivo || r.label || <span className="italic font-normal text-white/70">Sin motivo</span>}
                                                         {r.userName ? <span className="text-white/70 font-normal"> · {r.userName}</span> : null}
