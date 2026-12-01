@@ -3131,4 +3131,4 @@ async function notifyWatchTelegram(text) {
 }
 
 // #208 Ingesta de eventos de intrusión Dahua (attach)
-try { setTimeout(() => { try { require("./dahua-events").start(); } catch (e) { console.error("[dahua-events] require:", e.message); } }, 4000); } catch (e) {}
+try { setTimeout(() => { try { require("./dahua-events").start({ estaApagado, notificarPorReglas }); } catch (e) { console.error("[dahua-events] require:", e.message); } }, 4000); } catch (e) {}

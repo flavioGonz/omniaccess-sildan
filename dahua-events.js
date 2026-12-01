@@ -1,11 +1,24 @@
-// Ingesta de eventos de intrusión de NVR Dahua (modelo pull: attach long-lived).
+// Ingesta de eventos de NVR Dahua (modelo pull: una conexión larga a eventManager.cgi?action=attach).
 // Corre en el proceso webhooks (server.js). Usa global.io para emitir general_detection.
+//
+// 1/12 (SST): reescrito. Lo que pasaba:
+//  · La conexión quedaba muda sin cerrarse (el NVR está detrás de internet: un corte del enlace o
+//    un reinicio del grabador no siempre llega como "end") y nadie miraba el latido que se le pide
+//    al equipo. El historial de intrusión estuvo vacío del 9/11 al 1/12 con el proceso "en línea".
+//    Ahora hay un vigía: sin datos ni latido en 3 latidos, se corta y se vuelve a conectar.
+//  · La foto se le pedía a la cámara por su IP privada (inalcanzable): 0 fotos. Ahora se le pide al
+//    grabador por canal, y a la cámara sólo como respaldo.
+//  · Del evento se leía el código y el canal, y se tiraba el resto: ahora se guarda qué fue lo que
+//    cruzó (persona / vehículo), la regla del equipo y el sentido.
+//  · Puerto 80 fijo: ahora el de la ficha del equipo.
+//  · No respetaba el apagado del equipo ni disparaba las reglas de aviso (WhatsApp/Telegram), que
+//    el camino de Hikvision sí hace.
 const http = require("http");
 const crypto = require("crypto");
 const { PrismaClient } = require("@prisma/client");
 // Claves de los equipos cifradas en la base: se leen descifradas (lib-cifrado-datos, punto 5).
 const prisma = require("./lib-cifrado-datos").enPrisma(new PrismaClient());
-const { captureForDevice } = require("./lib-intrusion-capture");
+const { captureForDevice, captureViaNvr } = require("./lib-intrusion-capture");
 
 const md5 = (s) => crypto.createHash("md5").update(s).digest("hex");
 function parseWWW(h) {
@@ -26,45 +39,129 @@ function digestHeader(user, pass, method, uri, wa) {
     return h;
 }
 
-const CODE_MAP = { CrossLineDetection: "LINECROSS", CrossRegionDetection: "INTRUSION", IntrusionDetection: "INTRUSION", SmartMotionHuman: "MOTION", VideoMotion: "MOTION" };
-const lastEmit = {}; // throttle por nvr+canal+tipo
+/*
+ * Qué eventos del grabador son una detección de perímetro, y como qué tipo se guardan (los tipos
+ * que ya conocen el Monitor de Intrusión y el historial). El movimiento (VideoMotion, SmartMotion*)
+ * queda afuera a propósito: en el NVR de Nicolás son unos 15 por minuto y taparían lo que importa.
+ */
+const CODE_MAP = {
+    CrossLineDetection: "LINECROSS",
+    CrossRegionDetection: "INTRUSION",
+    IntrusionDetection: "INTRUSION",
+    CrossFenceDetection: "LINECROSS",
+};
+const CODIGOS = Object.keys(CODE_MAP);
+/** Cada cuánto se le pide un latido al equipo, y cuánto silencio se tolera antes de reconectar. */
+const LATIDO_S = 15;
+const SILENCIO_MAX_MS = LATIDO_S * 3 * 1000 + 5000;
+/** El mismo canal y tipo no se repite dentro de este tiempo (una persona parada en la línea). */
+const REPETICION_MS = 8000;
+const REINTENTO_MIN_MS = 5000, REINTENTO_MAX_MS = 60000;
+
+const lastEmit = {};
+const estado = {}; // por NVR: { gen, req, ultimo, espera, conectado }
+let deps = { estaApagado: async () => false, notificarPorReglas: async () => { } };
+
+const hostDe = (ip) => String(ip || "").replace(/^https?:\/\//, "").split("/")[0].split(":")[0];
+
+/** persona | vehículo, en la convención del resto del sistema (label: human | vehicle). */
+function claseDe(data) {
+    const o = (data && (data.Object || (Array.isArray(data.Objects) ? data.Objects[0] : null))) || {};
+    const t = String(o.ObjectType || o.Category || "").toLowerCase();
+    if (!t) return null;
+    if (t.includes("human") || t.includes("person")) return "human";
+    if (t.includes("vehicle") || t.includes("car") || t.includes("motor")) return "vehicle";
+    return null;
+}
+
+/**
+ * Separa el flujo multipart del equipo en cuerpos enteros. Cada parte trae su Content-Length, así
+ * que no se adivina dónde termina un evento (antes se buscaba con una expresión regular sobre un
+ * búfer que se recortaba, y el JSON del evento se perdía).
+ */
+function lectorDePartes(alCuerpo) {
+    let buf = Buffer.alloc(0);
+    return (chunk) => {
+        buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+        for (;;) {
+            const fin = buf.indexOf("\r\n\r\n");
+            if (fin < 0) { if (buf.length > 262144) buf = buf.subarray(buf.length - 4096); return; }
+            const cab = buf.subarray(0, fin).toString("latin1");
+            const m = /Content-Length:\s*(\d+)/i.exec(cab);
+            if (!m) { buf = buf.subarray(fin + 4); continue; }
+            const largo = parseInt(m[1], 10), desde = fin + 4;
+            if (buf.length < desde + largo) return;
+            const cuerpo = buf.subarray(desde, desde + largo).toString("utf8");
+            buf = buf.subarray(desde + largo);
+            try { alCuerpo(cuerpo); } catch (e) { /* un evento mal formado no corta el flujo */ }
+        }
+    };
+}
+
+function alCuerpo(nvr, cuerpo) {
+    const m = /^\s*Code=([A-Za-z0-9_]+);action=(\w+);index=(\d+)(?:;data=([\s\S]*))?/.exec(cuerpo);
+    if (!m) return; // latido
+    const [, code, action, idx, crudo] = m;
+    if (action === "Stop") return;
+    const gtype = CODE_MAP[code]; if (!gtype) return;
+    let data = null;
+    if (crudo) { try { data = JSON.parse(crudo); } catch { data = null; } }
+    onEvent(nvr, code, gtype, parseInt(idx, 10), data).catch((e) => console.error("[dahua-events] evento:", e && e.message));
+}
 
 function attach(nvr) {
-    const path = "/cgi-bin/eventManager.cgi?action=attach&codes=%5BCrossLineDetection,CrossRegionDetection,IntrusionDetection%5D&heartbeat=20";
+    const st = estado[nvr.id] = estado[nvr.id] || { gen: 0, req: null, ultimo: 0, espera: REINTENTO_MIN_MS, conectado: false };
+    const gen = ++st.gen;
+    st.nvr = nvr;
+    const path = `/cgi-bin/eventManager.cgi?action=attach&codes=%5B${CODIGOS.join(",")}%5D&heartbeat=${LATIDO_S}`;
     const user = nvr.username || "admin", pass = nvr.password || "";
+    const host = hostDe(nvr.ip), port = Number(nvr.httpPort) || 80;
+    const caido = (porque) => {
+        if (gen !== st.gen) return; // ya hay otra conexión en curso
+        if (st.conectado) console.log(`[dahua-events] se cortó ${host} (${nvr.name}): ${porque}`);
+        st.conectado = false;
+        try { st.req && st.req.destroy(); } catch { }
+        retry(nvr);
+    };
     const doReq = (authHeader) => {
-        const req = http.request({ host: nvr.ip, port: 80, path, method: "GET", headers: authHeader ? { Authorization: authHeader } : {} }, (res) => {
+        const req = http.request({ host, port, path, method: "GET", headers: authHeader ? { Authorization: authHeader } : {} }, (res) => {
+            if (gen !== st.gen) { res.destroy(); return; }
             if (res.statusCode === 401 && !authHeader) {
                 const wa = res.headers["www-authenticate"];
                 res.resume();
-                if (wa) doReq(digestHeader(user, pass, "GET", path, wa));
-                else retry(nvr);
+                if (wa) doReq(digestHeader(user, pass, "GET", path, wa)); else caido("401 sin desafío");
                 return;
             }
-            if (res.statusCode !== 200) { res.resume(); return retry(nvr); }
-            console.log(`[dahua-events] attach OK ${nvr.ip} (${nvr.name})`);
-            let buf = "";
-            res.setEncoding("utf8");
-            res.on("data", (chunk) => {
-                buf += chunk; if (buf.length > 65536) buf = buf.slice(-8192);
-                let m; const re = /Code=([A-Za-z]+);action=(Start|Stop|Pulse);index=(\d+)/g;
-                while ((m = re.exec(buf))) {
-                    const [, code, action, idx] = m;
-                    if (action === "Stop") continue;
-                    const gtype = CODE_MAP[code]; if (!gtype) continue;
-                    onEvent(nvr, code, gtype, parseInt(idx, 10)).catch(() => { });
-                }
-                const last = buf.lastIndexOf("Code=");
-                if (last > 0) buf = buf.slice(last);
-            });
-            res.on("end", () => retry(nvr));
-            res.on("error", () => retry(nvr));
+            if (res.statusCode !== 200) { res.resume(); return caido(`HTTP ${res.statusCode}`); }
+            console.log(`[dahua-events] attach OK ${host}:${port} (${nvr.name}) — ${CODIGOS.length} códigos, latido ${LATIDO_S} s`);
+            st.conectado = true; st.ultimo = Date.now(); st.espera = REINTENTO_MIN_MS;
+            try { res.socket && res.socket.setKeepAlive(true, 20000); } catch { }
+            const leer = lectorDePartes((cuerpo) => alCuerpo(nvr, cuerpo));
+            res.on("data", (chunk) => { st.ultimo = Date.now(); leer(chunk); });
+            res.on("end", () => caido("el equipo cerró"));
+            res.on("error", (e) => caido(e && e.message));
         });
-        req.on("error", () => retry(nvr));
+        st.req = req;
+        req.setTimeout(20000, () => { if (!st.conectado) caido("no contestó"); });
+        req.on("error", (e) => caido(e && e.message));
         req.end();
     };
     doReq(null);
 }
+
+/** El vigía: una conexión que dejó de mandar hasta el latido está muerta aunque no lo sepa. */
+setInterval(() => {
+    const ahora = Date.now();
+    for (const id of Object.keys(estado)) {
+        const st = estado[id];
+        if (st.conectado && ahora - st.ultimo > SILENCIO_MAX_MS) {
+            console.log(`[dahua-events] sin latido en ${Math.round((ahora - st.ultimo) / 1000)} s (${st.nvr && st.nvr.name}): se reconecta`);
+            st.conectado = false;
+            try { st.req && st.req.destroy(); } catch { }
+            if (st.nvr) retry(st.nvr);
+        }
+    }
+}, 10000).unref();
 
 let CH_MAP_CACHE = null, CH_MAP_TS = 0;
 async function channelMap() {
@@ -76,11 +173,11 @@ async function channelMap() {
     return CH_MAP_CACHE;
 }
 
-async function onEvent(nvr, code, gtype, idx) {
+async function onEvent(nvr, code, gtype, idx, data) {
     const ch = idx + 1; // Dahua index 0-based -> canal
     const key = `${nvr.id}:${ch}:${gtype}`;
     const now = Date.now();
-    if (lastEmit[key] && now - lastEmit[key] < 8000) return; // throttle
+    if (lastEmit[key] && now - lastEmit[key] < REPETICION_MS) return;
     lastEmit[key] = now;
     let camId = null, camName = null, camDev = null;
     try {
@@ -88,32 +185,64 @@ async function onEvent(nvr, code, gtype, idx) {
         for (const ip of Object.keys(map)) {
             const e = map[ip];
             if ((e.nvr || e.nvrId) === nvr.id && Number(e.ch) === ch) {
-                const cam = await prisma.device.findFirst({ where: { ip }, select: { id: true, name: true, ip: true, brand: true, username: true, password: true } });
+                const cam = await prisma.device.findFirst({ where: { ip }, select: { id: true, name: true, ip: true, brand: true, username: true, password: true, httpPort: true } });
                 if (cam) { camId = cam.id; camName = cam.name; camDev = cam; }
                 break;
             }
         }
     } catch { }
+    const deviceId = camId || nvr.id;
+    if (await deps.estaApagado(deviceId).catch(() => false)) return;
+    const clase = claseDe(data);
+    const detalles = { origen: "dahua", nvr: nvr.name, canal: ch, regla: (data && data.Name) || null, accion: (data && data.Action) || null, sentido: (data && data.Direction) || null };
     try {
-        const det = await prisma.detection.create({ data: { deviceId: camId || nvr.id, type: gtype, eventType: code, timestamp: new Date() } });
-        if (global.io) global.io.emit("general_detection", { id: det.id, deviceId: det.deviceId, deviceName: camName || nvr.name, type: gtype, eventType: code, timestamp: det.timestamp, source: "dahua", nvr: nvr.name, channel: ch });
-        console.log(`[dahua-events] ${gtype} ${code} nvr=${nvr.name} ch=${ch} cam=${camName || "?"}`);
-        if (camDev) { captureForDevice(camDev, det.id).then((p) => { if (p && global.io) global.io.emit("detection_snapshot", { id: det.id, snapshotPath: p }); }).catch(() => {}); }
+        const det = await prisma.detection.create({ data: { deviceId, type: gtype, eventType: code, label: camId ? clase : (clase || `canal ${ch} sin mapear`), details: JSON.stringify(detalles), timestamp: new Date() } });
+        prisma.device.updateMany({ where: { id: { in: [deviceId, nvr.id] } }, data: { lastOnlinePush: new Date() } }).catch(() => { });
+        if (global.io) global.io.emit("general_detection", { id: det.id, deviceId: det.deviceId, deviceName: camName || nvr.name, type: gtype, eventType: code, label: clase, timestamp: det.timestamp, source: "dahua", nvr: nvr.name, channel: ch });
+        console.log(`[dahua-events] ${gtype} ${code} nvr=${nvr.name} ch=${ch} cam=${camName || "?"}${clase ? " " + clase : ""}${detalles.regla ? " regla=" + detalles.regla : ""}`);
+        const avisar = (foto) => deps.notificarPorReglas({
+            modulo: "INTRUSION", evento: gtype, deviceId, deviceName: camName || nvr.name,
+            clase, snapshotPath: foto || null, extra: { detectionId: det.id, eventType: code },
+        }).catch(() => { });
+        // La foto: primero el grabador (alcanzable); la cámara directa sólo si aquél no la da.
+        captureViaNvr(nvr, ch, det.id)
+            .then((p) => p || (camDev ? captureForDevice(camDev, det.id) : null))
+            .then((p) => { if (p && global.io) global.io.emit("detection_snapshot", { id: det.id, snapshotPath: p }); avisar(p); })
+            .catch(() => avisar(null));
     } catch (e) { console.error("[dahua-events] create:", e.message); }
 }
 
 const retryTimers = {};
 function retry(nvr) {
     if (retryTimers[nvr.id]) return;
-    retryTimers[nvr.id] = setTimeout(() => { retryTimers[nvr.id] = null; attach(nvr); }, 5000);
+    const st = estado[nvr.id];
+    const espera = st ? st.espera : REINTENTO_MIN_MS;
+    if (st) st.espera = Math.min(REINTENTO_MAX_MS, espera * 2);
+    retryTimers[nvr.id] = setTimeout(async () => {
+        retryTimers[nvr.id] = null;
+        // Se vuelve a leer la ficha: pudo cambiar la clave, el puerto o el dominio mientras estaba caído.
+        let actual = nvr;
+        try { actual = (await prisma.device.findUnique({ where: { id: nvr.id }, select: SELECCION })) || null; } catch { actual = nvr; }
+        if (!actual) { console.log(`[dahua-events] ${nvr.name} ya no existe: se deja de escuchar`); delete estado[nvr.id]; return; }
+        if (estado[nvr.id]) estado[nvr.id].nvr = actual;
+        attach(actual);
+    }, espera);
 }
 
-async function start() {
+const SELECCION = { id: true, ip: true, name: true, username: true, password: true, httpPort: true };
+
+async function start(d) {
+    if (d) deps = { ...deps, ...d };
     try {
-        const nvrs = await prisma.device.findMany({ where: { deviceType: "NVR", brand: "DAHUA" }, select: { id: true, ip: true, name: true, username: true, password: true } });
+        const nvrs = await prisma.device.findMany({ where: { deviceType: "NVR", brand: "DAHUA" }, select: SELECCION });
         if (!nvrs.length) { console.log("[dahua-events] sin NVR Dahua"); return; }
         for (const n of nvrs) { console.log(`[dahua-events] iniciando ${n.ip}`); attach(n); }
-    } catch (e) { console.error("[dahua-events] start:", e.message); setTimeout(start, 10000); }
+    } catch (e) { console.error("[dahua-events] start:", e.message); setTimeout(() => start(), 10000); }
 }
 
-module.exports = { start };
+/** Para el panel de salud: si cada grabador está escuchando y cuándo llegó lo último. */
+function estadoDeEscucha() {
+    return Object.keys(estado).map((id) => ({ id, nombre: estado[id].nvr && estado[id].nvr.name, conectado: estado[id].conectado, ultimo: estado[id].ultimo || null }));
+}
+
+module.exports = { start, estadoDeEscucha };

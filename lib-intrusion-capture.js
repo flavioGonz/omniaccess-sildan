@@ -56,4 +56,22 @@ async function captureForDevice(dev, detId) {
     } catch (e) { return null; }
 }
 
-module.exports = { captureForDevice };
+/*
+ * La foto de un canal pedida al GRABADOR (Dahua: /cgi-bin/snapshot.cgi?channel=N, canal desde 1).
+ * Las cámaras detrás de un NVR remoto tienen IP privada (192.168.x del sitio): pedirles la foto a
+ * ellas no llega nunca, y por eso los eventos de intrusión de un NVR Dahua quedaban sin imagen
+ * (SST, 1/12: 21 eventos, 0 fotos). El NVR sí contesta, en 2 a 6 s.
+ */
+async function captureViaNvr(nvr, canal, detId) {
+    try {
+        if (!nvr || !nvr.ip || !(canal > 0)) return null;
+        const host = String(nvr.ip).replace(/^https?:\/\//, "").split("/")[0].split(":")[0];
+        const buf = await getBinary(host, `/cgi-bin/snapshot.cgi?channel=${canal}`, nvr.username || "admin", nvr.password || "", 9000, Number(nvr.httpPort) || 80);
+        if (!buf || buf.length < 1000 || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+        const p = await uploadToS3(buf, `${detId}.jpg`, "image/jpeg", "intrusion");
+        await prisma.detection.update({ where: { id: detId }, data: { snapshotPath: p } }).catch(() => {});
+        return p;
+    } catch (e) { return null; }
+}
+
+module.exports = { captureForDevice, captureViaNvr };
