@@ -46,7 +46,7 @@ const primera = (reglas: ReglaCam[] | undefined) => {
 
 /** Un canal de un NVR Dahua: el IVS por configManager. Una línea y una zona, sin borrar. */
 async function dahua(camD: NonNullable<Awaited<ReturnType<typeof resolveForCamera>>>) {
-    const r = await readDahuaIvs({ ip: camD.nvr.ip, user: camD.nvr.user, pass: camD.nvr.pass }, camD.ch);
+    const r = await readDahuaIvs({ ip: camD.nvr.ip, user: camD.nvr.user, pass: camD.nvr.pass, nvrId: camD.nvr.nvrId }, camD.ch);
     const regla = (tipo: "linea" | "zona", p: { x: number; y: number }[]): ReglaCam => ({
         id: 1, tipo, enabled: p.length >= (tipo === "linea" ? 2 : 3), vacia: p.length < (tipo === "linea" ? 2 : 3), points: p,
         sensibilidad: null, objetivo: null, ...(tipo === "linea" ? { direction: r.lineDir } : {}),
@@ -111,7 +111,7 @@ export async function POST(req: NextRequest) {
         const zonas: CambioRegla[] = Array.isArray(body.zonas) ? body.zonas : [];
         if (esDahua) {
             try {
-                const conn = { ip: camP!.nvr.ip, user: camP!.nvr.user, pass: camP!.nvr.pass };
+                const conn = { ip: camP!.nvr.ip, user: camP!.nvr.user, pass: camP!.nvr.pass, nvrId: camP!.nvr.nvrId };
                 if ([...lineas, ...zonas].some((c) => c.borrar || c.id !== 1)) return NextResponse.json({ ok: false, error: "En canales de un NVR Dahua hay una línea y una zona, y se quitan desde el NVR." }, { status: 400 });
                 for (const c of lineas) if (c.points) await writeDahuaLine(conn, camP!.ch, c.points, c.direction);
                 for (const c of zonas) if (c.points) await writeDahuaField(conn, camP!.ch, c.points);
@@ -145,7 +145,7 @@ export async function POST(req: NextRequest) {
     if (!apagar && (!Array.isArray(points) || points.length < 2)) return NextResponse.json({ ok: false, error: "puntos insuficientes" }, { status: 400 });
     if (esDahua) {
         try {
-            const conn = { ip: camP!.nvr.ip, user: camP!.nvr.user, pass: camP!.nvr.pass };
+            const conn = { ip: camP!.nvr.ip, user: camP!.nvr.user, pass: camP!.nvr.pass, nvrId: camP!.nvr.nvrId };
             if (apagar) return NextResponse.json({ ok: false, error: "En canales de un NVR Dahua la regla se quita desde el NVR." }, { status: 400 });
             if (kind === "line") await writeDahuaLine(conn, camP!.ch, points as any, direction);
             else await writeDahuaField(conn, camP!.ch, points as any);

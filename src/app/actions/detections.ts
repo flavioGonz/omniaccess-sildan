@@ -210,7 +210,7 @@ export async function getAnalyticsGeometryBatch(ids: string[], fresco = false, r
                         if (p2p && (p2p.lines.length || p2p.fields.length)) { store({ supported: true, line: p2p.lines[0] || [], field: p2p.fields[0] || [], lines: p2p.lines, fields: p2p.fields }); return; }
                         if (String(cam.nvr.ip).startsWith("p2p:")) { if (p2p) store(empty); return; }
                     }
-                    const r = await readDahuaIvs({ ip: cam.nvr.ip, user: cam.nvr.user, pass: cam.nvr.pass }, cam.ch);
+                    const r = await readDahuaIvs({ ip: cam.nvr.ip, user: cam.nvr.user, pass: cam.nvr.pass, nvrId: cam.nvr.nvrId }, cam.ch);
                     store((r.line.length || r.field.length)
                         ? { supported: true, line: r.line.map(camToScreen), field: r.field.map(camToScreen) }
                         : empty);

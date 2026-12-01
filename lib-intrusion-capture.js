@@ -112,14 +112,15 @@ async function captureViaNvr(nvr, canal, detId) {
  * tiene puertos abiertos o el grabador no contesta el snapshot.
  */
 const REGISTRO = `http://127.0.0.1:${process.env.DAHUA_REGISTRO_CONTROL || 8557}`;
-async function captureViaRegistro(nvr, canal, detId, instanteMs) {
+async function captureViaRegistro(nvr, canal, detId, instanteMs, sufijo = "") {
     try {
         if (!nvr || !nvr.id || !(canal > 0)) return null;
         const r = await fetch(`${REGISTRO}/foto`, { method: "POST", body: JSON.stringify({ deviceId: nvr.id, canal, instanteMs: instanteMs || Date.now() }), signal: AbortSignal.timeout(60000) });
         if (!r.ok) { const j = await r.json().catch(() => null); if (j && j.error && !/canal abierto/.test(j.error)) console.log(`[captura] ${nvr.name || nvr.id} canal ${canal} por registro: ${j.error}`); return null; }
         const buf = Buffer.from(await r.arrayBuffer());
         if (!(buf.length >= 1000 && buf[0] === 0xff && buf[1] === 0xd8)) return null;
-        const p = await uploadToS3(buf, claveDe(detId, "jpg"), "image/jpeg", "intrusion");
+        // Con sufijo queda en otro archivo: quien ya mostraba la foto anterior ve que cambió y la vuelve a pedir.
+        const p = await uploadToS3(buf, claveDe(`${detId}${sufijo}`, "jpg"), "image/jpeg", "intrusion");
         await prisma.detection.update({ where: { id: detId }, data: { snapshotPath: p } }).catch(() => {});
         return p;
     } catch (e) { return null; }

@@ -10,7 +10,11 @@
  */
 import { authenticatedRequest } from "@/lib/digest-auth";
 
-export interface DahuaConn { ip: string; user: string; pass: string; }
+export interface DahuaConn {
+    ip: string; user: string; pass: string;
+    /** El id del grabador en OmniAccess: con él se llega a las reglas de la CÁMARA por el canal de registro (P2P). */
+    nvrId?: string | null;
+}
 export type Pt = { x: number; y: number };
 
 const dev = (c: DahuaConn) => ({ ip: c.ip, username: c.user, password: c.pass, authType: "DIGEST" });
@@ -77,8 +81,34 @@ function cleanPts(pts: Pt[]): Pt[] {
 const dahuaDirToUi = (v?: string): "both" | "ab" | "ba" => (v === "LeftToRight" ? "ab" : v === "RightToLeft" ? "ba" : "both");
 const uiDirToDahua = (v?: string): string => (v === "ab" ? "LeftToRight" : v === "ba" ? "RightToLeft" : "Both");
 
+/*
+ * Las reglas de la CÁMARA (1/12). En un grabador con cámaras inteligentes, la línea y la zona que
+ * de verdad disparan están en la cámara y el grabador las guarda en `RemoteVideoAnalyseRule`; en
+ * `VideoAnalyseRule` están las del propio grabador, que suelen ser una zona de pantalla entera
+ * apagada. El calibrador leía sólo estas últimas: mostraba una zona que no era y no dejaba tocar la
+ * que sí. `RemoteVideoAnalyseRule` se lee y se escribe por el canal de registro. Se trabaja con la
+ * primera regla prendida de cada tipo.
+ */
+type ReglaRemota = { Type?: string; Enable?: boolean; Config?: { DetectLine?: number[][]; DetectRegion?: number[][]; Direction?: string } };
+async function remotas(c: DahuaConn, chIdx: number): Promise<{ tabla: any; reglas: ReglaRemota[]; linea: number; zona: number } | null> {
+    if (!c.nvrId) return null;
+    const { tablaPorRegistro } = await import("@/lib/registro-video");
+    const tabla = await tablaPorRegistro(c.nvrId, `RemoteVideoAnalyseRule[${chIdx}]`);
+    if (!Array.isArray(tabla)) return null;
+    const reglas: ReglaRemota[] = Array.isArray(tabla[0]) ? tabla[0] : tabla;
+    const de = (tipo: string) => { const prendida = reglas.findIndex((r) => r?.Type === tipo && r.Enable !== false); return prendida >= 0 ? prendida : reglas.findIndex((r) => r?.Type === tipo); };
+    const linea = de("CrossLineDetection"), zona = de("CrossRegionDetection");
+    return linea < 0 && zona < 0 ? null : { tabla, reglas, linea, zona };
+}
+const aPares = (v: unknown): Pt[] => (Array.isArray(v) ? v.filter((q) => Array.isArray(q) && q.length >= 2).map((q: any) => toApi(+q[0], +q[1])) : []);
+
 export async function readDahuaIvs(c: DahuaConn, channel: number): Promise<{ support: { line: boolean; field: boolean }; line: Pt[]; field: Pt[]; lineDir: "both" | "ab" | "ba" }> {
     const chIdx = channel - 1;
+    const rem = await remotas(c, chIdx).catch(() => null);
+    if (rem) {
+        const l = rem.linea >= 0 && rem.reglas[rem.linea].Enable !== false ? rem.reglas[rem.linea] : null, z = rem.zona >= 0 && rem.reglas[rem.zona].Enable !== false ? rem.reglas[rem.zona] : null;
+        return { support: { line: rem.linea >= 0, field: rem.zona >= 0 }, line: l ? cleanPts(aPares(l.Config?.DetectLine)) : [], field: z ? cleanPts(aPares(z.Config?.DetectRegion)) : [], lineDir: dahuaDirToUi(l?.Config?.Direction) };
+    }
     let txt = "";
     try { txt = await get(c, "VideoAnalyseRule"); } catch { return { support: { line: false, field: false }, line: [], field: [], lineDir: "both" }; }
     const rules = parseChannel(txt, chIdx);
@@ -92,6 +122,13 @@ export async function readDahuaIvs(c: DahuaConn, channel: number): Promise<{ sup
 /** Escribe la zona (CrossRegionDetection) del canal. */
 export async function writeDahuaField(c: DahuaConn, channel: number, points: Pt[]): Promise<void> {
     const chIdx = channel - 1;
+    const rem = await remotas(c, chIdx).catch(() => null);
+    if (rem && rem.zona >= 0) {
+        const r = rem.reglas[rem.zona]; r.Config = { ...(r.Config || {}), DetectRegion: points.map(toDahua).map((p) => [Math.min(8191, p.x), Math.min(8191, p.y)]) };
+        const { guardarTablaPorRegistro } = await import("@/lib/registro-video");
+        if (!(await guardarTablaPorRegistro(c.nvrId!, `RemoteVideoAnalyseRule[${chIdx}]`, rem.tabla))) throw new Error("El grabador no aceptó la zona nueva.");
+        return;
+    }
     const txt = await get(c, "VideoAnalyseRule");
     const rules = parseChannel(txt, chIdx);
     let r = findRule(rules, "CrossRegionDetection");
@@ -111,6 +148,14 @@ export async function writeDahuaField(c: DahuaConn, channel: number, points: Pt[
 /** Escribe la línea (CrossLineDetection) del canal (2 puntos). */
 export async function writeDahuaLine(c: DahuaConn, channel: number, points: Pt[], direction?: string): Promise<void> {
     const chIdx = channel - 1;
+    const rem = await remotas(c, chIdx).catch(() => null);
+    if (rem && rem.linea >= 0) {
+        const r = rem.reglas[rem.linea];
+        r.Config = { ...(r.Config || {}), DetectLine: points.map(toDahua).map((p) => [Math.min(8191, p.x), Math.min(8191, p.y)]), ...(direction ? { Direction: uiDirToDahua(direction) } : {}) };
+        const { guardarTablaPorRegistro } = await import("@/lib/registro-video");
+        if (!(await guardarTablaPorRegistro(c.nvrId!, `RemoteVideoAnalyseRule[${chIdx}]`, rem.tabla))) throw new Error("El grabador no aceptó la línea nueva.");
+        return;
+    }
     const txt = await get(c, "VideoAnalyseRule");
     const rules = parseChannel(txt, chIdx);
     const r = findRule(rules, "CrossLineDetection");

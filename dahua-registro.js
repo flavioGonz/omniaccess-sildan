@@ -438,7 +438,8 @@ async function leerGrabacion(c, canal, instanteMs, bytesMax) {
     const cubre = infos.filter((i) => i.FilePath && i.StartTime <= cuando && i.EndTime >= cuando);
     if (!cubre.length) throw new Error(infos.length ? "la grabación todavía no llega a ese instante" : "no hay grabación de ese canal en ese momento");
     // El subflujo, si se graba, pesa mucho menos y alcanza para una foto.
-    const info = cubre.find((i) => /extra/i.test(i.VideoStream || "")) || cubre[0];
+    // El flujo principal: de acá salen la foto y el clip del evento, y tienen que verse bien.
+    const info = cubre.find((i) => !/extra/i.test(i.VideoStream || "")) || cubre[0];
     const a = await c.llamar("mediaFile.factory.create"); const archivo = a && a.result; if (!archivo) throw new Error("el equipo no deja leer archivos");
     try {
         const ab = await c.llamar("mediaFile.open", { filename: info.FilePath }, archivo); if (!ab.result) throw new Error("no se pudo abrir la grabación");
@@ -465,7 +466,7 @@ function cuadroDe(dav) {
         const tmp = base + ".jpg", muestra = base + ".rgb";
         // Dos salidas: la foto (queda el último cuadro) y una miniatura cruda de cada cuadro, para juzgar si el último es una imagen de verdad.
         const f = require("child_process").spawn("ffmpeg", ["-v", "error", "-y", "-f", "dhav", "-i", "pipe:0",
-            "-vf", "scale='min(1920,iw)':-2", "-q:v", "4", "-update", "1", tmp,
+            "-vf", "scale='min(2560,iw)':-2", "-q:v", "3", "-update", "1", tmp,
             "-vf", "scale=32:18", "-pix_fmt", "rgb24", "-f", "rawvideo", muestra], { stdio: ["pipe", "ignore", "pipe"] });
         let errores = 0; f.stderr.on("data", (d) => { errores += String(d).split("\n").length - 1; });
         const t = setTimeout(() => { f.kill("SIGKILL"); }, 40_000);
@@ -501,7 +502,8 @@ async function tramoDeGrabacion(c, canal, desdeMs, hastaMs) {
     } finally { c.llamar("mediaFileFind.destroy", null, buscador); }
     const cubre = infos.filter((i) => i.FilePath && i.StartTime <= ini && i.EndTime > ini);
     if (!cubre.length) throw new Error(infos.length ? "la grabación todavía no llega a ese instante" : "no hay grabación de ese canal en ese momento");
-    const info = cubre.find((i) => /extra/i.test(i.VideoStream || "")) || cubre[0];
+    // El flujo principal: de acá salen la foto y el clip del evento, y tienen que verse bien.
+    const info = cubre.find((i) => !/extra/i.test(i.VideoStream || "")) || cubre[0];
     // Si el archivo termina antes (grabación por evento, o el corte de la hora), se entrega hasta donde hay.
     const finReal = info.EndTime < fin ? info.EndTime : fin;
     const a = await c.llamar("mediaFile.factory.create"); const archivo = a && a.result; if (!archivo) throw new Error("el equipo no deja leer archivos");
@@ -634,7 +636,8 @@ async function fotoPorCanal(deviceId, canal, instanteMs) {
         // La grabación va unos segundos atrás del evento: si todavía no llegó, se espera y se reintenta.
         let ultimo = null;
         for (let i = 0; i < 4; i++) {
-            try { return await cuadroDe((await tramoDeGrabacion(c, canal, instanteMs - 8000, instanteMs + 500)).dav); }
+            // Desde un poco antes (el corte arranca en el cuadro clave anterior) hasta apenas pasado el evento: queda el último cuadro.
+            try { return await cuadroDe((await tramoDeGrabacion(c, canal, instanteMs - 1500, instanteMs + 400)).dav); }
             catch (e) { ultimo = e; if (!/todavía no llega|sacar un cuadro/.test(e.message)) throw e; await new Promise((r) => setTimeout(r, 4000)); }
         }
         throw ultimo;

@@ -228,7 +228,7 @@ async function onEvent(nvr, code, gtype, idx, data) {
             .then((p) => nativa(p) || captureViaRegistro(nvr, ch, det.id, det.timestamp.getTime()))
             .then((p) => nativa(p) || (camDev ? captureForDevice(camDev, det.id) : null))
             .then((p) => nativa(p))
-            .then((p) => { if (p && global.io) global.io.emit("detection_snapshot", { id: det.id, snapshotPath: p }); avisar(p); return p; })
+            .then((p) => { if (p && global.io) global.io.emit("detection_snapshot", { id: det.id, snapshotPath: p }); avisar(p); mejorarFoto(nvr, ch, det); return p; })
             .catch(() => { avisar(null); return null; })
             // La ficha del evento va al almacén, al lado de su foto (o sola, si no hubo foto).
             .then((p) => guardarFichaEvento({
@@ -304,6 +304,25 @@ function estadoDeEscucha() {
  */
 /** Las últimas detecciones, para ponerle a cada una la foto que el grabador manda unos segundos después. */
 const recientes = [];
+/**
+ * La foto del evento, en la calidad de la cámara (1/12, Mauricio: «la foto del evento Dahua parece
+ * de mala calidad»). La primera sale del subflujo que ya está abierto: llega en un segundo pero es
+ * chica (704×576). Unos segundos después, cuando el grabador ya guardó ese instante, se saca el
+ * cuadro de su grabación por el canal de registro —el flujo principal, en el instante del evento— y
+ * reemplaza a la primera. Si el grabador mandó su propia foto, esa manda y no se toca.
+ */
+function mejorarFoto(nvr, ch, det) {
+    setTimeout(async () => {
+        try {
+            if (fotosNativas.has(det.id)) return;
+            const p = await captureViaRegistro(nvr, ch, det.id, det.timestamp.getTime(), "-hd");
+            if (!p) return;
+            if (fotosNativas.has(det.id)) { await prisma.detection.update({ where: { id: det.id }, data: { snapshotPath: fotosNativas.get(det.id) } }).catch(() => { }); return; }
+            if (global.io) global.io.emit("detection_snapshot", { id: det.id, snapshotPath: p });
+        } catch { /* queda la primera foto */ }
+    }, 7000).unref();
+}
+
 const fotosNativas = new Map(); // id de detección → ruta de la foto que mandó el grabador
 let fotosRecibidas = 0;
 /**

@@ -85,3 +85,20 @@ export async function reglasPorRegistro(nvrId: string, ch: number): Promise<{ li
     }
     return { lines, fields };
 }
+
+/** Una tabla de la configuración del grabador, leída por el canal de registro. null si no está conectado o no existe. */
+export async function tablaPorRegistro(nvrId: string, nombre: string): Promise<any | null> {
+    try {
+        const r = await fetch(`${REGISTRO}/rpc`, { method: "POST", body: JSON.stringify({ deviceId: nvrId, method: "configManager.getConfig", params: { name: nombre } }), cache: "no-store", signal: AbortSignal.timeout(8000) });
+        if (!r.ok) return null;
+        const j: any = await r.json(); return j?.result ? j.params?.table ?? null : null;
+    } catch { return null; }
+}
+/** Escribe una tabla de la configuración del grabador por el canal de registro. */
+export async function guardarTablaPorRegistro(nvrId: string, nombre: string, tabla: any): Promise<boolean> {
+    try {
+        const r = await fetch(`${REGISTRO}/rpc`, { method: "POST", body: JSON.stringify({ deviceId: nvrId, method: "configManager.setConfig", params: { name: nombre, table: tabla, options: [] } }), cache: "no-store", signal: AbortSignal.timeout(12_000) });
+        if (!r.ok) return false;
+        const j: any = await r.json(); return !!j?.result;
+    } catch { return false; }
+}

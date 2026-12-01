@@ -77,7 +77,7 @@ export async function leerEstadoIntrusion(id: string): Promise<EstadoIntrusion> 
         // al NVR (no hay servidor de alarma ni «centro» por cámara).
         out.marca = "dahua";
         try {
-            const r = await readDahuaIvs({ ip: camNvr.nvr.ip, user: camNvr.nvr.user, pass: camNvr.nvr.pass }, camNvr.ch);
+            const r = await readDahuaIvs({ ip: camNvr.nvr.ip, user: camNvr.nvr.user, pass: camNvr.nvr.pass, nvrId: camNvr.nvr.nvrId }, camNvr.ch);
             out.soporta = { linea: r.support.line, zona: r.support.field };
             if (r.line.length >= 2) out.lineas = [{ id: 1, activa: true, puntos: r.line }];
             if (r.field.length >= 3) out.zonas = [{ id: 1, activa: true, puntos: r.field }];
