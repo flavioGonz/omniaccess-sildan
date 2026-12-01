@@ -157,7 +157,8 @@ export const CORTE_TOPE_MS = 45_000;
  * playback: el que reproduce el WebView de Android y el que acepta WhatsApp. Devuelve si
  * quedó un archivo; no inventa nada si el NVR no tiene ese tramo.
  */
-export async function cortarDesdeNvr(conn: NvrConn, ch: string, startMs: number, durSeg: number, destino: string, opciones: { forceTx?: boolean; cfg?: ConfigClip; topeMs?: number; marcaAgua?: string | null } = {}): Promise<boolean> {
+export async function cortarDesdeNvr(conn: NvrConn, ch: string, startMs: number, durSeg: number, destino: string, opciones: { forceTx?: boolean; cfg?: ConfigClip; topeMs?: number; marcaAgua?: string | null; hevcOk?: boolean } = {}): Promise<boolean> {
+    if (await soloHttpDahua(conn)) return cortarPorHttpDahua(conn, ch, startMs, durSeg, destino, opciones.cfg || await configClips(), opciones.topeMs ?? CORTE_TOPE_MS * 2, { hevcOk: !!(opciones as any).hevcOk && !opciones.marcaAgua && !opciones.forceTx, marcaAgua: opciones.marcaAgua || null });
     const r = await cortarUnaVez(conn, ch, startMs, durSeg, destino, opciones);
     if (r.ok || r.corregido || !esSdpCambiado(r.salida)) return r.ok;
     // El SDP del canal mentía (anuncia H.265, manda H.264): se aprende y se corta otra vez por el pasamanos.
@@ -204,4 +205,87 @@ async function cortarUnaVez(conn: NvrConn, ch: string, startMs: number, durSeg: 
         ff.on("close", (code) => { clearTimeout(killer); resolve({ ok: code === 0, salida, corregido }); });
         ff.on("error", () => { clearTimeout(killer); resolve({ ok: false, salida, corregido }); });
     });
+}
+
+
+/*
+ * NVR Dahua alcanzable sólo por HTTP (el RTSP no está publicado; change openspec nvr-dahua-wizsense).
+ * Lo grabado se baja con /cgi-bin/loadfile.cgi (startLoad por canal y rango de hora local) y se
+ * pasa a MP4 H.264 con ffmpeg. Se recuerda un rato por NVR si su RTSP responde o no.
+ */
+const _rtspDahua: Map<string, { ok: boolean; al: number }> = (globalThis as any).__rtspDahua ?? new Map();
+(globalThis as any).__rtspDahua = _rtspDahua;
+export async function soloHttpDahua(conn: NvrConn): Promise<boolean> {
+    if (String((conn as any).brand || "").toUpperCase() !== "DAHUA") return false;
+    const puerto = Number((conn as any).rtspPort) || 554;
+    const k = `${conn.ip}:${puerto}`;
+    const c = _rtspDahua.get(k);
+    if (c && Date.now() - c.al < 10 * 60_000) return !c.ok;
+    const net = await import("net");
+    const ok = await new Promise<boolean>((res) => {
+        const so = new net.Socket(); let fin = false;
+        const listo = (v: boolean) => { if (fin) return; fin = true; try { so.destroy(); } catch { } res(v); };
+        so.setTimeout(2500); so.once("connect", () => listo(true)); so.once("timeout", () => listo(false)); so.once("error", () => listo(false));
+        try { so.connect(puerto, conn.ip); } catch { listo(false); }
+    });
+    _rtspDahua.set(k, { ok, al: Date.now() });
+    return !ok;
+}
+
+/*
+ * Medido el 12/11 contra el NVR5464-EI (graba H.265 4096×1860 a 20 fps; el sub-stream es MJPEG y no
+ * se graba): bajar 10 s por loadfile tarda ~0,4 s; lo caro es decodificar el 4K por CPU.
+ *   - copia H.265 (quien mira dijo que lo reproduce, hevc=1): 0,2 s
+ *   - libx264 720p ultrafast: 5,0 s → con skip_loop_filter + fast_bilinear + hilos auto: 4,2 s
+ * Y el mismo tramo se pide varias veces (el visor reintenta, se descarga, se manda): se guarda 10 min.
+ */
+const DIR_CLIPS_DAHUA = "/tmp/omni-clips-dahua";
+const VIGENCIA_CLIP_MS = 10 * 60_000;
+async function cortarPorHttpDahua(conn: NvrConn, ch: string, startMs: number, durSeg: number, destino: string, cfg: ConfigClip, topeMs: number, o: { hevcOk: boolean; marcaAgua: string | null }): Promise<boolean> {
+    const fs = await import("fs");
+    const crypto = await import("crypto");
+    const { authenticatedRequest } = await import("@/lib/digest-auth");
+    const local = (ms: number) => fmtDahua(ms).replace(/^(\d{4})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})$/, "$1-$2-$3 $4:$5:$6");
+    const q = (x: string) => encodeURIComponent(x);
+    const alto = Math.min(cfg.altura || 720, 1080);
+    const modo = o.marcaAgua ? `marca:${o.marcaAgua}:${alto}` : o.hevcOk ? "hevc" : `h264:${alto}:${cfg.calidad}`;
+    const seg = Math.floor(startMs / 1000);
+    const clave = crypto.createHash("sha1").update(`${conn.ip}|${ch}|${seg}|${durSeg}|${modo}`).digest("hex");
+    fs.mkdirSync(DIR_CLIPS_DAHUA, { recursive: true });
+    const cache = `${DIR_CLIPS_DAHUA}/${clave}.mp4`;
+    try { const st = fs.statSync(cache); if (Date.now() - st.mtimeMs < VIGENCIA_CLIP_MS && st.size > 1000) { fs.copyFileSync(cache, destino); return true; } } catch { }
+    // Limpieza de lo vencido (barata: pocos archivos).
+    try { for (const f of fs.readdirSync(DIR_CLIPS_DAHUA)) { const pth = `${DIR_CLIPS_DAHUA}/${f}`; if (Date.now() - fs.statSync(pth).mtimeMs > VIGENCIA_CLIP_MS) fs.unlinkSync(pth); } } catch { }
+    const tmp = `${destino}.dav`;
+    try {
+        const dav: ArrayBuffer = await authenticatedRequest("GET", `/cgi-bin/loadfile.cgi?action=startLoad&channel=${ch}&startTime=${q(local(startMs))}&endTime=${q(local(startMs + durSeg * 1000))}`,
+            { ip: conn.ip, username: conn.user, password: conn.pass, authType: "DIGEST" } as any, { responseType: "arraybuffer", timeout: Math.max(30000, topeMs) });
+        if (!dav || (dav as any).byteLength < 2000) return false;
+        fs.writeFileSync(tmp, Buffer.from(dav));
+        const rapido = ["-skip_loop_filter", "all", "-threads", "0"];
+        const x264 = ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", String(CRF_POR_CALIDAD[cfg.calidad]), "-threads", "0"];
+        let args: string[];
+        if (o.marcaAgua) {
+            const ancho = Math.round(alto * 16 / 9);
+            const logoAncho = Math.round(ancho * MARCA_AGUA_ANCHO / 2) * 2, margen = Math.round(ancho * MARCA_AGUA_MARGEN);
+            args = [...rapido, "-i", tmp, "-i", o.marcaAgua, "-t", String(durSeg), "-filter_complex",
+                `[1:v]scale=${logoAncho}:-1[m];[0:v]scale=-2:${alto}:flags=fast_bilinear,format=yuv420p[v];[v][m]overlay=x=W-w-${margen}:y=H-h-${margen},format=yuv420p`,
+                "-an", ...x264, "-movflags", "+faststart", "-y", cache];
+        } else if (o.hevcOk) {
+            args = ["-i", tmp, "-t", String(durSeg), "-an", "-c:v", "copy", "-tag:v", "hvc1", "-movflags", "+faststart", "-y", cache];
+        } else {
+            args = [...rapido, "-i", tmp, "-t", String(durSeg), "-an", "-vf", `scale=-2:${alto}:flags=fast_bilinear`, ...x264, "-movflags", "+faststart", "-y", cache];
+        }
+        const ok = await new Promise<boolean>((resolve) => {
+            const ff = spawn("ffmpeg", ["-v", "error", ...args], { stdio: ["ignore", "ignore", "ignore"] });
+            const tope = setTimeout(() => { try { ff.kill("SIGKILL"); } catch { } resolve(false); }, topeMs);
+            ff.on("close", (code) => { clearTimeout(tope); resolve(code === 0); });
+            ff.on("error", () => { clearTimeout(tope); resolve(false); });
+        });
+        if (ok) fs.copyFileSync(cache, destino); else { try { fs.unlinkSync(cache); } catch { } }
+        return ok;
+    } catch (e) {
+        console.error("[clip-nvr] HTTP Dahua:", (e as any)?.message || e);
+        return false;
+    } finally { try { fs.unlinkSync(tmp); } catch { } }
 }

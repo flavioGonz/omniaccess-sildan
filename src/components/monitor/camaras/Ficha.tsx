@@ -190,7 +190,7 @@ function LecturaApilada({ l, elegida, alElegir }: { l: Lectura; elegida: boolean
     );
 }
 
-type EstadoSiluetas = "apagado" | "conectando" | "vivo" | "ocupado" | "error";
+type EstadoSiluetas = "apagado" | "conectando" | "vivo" | "ocupado" | "error" | "sin-vision";
 /**
  * Lo que OmniVision dibuja sobre el vivo, en su propia pieza.
  *
@@ -650,10 +650,10 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
                         <Grabacion c={c} h265={h265} hls={hls} desdeMs={grabacion} visibles={visibles} alVivo={() => { setNotaLlegada(null); setGrabacionDesde(null); }}
                             nota={notaLlegada} vis={vis} alVis={setVis}
                             deviceIdEnvio={!pantalla && c.equipoId ? c.equipoId : undefined} />
-                    ) : c.online === false ? (
+                    ) : (c.online === false || (c as any).sinVideo) ? (
                         <>
                             {foto && <Foto src={foto} ms={FOTO_MS} className="absolute inset-0 w-full h-full object-contain opacity-60" />}
-                            <span className="absolute inset-0 grid place-items-center text-white/60"><span className="flex flex-col items-center gap-2"><VideoOff size={40} /><span className="text-[18px] font-semibold">El NVR no ve este canal</span></span></span>
+                            <span className="absolute inset-0 grid place-items-center text-white/60"><span className="flex flex-col items-center gap-2"><VideoOff size={40} /><span className="text-[18px] font-semibold">{c.online === false ? "El NVR no ve este canal" : "La cámara no envía video al NVR"}</span></span></span>
                         </>
                     ) : (
                         <>
@@ -704,7 +704,7 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
                                 {grabacion == null && verSiluetas && estadoSil !== "apagado" && (<>
                                     <span className="text-white/30">·</span>
                                     <span className={cn(estadoSil === "ocupado" || estadoSil === "error" ? "text-[var(--aviso-texto)]" : "")}>
-                                        {estadoSil === "vivo" ? "siluetas en vivo" : estadoSil === "conectando" ? "buscando siluetas…" : estadoSil === "ocupado" ? "siluetas ocupadas (2 canales a la vez)" : "siluetas sin respuesta"}
+                                        {estadoSil === "vivo" ? "siluetas en vivo" : estadoSil === "conectando" ? "buscando siluetas…" : estadoSil === "ocupado" ? "siluetas ocupadas (2 canales a la vez)" : estadoSil === "sin-vision" ? "siluetas no disponibles en este servidor" : "siluetas sin respuesta"}
                                     </span>
                                 </>)}
                             </p>

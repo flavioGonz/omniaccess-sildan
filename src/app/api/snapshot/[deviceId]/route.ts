@@ -115,7 +115,7 @@ export async function GET(
                 }
                 buf = await p;
             }
-            if (!buf) return new NextResponse("No snapshot available", { status: 502 });
+            if (!buf) return new NextResponse(null, { status: 204, headers: { "X-Sin-Foto": "1" } });
             return new NextResponse(buf as any, {
                 status: 200,
                 headers: {
@@ -125,7 +125,90 @@ export async function GET(
             });
         }
 
-        // Otras marcas: fetch directo
+        /*
+         * Otras marcas (Dahua detrás del NVR de Nicolás, 12/11): la foto sale primero del vivo que
+         * go2rtc ya tiene abierto (instantáneo), después del NVR y por último de la cámara. Una
+         * cámara que no da foto se recuerda FALLA_MS: antes cada pedido de la grilla esperaba ~20 s
+         * a la cámara, al NVR y a go2rtc, y terminaba igual en 502.
+         */
+        const falla = fallas.get(deviceId);
+        if (falla && Date.now() - falla < FALLA_MS) return new NextResponse(null, { status: 204, headers: { "X-Sin-Foto": "1", "Retry-After": "30" } });
+        const claveOtra = `${deviceId}:otra`;
+        // Miniaturas (listas de dispositivos, áreas): una foto de hasta 30 s alcanza y evita que 40
+        // miniaturas a la vez saquen 40 cuadros del video (un ffmpeg cada uno en este servidor sin GPU).
+        const wPedido = Number(req.nextUrl.searchParams.get("w") || 0);
+        const miniatura = wPedido > 0 && wPedido <= 320;
+        const vigencia = miniatura ? 30_000 : FOTO_VIGENTE_MS;
+        const responder = async (buf: Buffer) => {
+            let out = buf;
+            if (wPedido >= 80 && wPedido <= 1920) {
+                try { const sharp = (await import("sharp")).default; out = await sharp(buf).resize({ width: wPedido, withoutEnlargement: true }).jpeg({ quality: 75 }).toBuffer(); } catch { }
+            }
+            return new NextResponse(new Uint8Array(out), { status: 200, headers: { "Content-Type": "image/jpeg", "Cache-Control": miniatura ? "private, max-age=20" : "no-cache, no-store, must-revalidate" } });
+        };
+        const yaOtra = fotos.get(claveOtra);
+        if (yaOtra && Date.now() - yaOtra.t < vigencia) return responder(yaOtra.buf);
+        let pOtra = enCurso.get(claveOtra);
+        if (!pOtra) {
+            pOtra = (async () => {
+                await turno();
+                let b: Buffer | null = null;
+                try {
+                    // El vivo precargado da el cuadro en el acto; si go2rtc no tiene video de esa cámara
+                    // (no manda nada), se va directo al NVR sin esperar los 8 s del cuadro.
+                    if (await tieneVideo(deviceId)) b = await go2rtcFrame(deviceId);
+                    if (!b) b = await nvrSnapshot(deviceId);
+                    if (!b) b = await fotoDirecta(device);
+                } finally { soltarTurno(); }
+                if (b) { fotos.set(claveOtra, { buf: b, t: Date.now() }); fallas.delete(deviceId); } else fallas.set(deviceId, Date.now());
+                return b;
+            })().finally(() => enCurso.delete(claveOtra));
+            enCurso.set(claveOtra, pOtra);
+        }
+        const bOtra = await pOtra;
+        if (!bOtra) return new NextResponse(null, { status: 204, headers: { "X-Sin-Foto": "1", "Retry-After": "30" } });
+        return responder(bOtra);
+    } catch (err: any) {
+        console.error(`[Snapshot] Error for device ${deviceId}:`, err.message);
+        return new NextResponse("Error fetching snapshot", { status: 500 });
+    }
+}
+
+/*
+ * Sin foto por ningún camino se contesta 204 y no 502 (12/11): una cámara que no manda video
+ * (canales 4, 11, 24 de Nicolás) llenaba la consola de errores cada 8 s. Para el <img> es lo
+ * mismo (dispara onError y la baldosa dice «Sin foto del canal»), pero no es un error del servidor.
+ */
+/*
+ * A lo sumo FOTOS_A_LA_VEZ fotos sacándose al mismo tiempo (cada una puede ser un ffmpeg de go2rtc o
+ * un pedido al NVR por internet). Antes una lista con 40 miniaturas lanzaba 40 a la vez: la CPU se
+ * iba al techo y el navegador cortaba pedidos (net::ERR_FAILED).
+ */
+const FOTOS_A_LA_VEZ = 4;
+
+/** ¿go2rtc está recibiendo video de esta cámara? Una consulta a su API, sin abrir nada. */
+async function tieneVideo(deviceId: string): Promise<boolean> {
+    try {
+        const r = await fetch(`${GO2RTC}/api/streams?src=lpr_${deviceId}`, { cache: "no-store", signal: AbortSignal.timeout(1500) });
+        if (!r.ok) return true;
+        const j: any = await r.json();
+        const ps: any[] = j?.producers || [];
+        if (!ps.length) return true; // sin productor abierto todavía: que lo intente go2rtc
+        return ps.some((p) => (p?.receivers || []).length > 0 || (p?.medias || []).length > 0);
+    } catch { return true; }
+}
+let enUso = 0;
+const espera: Array<() => void> = [];
+function turno(): Promise<void> { if (enUso < FOTOS_A_LA_VEZ) { enUso++; return Promise.resolve(); } return new Promise((r) => espera.push(() => { enUso++; r(); })); }
+function soltarTurno() { enUso = Math.max(0, enUso - 1); const sig = espera.shift(); if (sig) sig(); }
+
+/** Una cámara que no dio foto por ningún camino: se vuelve a intentar pasado este tiempo. */
+const FALLA_MS = 120_000;
+const fallas = new Map<string, number>();
+
+/** La foto pedida a la cámara misma (lo de siempre para marcas que no son Hikvision). */
+async function fotoDirecta(device: { ip: string; username: string | null; password: string | null; brand: any }): Promise<Buffer | null> {
+    try {
         const headers: Record<string, string> = {};
         if (device.username && device.password) {
             headers["Authorization"] = `Basic ${Buffer.from(`${device.username}:${device.password}`).toString("base64")}`;
@@ -139,21 +222,8 @@ export async function GET(
             default:
                 snapshotUrl = `http://${await hostHttp(device.ip)}/snap.jpg`;
         }
-        let imageBuffer = await fetchSnapshot(snapshotUrl, headers);
-        if (!imageBuffer) imageBuffer = await nvrSnapshot(deviceId);
-        if (!imageBuffer) imageBuffer = await go2rtcFrameRetry(deviceId);
-        if (!imageBuffer) return new NextResponse("No snapshot available", { status: 502 });
-        return new NextResponse(new Uint8Array(imageBuffer), {
-            status: 200,
-            headers: {
-                "Content-Type": "image/jpeg",
-                "Cache-Control": "no-cache, no-store, must-revalidate",
-            },
-        });
-    } catch (err: any) {
-        console.error(`[Snapshot] Error for device ${deviceId}:`, err.message);
-        return new NextResponse("Error fetching snapshot", { status: 500 });
-    }
+        return await fetchSnapshot(snapshotUrl, headers);
+    } catch { return null; }
 }
 
 function fetchSnapshot(url: string, headers: Record<string, string>): Promise<Buffer | null> {

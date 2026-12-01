@@ -6,6 +6,7 @@ import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import type { Disposicion } from "@/lib/monitor/disposiciones";
 import { colaDeSiluetas, ritmoParaAtraso, primerDatoDeVideo, relojDeAtraso, sostenDeHuecos } from "@/lib/siluetas-sincronia";
 import { cn } from "@/lib/utils";
+import { codecsVivo } from "@/lib/codec-vivo";
 
 /** Lo que trae /api/monitor/camaras de cada canal (ver la ruta para el porqué de cada campo). */
 export type Alerta = { id: string; tipo: string; ts: string;
@@ -39,8 +40,12 @@ export type Modo = "directo" | "convertido" | "foto";
 
 /** Cadencia de la foto en las baldosas que no van en vivo. */
 export const FOTO_MS = 8000;
-/** Sin imagen en este tiempo, el vivo se da por fallido. */
-const VIVO_ESPERA_MS = 12_000;
+/**
+ * Sin imagen en este tiempo, el vivo se da por fallido. 20 s y no 12: abrir 16 canales a la vez
+ * contra un NVR por internet (Nicolás, 12/11) tardaba hasta ~12 s en dar el último primer cuadro,
+ * y los que llegaban tarde quedaban marcados como fallidos y caían a CPU o a foto.
+ */
+const VIVO_ESPERA_MS = 20_000;
 /** El códec que se pregunta: H.265 Main, nivel 3.1 (alcanza para 640×360 y sobra). */
 const TIPOS_H265 = ['video/mp4; codecs="hvc1.1.6.L93.B0"', 'video/mp4; codecs="hev1.1.6.L93.B0"'];
 
@@ -58,7 +63,7 @@ export const fotoDe = (c: Canal, ancho = 640) => c.equipoId
 /**
  * Safari (y todo navegador de iPhone, que por dentro es Safari) no abre el MP4 continuo de
  * go2rtc: se le da HLS, que reproduce nativo. Medido el 15/10 en SN: con `&mp4` go2rtc arma HLS
- * en fMP4 con el H.265 tal cual (hvc1), y con `&video=h264` lo convierte (avc1). En Chrome se
+ * en fMP4 con el H.265 tal cual (hvc1), y con `&video=${codecsVivo()}` lo convierte (avc1). En Chrome se
  * sigue con MP4: menos demora que HLS, que trabaja por segmentos.
  */
 export function usaHls(): boolean {
@@ -69,8 +74,8 @@ export function usaHls(): boolean {
     } catch { return false; }
 }
 export const vivoDe = (stream: string, convertido: boolean, hls = false) => hls
-    ? `/go2rtc/api/stream.m3u8?src=${encodeURIComponent(stream)}${convertido ? "&video=h264" : "&mp4"}`
-    : `/go2rtc/api/stream.mp4?src=${encodeURIComponent(stream)}${convertido ? "&video=h264" : ""}`;
+    ? `/go2rtc/api/stream.m3u8?src=${encodeURIComponent(stream)}${convertido ? `&video=${codecsVivo()}` : "&mp4"}`
+    : `/go2rtc/api/stream.mp4?src=${encodeURIComponent(stream)}${convertido ? `&video=${codecsVivo()}` : ""}`;
 export const ubicacion = (c: Canal) => [c.nvr, c.ch != null ? `CH ${c.ch}` : null].filter(Boolean).join(" · ") || "Cámara";
 export const grupoDe = (c: Canal) => c.nvr || "Cámaras sueltas";
 /**
@@ -404,7 +409,7 @@ export function useSiluetasEnVivo(stream: string | null, activo: boolean, atraso
     conChapas = false) {
     const [analisis, setAnalisis] = useState<any | null>(null);
     const [ms, setMs] = useState<number | null>(null);
-    const [estado, setEstado] = useState<"apagado" | "conectando" | "vivo" | "ocupado" | "error">("apagado");
+    const [estado, setEstado] = useState<"apagado" | "conectando" | "vivo" | "ocupado" | "error" | "sin-vision">("apagado");
     const atraso = useRef(atrasoMs); atraso.current = atrasoMs;
     useEffect(() => {
         if (!stream || !activo) { setAnalisis(null); setEstado("apagado"); return; }
@@ -425,6 +430,8 @@ export function useSiluetasEnVivo(stream: string | null, activo: boolean, atraso
             // Sin lugar (tope de canales a la vez): el servidor lo dice y se cierra; sin cerrar acá,
             // EventSource reintentaría solo para siempre.
             es.addEventListener("ocupado", () => { es?.close(); setEstado("ocupado"); });
+            // Este servidor no tiene OmniVision: no se reintenta.
+            es.addEventListener("sin-vision", () => { es?.close(); setEstado("sin-vision"); });
             es.addEventListener("cuadro", (e: MessageEvent) => {
                 const d = JSON.parse(e.data);
                 cola.llegar(Number(d.t) || Date.now(), Number(d.ms) || 0, { analisis: d.analisis, ms: d.ms }, Date.now());

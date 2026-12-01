@@ -1,3 +1,4 @@
+import path from "path";
 import fs from "fs";
 import net from "net";
 import { spawn } from "child_process";
@@ -183,6 +184,67 @@ async function writeStreams(name: string, nameHd: string, sd: string, hd: string
  *    robusto aunque la cámara física sea de otra marca.
  * Nombre del stream: lpr_<id> (SD) y lpr_<id>_hd (HD) — compatible con el visor.
  */
+/** ¿El RTSP del NVR entrega video? Se recuerda un rato por NVR (con 64 canales no se prueba 64 veces). */
+const _rtspNvr: Map<string, { ok: boolean; al: number }> = (globalThis as any).__rtspNvr ?? new Map();
+(globalThis as any).__rtspNvr = _rtspNvr;
+async function nvrRtspResponde(nvr: { ip: string; user: string; pass: string; rtspPort: string; brand: string }, ch: number): Promise<boolean> {
+    const k = `${nvr.ip}:${nvr.rtspPort || 554}`;
+    const c = _rtspNvr.get(k);
+    if (c && Date.now() - c.al < 10 * 60_000) return c.ok;
+    const ok = (await tcpReachable(nvr.ip, Number(nvr.rtspPort) || 554, 2000)) && (await rtspResponde(rtspViaNvr(nvr, ch, false)));
+    _rtspNvr.set(k, { ok, al: Date.now() });
+    return ok;
+}
+/*
+ * Vivo de un canal de NVR Dahua sin RTSP publicado (sólo el puerto 80, p. ej. por internet).
+ * Antes iba por el MJPEG del sub-stream (/cgi-bin/mjpg/video.cgi) y ffmpeg lo pasaba a H.264 por
+ * CPU: ~12 s al primer cuadro y un proceso ffmpeg por cámara. Ahora va por el RTSP que el NVR
+ * ofrece dentro de un WebSocket en el 80 (`/rtspoverwebsocket`, el del web V5), a través del
+ * puente local `dahua-puente.js` (PM2 `dahua-puente`): go2rtc recibe el H.265/H.264 original
+ * y lo entrega tal cual al navegador que lo reproduce. El transcode a H.264 queda sólo como
+ * respaldo para el navegador que no decodifica H.265.
+ * Change openspec nvr-dahua-wizsense, tarea 2.2.
+ */
+const PUERTO_PUENTE = Number(process.env.DAHUA_PUENTE_PUERTO || 8556);
+const ARCHIVO_PUENTE = path.join(process.cwd(), "data", "dahua-puente.json");
+function registrarEnPuente(id: string, nvr: { ip: string; user: string; pass: string }, hostPuerto: string) {
+    try {
+        const [host, puerto] = hostPuerto.split(":");
+        fs.mkdirSync(path.dirname(ARCHIVO_PUENTE), { recursive: true });
+        let doc: any = {};
+        try { doc = JSON.parse(fs.readFileSync(ARCHIVO_PUENTE, "utf8")); } catch { }
+        const nuevo = { host, port: Number(puerto) || 80, user: nvr.user || "admin", pass: nvr.pass || "" };
+        if (JSON.stringify(doc[id]) === JSON.stringify(nuevo)) return;
+        doc[id] = nuevo;
+        fs.writeFileSync(ARCHIVO_PUENTE, JSON.stringify(doc, null, 2), { mode: 0o600 });
+        try { fs.chmodSync(ARCHIVO_PUENTE, 0o600); } catch { }
+    } catch (e) { console.error("[go2rtc-sync] puente dahua:", (e as any)?.message); }
+}
+/*
+ * El subflujo de un canal Dahua por el puente queda abierto siempre (`preload` de go2rtc): armar
+ * una sesión contra el NVR por internet tarda, y con la pared entera abriéndose a la vez los
+ * últimos canales tardaban más de 10 s. Abierto de antemano, la baldosa arranca en el acto.
+ * Costo: el ancho de banda del subflujo de cada canal, constante, del NVR a este servidor.
+ */
+function precargar(name: string) {
+    try {
+        const doc: any = (yaml.load(fs.readFileSync(CONFIG, "utf8")) as any) || {};
+        if (!doc.preload || typeof doc.preload !== "object") doc.preload = {};
+        if (doc.preload[name]) return;
+        doc.preload[name] = "video";
+        fs.writeFileSync(CONFIG, yaml.dump(doc, { lineWidth: 400 }), "utf8");
+    } catch (e) { console.error("[go2rtc-sync] preload:", (e as any)?.message); }
+}
+async function vivoPuenteDahua(nvrId: string, nvr: { ip: string; user: string; pass: string }, ch: number): Promise<{ sd: string; hd: string }> {
+    const { hostHttp } = await import("@/lib/host-http");
+    registrarEnPuente(nvrId, nvr, await hostHttp(nvr.ip));
+    const base = `rtsp://127.0.0.1:${PUERTO_PUENTE}/${nvrId}/cam/realmonitor?channel=${ch}`;
+    // #timeout=30: el NVR atiende el armado de cada sesión de a una; con muchos canales abriéndose a
+    // la vez, los últimos tardan más que los 5 s que go2rtc espera por defecto y entraban en un
+    // bucle de cortar y reintentar (12/11: sólo 16 de 35 canales fluían).
+    return { sd: `${base}&subtype=1#timeout=30`, hd: `${base}&subtype=0#timeout=30` };
+}
+
 export async function syncLprStream(dev: Dev): Promise<void> {
     try {
         if (!dev) return;
@@ -235,6 +297,15 @@ export async function syncLprStream(dev: Dev): Promise<void> {
                         // VIVO HD: siempre por el NVR (el main es H265 y se transcodifica igual).
                         // «Responde» es que entrega video, no que el puerto esté abierto (ver rtspResponde).
                         const direct = (await tcpReachable(dev.ip, 554, 1500)) && (await rtspResponde(rtspDirect(dev, "102")));
+                        // NVR Dahua sin el RTSP publicado (sólo el 80, p. ej. por internet): el vivo va por el
+                        // RTSP que el NVR ofrece dentro de un WebSocket en el 80 (ver vivoPuenteDahua).
+                        if (!direct && entry.nvrId && String(nvr.brand).toUpperCase() === "DAHUA" && !(await nvrRtspResponde(nvr, entry.ch))) {
+                            const { sd, hd } = await vivoPuenteDahua(entry.nvrId, nvr, entry.ch);
+                            console.log(`[go2rtc-sync] ${dev.ip} vivo por el puente RTSP-WebSocket del NVR Dahua (sin 554)`);
+                            await writeStreams(name, nameHd, sd, hd);
+                            precargar(name);
+                            return;
+                        }
                         const sd = direct ? rtspDirect(dev, "102") : rtspViaNvr(nvr, entry.ch, false);
                         console.log(`[go2rtc-sync] ${dev.ip} SD=${direct ? "directo-cámara" : "vía-NVR"}`);
                         await writeStreams(name, nameHd, sd, rtspViaNvr(nvr, entry.ch, true));

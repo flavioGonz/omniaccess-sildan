@@ -6,7 +6,7 @@ import { spawn } from "child_process";
 import { resolveNvrById, getChannelMap } from "@/lib/nvr-resolve";
 import { prisma } from "@/lib/prisma";
 import { configClips, nombreDeClip } from "@/lib/clips";
-import { planDeCorte, cortarDesdeNvr } from "@/lib/clip-nvr";
+import { planDeCorte, cortarDesdeNvr, soloHttpDahua } from "@/lib/clip-nvr";
 import { esSdpCambiado, marcarSdpCambiado } from "@/lib/rtsp-sdp";
 import type { NvrConn } from "@/lib/nvr-resolve";
 import { relojDelGrabador } from "@/lib/reloj-grabador";
@@ -55,12 +55,13 @@ export async function GET(req: NextRequest) {
     // Modo "clip completo": genera un MP4 completo (faststart) a un archivo temporal y lo sirve
     // con Content-Length + soporte de rangos. Necesario para que el <video> reproduzca en el
     // WebView de Android (el fMP4 por pipe queda sin reproducir → solo se ve el póster).
-    if (sp.get("whole") === "1") {
+    // NVR Dahua sin RTSP publicado: lo grabado sólo se baja entero por HTTP (lib/clip-nvr).
+    if (sp.get("whole") === "1" || await soloHttpDahua(conn)) {
         const os = await import("os");
         const fs = await import("fs");
         const path = await import("path");
         const tmp = path.join(os.tmpdir(), `clip_${Date.now()}_${Math.random().toString(36).slice(2)}.mp4`);
-        const ok = await cortarDesdeNvr(conn, ch, startMs, dur, tmp, { forceTx, cfg });
+        const ok = await cortarDesdeNvr(conn, ch, startMs, dur, tmp, { forceTx, cfg, hevcOk });
         try {
             if (!ok || !fs.existsSync(tmp)) { try { fs.unlinkSync(tmp); } catch { } return new Response("clip no disponible", { status: 502 }); }
             const size = fs.statSync(tmp).size;
