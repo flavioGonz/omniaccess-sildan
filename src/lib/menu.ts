@@ -143,7 +143,12 @@ export function armarMenu(c: ContextoMenu): SeccionMenu[] {
             ...hoja(m.rostro && !m.filas, { id: "rostro-monitor", rotulo: "En vivo: entrada y salida", href: "/admin/monitor-face" }),
             ...hoja(!m.filas && c.hay.accesos, { id: "rostro-equipos", rotulo: "Dispositivos Face", href: "/admin/devices?type=DOOR_INTERCOM" }),
         ])),
-        ...grupo("intrusion", "Intrusión", "intrusion", hoja(f.intrusion, { id: "intrusion-monitor", rotulo: "Monitor de intrusión", href: "/admin/monitor-intrusion" })),
+        // SST (1/12): la bandeja de eventos por cliente es la pantalla de trabajo; el monitor anterior
+        // queda a mano hasta que la bandeja lo reemplace del todo (openspec bandeja-de-eventos).
+        ...grupo("intrusion", "Intrusión", "intrusion", [
+            ...hoja(f.intrusion, { id: "intrusion-bandeja", rotulo: "Bandeja de eventos", href: "/admin/bandeja" }),
+            ...hoja(f.intrusion, { id: "intrusion-monitor", rotulo: "Monitor de intrusión", href: "/admin/monitor-intrusion" }),
+        ]),
         ...grupo("video", "Video", "video", [
             ...hoja(!m.filas, { id: "video-cctv", rotulo: "Monitor CCTV", href: "/admin/monitor-cctv" }),
             ...hoja(true, { id: "video-pared", rotulo: "Pared de monitores", href: "/admin/monitores", unico: "Pared de monitores" }),
