@@ -10,7 +10,7 @@ import {
     ScanEye, ScanSearch, Share2, ShieldAlert, Sparkles, Undo2, X, Car, NotebookPen, Repeat, UserRound, Download, Image as IconoFoto, Radio, RefreshCw,
     History, Images, ThumbsUp, ThumbsDown, SlidersHorizontal,
 } from "lucide-react";
-import { Girando as Loader2 } from "@/components/brand/CargaOmni";
+import { Girando as Loader2, IsotipoAnimado } from "@/components/brand/CargaOmni";
 import { useZoomFoto } from "@/components/visor/useZoomFoto";
 import { CapaEscena } from "@/components/vision/CapaEscena";
 // El menú flotante de la pared de cámaras: el mismo para lo que se toca sobre una foto.
@@ -218,6 +218,8 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
     /** Qué foto se mira: la captura de la cámara o el cuadro propio de la doble verificación. */
     const [foto, setFoto] = useState<"captura" | "propio">("captura");
     const [proporcion, setProporcion] = useState(AR_VENTANA);
+    /** Cómo viene la imagen que se muestra: una cámara sin señal no deja un hueco vacío, se dice. */
+    const [estadoFoto, setEstadoFoto] = useState<"cargando" | "lista" | "falla">("cargando");
     const [verSiluetas, setVerSiluetas] = useSiluetas();
     useEffect(() => {
         const chConocido = cur.ch ?? cam?.ch;
@@ -252,14 +254,19 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
     /* Lo que vio omni-vision. No viene con la detección: se pide, y se vuelve a pedir cuando
        vision-worker avisa que la terminó (una detección recién llegada todavía se está mirando). */
     const [verif, setVerif] = useState<Verificacion | null>(null);
+    /** Falso cuando el servidor no tiene OmniVision (SST): no hay verificación que esperar ni que mostrar. */
+    const [conVision, setConVision] = useState(true);
     const pedirVerif = useCallback(() => {
         // Un evento de central tiene su propia verificación (useVerificacionCentral).
         if (!real || claveGestion || soloVer || esCentral) return;
         fetch(`/api/monitor/intrusion/verificacion?ids=${encodeURIComponent(cur.id)}`, { cache: "no-store" })
-            .then((r) => (r.ok ? r.json() : {})).then((j: Record<string, Verificacion>) => setVerif(j?.[cur.id] || null)).catch(() => { });
+            .then((r) => { if (r.ok) setConVision(r.headers.get("x-omnivision") !== "0"); return r.ok ? r.json() : {}; })
+            .then((j: Record<string, Verificacion>) => setVerif(j?.[cur.id] || null)).catch(() => { });
     }, [cur.id, real, claveGestion, soloVer, esCentral]);
     useEffect(() => { setVerif(null); pedirVerif(); }, [pedirVerif]);
     useTiempoReal("detection_verified", (x: any) => { if (x?.id && x.id === cur.id) pedirVerif(); });
+    // La captura se guarda unos segundos después del aviso: cuando llega, la ficha deja el cuadro de ahora y muestra la del evento.
+    useTiempoReal("detection_snapshot", (x: any) => { if (x?.id && x.id === cur.id) pedirVerif(); });
     const { analisis: alrededor, error: errorAlrededor } = useAnalisisDeteccion(real && !claveGestion && !soloVer ? cur.id : null);
 
     const m0 = META_DETECCION[cur.type] || META_DETECCION.OTHER;
@@ -282,6 +289,7 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
     const fotoEsPropio = !!propio && captura === URL_PROPIO;
     const enPropio = (foto === "propio" || fotoEsPropio) && !!propio;
     const src = enPropio ? URL_PROPIO : captura;
+    useEffect(() => { setEstadoFoto("cargando"); }, [src]);
     /* Lo que vio OmniVision va sólo sobre la foto que miró. Sobre el vivo no: dibujaba una moto que
        ya no estaba (26/10, Nico: «esta el recuadro pero la moto no»). */
     const capa = esCentral ? (fotoC?.analisis || null) : enPropio ? propio : enVivo ? null : verif?.analisis || null;
@@ -289,7 +297,7 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
     const ver = esCentral ? (vc.datos?.veredicto ? VEREDICTOS[vc.datos.veredicto] : null) : verif?.veredicto ? VEREDICTOS[verif.veredicto] : null;
     const verificando = esCentral
         ? vc.pidiendo || vc.datos?.estado === "PEDIDA" || (!vc.datos?.estado && fotosC.length > 0 && Date.now() - new Date(cur.timestamp).getTime() < VERIFICANDO_MS)
-        : !verif?.estado && real && !claveGestion && !soloVer && Date.now() - new Date(cur.timestamp).getTime() < VERIFICANDO_MS;
+        : conVision && !verif?.estado && real && !claveGestion && !soloVer && Date.now() - new Date(cur.timestamp).getTime() < VERIFICANDO_MS;
     const momento = new Date(cur.timestamp);
 
     const alarmaPendiente = !!(hasAlarm && cur.deviceId && onResolveAlarm);
@@ -383,10 +391,25 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
                         {src ? (
                             /* eslint-disable-next-line @next/next/no-img-element */
                             <img key={src} src={src} alt="" draggable={false}
-                                ref={(i) => { if (i?.complete && i.naturalWidth) setProporcion(i.naturalWidth / i.naturalHeight); }}
-                                onLoad={(e) => { const i = e.currentTarget; if (i.naturalWidth) setProporcion(i.naturalWidth / i.naturalHeight); }}
-                                className="block w-full h-full object-cover select-none" />
+                                ref={(i) => { if (i?.complete && i.naturalWidth) { setProporcion(i.naturalWidth / i.naturalHeight); setEstadoFoto("lista"); } }}
+                                onLoad={(e) => { const i = e.currentTarget; if (i.naturalWidth) setProporcion(i.naturalWidth / i.naturalHeight); setEstadoFoto("lista"); }}
+                                onError={() => setEstadoFoto("falla")}
+                                className={cn("block w-full h-full object-cover select-none", estadoFoto !== "lista" && "invisible")} />
                         ) : <div className="absolute inset-0 grid place-items-center text-white/30"><ImageOff size={32} /></div>}
+                        {src && estadoFoto === "cargando" && (
+                            <div role="status" className="oa-carga-asoma absolute inset-0 grid place-items-center">
+                                <div className="flex flex-col items-center gap-3"><IsotipoAnimado size={44} titulo="Trayendo la imagen" /><span className="text-[12.5px] font-medium text-white/65">{enVivo ? "Pidiendo un cuadro a la cámara…" : "Trayendo la imagen…"}</span></div>
+                            </div>
+                        )}
+                        {src && estadoFoto === "falla" && (
+                            <div className="absolute inset-0 grid place-items-center">
+                                <div className="flex max-w-[340px] flex-col items-center gap-2 text-center">
+                                    <ImageOff size={26} className="text-white/40" />
+                                    <span className="text-[14px] font-semibold text-white/85">{enVivo ? "La cámara no entrega imagen" : "No se pudo traer la foto del evento"}</span>
+                                    <span className="text-[12px] text-white/55">{enVivo ? "El evento llegó sin captura y la cámara tampoco responde ahora. Probá con la grabación del grabador." : "Probá con la grabación o con el vivo de la cámara."}</span>
+                                </div>
+                            </div>
+                        )}
                         {/* El clip en loop, sobre la foto: entra cuando ya corre, así no hay un cuadro negro. */}
                         {clipOn && clip.estado === "listo" && clip.url && !enPropio && (
                             <video key={clip.url} src={clip.url} autoPlay muted loop playsInline onPlaying={() => setClipVisible(true)} onError={() => setClipVisible(false)}
@@ -562,7 +585,7 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
                     </div>
                 )}
                 {/* Sin la foto del evento, la imagen es la de ahora: se dice, para que nadie la lea como el momento del cruce. */}
-                {enVivo && !oculto && modo === "foto" && (
+                {enVivo && estadoFoto === "lista" && !oculto && modo === "foto" && (
                     <div className="visor-zona absolute top-[92px] left-1/2 -translate-x-1/2 z-30 visor-panel rounded-[10px] px-3.5 py-1.5 flex items-center gap-2.5 text-[12px] text-white/85">
                         <Radio size={14} className="text-[var(--aviso-texto)]" />
                         <span>Cuadro de <b className="text-white">ahora</b> · la captura del evento no llegó</span>
@@ -627,7 +650,7 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
                                     : <p className="text-[12.5px] text-white/60">Ni personas, ni vehículos, ni animales en esta foto.</p>}
                             </Seccion>
                         )}
-                        {!vision && !hallazgo && !esCentral && <div className="flex items-start gap-3">
+                        {!vision && !hallazgo && !esCentral && (conVision || !!verif?.estado) && <div className="flex items-start gap-3">
                             <span className="mt-1.5 w-2.5 h-2.5 rounded-full shrink-0" style={{ background: ver ? TONO_VEREDICTO[ver.tono] : "rgba(255,255,255,0.3)" }} />
                             <div className="min-w-0">
                                 <div className={cn("text-[22px] font-bold leading-tight", ver ? TEXTO_VEREDICTO[ver.tono] : "text-white/70")}>

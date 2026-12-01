@@ -2,6 +2,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 import { conMismaFuente } from "@/lib/go2rtc-fuentes";
+import { hayVision } from "@/lib/hay-vision";
 import { spawn } from "child_process";
 import { NextRequest, NextResponse } from "next/server";
 import { autorizarMonitor } from "@/lib/monitor/servidor";
@@ -81,14 +82,7 @@ let sesiones = 0;
  * esto, en una instalación sin el servicio (SST, sin GPU) la ficha reabría el flujo para siempre
  * y la consola se llenaba de 502.
  */
-let visionHay: { ok: boolean; t: number } | null = null;
-async function hayVision(): Promise<boolean> {
-    if (visionHay && Date.now() - visionHay.t < 60_000) return visionHay.ok;
-    let ok = false;
-    try { const r = await fetch(`${VISION}/`, { signal: AbortSignal.timeout(1500) }); ok = r.status < 500; } catch { ok = false; }
-    visionHay = { ok, t: Date.now() };
-    return ok;
-}
+
 
 /** ¿La alta calidad de este canal es el mismo flujo que su subflujo? (lib/go2rtc-fuentes). Se pregunta a go2rtc, a lo sumo una vez por minuto. */
 const GO2RTC_API = (process.env.GO2RTC_API || "http://127.0.0.1:1984").replace(/\/$/, "");
