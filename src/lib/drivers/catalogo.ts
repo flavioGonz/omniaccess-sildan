@@ -60,6 +60,13 @@ export type Soporte = {
      * nosotros los que le preguntamos (Dahua), o cuando no hay integración de eventos.
      */
     hook: { ruta: string; como: string } | null;
+    /**
+     * El documento del driver: qué se puede y qué no, cómo se conecta, cómo se da de alta.
+     * 1/12, Mauricio: «vamos a subir uno para cada driver así tenemos claro qué podemos hacer, y
+     * desde ahí mismo poder leerlo». El PDF vive en public/drivers/docs/. Sin documento, el cajón
+     * lo dice en vez de esconder la sección.
+     */
+    documento?: { titulo: string; archivo: string; fecha: string; paginas: number };
 };
 
 export const SOPORTE: Soporte[] = [
@@ -119,6 +126,7 @@ export const SOPORTE: Soporte[] = [
         marca: "DAHUA", rotulo: "Dahua", estado: "parcial",
         hace: ["video", "analiticas"],
         hook: null,
+        documento: { titulo: "Driver Dahua y registro P2P", archivo: "/drivers/docs/dahua.pdf", fecha: "1/12/2026", paginas: 6 },
         nota: "Los eventos de intrusión de un grabador Dahua llegan por dos vías. La de siempre: OmniAccess le deja una conexión HTTP abierta y él manda por ahí (dahua-events.js), que necesita llegar al grabador. Y la nueva (1/12): el registro automático, donde es el grabador el que llama al centro y por esa conexión llegan los eventos y se le lee y escribe la configuración, sin abrir puertos en el sitio (dahua-registro.js; se prende y se le cambia el puerto acá abajo). Si las dos están activas queda una sola detección. Lo que todavía necesita llegar al grabador: el video (vivo, grabación y la foto del evento). Lo que NO hace el driver: cargarle credenciales ni abrirle la puerta; esas funciones siguen vacías y avisan en vez de simular.",
     },
     {

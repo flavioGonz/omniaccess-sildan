@@ -13,11 +13,12 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import {
     BadgeCheck, AlertTriangle, CircleSlash, Car, ScanFace, Nfc, ScrollText,
     DoorOpen, Users as UsersIcon, Video, UserCog, Wifi, Cpu, Check, X, Blocks,
-    Upload, Trash2, ImageIcon, Siren, Radar, Webhook, MapPin, TerminalSquare,
+    Upload, Trash2, ImageIcon, Siren, Radar, Webhook, MapPin, TerminalSquare, FileText, Download, BookOpen,
 } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { Cajon, CajonContenido, CajonSeccion } from "@/components/ui/cajon";
 import { Pista } from "@/components/ui/pista";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { sileo as toast } from "sileo";
 import { ProtocoloAnimado } from "./ProtocoloAnimado";
 import { RegistroDahua } from "./RegistroDahua";
@@ -141,6 +142,10 @@ function DriverDrawer({ soporte, onClose, logo, onLogoChange }: { soporte: Sopor
                             <LogoUploader soporte={soporte} logo={logo} onChange={onLogoChange} />
                         </CajonSeccion>
 
+                        <CajonSeccion titulo="Documento del driver" icono={FileText}>
+                            <DocumentoDriver soporte={soporte} />
+                        </CajonSeccion>
+
                         <CajonSeccion titulo="En qué está" icono={AlertTriangle}>
                             <p className="text-[13px] text-foreground leading-[1.55]">{soporte.nota}</p>
                         </CajonSeccion>
@@ -208,6 +213,46 @@ function DriverDrawer({ soporte, onClose, logo, onLogoChange }: { soporte: Sopor
                 )}
             </CajonContenido>
         </Cajon>
+    );
+}
+
+/**
+ * El documento del driver, para leerlo ahí mismo o bajarlo. Se lee en una ventana con el visor de
+ * PDF del navegador: no hay visor propio que mantener, y trae buscar, zoom e imprimir.
+ */
+function DocumentoDriver({ soporte }: { soporte: Soporte }) {
+    const [leyendo, setLeyendo] = useState(false);
+    const doc = soporte.documento;
+    if (!doc) return <p className="text-[12.5px] text-muted-foreground leading-snug">Este driver todavía no tiene documento.</p>;
+    const nombre = `OmniAccess-Driver-${soporte.rotulo.replace(/[^A-Za-z0-9]+/g, "-")}.pdf`;
+    return (
+        <>
+            <div className="flex items-center gap-3 rounded-[8px] border border-border bg-card px-3 py-2.5">
+                <div className="w-9 h-11 rounded-[5px] border border-border bg-muted flex items-center justify-center shrink-0">
+                    <FileText size={17} className="text-[color:var(--accion)]" />
+                </div>
+                <div className="min-w-0 flex-1">
+                    <p className="text-[13px] font-semibold text-foreground truncate">{doc.titulo}</p>
+                    <p className="text-[11.5px] text-muted-foreground">PDF · {doc.paginas} páginas · al {doc.fecha}</p>
+                </div>
+                <button type="button" onClick={() => setLeyendo(true)}
+                    className="h-8 px-3 rounded-[6px] bg-[color:var(--accion)] text-[color:var(--accion-texto)] text-[12.5px] font-semibold inline-flex items-center gap-1.5 hover:bg-[color:var(--accion-sobre)] transition-colors">
+                    <BookOpen size={14} /> Leer
+                </button>
+                <a href={doc.archivo} download={nombre}
+                    className="h-8 px-3 rounded-[6px] border border-border text-[12.5px] font-semibold text-foreground inline-flex items-center gap-1.5 hover:bg-accent transition-colors">
+                    <Download size={14} /> Descargar
+                </a>
+            </div>
+            <Dialog open={leyendo} onOpenChange={setLeyendo}>
+                <DialogContent className="max-w-[min(1100px,96vw)] sm:max-w-[min(1100px,96vw)] w-[96vw] h-[92vh] p-0 gap-0 flex flex-col overflow-hidden">
+                    <DialogHeader className="px-4 py-3 border-b border-border shrink-0">
+                        <DialogTitle className="text-[14px]">{doc.titulo}</DialogTitle>
+                    </DialogHeader>
+                    {leyendo && <iframe src={`${doc.archivo}#view=FitH`} title={doc.titulo} className="flex-1 w-full bg-muted" />}
+                </DialogContent>
+            </Dialog>
+        </>
     );
 }
 
