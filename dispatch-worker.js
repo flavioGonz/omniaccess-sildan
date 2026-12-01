@@ -353,6 +353,8 @@ function toChatId(raw) {
     const s = String(raw).trim();
     if (s.includes("@")) return s; // already a jid (c.us / g.us)
     const digits = s.replace(/[^0-9]/g, "");
+    // Un grupo cargado sin su «@g.us» (1203… de 18 dígitos) no es un teléfono.
+    if (/^120\d{13,}$/.test(digits)) return `${digits}@g.us`;
     return digits ? `${digits}@c.us` : null;
 }
 

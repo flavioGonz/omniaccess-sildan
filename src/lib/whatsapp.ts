@@ -101,10 +101,18 @@ export const sendOpenWAImage = sendWahaImage;
 // que ya no corre en ningún barrio. El video va por la API de WAHA, igual que el worker de
 // despachos: POST /api/sendVideo { session, chatId, file:{ mimetype, filename, url|data }, caption }.
 
+/** Los grupos se numeran 1203…, con 18 dígitos: ningún teléfono es así de largo. */
+export const esIdDeGrupo = (digitos: string) => /^120\d{13,}$/.test(digitos);
+
 /** Uruguay: 09x xxx xxx → 598 9x xxx xxx. Si ya viene con país, se respeta. Sólo dígitos. */
 export function telefonoWhatsApp(raw?: string | null): string {
-    const d = String(raw || "").replace(/\D/g, "");
+    // Un GRUPO no es un teléfono (1/12, SST): se guardaba sólo con sus dígitos y después se le
+    // pegaba «@c.us», y WhatsApp contestaba que no encontraba al destinatario. Va entero.
+    const crudo = String(raw || "").trim();
+    if (/@g\.us$/i.test(crudo)) return crudo.toLowerCase();
+    const d = crudo.replace(/\D/g, "");
     if (!d) return "";
+    if (esIdDeGrupo(d)) return `${d}@g.us`;
     if (d.startsWith("598")) return d;
     if (d.startsWith("0")) return "598" + d.slice(1);
     return d.length >= 8 && d.length <= 9 ? "598" + d : d;
