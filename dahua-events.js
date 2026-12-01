@@ -104,13 +104,14 @@ function alCuerpo(nvr, cuerpo) {
     const [, code, action, idx, crudo] = m;
     if (action === "Stop") return;
     const gtype = CODE_MAP[code]; if (!gtype) return;
+    const st = estado[nvr.id]; if (st) { st.eventos++; st.ultimoEvento = Date.now(); }
     let data = null;
     if (crudo) { try { data = JSON.parse(crudo); } catch { data = null; } }
     onEvent(nvr, code, gtype, parseInt(idx, 10), data).catch((e) => console.error("[dahua-events] evento:", e && e.message));
 }
 
 function attach(nvr) {
-    const st = estado[nvr.id] = estado[nvr.id] || { gen: 0, req: null, ultimo: 0, espera: REINTENTO_MIN_MS, conectado: false };
+    const st = estado[nvr.id] = estado[nvr.id] || { gen: 0, req: null, ultimo: 0, espera: REINTENTO_MIN_MS, conectado: false, desde: null, cortes: 0, eventos: 0, ultimoEvento: null, motivo: null };
     const gen = ++st.gen;
     st.nvr = nvr;
     const path = `/cgi-bin/eventManager.cgi?action=attach&codes=%5B${CODIGOS.join(",")}%5D&heartbeat=${LATIDO_S}`;
@@ -118,8 +119,8 @@ function attach(nvr) {
     const host = hostDe(nvr.ip), port = Number(nvr.httpPort) || 80;
     const caido = (porque) => {
         if (gen !== st.gen) return; // ya hay otra conexión en curso
-        if (st.conectado) console.log(`[dahua-events] se cortó ${host} (${nvr.name}): ${porque}`);
-        st.conectado = false;
+        if (st.conectado) { console.log(`[dahua-events] se cortó ${host} (${nvr.name}): ${porque}`); st.cortes++; }
+        st.conectado = false; st.motivo = String(porque || "sin respuesta");
         try { st.req && st.req.destroy(); } catch { }
         retry(nvr);
     };
@@ -134,7 +135,7 @@ function attach(nvr) {
             }
             if (res.statusCode !== 200) { res.resume(); return caido(`HTTP ${res.statusCode}`); }
             console.log(`[dahua-events] attach OK ${host}:${port} (${nvr.name}) — ${CODIGOS.length} códigos, latido ${LATIDO_S} s`);
-            st.conectado = true; st.ultimo = Date.now(); st.espera = REINTENTO_MIN_MS;
+            st.conectado = true; st.ultimo = Date.now(); st.espera = REINTENTO_MIN_MS; st.desde = Date.now(); st.motivo = null;
             try { res.socket && res.socket.setKeepAlive(true, 20000); } catch { }
             const leer = lectorDePartes((cuerpo) => alCuerpo(nvr, cuerpo));
             res.on("data", (chunk) => { st.ultimo = Date.now(); leer(chunk); });
@@ -156,7 +157,7 @@ setInterval(() => {
         const st = estado[id];
         if (st.conectado && ahora - st.ultimo > SILENCIO_MAX_MS) {
             console.log(`[dahua-events] sin latido en ${Math.round((ahora - st.ultimo) / 1000)} s (${st.nvr && st.nvr.name}): se reconecta`);
-            st.conectado = false;
+            st.conectado = false; st.cortes++; st.motivo = "dejó de mandar el latido";
             try { st.req && st.req.destroy(); } catch { }
             if (st.nvr) retry(st.nvr);
         }
@@ -244,7 +245,19 @@ async function start(d) {
 
 /** Para el panel de salud: si cada grabador está escuchando y cuándo llegó lo último. */
 function estadoDeEscucha() {
-    return Object.keys(estado).map((id) => ({ id, nombre: estado[id].nvr && estado[id].nvr.name, conectado: estado[id].conectado, ultimo: estado[id].ultimo || null }));
+    const ahora = Date.now();
+    return Object.keys(estado).map((id) => {
+        const st = estado[id];
+        // «Escuchando» es conectado Y con latido reciente: una conexión abierta y muda no cuenta.
+        const escuchando = !!st.conectado && ahora - st.ultimo <= SILENCIO_MAX_MS;
+        return {
+            id, nombre: (st.nvr && st.nvr.name) || null, escuchando,
+            ultimoLatido: st.ultimo ? new Date(st.ultimo).toISOString() : null,
+            desde: st.conectado && st.desde ? new Date(st.desde).toISOString() : null,
+            ultimoEvento: st.ultimoEvento ? new Date(st.ultimoEvento).toISOString() : null,
+            eventos: st.eventos, cortes: st.cortes, motivo: escuchando ? null : (st.motivo || "sin conexión"),
+        };
+    });
 }
 
 module.exports = { start, estadoDeEscucha };

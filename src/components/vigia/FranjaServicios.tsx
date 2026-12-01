@@ -44,6 +44,7 @@ const NOMBRES: Record<string, string> = {
     "geo:api": "omni-geo (direcciones)",
     "rutas:contenedor": "omni-rutas (contenedor)",
     "rutas:api": "omni-rutas (recorridos por la calle)",
+    "dahua:escucha": "Eventos del grabador Dahua",
     "pm2:vision-worker": "Visión (registro y análisis)",
     "pm2:omniaccess-web": "Proceso del sitio",
     "pm2:omniaccess-webhooks": "Proceso de webhooks",

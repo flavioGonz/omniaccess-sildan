@@ -2501,6 +2501,18 @@ const requestHandler = async (req, res) => {
         return;
     }
 
+    // INTERNO: cómo está la escucha de eventos de cada grabador Dahua (lo miran el vigía y la app).
+    // Sólo desde la propia máquina: dice nombres de equipos.
+    if (url === '/internal/dahua-escucha' && req.method === 'GET') {
+        const de = String(req.socket.remoteAddress || "");
+        if (!(de === "127.0.0.1" || de === "::1" || de === "::ffff:127.0.0.1")) { res.writeHead(403); res.end("{}"); return; }
+        let grabadores = [];
+        try { grabadores = require("./dahua-events").estadoDeEscucha(); } catch (e) { grabadores = []; }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ al: new Date().toISOString(), grabadores }));
+        return;
+    }
+
     // INTERNAL: Socket event emitter (called by Next.js onvif-polling)
     if (url === '/internal/emit' && req.method === 'POST') {
         let body = '';

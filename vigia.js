@@ -178,6 +178,31 @@ async function porGps() {
     } catch (e) { return { ok: false, detalle: (e && e.message) || "no contestó" }; }
 }
 
+/*
+ * La escucha de eventos de los grabadores Dahua (dahua-events.js, dentro de los webhooks). El 1/12
+ * se encontró que en SST había estado tres semanas colgada con el proceso «online»: pm2 no dice
+ * si la conexión al grabador sigue viva. Se le pregunta al propio proceso. No hay nada que el
+ * vigía pueda levantar acá —la escucha se reconecta sola, y si el grabador no contesta reiniciar
+ * los webhooks no lo arregla—, así que esta revisión sólo AVISA.
+ */
+async function hayDahua() {
+    try { return (await prisma.device.count({ where: { deviceType: "NVR", brand: "DAHUA" } })) > 0; }
+    catch { return false; }
+}
+async function porDahua() {
+    try {
+        const r = await fetch(`${WEBHOOKS}/internal/dahua-escucha`, { signal: AbortSignal.timeout(5000) });
+        if (!r.ok) return { ok: false, detalle: `los webhooks contestaron HTTP ${r.status}` };
+        const g = ((await r.json()).grabadores) || [];
+        if (!g.length) return { ok: false, detalle: "hay grabadores Dahua cargados y ninguno se está escuchando" };
+        const mudos = g.filter((x) => !x.escuchando);
+        if (mudos.length) return { ok: false, detalle: mudos.map((x) => `${x.nombre || x.id}: ${x.motivo || "sin conexión"}`).join(" · ") };
+        const ultimo = g.map((x) => Date.parse(x.ultimoEvento || "")).filter(Number.isFinite).sort((a, b) => b - a)[0];
+        const hace = ultimo ? Math.round((Date.now() - ultimo) / 60_000) : null;
+        return { ok: true, detalle: `${g.length} ${g.length === 1 ? "grabador" : "grabadores"} escuchando${hace == null ? " · sin eventos desde que arrancó" : ` · último evento hace ${hace} min`}` };
+    } catch (e) { return { ok: false, detalle: (e && e.message) || "no contestó" }; }
+}
+
 async function porBase() {
     try { await prisma.$queryRaw`SELECT 1`; return { ok: true, detalle: "contesta" }; }
     catch (e) { return { ok: false, detalle: e.message }; }
@@ -439,6 +464,7 @@ async function vuelta() {
        proceso que detecta que un rastreador dejó de reportar; si se cae él, se caen todos sin que
        nadie avise. */
     if (await hayGps()) await atender("gps", "el receptor de GPS", porGps, levantarPm2("gps-receiver"));
+    if (await hayDahua()) await atender("dahua:escucha", "la escucha de eventos del grabador Dahua", porDahua, null);
 
     const pausa = await visionEnPausa();
     if (pausa) {
