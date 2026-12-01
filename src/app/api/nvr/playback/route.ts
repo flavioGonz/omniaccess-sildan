@@ -56,7 +56,11 @@ export async function GET(req: NextRequest) {
     // con Content-Length + soporte de rangos. Necesario para que el <video> reproduzca en el
     // WebView de Android (el fMP4 por pipe queda sin reproducir → solo se ve el póster).
     // NVR Dahua sin RTSP publicado: lo grabado sólo se baja entero por HTTP (lib/clip-nvr).
-    if (sp.get("whole") === "1" || await soloHttpDahua(conn)) {
+    // Grabador Dahua con video por P2P (1/12): la grabación se lee de su disco por el canal que él
+    // abrió hacia el centro, más rápido que en tiempo real, y sale al navegador a medida que llega.
+    const { videoPorRegistro } = await import("@/lib/registro-video");
+    const porP2P = String(conn.brand).toUpperCase() === "DAHUA" && !!conn.nvrId && await videoPorRegistro(conn.nvrId, String(conn.ip).startsWith("p2p:"));
+    if (sp.get("whole") === "1" || (!porP2P && await soloHttpDahua(conn))) {
         const os = await import("os");
         const fs = await import("fs");
         const path = await import("path");
@@ -93,7 +97,9 @@ export async function GET(req: NextRequest) {
     const visor = /^[\w-]{6,40}$/.test(sp.get("v") || "") ? sp.get("v")! : null;
     const pedido = ++seriePedidos;
     if (visor) { const ant = DE_VISOR.get(visor); if (ant) { DE_VISOR.delete(visor); ant.cortar(); } }
-    let abierto = await abrirTramo(conn, ch, startMs, dur, { forceTx, cfg, hevcOk });
+    let abierto = porP2P
+        ? await abrirTramoRegistro(conn.nvrId!, ch, t - pre * 1000, dur, { forceTx, cfg, hevcOk })
+        : await abrirTramo(conn, ch, startMs, dur, { forceTx, cfg, hevcOk });
     if ("motivo" in abierto && abierto.motivo === "sdp-cambiado") {
         marcarSdpCambiado(conn.ip, ch);
         abierto = await abrirTramo(conn, ch, startMs, dur, { forceTx, cfg, hevcOk });
@@ -140,6 +146,52 @@ function motivoDe(salida: string): Motivo {
     if (/401 Unauthorized|403 Forbidden/i.test(salida)) return "nvr-credenciales";
     if (/Connection refused|Connection timed out|No route to host|Network is unreachable|timed out/i.test(salida)) return "nvr-no-responde";
     return "nvr-error";
+}
+
+/**
+ * Un tramo de la grabación leído por el canal de registro del grabador (P2P). El servicio entrega el
+ * flujo del equipo (DHAV) tan rápido como dé el enlace y ffmpeg lo reempaqueta a MP4 por partes: si
+ * quien mira reproduce el códec del canal sale tal cual (sin gastar CPU); si no, se convierte a H.264.
+ */
+async function abrirTramoRegistro(nvrId: string, ch: string, desdeMs: number, dur: number, o: { forceTx: boolean; cfg: Awaited<ReturnType<typeof configClips>>; hevcOk: boolean }):
+    Promise<{ stream: ReadableStream<Uint8Array>; cortar: () => void; alTerminar: (f: () => void) => void } | { motivo: Motivo; detalle: string }> {
+    const { grabacionPorRegistro } = await import("@/lib/registro-video");
+    const { Readable } = await import("stream");
+    const ac = new AbortController();
+    const g = await grabacionPorRegistro(nvrId, ch, desdeMs, desdeMs + dur * 1000, ac.signal);
+    if ("motivo" in g) return g;
+    const copia = !o.forceTx && (g.codec === "h264" || (g.codec === "hevc" && o.hevcOk));
+    const partes = ["-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "200000", "-f", "mp4", "pipe:1"];
+    const alto = Math.min(o.cfg.altura || 720, 1080);
+    const args = copia
+        ? ["-v", "error", "-fflags", "+genpts", "-f", "dhav", "-i", "pipe:0", "-an", "-c:v", "copy", ...(g.codec === "hevc" ? ["-tag:v", "hvc1"] : []), ...partes]
+        : ["-v", "error", "-skip_loop_filter", "all", "-threads", "0", "-f", "dhav", "-i", "pipe:0", "-an", "-vf", `scale=-2:${alto}:flags=fast_bilinear`,
+            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "26", "-pix_fmt", "yuv420p", "-g", "40", ...partes];
+    const ff = spawn("ffmpeg", args, { stdio: ["pipe", "pipe", "pipe"] });
+    const entrada = Readable.fromWeb(g.cuerpo as any);
+    entrada.on("error", () => { try { ff.stdin.end(); } catch { } });
+    ff.stdin.on("error", () => { });
+    entrada.pipe(ff.stdin);
+    const matar = () => { try { ac.abort(); } catch { } try { entrada.destroy(); } catch { } try { ff.kill("SIGKILL"); } catch { } };
+    let salida = "";
+    let resolver: (r: "dato" | "fin") => void = () => { };
+    const primero = new Promise<"dato" | "fin" | "tarde">((res) => { resolver = res; setTimeout(() => res("tarde"), PRIMER_DATO_MS); });
+    ff.stderr.on("data", (d: Buffer) => { if (salida.length < 4000) salida += d.toString(); });
+    let ctrl: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const pendientes: Buffer[] = [];
+    let cerrado = false;
+    ff.stdout.on("data", (d: Buffer) => { resolver("dato"); if (ctrl) { try { ctrl.enqueue(d); } catch { } } else pendientes.push(d); });
+    const cerrar = () => { cerrado = true; try { ctrl?.close(); } catch { } };
+    ff.stdout.on("end", cerrar);
+    ff.on("close", () => { resolver("fin"); cerrar(); try { ac.abort(); } catch { } });
+    ff.on("error", () => { resolver("fin"); });
+    const r = await primero;
+    if (r !== "dato") { matar(); return { motivo: r === "tarde" ? "nvr-lento" : "nvr-error", detalle: salida.trim().split("\n").slice(-2).join(" · ").slice(0, 300) || "la grabación del grabador no se pudo leer" }; }
+    const stream = new ReadableStream<Uint8Array>({
+        start(controller) { ctrl = controller; for (const b of pendientes.splice(0)) controller.enqueue(b); if (cerrado) { try { controller.close(); } catch { } } },
+        cancel() { matar(); },
+    });
+    return { stream, cortar: matar, alTerminar: (f) => { if (ff.exitCode != null || ff.signalCode != null) f(); else ff.once("close", f); } };
 }
 
 async function abrirTramo(conn: NvrConn, ch: string, startMs: number, dur: number, o: { forceTx: boolean; cfg: Awaited<ReturnType<typeof configClips>>; hevcOk: boolean }):

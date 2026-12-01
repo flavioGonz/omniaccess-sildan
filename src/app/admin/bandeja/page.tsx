@@ -587,14 +587,14 @@ function VistaVivo({ deviceId, via }: { deviceId: string; via: Via | null }) {
         <>
             <video ref={video} muted playsInline autoPlay className={cn("absolute inset-0 h-full w-full object-contain", estado !== "listo" && "invisible")} />
             {estado === "listo" && <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold"><Circle size={7} className="fill-current tono-mal animate-pulse" /> En vivo</span>}
-            <span className="absolute right-3 top-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold" title={soloP2P ? "Este grabador sólo llama al centro (P2P): no hay una dirección a la que ir a buscar el video." : "OmniAccess va a buscar el video al sitio (RTSP por el grabador)."}>
+            <span className="absolute right-3 top-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold" title={soloP2P ? "El video viaja por el canal que el grabador abrió hacia el centro (P2P), sin llegar al sitio." : "OmniAccess va a buscar el video al sitio (RTSP por el grabador)."}>
                 <RadioTower size={12} /> {soloP2P ? "Vía P2P" : "Vía directa"}{via?.respaldoP2P ? " · P2P de respaldo para eventos" : ""}
             </span>
             {estado === "cargando" && (
                 <div role="status" className="oa-carga-asoma absolute inset-0 grid place-items-center bg-background"><div className="flex flex-col items-center gap-3 text-foreground"><IsotipoAnimado size={56} className="text-[var(--accion)]" titulo="Conectando el vivo" /><span className="text-[11px] font-bold tracking-[0.32em] pl-[0.32em]">OMNIACCESS</span><span className="text-[12.5px] font-medium text-muted-foreground">Conectando el vivo…</span></div></div>
             )}
             {estado === "error" && (
-                <div className="absolute inset-0 grid place-items-center bg-background"><div className="flex max-w-[320px] flex-col items-center gap-2 text-center"><VideoOff size={22} className="text-muted-foreground" /><span className="text-[13px] font-semibold text-foreground">{soloP2P ? "El vivo por P2P todavía no está disponible" : "No llega video de esta cámara"}</span><span className="text-[11.5px] text-muted-foreground">{soloP2P ? "Este grabador sólo llama al centro. Sus eventos y fotos llegan; el video en vivo por ese canal está en desarrollo. " : ""}Puede estar sin señal en el sitio. Mirá la foto del evento o probá con la grabación.</span></div></div>
+                <div className="absolute inset-0 grid place-items-center bg-background"><div className="flex max-w-[320px] flex-col items-center gap-2 text-center"><VideoOff size={22} className="text-muted-foreground" /><span className="text-[13px] font-semibold text-foreground">{soloP2P ? "No llega el vivo por P2P" : "No llega video de esta cámara"}</span><span className="text-[11.5px] text-muted-foreground">{soloP2P ? "El video de este grabador viaja por P2P. " : ""}Puede estar sin señal en el sitio. Mirá la foto del evento o probá con la grabación.</span></div></div>
             )}
         </>
     );

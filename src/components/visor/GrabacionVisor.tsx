@@ -162,11 +162,14 @@ export function GrabacionVisor({ deviceId, camara, instanteMs, marcas = [], matr
         }
         return { antes, despues };
     }, [tramos, tramo]);
+    // Si este navegador reproduce H.265, la grabación se pide tal cual la guardó el grabador: no hay
+    // que convertirla y llega mucho antes. Si después no la puede mostrar, el reintento la pide convertida.
+    const hevc = useMemo(() => { try { return typeof document !== "undefined" && !!document.createElement("video").canPlayType('video/mp4; codecs="hvc1.1.6.L153.B0"'); } catch { return false; } }, []);
     const forzado = forzados.includes(tramo);
     const pedir = canal?.ch != null && !!canal.nvr && tramos !== undefined && (cubierto !== false || forzado);
 
     const url = pedir
-        ? `/api/nvr/playback?ch=${canal!.ch}&t=${Math.floor(tramo)}&nvr=${canal!.nvr}&dur=${DUR_TRAMO_SEG}${tx ? "&tx=1" : ""}&r=${reintento}&v=${visor}`
+        ? `/api/nvr/playback?ch=${canal!.ch}&t=${Math.floor(tramo)}&nvr=${canal!.nvr}&dur=${DUR_TRAMO_SEG}${tx ? "&tx=1" : hevc ? "&hevc=1" : ""}&r=${reintento}&v=${visor}`
         : null;
     /** El video empieza «antes» segundos antes del instante pedido (Ajustes → Video del evento). */
     const inicioTramo = tramo - ventana.antes * 1000;

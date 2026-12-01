@@ -258,10 +258,25 @@ async function cortarPorHttpDahua(conn: NvrConn, ch: string, startMs: number, du
     try { for (const f of fs.readdirSync(DIR_CLIPS_DAHUA)) { const pth = `${DIR_CLIPS_DAHUA}/${f}`; if (Date.now() - fs.statSync(pth).mtimeMs > VIGENCIA_CLIP_MS) fs.unlinkSync(pth); } } catch { }
     const tmp = `${destino}.dav`;
     try {
-        const dav: ArrayBuffer = await authenticatedRequest("GET", `/cgi-bin/loadfile.cgi?action=startLoad&channel=${ch}&startTime=${q(local(startMs))}&endTime=${q(local(startMs + durSeg * 1000))}`,
-            { ip: conn.ip, username: conn.user, password: conn.pass, authType: "DIGEST" } as any, { responseType: "arraybuffer", timeout: Math.max(30000, topeMs) });
-        if (!dav || (dav as any).byteLength < 2000) return false;
-        fs.writeFileSync(tmp, Buffer.from(dav));
+        // Por P2P si el grabador lo tiene (1/12): se lee de su disco por el canal que él abrió, sin llegar
+        // al sitio. `startMs` ya viene corrido a la hora del grabador y el servicio de registro hace su
+        // propia cuenta: se le pasa el instante sin correr.
+        let listo = false;
+        const { videoPorRegistro, grabacionPorRegistro } = await import("@/lib/registro-video");
+        const soloP2P = String(conn.ip).startsWith("p2p:");
+        if (conn.nvrId && await videoPorRegistro(conn.nvrId, soloP2P)) {
+            const { relojDelGrabador } = await import("@/lib/reloj-grabador");
+            const nuestro = startMs - (await relojDelGrabador(conn.nvrId).catch(() => 0)) * 1000;
+            const g = await grabacionPorRegistro(conn.nvrId, ch, nuestro, nuestro + durSeg * 1000, AbortSignal.timeout(Math.max(30000, topeMs)));
+            if ("cuerpo" in g) { const b = Buffer.from(await new Response(g.cuerpo).arrayBuffer()); if (b.length >= 2000) { fs.writeFileSync(tmp, b); listo = true; } }
+        }
+        if (!listo) {
+            if (soloP2P) return false;
+            const dav: ArrayBuffer = await authenticatedRequest("GET", `/cgi-bin/loadfile.cgi?action=startLoad&channel=${ch}&startTime=${q(local(startMs))}&endTime=${q(local(startMs + durSeg * 1000))}`,
+                { ip: conn.ip, username: conn.user, password: conn.pass, authType: "DIGEST" } as any, { responseType: "arraybuffer", timeout: Math.max(30000, topeMs) });
+            if (!dav || (dav as any).byteLength < 2000) return false;
+            fs.writeFileSync(tmp, Buffer.from(dav));
+        }
         const rapido = ["-skip_loop_filter", "all", "-threads", "0"];
         const x264 = ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", String(CRF_POR_CALIDAD[cfg.calidad]), "-threads", "0"];
         let args: string[];
@@ -272,7 +287,7 @@ async function cortarPorHttpDahua(conn: NvrConn, ch: string, startMs: number, du
                 `[1:v]scale=${logoAncho}:-1[m];[0:v]scale=-2:${alto}:flags=fast_bilinear,format=yuv420p[v];[v][m]overlay=x=W-w-${margen}:y=H-h-${margen},format=yuv420p`,
                 "-an", ...x264, "-movflags", "+faststart", "-y", cache];
         } else if (o.hevcOk) {
-            args = ["-i", tmp, "-t", String(durSeg), "-an", "-c:v", "copy", "-tag:v", "hvc1", "-movflags", "+faststart", "-y", cache];
+            args = ["-f", "dhav", "-i", tmp, "-t", String(durSeg), "-an", "-c:v", "copy", "-tag:v", "hvc1", "-movflags", "+faststart", "-y", cache];
         } else {
             args = [...rapido, "-i", tmp, "-t", String(durSeg), "-an", "-vf", `scale=-2:${alto}:flags=fast_bilinear`, ...x264, "-movflags", "+faststart", "-y", cache];
         }

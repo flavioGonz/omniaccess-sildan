@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
  */
 type Grabador = { id: string; nombre: string; idRegistro: string; sugerido: string; conectado: boolean; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; suscrito: boolean; rechazo: boolean };
 type Datos = {
-    ajuste: { activo: boolean; puerto: number; equipos: Record<string, string> }; host: string;
+    ajuste: { activo: boolean; puerto: number; equipos: Record<string, string>; video: boolean }; host: string;
     servicio: { corre: boolean; escuchando: boolean; puerto: number | null; error: string | null; subidas: number };
     grabadores: Grabador[]; desconocidos: { id: string; ip: string; visto: string }[];
     seguridad?: { rechazadas: number; bloqueadas: { ip: string; hasta: string }[] };
@@ -27,23 +27,23 @@ type Datos = {
 export function RegistroDahua() {
     const [datos, setDatos] = useState<Datos | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const [f, setF] = useState<{ activo: boolean; puerto: string; equipos: Record<string, string> } | null>(null);
+    const [f, setF] = useState<{ activo: boolean; puerto: string; equipos: Record<string, string>; video: boolean } | null>(null);
     const [guardando, setGuardando] = useState(false);
     const [aviso, setAviso] = useState<{ texto: string; mal?: boolean } | null>(null);
 
     const traer = useCallback((conForm = false) => fetch("/api/dahua/registro", { cache: "no-store" })
         .then(async (r) => { const j = await r.json().catch(() => null); if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`); return j as Datos; })
-        .then((j) => { setDatos(j); setError(null); if (conForm) setF({ activo: j.ajuste.activo, puerto: String(j.ajuste.puerto), equipos: Object.fromEntries(j.grabadores.map((g) => [g.id, g.idRegistro])) }); })
+        .then((j) => { setDatos(j); setError(null); if (conForm) setF({ activo: j.ajuste.activo, video: !!j.ajuste.video, puerto: String(j.ajuste.puerto), equipos: Object.fromEntries(j.grabadores.map((g) => [g.id, g.idRegistro])) }); })
         .catch((e) => setError(e?.message || "No se pudo leer el registro automático.")), []);
     useEffect(() => { void traer(true); const iv = setInterval(() => { void traer(); }, 10_000); return () => clearInterval(iv); }, [traer]);
 
     if (!datos || !f) return error ? <ErrorEstado mensaje={error} alReintentar={() => void traer(true)} /> : <Cargando texto="Leyendo el registro automático…" />;
 
-    const cambiado = f.activo !== datos.ajuste.activo || f.puerto !== String(datos.ajuste.puerto) || datos.grabadores.some((g) => (f.equipos[g.id] || "") !== g.idRegistro);
+    const cambiado = f.activo !== datos.ajuste.activo || f.video !== !!datos.ajuste.video || f.puerto !== String(datos.ajuste.puerto) || datos.grabadores.some((g) => (f.equipos[g.id] || "") !== g.idRegistro);
     const guardar = async () => {
         setGuardando(true); setAviso(null);
         try {
-            const r = await fetch("/api/dahua/registro", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ activo: f.activo, puerto: Number(f.puerto), equipos: f.equipos }) });
+            const r = await fetch("/api/dahua/registro", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ activo: f.activo, video: f.video, puerto: Number(f.puerto), equipos: f.equipos }) });
             const j = await r.json().catch(() => null);
             if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
             const cambioPuerto = f.puerto !== String(datos.ajuste.puerto);
@@ -63,7 +63,7 @@ export function RegistroDahua() {
         <div className="space-y-4">
             <p className="text-[12.5px] text-muted-foreground leading-snug">
                 El grabador llama al centro y por esa conexión llegan sus eventos y se le lee y escribe la configuración. En el sitio no hay que abrir puertos ni armar una VPN.
-                El video (vivo y grabación) todavía no viaja por acá: sigue necesitando llegar al grabador.
+                Con «Video por P2P», el vivo y la grabación viajan por ahí también.
             </p>
 
             <div className="flex items-center gap-3">
@@ -71,6 +71,13 @@ export function RegistroDahua() {
                 <span className="text-[13px] font-semibold">Recibir registros</span>
                 <Chip tono={estado.tono} className="ml-auto">{estado.texto}</Chip>
                 <button type="button" onClick={() => void traer()} title="Actualizar" className="w-7 h-7 rounded-md grid place-items-center text-muted-foreground hover:text-foreground hover:bg-muted"><RefreshCw size={13} /></button>
+            </div>
+            <div className="flex items-start gap-3">
+                <Switch checked={f.video} disabled={!f.activo} onCheckedChange={(v) => setF({ ...f, video: v })} aria-label="Video por P2P" className="mt-0.5" />
+                <div className="min-w-0">
+                    <span className="block text-[13px] font-semibold">Video por P2P</span>
+                    <span className="block text-[12px] text-muted-foreground leading-snug">El vivo y la grabación de los grabadores conectados van por el canal que ellos abren, sin llegar al sitio. Apagado, el video va como siempre y P2P queda para eventos. Un grabador que sólo existe por P2P lo usa igual.</span>
+                </div>
             </div>
             {s.error && <p role="alert" className="chip-mal rounded-md px-2.5 py-1.5 text-[12px]">{s.error}</p>}
             {!s.corre && <p role="alert" className="chip-mal rounded-md px-2.5 py-1.5 text-[12px]">El servicio «dahua-registro» no contesta en el servidor. Los eventos siguen llegando por la escucha de siempre.</p>}

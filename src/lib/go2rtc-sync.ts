@@ -292,6 +292,18 @@ export async function syncLprStream(dev: Dev): Promise<void> {
                 if (entry && entry.ch) {
                     const nvr = await resolveNvrById(entry.nvrId);
                     if (nvr) {
+                        // Video por P2P (1/12): el grabador Dahua manda el vivo por las conexiones que él
+                        // mismo abre hacia el centro. go2rtc lo lee crudo del servicio de registro, sin
+                        // ffmpeg y sin llegar al sitio. Vale si «Video por P2P» está prendido, o si el
+                        // grabador sólo existe por P2P.
+                        if (entry.nvrId && String(nvr.brand).toUpperCase() === "DAHUA") {
+                            const { videoPorRegistro, vivoPorRegistro } = await import("@/lib/registro-video");
+                            if (await videoPorRegistro(entry.nvrId, String(nvr.ip).startsWith("p2p:"))) {
+                                console.log(`[go2rtc-sync] ${dev.ip} vivo por P2P (canal ${entry.ch} del grabador)`);
+                                await writeStreams(name, nameHd, vivoPorRegistro(entry.nvrId, entry.ch, false), vivoPorRegistro(entry.nvrId, entry.ch, true));
+                                return;
+                            }
+                        }
                         // VIVO SD: directo a la cámara si su RTSP responde (menos latencia + descarga al NVR);
                         //          si no responde (cámara aislada detrás del NVR), cae al NVR.
                         // VIVO HD: siempre por el NVR (el main es H265 y se transcodifica igual).
@@ -347,6 +359,12 @@ export async function registrarCanalNvr(nvrId: string, ch: number): Promise<stri
             clearTimeout(t);
         } catch { }
     };
+    const { videoPorRegistro, vivoPorRegistro } = await import("@/lib/registro-video");
+    if (String(nvr.brand).toUpperCase() === "DAHUA" && await videoPorRegistro(nvrId, String(nvr.ip).startsWith("p2p:"))) {
+        await put(name, vivoPorRegistro(nvrId, ch, false));
+        await put(`${name}_hd`, vivoPorRegistro(nvrId, ch, true));
+        return id;
+    }
     await put(name, rtspViaNvr(nvr as any, ch, false));
     await put(`${name}_hd`, rtspViaNvr(nvr as any, ch, true));
     return id;

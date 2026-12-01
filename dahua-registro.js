@@ -694,6 +694,28 @@ http.createServer((q, r) => {
             .catch((e) => { if (!cabeza) fin(503, { error: e.message }); cerrado = true; });
         return;
     }
+    // Qué tiene grabado un canal entre dos instantes: GET /tramos/<grabador>/<canal>?desde=<ms>&hasta=<ms> → { tramos: [[desdeMs, hastaMs]] }
+    const mt = q.method === "GET" && /^\/tramos\/([\w-]+)\/(\d+)\?desde=(\d+)&hasta=(\d+)$/.exec(q.url);
+    if (mt) {
+        const c = canales.get(mt[1]);
+        if (!c || !c.desde || c.s.destroyed) return fin(503, { error: "Ese grabador no tiene el canal abierto." });
+        (async () => {
+            const b = await c.llamar("mediaFileFind.factory.create"); const buscador = b && b.result; if (!buscador) throw new Error("el equipo no deja buscar grabaciones");
+            const tramos = [];
+            try {
+                const ok = await c.llamar("mediaFileFind.findFile", { condition: { Channel: Number(mt[2]) - 1, StartTime: await horaDelEquipo(c, Number(mt[3])), EndTime: await horaDelEquipo(c, Number(mt[4])), Types: ["dav"], Flags: ["*"], Events: ["*"] } }, buscador);
+                const aMs = (t) => Date.parse(String(t).replace(" ", "T") + "Z") - c.desfase.ms;
+                for (let vuelta = 0; ok.result && vuelta < 20; vuelta++) {
+                    const r = await c.llamar("mediaFileFind.findNextFile", { count: 100 }, buscador); const infos = (r.params && r.params.infos) || [];
+                    for (const i of infos) if (!/extra/i.test(i.VideoStream || "") && i.StartTime && i.EndTime) tramos.push([aMs(i.StartTime), aMs(i.EndTime)]);
+                    if (infos.length < 100) break;
+                }
+            } finally { c.llamar("mediaFileFind.destroy", null, buscador); }
+            tramos.sort((x, y) => x[0] - y[0]);
+            fin(200, { tramos });
+        })().catch((e) => fin(503, { error: e.message }));
+        return;
+    }
     // La grabación de un canal, de corrido: GET /grabacion/<grabador>/<canal>?desde=<ms>&hasta=<ms>. Sale DHAV.
     const mg = q.method === "GET" && /^\/grabacion\/([\w-]+)\/(\d+)\?desde=(\d+)&hasta=(\d+)$/.exec(q.url);
     if (mg) {
@@ -701,7 +723,12 @@ http.createServer((q, r) => {
         if (!c || !c.desde || c.s.destroyed) return fin(503, { error: "Ese grabador no tiene el canal abierto." });
         let cabeza = false, vivo = true; q.on("close", () => { vivo = false; }); r.on("close", () => { vivo = false; });
         grabacionSeguida(c, Number(mg[2]), Number(mg[3]), Number(mg[4]), async (b) => {
-            if (!cabeza) { cabeza = true; r.writeHead(200, { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" }); }
+            if (!cabeza) {
+                // El códec va en la cabecera (se mira el primer cuadro): quien arma el MP4 sabe si puede pasarlo tal cual.
+                cabeza = true; const i = b.indexOf(Buffer.from([0, 0, 0, 1])); const n = i >= 0 && i < 400 ? b[i + 4] : -1;
+                const codec = n < 0 ? "" : ((n >> 1) & 0x3f) >= 32 && ((n >> 1) & 0x3f) <= 34 ? "hevc" : (n & 0x1f) === 7 || (n & 0x1f) === 9 ? "h264" : "";
+                r.writeHead(200, { "Content-Type": "application/octet-stream", "Cache-Control": "no-store", "X-Codec": codec });
+            }
             if (!r.write(b) && vivo) await new Promise((ok) => { const f = () => { r.off("drain", f); r.off("close", f); ok(); }; r.once("drain", f); r.once("close", f); });
         }, () => vivo).then(() => { try { r.end(); } catch { } })
             .catch((e) => { if (!cabeza) fin(e.sinGrabacion ? 404 : 503, { error: e.message }); else { try { r.end(); } catch { } } });

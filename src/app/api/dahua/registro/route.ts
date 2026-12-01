@@ -15,13 +15,13 @@ const PUERTO_DEFECTO = 7000;
  *  GET  → el ajuste, cómo está el servicio y los grabadores Dahua con su ID de registro.
  *  POST { activo, puerto, equipos: { <deviceId>: <ID> } } → guarda; el servicio lo toma solo.
  */
-type Ajuste = { activo: boolean; puerto: number; equipos: Record<string, string> };
+type Ajuste = { activo: boolean; puerto: number; equipos: Record<string, string>; video: boolean };
 
 async function leer(): Promise<Ajuste> {
     const fila = await prisma.setting.findUnique({ where: { key: CLAVE } }).catch(() => null);
     let j: any = {}; try { j = fila ? JSON.parse(fila.value) : {}; } catch { j = {}; }
     const puerto = Number(j.puerto);
-    return { activo: !!j.activo, puerto: puerto >= 1024 && puerto <= 65535 ? puerto : PUERTO_DEFECTO, equipos: j.equipos && typeof j.equipos === "object" ? j.equipos : {} };
+    return { activo: !!j.activo, puerto: puerto >= 1024 && puerto <= 65535 ? puerto : PUERTO_DEFECTO, equipos: j.equipos && typeof j.equipos === "object" ? j.equipos : {}, video: j.video === true };
 }
 async function servicio(ruta = "/estado", metodo = "GET") {
     try { const r = await fetch(`${CONTROL}${ruta}`, { method: metodo, cache: "no-store", signal: AbortSignal.timeout(4000) }); return r.ok ? await r.json() : null; } catch { return null; }
@@ -46,12 +46,27 @@ export async function GET(req: NextRequest) {
         ajuste, host, servicio: estado ? { corre: true, escuchando: !!estado.escuchando, puerto: estado.puerto, error: estado.error || null, subidas: estado.subidas?.total || 0 } : { corre: false, escuchando: false, puerto: null, error: null, subidas: 0 },
         grabadores: grabadores.map((g) => { const v = vivos.get(g.id); return { id: g.id, nombre: g.name, idRegistro: ajuste.equipos[g.id] || "", sugerido: idSugerido(g.id), conectado: !!v?.conectado, ip: v?.ip || null, desde: v?.desde || null, eventos: v?.eventos || 0, ultimoEvento: v?.ultimoEvento || null, suscrito: !!v?.suscrito, rechazo: !!v?.rechazo,
             // El último contacto: el del canal si el servicio lo tiene; si no, el que quedó en la ficha del equipo.
-            ultimoContacto: v?.ultimoContacto || (ajuste.equipos[g.id] && g.lastOnlinePush ? g.lastOnlinePush.toISOString() : null), cortes: v?.cortes || 0,
+            ultimoContacto: v?.ultimoContacto || (ajuste.equipos[g.id] && g.lastOnlinePush ? g.lastOnlinePush.toISOString() : null), cortes: v?.cortes || 0, paraVideo: v?.paraVideo || 0,
             soloP2P: String(g.ip || "").startsWith("p2p:"), cliente: clienteDe.get(g.id) || null }; }),
         clientes: clientes.map((c) => ({ id: c.id, nombre: c.nombre })),
         desconocidos: estado?.desconocidos || [],
         seguridad: { rechazadas: estado?.seguridad?.rechazadas || 0, bloqueadas: estado?.seguridad?.bloqueadas || [] },
     }, { headers: SIN_CACHE });
+}
+
+/** Vuelve a registrar en go2rtc el vivo de las cámaras de esos grabadores, por el camino que toque ahora. */
+async function rearmarVivos(nvrIds: string[]) {
+    try {
+        const { getChannelMap } = await import("@/lib/nvr-resolve");
+        const { syncLprStream } = await import("@/lib/go2rtc-sync");
+        const mapa = await getChannelMap();
+        const ips = Object.keys(mapa).filter((ip) => mapa[ip].nvrId && nvrIds.includes(mapa[ip].nvrId!));
+        if (!ips.length) return;
+        await new Promise((ok) => setTimeout(ok, 4500)); // que venza lo recordado del ajuste anterior
+        const camaras = await prisma.device.findMany({ where: { ip: { in: ips } } });
+        for (const c of camaras) await syncLprStream(c as any).catch(() => { });
+        console.log(`[dahua-registro] vivo rearmado en ${camaras.length} cámaras`);
+    } catch (e) { console.error("[dahua-registro] rearmar vivos:", (e as any)?.message); }
 }
 
 export async function POST(req: NextRequest) {
@@ -73,8 +88,13 @@ export async function POST(req: NextRequest) {
         if (usados.has(id)) return NextResponse.json({ error: `El ID «${id}» está repetido: cada grabador necesita el suyo.` }, { status: 400 });
         usados.add(id); equipos[deviceId] = id;
     }
-    const valor = JSON.stringify({ activo: !!b?.activo, puerto, equipos });
+    const antes = await leer();
+    const video = typeof b?.video === "boolean" ? b.video : antes.video;
+    const valor = JSON.stringify({ activo: !!b?.activo, puerto, equipos, video });
     await prisma.setting.upsert({ where: { key: CLAVE }, update: { value: valor }, create: { key: CLAVE, value: valor } });
     await servicio("/releer", "POST"); // que lo tome ya, sin esperar su relectura
+    // Cambió por dónde va el video: el vivo de cada cámara de esos grabadores se vuelve a armar (en
+    // segundo plano: son varias y cada una prueba su camino).
+    if (video !== antes.video || !!b?.activo !== antes.activo) void rearmarVivos(Object.keys({ ...antes.equipos, ...equipos }));
     return NextResponse.json({ ok: true });
 }

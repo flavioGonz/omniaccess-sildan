@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
         deviceId = d.id;
     }
     equipos[deviceId] = idRegistro;
-    const valor = JSON.stringify({ activo: aj.activo !== false, puerto: Number(aj.puerto) >= 1024 ? Number(aj.puerto) : 7000, equipos });
+    const valor = JSON.stringify({ activo: aj.activo !== false, puerto: Number(aj.puerto) >= 1024 ? Number(aj.puerto) : 7000, equipos, video: aj.video === true });
     await prisma.setting.upsert({ where: { key: CLAVE }, update: { value: valor }, create: { key: CLAVE, value: valor } });
     await fetch(`${CONTROL}/releer`, { method: "POST", signal: AbortSignal.timeout(4000) }).catch(() => null);
     // El cliente de Intrusión, en el mismo paso: uno que ya existe, o uno nuevo con ese nombre.

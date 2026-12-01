@@ -39,13 +39,14 @@ export async function GET(req: NextRequest) {
             getChannelMap().catch(() => ({} as Record<string, { nvrId: string | null; ch: number }>)),
             prisma.setting.findUnique({ where: { key: "DAHUA_REGISTRO" } }).catch(() => null),
         ]);
-        let conId: Record<string, string> = {}; try { conId = (registro ? JSON.parse(registro.value)?.equipos : null) || {}; } catch { conId = {}; }
+        let conId: Record<string, string> = {}, videoP2P = false; try { const j = registro ? JSON.parse(registro.value) : null; conId = (j?.activo && j?.equipos) || {}; videoP2P = j?.activo === true && j?.video === true; } catch { conId = {}; }
         const ipDe = new Map(equipos.map((e) => [e.id, String(e.ip || "")]));
         const vias: Record<string, { via: "directo" | "p2p"; respaldoP2P: boolean }> = {};
         for (const e of equipos) {
             const nvrId = e.deviceType === "NVR" ? e.id : (canales[e.ip]?.nvrId || null);
             const soloP2P = String(e.ip || "").startsWith("p2p:") || (!!nvrId && (ipDe.get(nvrId) || "").startsWith("p2p:"));
-            vias[e.id] = { via: soloP2P ? "p2p" : "directo", respaldoP2P: !soloP2P && !!nvrId && !!conId[nvrId] };
+            const porP2P = soloP2P || (videoP2P && !!nvrId && !!conId[nvrId]);
+            vias[e.id] = { via: porP2P ? "p2p" : "directo", respaldoP2P: !porP2P && !!nvrId && !!conId[nvrId] };
         }
         return NextResponse.json({ horas: h, eventos, clientes, vias, ahora: new Date().toISOString() }, { headers: SIN_CACHE });
     } catch (e: any) {
