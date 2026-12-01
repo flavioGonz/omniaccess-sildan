@@ -134,6 +134,17 @@ function alConectar(s) {
         if (canal) canal.suscrito = !!r.result;
         if (!r.result) dice(`${canal ? canal.nombre : de}: no aceptó la suscripción a eventos`);
     }
+    /**
+     * La suscripción a las FOTOS de los eventos (el servicio de capturas del equipo). Va en el código
+     * y se pide en cada conexión: hecha a mano se perdía con cada reinicio (1/12). Lo que mande
+     * llega como aviso con la imagen pegada (alAviso).
+     */
+    async function suscribirFotos() {
+        const o = await llamar("snapManager.factory.instance", { channel: 0 });
+        if (!o || !o.result) { if (canal) canal.fotos = false; return; }
+        const r = await llamar("snapManager.attachFileProc", { proc: 1, filter: { Events: ["*"] }, format: "jpeg" }, o.result);
+        if (canal) { canal.fotos = !!r.result; if (r.result && !canal.fotosDicho) { canal.fotosDicho = true; dice(`${canal.nombre}: suscripto a las fotos de los eventos`); } }
+    }
 
     async function alRegistro(idRegistro) {
         const deviceId = grabadorDe(idRegistro);
@@ -170,6 +181,7 @@ function alConectar(s) {
             sesion = h.readUInt32LE(16); paso = "vivo"; canal.entrando = false; canal.desde = Date.now(); frenos.delete(canal.deviceId);
             dice(`${canal.nombre}: canal abierto desde ${canal.ip} (ID ${canal.idRegistro})`);
             suscribir().catch(() => { });
+            suscribirFotos().catch(() => { });
             const latido = setInterval(() => {
                 if (s.destroyed) return clearInterval(latido);
                 if (Date.now() - canal.ultimo > SILENCIO_MAX_MS) { dice(`${canal.nombre}: sin respuesta, se corta para que reconecte`); return s.destroy(); }
@@ -177,6 +189,7 @@ function alConectar(s) {
                 anotarContacto(canal.deviceId);
                 // La suscripción que no entró se vuelve a pedir; y el último contacto queda en la ficha del equipo.
                 if (!canal.suscrito) suscribir().catch(() => { });
+                if (!canal.fotos) suscribirFotos().catch(() => { });
                 if (!canal.guardado || Date.now() - canal.guardado > 60_000) { canal.guardado = Date.now(); prisma.device.updateMany({ where: { id: canal.deviceId }, data: { lastOnlinePush: new Date() } }).catch(() => { }); }
             }, LATIDO_MS);
             latido.unref();
@@ -349,7 +362,7 @@ function estado() {
                 deviceId, idRegistro, conectado: vivo, ip: c ? c.ip : null, desde: vivo ? new Date(c.desde).toISOString() : null,
                 ultimoContacto: vivo ? new Date(c.ultimo).toISOString() : (historial.get(deviceId) && historial.get(deviceId).ultimo ? new Date(historial.get(deviceId).ultimo).toISOString() : null),
                 cortes: (historial.get(deviceId) || { cortes: 0 }).cortes,
-                suscrito: vivo ? c.suscrito : false, eventos: c ? c.eventos : 0, ultimoEvento: c && c.ultimoEvento ? new Date(c.ultimoEvento).toISOString() : null,
+                suscrito: vivo ? c.suscrito : false, fotos: vivo ? !!c.fotos : false, eventos: c ? c.eventos : 0, ultimoEvento: c && c.ultimoEvento ? new Date(c.ultimoEvento).toISOString() : null,
                 rechazo: frenos.has(deviceId),
             };
         }),
