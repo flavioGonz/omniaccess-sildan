@@ -7,6 +7,10 @@ import { ventanaAlerta } from "@/lib/clip-instante";
 import { MARGEN_GRABACION_SEG } from "@/lib/clips";
 import { leerChapa, tipoDeChapa } from "@/lib/categoria-chapa";
 
+/** Cuánto dura, como mínimo, el silencio de una cámara después de avisar: lo que el bot llama un episodio. */
+const EPISODIO_SEG = 90;
+const ultimoPorCamara: Map<string, number> = ((globalThis as any).__oaAvisoPorCamara ||= new Map<string, number>());
+
 /**
  * Motor de reglas de notificación, compartido por los tres modos.
  *
