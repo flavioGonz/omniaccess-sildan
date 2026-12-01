@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { SIN_REINICIO, desdeCuando, diaYNoche, leerReinicio, pct, peoresHoras, sugerencias, type Hora, type ReinicioTasa, type Sugerencia } from "@/lib/tasa-lectura";
+import { SIN_REINICIO, desdeCuando, diaYNoche, intentosDeRafagas, leerReinicio, pct, peoresHoras, sugerencias, type Hora, type ReinicioTasa, type Sugerencia } from "@/lib/tasa-lectura";
 
 /**
  * Medir la tasa de lectura de cada cámara (26/11): la pantalla y el Excel salen de acá.
@@ -8,9 +8,11 @@ import { SIN_REINICIO, desdeCuando, diaYNoche, leerReinicio, pct, peoresHoras, s
  *  · Accesos — las LPR de barrera (entrada y salida): capturas del ANPR, leídas vs. NO_LEIDA. Se suma
  *    cuántas de las que la cámara no leyó leyó después OmniVision: es la mejor pista de un ANPR mal
  *    ajustado.
- *  · Interiores — lo que lee OmniVision (la pasarela: ráfagas vs. ráfagas con lectura, con lo que
- *    explica una tasa baja: escena, zona, cuota, reconexiones) y las LPR de sentido Interior que leen
- *    con su propio ANPR.
+ *  · Interiores — lo que lee OmniVision (la pasarela) y las LPR de sentido Interior que leen con su
+ *    propio ANPR. En la pasarela el intento es la ráfaga que tenía una chapa nueva para leer (1/12,
+ *    `intentosDeRafagas`): las que no tenían ninguna a la vista y las que sólo releyeron un
+ *    estacionado se muestran aparte y no bajan la tasa. Va con lo que explica una tasa baja: escena,
+ *    cuota, reconexiones.
  * Una cámara puede aparecer dos veces (ANPR y OmniVision): son dos mediciones distintas.
  */
 export type CamaraTasa = {
@@ -18,6 +20,9 @@ export type CamaraTasa = {
     total: number; read: number; unread: number; ratePct: number | null;
     horas: Hora[]; peores: Hora[]; dia: number | null; noche: number | null;
     recuperadas?: number; fueraDeLinea?: number; frenados?: number; descartes?: number; minutosEscenaPct?: number | null; reconexiones?: number;
+    /** OmniVision: todas las ráfagas abiertas y en qué terminaron. `sinDesglose` son las anteriores al
+     *  1/12, que no guardaron la clase y se cuentan como antes (lecturas sobre ráfagas abiertas). */
+    rafagas?: number; vacias?: number; releidas?: number; utiles?: number; fallidas?: number; sinDesglose?: number;
     lecturasUnicas?: number; ultima: string | null; sugerencias: Sugerencia[];
     /** Si un reinicio recorta lo que se cuenta de esta cámara: desde cuándo (ISO) y si es el suyo o el de todas. */
     reinicio?: string | null; reinicioPropio?: boolean;
@@ -104,10 +109,16 @@ export async function medirTasas(days: number, { todo = false }: { /** Contar ta
     }
 
     // ── OmniVision (la pasarela), por cámara y por hora ──
-    const ov: { deviceId: string; name: string | null; direction: string | null; hr: number; disparos: number; lecturas: number; descartes: number; fuera: number; frenados: number; reconexiones: number; minutos: number; escena: number; ultima: Date | null }[] = await prisma.$queryRaw`
+    const ov: { deviceId: string; name: string | null; direction: string | null; hr: number; disparos: number; descartes: number; fuera: number; frenados: number; reconexiones: number; minutos: number; escena: number; ultima: Date | null; utiles: number; fallidas: number; vacias: number; releidas: number; viejas: number; viejasLeidas: number }[] = await prisma.$queryRaw`
         SELECT m."deviceId" AS "deviceId", COALESCE(d."name", MAX(m."nombre")) AS name, d."direction"::text AS direction,
                EXTRACT(HOUR FROM ((m."momento" AT TIME ZONE 'UTC') AT TIME ZONE 'America/Montevideo'))::int AS hr,
-               SUM(m."disparos")::int AS disparos, SUM(m."lecturas")::int AS lecturas, SUM(m."descartes")::int AS descartes,
+               SUM(m."disparos")::int AS disparos, SUM(m."descartes")::int AS descartes,
+               -- En qué terminó cada ráfaga (1/12). Las filas anteriores no lo tienen (NULL): van aparte,
+               -- con sus ráfagas abiertas y sus lecturas, para contarlas como se contaba.
+               COALESCE(SUM(m."utiles"), 0)::int AS utiles, COALESCE(SUM(m."fallidas"), 0)::int AS fallidas,
+               COALESCE(SUM(m."vacias"), 0)::int AS vacias, COALESCE(SUM(m."releidas"), 0)::int AS releidas,
+               COALESCE(SUM(m."disparos") FILTER (WHERE m."utiles" IS NULL), 0)::int AS viejas,
+               COALESCE(SUM(m."lecturas") FILTER (WHERE m."utiles" IS NULL), 0)::int AS "viejasLeidas",
                SUM(m."fueraDeLinea")::int AS fuera, SUM(m."frenados")::int AS frenados, SUM(m."reconexiones")::int AS reconexiones,
                COUNT(*)::int AS minutos, COUNT(*) FILTER (WHERE m."modo" = 'escena')::int AS escena,
                MAX(m."momento") FILTER (WHERE m."lecturas" > 0) AS ultima
@@ -126,10 +137,12 @@ export async function medirTasas(days: number, { todo = false }: { /** Contar ta
     for (const r of ov) {
         const k = `ov:${r.deviceId}`;
         let c = porCam.get(k);
-        if (!c) { c = { deviceId: r.deviceId, name: r.name || "Cámara borrada", metodo: "omnivision", direction: r.direction, total: 0, read: 0, unread: 0, ratePct: null, horas: vacias(), peores: [], dia: null, noche: null, ultima: null, sugerencias: [], fueraDeLinea: 0, frenados: 0, descartes: 0, reconexiones: 0, lecturasUnicas: unPor.get(r.deviceId) || 0, _ultima: null }; porCam.set(k, c); }
-        c.total += Number(r.disparos); c.read += Number(r.lecturas);
+        if (!c) { c = { deviceId: r.deviceId, name: r.name || "Cámara borrada", metodo: "omnivision", direction: r.direction, total: 0, read: 0, unread: 0, ratePct: null, horas: vacias(), peores: [], dia: null, noche: null, ultima: null, sugerencias: [], fueraDeLinea: 0, frenados: 0, descartes: 0, reconexiones: 0, rafagas: 0, vacias: 0, releidas: 0, utiles: 0, fallidas: 0, sinDesglose: 0, lecturasUnicas: unPor.get(r.deviceId) || 0, _ultima: null }; porCam.set(k, c); }
+        const it = intentosDeRafagas({ utiles: Number(r.utiles), fallidas: Number(r.fallidas), viejas: Number(r.viejas), viejasLeidas: Number(r.viejasLeidas) });
+        c.total += it.total; c.read += it.read;
+        c.rafagas! += Number(r.disparos); c.vacias! += Number(r.vacias); c.releidas! += Number(r.releidas); c.utiles! += Number(r.utiles); c.fallidas! += Number(r.fallidas); c.sinDesglose! += Number(r.viejas);
         c.descartes! += Number(r.descartes); c.fueraDeLinea! += Number(r.fuera); c.frenados! += Number(r.frenados); c.reconexiones! += Number(r.reconexiones);
-        c.horas[Number(r.hr)].total += Number(r.disparos); c.horas[Number(r.hr)].read += Number(r.lecturas);
+        c.horas[Number(r.hr)].total += it.total; c.horas[Number(r.hr)].read += it.read;
         const m = minutos.get(k) || { tot: 0, escena: 0 }; m.tot += Number(r.minutos); m.escena += Number(r.escena); minutos.set(k, m);
         if (r.ultima && (!c._ultima || r.ultima > c._ultima)) c._ultima = r.ultima;
     }

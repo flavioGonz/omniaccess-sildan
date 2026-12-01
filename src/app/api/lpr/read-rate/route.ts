@@ -26,6 +26,19 @@
  * de la línea del calibrador. No son un fallo del lector: son una decisión del operador.
  * Meterlas en el denominador hundiría la tasa de una cámara bien calibrada, que es
  * exactamente al revés de lo que el panel tiene que decir. Se informan aparte.
+ *
+ * (1/12: ese contador quedó en cero desde que una lectura fuera de la zona abre una estadía
+ * tentativa en vez de tirarse — 0 en 34.217 filas de 30 días. La idea sigue, con otra forma:)
+ *
+ * ## La ráfaga que no tenía nada que leer (1/12)
+ *
+ * La ráfaga se abre cuando la cámara avisa, haya o no una matrícula. Medido el 30/11: de 128
+ * ráfagas por aviso, 40 no tenían ninguna chapa a la vista y 26 sólo releyeron un auto
+ * estacionado. Contarlas como falla daba 27 %; contando sólo las que tenían una chapa nueva para
+ * leer da 56 %. Desde el 1/12 el seguimiento guarda en qué terminó cada ráfaga
+ * (lib-rafaga-resultado) y el denominador es útiles + fallidas (lib/tasa-lectura,
+ * `intentosDeRafagas`). Las vacías y las releídas se informan aparte, y las filas anteriores, que
+ * no tienen ese dato, se siguen contando como antes.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { getSession } from "@/app/actions/auth";

@@ -1225,6 +1225,17 @@ model TrackingCamaraMuestra {
   /// Reaperturas del flujo de avisos en el minuto. Si sube y no baja, la camara esta
   /// rechazando la suscripcion.
   reconexiones Int      @default(0)
+  /// En que termino cada rafaga, una clase por rafaga (lib-rafaga-resultado, 1/12). La tasa de
+  /// las interiores es utiles / (utiles + fallidas): de las veces que hubo una chapa nueva para
+  /// leer, cuantas se leyo. Sin valor en las filas anteriores al cambio: esas se cuentan como antes.
+  /// Rafagas sin ninguna chapa a la vista en ningun cuadro.
+  vacias       Int?
+  /// Rafagas que solo releyeron un vehiculo que ya se venia viendo (un estacionado).
+  releidas     Int?
+  /// Rafagas con al menos una lectura de un vehiculo nuevo.
+  utiles       Int?
+  /// Rafagas donde habia algo parecido a una chapa y no se leyo.
+  fallidas     Int?
 
   @@index([momento])
   @@index([deviceId, momento])

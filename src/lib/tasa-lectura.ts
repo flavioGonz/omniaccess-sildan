@@ -46,9 +46,33 @@ export type CamaraMedida = {
     /** OmniVision: lecturas buenas descartadas por la zona o la línea, ráfagas frenadas por cuota,
      *  qué parte de los minutos disparó por escena (respaldo) y reconexiones del flujo de avisos. */
     fueraDeLinea?: number; frenados?: number; descartes?: number; minutosEscenaPct?: number | null; reconexiones?: number;
+    /** OmniVision: en qué terminaron las ráfagas (ver `intentosDeRafagas`). `rafagas` son todas las abiertas. */
+    rafagas?: number; vacias?: number; releidas?: number; utiles?: number; fallidas?: number; sinDesglose?: number;
     /** Minutos desde la última vez que la cámara dio algo (null = nunca en el rango). */
     silencioMin?: number | null;
 };
+
+/**
+ * Los intentos de la pasarela (1/12). Nico: corregir la cuenta de las interiores, que tomaba como
+ * falla la ráfaga sin vehículo y la que relee un estacionado.
+ *
+ * Una ráfaga se abre cuando la cámara avisa, haya o no una matrícula para leer. Desde el 1/12 el
+ * seguimiento guarda en qué terminó cada una (lib-rafaga-resultado): vacía (ninguna chapa a la
+ * vista), releída (sólo el auto que ya estaba), útil (una lectura nueva) o fallida (había algo
+ * parecido a una chapa y no se leyó). El intento pasa a ser la ráfaga que tenía una chapa nueva
+ * para leer: útiles + fallidas. Las vacías y las releídas no se pierden: se muestran al lado.
+ *
+ * Las filas anteriores no tienen ese desglose y no se puede reconstruir: se cuentan como antes
+ * (lecturas sobre ráfagas abiertas). Mezclar las dos cuentas en un mismo período da un número
+ * intermedio, y por eso la pantalla dice cuántas ráfagas son de las viejas; «Reiniciar» lo limpia.
+ */
+export type Rafagas = { /** Con desglose. */ utiles: number; fallidas: number; /** Sin desglose: ráfagas abiertas y lecturas, como se contaba. */ viejas: number; viejasLeidas: number };
+export function intentosDeRafagas(r: Rafagas): { total: number; read: number } {
+    return { total: r.utiles + r.fallidas + r.viejas, read: r.utiles + r.viejasLeidas };
+}
+/** Desde qué parte de las ráfagas sin chapa a la vista conviene avisar, y con cuántas ráfagas como mínimo. */
+export const VACIAS_AVISO_PCT = 50;
+export const VACIAS_MIN_RAFAGAS = 20;
 
 const f1 = (n: number | null | undefined) => (n == null ? "—" : `${Math.round(n)}%`);
 const horaTxt = (h: number) => `${String(h).padStart(2, "0")}–${String((h + 1) % 24).padStart(2, "0")} h`;
@@ -62,7 +86,13 @@ const horaTxt = (h: number) => `${String(h).padStart(2, "0")}–${String((h + 1)
 export function sugerencias(c: CamaraMedida): Sugerencia[] {
     const out: Sugerencia[] = [];
     if (c.silencioMin != null && c.silencioMin > 6 * 60 && c.total > 0) out.push({ gravedad: "mal", titulo: "Dejó de reportar", detalle: `No da nada hace ${Math.round(c.silencioMin / 60)} h. Antes de mirar la tasa, revisar que la cámara esté en línea y mandando.` });
-    if (c.total < MIN_POR_HORA * 2) { out.push({ gravedad: "info", titulo: "Pocos datos", detalle: `Sólo ${c.total} ${c.metodo === "anpr" ? "capturas" : "ráfagas"} en el período: todavía no se puede juzgar.` }); return out; }
+    /* Va antes de «pocos datos»: una cámara que abre trescientas ráfagas y en casi ninguna hay una
+       chapa tiene pocos intentos justamente por eso, y es lo primero que hay que saber de ella. */
+    const conDesglose = (c.rafagas ?? 0) - (c.sinDesglose ?? 0);
+    if (c.metodo === "omnivision" && conDesglose >= VACIAS_MIN_RAFAGAS && (c.vacias ?? 0) / conDesglose >= VACIAS_AVISO_PCT / 100) {
+        out.push({ gravedad: "aviso", titulo: "Dispara sin una chapa a la vista", detalle: `En ${c.vacias} de ${conDesglose} ráfagas el lector no encontró ninguna chapa en ningún cuadro. O dispara por algo que no es un vehículo (personas, sombras: revisar la regla y la zona en la cámara), o la chapa queda tan chica que no se la encuentra (cerrar el encuadre). Esas ráfagas no cuentan en la tasa.` });
+    }
+    if (c.total < MIN_POR_HORA * 2) { out.push({ gravedad: "info", titulo: "Pocos datos", detalle: `Sólo ${c.total} ${c.metodo === "anpr" ? "capturas" : "ráfagas con una chapa para leer"} en el período: todavía no se puede juzgar.` }); return out; }
 
     const { dia, noche } = diaYNoche(c.horas);
     if (dia != null && noche != null && dia - noche >= 20) out.push({ gravedad: noche < TASA_AVISO ? "mal" : "aviso", titulo: "Cae de noche", detalle: `De noche lee ${f1(noche)} contra ${f1(dia)} de día. Revisar el infrarrojo, la obturación (1/1000 o más rápida para chapas) y que no encandile el reflejo de la chapa.` });
@@ -70,9 +100,16 @@ export function sugerencias(c: CamaraMedida): Sugerencia[] {
     if (c.metodo === "omnivision") {
         if ((c.minutosEscenaPct ?? 0) >= 30) out.push({ gravedad: "mal", titulo: "Dispara por escena", detalle: `El ${f1(c.minutosEscenaPct)} del tiempo disparó por cambio de imagen (respaldo), que lee casi nada. Configurar el cruce de línea o la zona en la cámara para que avise ella.` });
         if ((c.fueraDeLinea ?? 0) > Math.max(5, c.read * 0.3)) out.push({ gravedad: "aviso", titulo: "La zona descarta lecturas buenas", detalle: `${c.fueraDeLinea} lecturas buenas cayeron afuera de la zona o la línea. Ampliar la zona en el calibrador.` });
-        if ((c.frenados ?? 0) > c.total * 0.05) out.push({ gravedad: "aviso", titulo: "Se queda sin cuota", detalle: `${c.frenados} ráfagas no se abrieron por el presupuesto de inferencias. Bajar la sensibilidad de la escena o subir la cuota.` });
+        if ((c.frenados ?? 0) > (c.rafagas ?? c.total) * 0.05) out.push({ gravedad: "aviso", titulo: "Se queda sin cuota", detalle: `${c.frenados} ráfagas no se abrieron por el presupuesto de inferencias. Bajar la sensibilidad de la escena o subir la cuota.` });
         if ((c.reconexiones ?? 0) > 20) out.push({ gravedad: "aviso", titulo: "El flujo de avisos se corta", detalle: `${c.reconexiones} reconexiones en el período: la cámara rechaza la suscripción o la red se corta.` });
-        if (c.ratePct != null && c.ratePct < TASA_AVISO && (c.descartes ?? 0) > c.read) out.push({ gravedad: "aviso", titulo: "Ve la chapa pero no la lee", detalle: `${c.descartes} ráfagas sin lectura confiable contra ${c.read} leídas. Acercar o cerrar el encuadre (la chapa debería medir 130 px o más) y usar el flujo principal.` });
+        /* Con desglose se comparan ráfagas con ráfagas. Sin él queda lo de antes, pero dicho como es:
+           `descartes` cuenta recortes (varios por ráfaga), no ráfagas. Hasta el 1/12 decía «81 ráfagas
+           sin lectura confiable contra 12 leídas» y eran 81 recortes. */
+        const arreglo = "Acercar o cerrar el encuadre (la chapa debería medir 130 px o más) y usar el flujo principal.";
+        if (c.ratePct != null && c.ratePct < TASA_AVISO) {
+            if (c.fallidas != null && conDesglose > 0) { if (c.fallidas > c.read) out.push({ gravedad: "aviso", titulo: "Ve la chapa pero no la lee", detalle: `En ${c.fallidas} ráfagas había algo parecido a una chapa y no se llegó a leer, contra ${c.read} leídas. ${arreglo}` }); }
+            else if ((c.descartes ?? 0) > c.read) out.push({ gravedad: "aviso", titulo: "Ve la chapa pero no la lee", detalle: `${c.descartes} recortes descartados por no llegar a una lectura confiable, contra ${c.read} lecturas. ${arreglo}` });
+        }
     } else {
         if ((c.recuperadas ?? 0) > 0 && c.total - c.read > 0) {
             const r = Math.round(((c.recuperadas || 0) / (c.total - c.read)) * 100);

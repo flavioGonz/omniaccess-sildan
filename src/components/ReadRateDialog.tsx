@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { X, ScanLine, TrendingUp, AlertTriangle, RotateCw, RotateCcw, History, Waypoints, Download, ChevronDown, Sparkles, LogIn, LogOut, Moon, Sun, Lightbulb } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { cn } from "@/lib/utils";
-import { TASA_AVISO, TASA_BIEN, horaTxt, type Hora } from "@/lib/tasa-lectura";
+import { MIN_POR_HORA, TASA_AVISO, TASA_BIEN, horaTxt, type Hora } from "@/lib/tasa-lectura";
 import type { CamaraTasa, GrupoTasa, Tasas } from "@/lib/tasa-lectura-servidor";
 import { fechaHora } from "@/lib/fechas";
 import { useSessionRole } from "@/hooks/useSessionRole";
@@ -18,7 +18,9 @@ import { useSessionRole } from "@/hooks/useSessionRole";
  *
  * Dos pestañas porque son dos denominadores (no se suman en un promedio que no significaría nada):
  *  · Accesos — capturas del ANPR de las LPR de entrada y salida, y cuántas rescató OmniVision.
- *  · Interiores — lo que lee OmniVision (ráfagas con lectura) y las LPR de sentido Interior con ANPR.
+ *  · Interiores — lo que lee OmniVision y las LPR de sentido Interior con ANPR. En OmniVision el
+ *    intento es la ráfaga que tenía una chapa nueva para leer (1/12): las que no tenían ninguna a la
+ *    vista y las que sólo releyeron un estacionado se muestran en `RafagasDe` y no bajan la tasa.
  * Cada cámara se abre y muestra su tasa hora por hora, día contra noche, sus horas peores y qué
  * conviene corregir (lib/tasa-lectura). Todo sale también en Excel.
  *
@@ -42,6 +44,50 @@ function Cifra({ rotulo, valor, tono, ayuda }: { rotulo: string; valor: React.Re
         <div className="rounded-[10px] border border-border bg-background/60 p-3" title={ayuda}>
             <p className="text-[9px] uppercase font-bold text-muted-foreground tracking-[0.14em]">{rotulo}</p>
             <p className={cn("text-[22px] font-bold tabular-nums leading-tight", tono || "text-foreground")}>{valor}</p>
+        </div>
+    );
+}
+
+/**
+ * En qué terminaron las ráfagas de una cámara de OmniVision (1/12).
+ *
+ * La tasa se calcula sólo sobre las que tenían una chapa nueva para leer. Las otras dos clases van
+ * a la vista y no escondidas: una cámara con muchas ráfagas «sin chapa a la vista» está disparando
+ * por algo que no es un vehículo, o tiene la chapa tan chica que el lector no la encuentra, y eso
+ * hay que verlo aunque no baje el número.
+ */
+function RafagasDe({ c }: { c: CamaraTasa }) {
+    const todas = c.rafagas ?? 0, viejas = c.sinDesglose ?? 0, nuevas = todas - viejas;
+    if (!todas) return null;
+    const partes = [
+        { n: c.vacias ?? 0, rotulo: "Sin chapa a la vista", clase: "bg-muted-foreground/30", ayuda: "El lector no encontró ninguna chapa en ningún cuadro: lo que disparó no era un vehículo, o la chapa quedó demasiado chica. No cuenta en la tasa." },
+        { n: c.releidas ?? 0, rotulo: "Releyó un estacionado", clase: "bg-muted-foreground/55", ayuda: "Sólo volvió a leer un vehículo que ya estaba ahí. No cuenta en la tasa." },
+        { n: c.utiles ?? 0, rotulo: "Lectura nueva", clase: "pleno-bien", ayuda: "Leyó al menos un vehículo que no venía viendo." },
+        { n: c.fallidas ?? 0, rotulo: "Había chapa y no leyó", clase: "pleno-mal", ayuda: "Había algo parecido a una chapa y no llegó a una lectura confiable. Es lo que se le escapa al lector." },
+    ];
+    return (
+        <div className="space-y-1.5">
+            {nuevas > 0 && (
+                <>
+                    <p className="text-[11.5px] font-semibold text-muted-foreground">En qué terminaron las {nuevas.toLocaleString("es-UY")} ráfagas <span className="font-normal opacity-80">· la tasa cuenta sólo las dos últimas</span></p>
+                    <div className="flex h-2.5 gap-[2px] overflow-hidden rounded-full">
+                        {partes.filter((p) => p.n > 0).map((p) => <div key={p.rotulo} className={cn("h-full", p.clase)} style={{ flexGrow: p.n, flexBasis: 0 }} title={`${p.rotulo}: ${p.n}. ${p.ayuda}`} />)}
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-1">
+                        {partes.map((p) => (
+                            <p key={p.rotulo} className="flex items-center gap-1.5 text-[11px] text-muted-foreground" title={p.ayuda}>
+                                <span className={cn("h-2 w-2 shrink-0 rounded-[2px]", p.clase)} />
+                                <b className="text-foreground tabular-nums">{p.n.toLocaleString("es-UY")}</b> <span className="truncate">{p.rotulo.toLowerCase()}</span>
+                            </p>
+                        ))}
+                    </div>
+                </>
+            )}
+            {viejas > 0 && (
+                <p className="text-[11px] text-muted-foreground">
+                    {nuevas > 0 ? "Además hay" : "Hay"} <b className="text-foreground tabular-nums">{viejas.toLocaleString("es-UY")}</b> ráfagas de cuando todavía no se guardaba en qué terminaba cada una: esas se cuentan como antes (todas como intento). Reiniciar la cámara deja sólo la cuenta nueva.
+                </p>
+            )}
         </div>
     );
 }
@@ -73,7 +119,9 @@ function FilaCamara({ c, abierta, alAbrir, r }: { c: CamaraTasa; abierta: boolea
                     <span className="block truncate text-[11px] text-muted-foreground">{c.metodo === "omnivision" ? "OmniVision" : "ANPR de la cámara"} · {c.total ? `${c.read}/${c.total}` : "sin capturas todavía"}</span>
                 </span>
                 <span className="flex-1 min-w-0 hidden sm:block"><TiraHoras horas={c.horas} alto={14} /></span>
-                <span className={cn("w-14 text-right text-[15px] font-bold tabular-nums", tonoTexto(c.ratePct))}>{p1(c.ratePct)}</span>
+                {/* Con muy pocos intentos el número no se juzga (igual que las horas en gris): desde el 1/12 una
+                    cámara que dispara sin chapa a la vista puede quedar con 8 de 8, y un 100 % verde ahí engaña. */}
+                <span className={cn("w-14 text-right text-[15px] font-bold tabular-nums", c.total < MIN_POR_HORA * 2 ? "text-muted-foreground" : tonoTexto(c.ratePct))} title={c.total < MIN_POR_HORA * 2 && c.total ? "Pocos intentos todavía: no se juzga." : undefined}>{p1(c.ratePct)}</span>
                 {grave ? <span className={cn("hidden md:inline-flex w-36 items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-bold truncate", grave.gravedad === "mal" ? "chip-mal" : "chip-aviso")}><AlertTriangle size={11} className="shrink-0" /><span className="truncate">{grave.titulo}</span></span> : <span className="hidden md:block w-36" />}
                 <ChevronDown size={15} className={cn("shrink-0 text-muted-foreground transition-transform", abierta && "rotate-180")} />
             </button>
@@ -96,8 +144,9 @@ function FilaCamara({ c, abierta, alAbrir, r }: { c: CamaraTasa; abierta: boolea
                             ? <Cifra rotulo="Sin leer" valor={c.unread} tono={c.unread ? "tono-mal" : undefined} />
                             : <Cifra rotulo="Chapas distintas" valor={c.lecturasUnicas ?? 0} ayuda="Matrículas distintas que leyó en el período." />}
                     </div>
+                    {c.metodo === "omnivision" && <RafagasDe c={c} />}
                     {c.metodo === "omnivision" && (
-                        <p className="text-[11px] text-muted-foreground">Fuera de zona: <b className="text-foreground">{c.fueraDeLinea ?? 0}</b> · sin cuota: <b className="text-foreground">{c.frenados ?? 0}</b> · sin lectura confiable: <b className="text-foreground">{c.descartes ?? 0}</b> · reconexiones: <b className="text-foreground">{c.reconexiones ?? 0}</b></p>
+                        <p className="text-[11px] text-muted-foreground">Ráfagas que no se abrieron por falta de cuota: <b className="text-foreground">{c.frenados ?? 0}</b> · recortes descartados: <b className="text-foreground" title="Recortes que el lector propuso y no llegaron a una lectura confiable. Son varios por ráfaga: no son ráfagas.">{c.descartes ?? 0}</b> · reconexiones: <b className="text-foreground">{c.reconexiones ?? 0}</b></p>
                     )}
                     {c.peores.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
@@ -297,7 +346,7 @@ export function ReadRateDialog({ onClose }: { onClose: () => void }) {
                         <Grupo key={pestana + days + (todo ? "t" : "")} g={g} pestana={pestana} r={reinicios} desde={!todo && data?.recortado ? marca : null} />
                         <p className="mt-5 text-[10.5px] text-muted-foreground">
                             Verde ≥{TASA_BIEN}% · ámbar {TASA_AVISO}–{TASA_BIEN}% · rojo &lt;{TASA_AVISO}%. Las horas con menos de 5 intentos van en gris: no se juzgan.{" "}
-                            {pestana === "interiores" ? "En OmniVision el intento es la ráfaga: una cámara que dispara por escena abre muchas sin auto, y eso baja la tasa sin que el lector falle." : "Una captura sin vehículo (disparo de noche, sombra) no cuenta."}
+                            {pestana === "interiores" ? "En OmniVision el intento es la ráfaga que tenía una chapa nueva para leer: las que no tenían ninguna a la vista y las que sólo releyeron un auto estacionado no cuentan, y se ven al abrir cada cámara." : "Una captura sin vehículo (disparo de noche, sombra) no cuenta."}
                         </p>
                     </div>
                 ) : null}

@@ -57,6 +57,9 @@ export async function GET(req: NextRequest) {
         { header: "Intentos", key: "total", width: 10 }, { header: "Leídas", key: "read", width: 10 }, { header: "Sin leer", key: "unread", width: 10 },
         { header: "Tasa", key: "tasa", width: 9 }, { header: "Estado", key: "estado", width: 11 }, { header: "Día", key: "dia", width: 8 }, { header: "Noche", key: "noche", width: 8 },
         { header: "Horas peores", key: "peores", width: 34 }, { header: "Rescatadas por OmniVision", key: "rec", width: 14 }, { header: "Por escena", key: "escena", width: 11 },
+        // OmniVision, 1/12: en qué terminaron las ráfagas. «Intentos» son sólo las que tenían una chapa nueva para leer.
+        { header: "Ráfagas abiertas", key: "rafagas", width: 12 }, { header: "Sin chapa a la vista", key: "vacias", width: 14 }, { header: "Releyó un estacionado", key: "releidas", width: 14 },
+        { header: "Había chapa y no leyó", key: "fallidas", width: 14 }, { header: "Ráfagas con la cuenta anterior", key: "viejas", width: 16 },
         { header: "Fuera de zona", key: "fuera", width: 12 }, { header: "Última lectura", key: "ultima", width: 18 }, { header: "Reiniciada el", key: "reinicio", width: 18 }, { header: "Qué corregir", key: "sug", width: 90 },
     ];
     for (const c of filas) {
@@ -65,6 +68,8 @@ export async function GET(req: NextRequest) {
             tasa: c.ratePct == null ? null : c.ratePct / 100, estado: estadoTasa(c.ratePct), dia: c.dia == null ? null : c.dia / 100, noche: c.noche == null ? null : c.noche / 100,
             peores: c.peores.map((h) => `${horaTxt(h.hour)} (${Math.round(h.ratePct || 0)}%)`).join(", "), rec: c.metodo === "anpr" ? c.recuperadas ?? 0 : null,
             escena: c.minutosEscenaPct == null ? null : c.minutosEscenaPct / 100, fuera: c.fueraDeLinea ?? null,
+            rafagas: c.rafagas ?? null, vacias: c.metodo === "omnivision" ? c.vacias ?? 0 : null, releidas: c.metodo === "omnivision" ? c.releidas ?? 0 : null,
+            fallidas: c.metodo === "omnivision" ? c.fallidas ?? 0 : null, viejas: c.metodo === "omnivision" ? c.sinDesglose ?? 0 : null,
             ultima: c.ultima ? enHoraDelBarrio(c.ultima) : null, reinicio: c.reinicio ? enHoraDelBarrio(c.reinicio) : null, sug: c.sugerencias.map((s) => `${s.titulo}: ${s.detalle}`).join("\n"),
         });
         for (const k of ["tasa", "dia", "noche", "escena"]) r.getCell(k).numFmt = "0.0%";

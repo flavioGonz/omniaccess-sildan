@@ -49,6 +49,7 @@ const fs = require("fs");
 const path = require("path");
 const { normalizarChapa } = require("./lib-chapa");
 const geometriaLpr = require("./lib-geometria-lpr");
+const { claseDeLectura, resultadoDeRafaga, VACIA } = require("./lib-rafaga-resultado");
 const { uploadToS3 } = require("./lib-s3");
 const sharp = require("sharp");
 const { PrismaClient } = require("@prisma/client");
@@ -377,7 +378,9 @@ function cuenta(cam, campo) {
     }
     let c = porCamara.get(id);
     if (!c) {
-        c = { nombre: cam.name || null, disparos: 0, lecturas: 0, descartes: 0, fueraDeLinea: 0, frenados: 0, reconexiones: 0 };
+        c = { nombre: cam.name || null, disparos: 0, lecturas: 0, descartes: 0, fueraDeLinea: 0, frenados: 0, reconexiones: 0,
+            // En qué terminó cada ráfaga, una clase por ráfaga (lib-rafaga-resultado, 1/12).
+            vacias: 0, releidas: 0, utiles: 0, fallidas: 0 };
         porCamara.set(id, c);
     }
     // El nombre se refresca cada vez: si lo renombraron en el alta, la muestra vieja ya
@@ -918,7 +921,8 @@ async function avisarAvistamiento(cam, lectura, url) {
         signal: AbortSignal.timeout(10000),
     });
     const d = await r.json().catch(() => ({}));
-    return { status: r.status, estado: d?.estado || null, id: d?.id || null, nuevo: !!d?.nuevo, ignorado: d?.ignorado || null };
+    // `repetido` y `quieto` dicen si es el mismo vehículo visto otra vez: los usa la cuenta de la tasa.
+    return { status: r.status, estado: d?.estado || null, id: d?.id || null, nuevo: !!d?.nuevo, ignorado: d?.ignorado || null, repetido: !!d?.repetido, quieto: !!d?.quieto };
 }
 
 /**
@@ -1113,6 +1117,8 @@ async function resolverRafaga(est) {
         if (!lecturas.length) {
             contadores.descartes++;
             cuenta(cam, "descartes");
+            // Ninguna chapa a la vista en ningún cuadro: no hubo qué leer. No va al divisor de la tasa.
+            cuenta(cam, VACIA);
             // Una rafaga seca en respaldo es la prueba de que ese respaldo no esta
             // rindiendo. La siguiente espera el doble.
             est.secas = (est.secas || 0) + 1;
@@ -1169,6 +1175,9 @@ async function resolverRafaga(est) {
         const yaVistas = new Set();
         const rozaron = [];
         let ruido = 0;
+        // Para la clase de la ráfaga (lib-rafaga-resultado): cuántas lecturas fueron de un vehículo
+        // nuevo, cuántas del mismo de antes, y si la aplicación falló (entonces no se cuenta).
+        let nuevas = 0, relecturas = 0, fallo = false;
 
         for (const g of grupos) {
             const v = votar(g.lecturas);
@@ -1216,6 +1225,7 @@ async function resolverRafaga(est) {
                     log(`${cam.name}: ${v.plate} rebote en ${puerta.nombre || puerta.motivo} (ya leida hace menos de ${cam.geo.rebote} s)`);
                     // No se guarda, pero el calibrador en vivo lo muestra: si no, un rebote parece una chapa que no se leyo.
                     void avisarSoloVista(cam, v, trayectoria, { pasa: false, motivo: "rebote", nombre: puerta.nombre || null, sentido: puerta.sentido || null });
+                    relecturas++;
                     continue;
                 }
                 if (puerta.sentido && (cam.tipoEvento === "ENTRY" || cam.tipoEvento === "EXIT")) tipoCarril = geometriaLpr.tipoPorSentido(puerta.sentido);
@@ -1234,6 +1244,11 @@ async function resolverRafaga(est) {
                 trayectoria,
                 veredicto: { pasa: puerta.pasa, motivo: String(puerta.motivo || "").split(" ")[0], nombre: puerta.nombre || null, sentido: puerta.sentido || null, geometria: !!cam.geo, kmh },
             }, url);
+
+            const clase = claseDeLectura(resp);
+            if (clase === "nueva") nuevas++;
+            else if (clase === "relectura" || clase === "fuera") relecturas++;
+            else if (clase === "error") fallo = true;
 
             if (resp.ignorado === "fuera de la zona") {
                 contadores.fueraDeLinea++;
@@ -1256,6 +1271,8 @@ async function resolverRafaga(est) {
             const detalle = rozaron.length ? ` · cerca: ${rozaron.slice(0, 4).join(", ")}` : "";
             log(`${cam.name}: ${yaVistas.size} matricula(s) de ${grupos.length} candidatas (${ruido} ruido)${detalle}`);
         }
+        // Una clase por ráfaga. Si la aplicación no contestó bien no se sabe qué fue: no se cuenta.
+        if (!fallo) cuenta(cam, resultadoDeRafaga({ detecciones: lecturas.length, nuevas, relecturas, cerca: rozaron.length }));
     } catch (e) {
         log(`${cam.name}: error resolviendo la rafaga: ${e.message}`);
     }
@@ -1988,6 +2005,7 @@ async function muestrear() {
                         deviceId: id,
                         nombre: est.cam.name || null,
                         disparos: 0, lecturas: 0, descartes: 0, fueraDeLinea: 0, frenados: 0,
+                        vacias: 0, releidas: 0, utiles: 0, fallidas: 0,
                         reconexiones: 0,
                         modo: porOmni(est.modoEfectivo) ? "omnivision" : porAviso(est.modoEfectivo) ? "camara" : "escena",
                     });
@@ -2002,6 +2020,7 @@ async function muestrear() {
                         descartes: c.descartes,
                         fueraDeLinea: c.fueraDeLinea,
                         frenados: c.frenados,
+                        vacias: c.vacias || 0, releidas: c.releidas || 0, utiles: c.utiles || 0, fallidas: c.fallidas || 0,
                         reconexiones: c.reconexiones || 0,
                     });
                 }

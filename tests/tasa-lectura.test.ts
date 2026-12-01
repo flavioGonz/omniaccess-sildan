@@ -85,3 +85,37 @@ test("lo guardado roto no esconde datos: se mide todo", () => {
     assert.deepEqual(leerReinicio({ todas: "ayer", camaras: { cam1: "nunca", cam2: "2026-11-30T18:00:00Z" } }), { todas: null, camaras: { cam2: "2026-11-30T18:00:00.000Z" } });
     assert.deepEqual(leerReinicio(JSON.stringify(reiniciar(SIN_REINICIO, LUNES_15, "cam1"))), { todas: null, camaras: { cam1: LUNES_15.toISOString() } });
 });
+
+// ── La cuenta de las interiores (1/12) ──────────────────────────────────────────────────────
+import { intentosDeRafagas, VACIAS_MIN_RAFAGAS } from "@/lib/tasa-lectura";
+
+test("interiores: el intento es la ráfaga que tenía una chapa nueva para leer", () => {
+    // Lo medido el 30/11 en tres cámaras: 40 vacías, 26 releídas, 35 útiles y 27 fallidas.
+    assert.deepEqual(intentosDeRafagas({ utiles: 35, fallidas: 27, viejas: 0, viejasLeidas: 0 }), { total: 62, read: 35 });
+});
+test("interiores: las ráfagas anteriores al cambio se cuentan como se contaban", () => {
+    assert.deepEqual(intentosDeRafagas({ utiles: 0, fallidas: 0, viejas: 128, viejasLeidas: 35 }), { total: 128, read: 35 });
+    // Mezcladas: cada parte con su cuenta, sin inventarle un desglose a las viejas.
+    assert.deepEqual(intentosDeRafagas({ utiles: 10, fallidas: 5, viejas: 100, viejasLeidas: 8 }), { total: 115, read: 18 });
+});
+test("interiores: una cámara que dispara sin chapa a la vista lo dice, aunque le queden pocos intentos", () => {
+    const s = sugerencias({ metodo: "omnivision", total: 6, read: 4, ratePct: 66.7, horas: [], rafagas: 300, vacias: 280, releidas: 14, fallidas: 2, sinDesglose: 0 });
+    assert.equal(s[0].titulo, "Dispara sin una chapa a la vista"); assert.match(s[0].detalle, /280 de 300/);
+    assert.equal(s[1].titulo, "Pocos datos"); assert.match(s[1].detalle, /6 ráfagas con una chapa para leer/);
+});
+test("interiores: las vacías se miden sobre las ráfagas que guardaron la clase, no sobre las viejas", () => {
+    const hs = horas(() => [10, 9]);
+    // 500 ráfagas, 480 anteriores al cambio: quedan 20 con desglose y 5 vacías (25 %): no avisa.
+    assert.ok(!sugerencias({ metodo: "omnivision", total: 240, read: 216, ratePct: 90, horas: hs, rafagas: 500, vacias: 5, sinDesglose: 480 }).some((x) => x.titulo === "Dispara sin una chapa a la vista"));
+    // Y con menos del mínimo de ráfagas no se juzga.
+    assert.ok(!sugerencias({ metodo: "omnivision", total: 240, read: 216, ratePct: 90, horas: hs, rafagas: VACIAS_MIN_RAFAGAS - 1, vacias: VACIAS_MIN_RAFAGAS - 1, sinDesglose: 0 }).some((x) => x.titulo === "Dispara sin una chapa a la vista"));
+});
+test("interiores: «ve la chapa pero no la lee» compara ráfagas con ráfagas, y sin desglose dice recortes", () => {
+    const hs = horas(() => [10, 3]);
+    const nueva = sugerencias({ metodo: "omnivision", total: 240, read: 72, ratePct: 30, horas: hs, rafagas: 400, vacias: 100, releidas: 60, fallidas: 168, sinDesglose: 0, descartes: 900 });
+    const t = nueva.find((x) => x.titulo === "Ve la chapa pero no la lee");
+    assert.ok(t); assert.match(t!.detalle, /En 168 ráfagas/); assert.doesNotMatch(t!.detalle, /900/);
+    const vieja = sugerencias({ metodo: "omnivision", total: 240, read: 72, ratePct: 30, horas: hs, descartes: 900 });
+    const v = vieja.find((x) => x.titulo === "Ve la chapa pero no la lee");
+    assert.ok(v); assert.match(v!.detalle, /900 recortes descartados/); assert.doesNotMatch(v!.detalle, /ráfagas sin lectura/);
+});
