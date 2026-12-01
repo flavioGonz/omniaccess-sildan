@@ -342,62 +342,22 @@ async function leerGrabacion(c, canal, instanteMs, bytesMax) {
         return Buffer.concat(partes);
     } finally { await c.llamar("mediaFile.close", null, archivo); c.llamar("mediaFile.destroy", null, archivo); }
 }
-/** El primer cuadro de un tramo de grabación, como JPEG (ffmpeg entiende el contenedor de Dahua). */
+/**
+ * El cuadro del INSTANTE del evento, como JPEG. Se decodifican los segundos de antes y se guarda el
+ * último cuadro: así el decodificador ya pasó por un cuadro completo. Tomar el primero daba manchas
+ * rosas o verdes cuando el tramo arrancaba a mitad de un grupo (los equipos con compresión
+ * inteligente espacian mucho los cuadros completos). (1/12)
+ */
 function cuadroDe(dav) {
     return new Promise((ok, mal) => {
-        const f = require("child_process").spawn("ffmpeg", ["-v", "error", "-skip_frame", "nokey", "-f", "dhav", "-i", "pipe:0", "-frames:v", "1", "-vf", "scale='min(1920,iw)':-2", "-q:v", "4", "-f", "image2", "pipe:1"], { stdio: ["pipe", "pipe", "ignore"] });
-        const sal = []; const t = setTimeout(() => { f.kill("SIGKILL"); }, 20_000);
-        f.stdout.on("data", (d) => sal.push(d));
-        f.on("error", (e) => { clearTimeout(t); mal(e); });
-        f.on("close", () => { clearTimeout(t); const j = Buffer.concat(sal); j.length > 1000 && j[0] === 0xff && j[1] === 0xd8 ? ok(j) : mal(new Error("no se pudo sacar un cuadro de la grabación")); });
+        const tmp = path.join(require("os").tmpdir(), `dahua-foto-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`);
+        const f = require("child_process").spawn("ffmpeg", ["-v", "error", "-y", "-f", "dhav", "-i", "pipe:0", "-vf", "scale='min(1920,iw)':-2", "-q:v", "4", "-update", "1", tmp], { stdio: ["pipe", "ignore", "ignore"] });
+        const t = setTimeout(() => { f.kill("SIGKILL"); }, 40_000);
+        const fin = (e) => { clearTimeout(t); let j = null; try { j = fs.readFileSync(tmp); } catch { } try { fs.unlinkSync(tmp); } catch { } j && j.length > 1000 && j[0] === 0xff && j[1] === 0xd8 ? ok(j) : mal(e || new Error("no se pudo sacar un cuadro de la grabación")); };
+        f.on("error", (e) => fin(e)); f.on("close", () => fin(null));
         f.stdin.on("error", () => { }); f.stdin.end(dav);
     });
 }
-/**
- * Un tramo de la grabación de un canal, entre dos instantes, tal cual está en el disco del equipo
- * (contenedor de Dahua). Se pregunta en qué byte cae cada instante y se lee de uno a otro. Con eso
- * se arma el clip del evento sin llegar al grabador.
- */
-const TRAMO_MAX_BYTES = 60_000_000;
-async function tramoDeGrabacion(c, canal, desdeMs, hastaMs) {
-    const ini = await horaDelEquipo(c, desdeMs), fin = await horaDelEquipo(c, hastaMs);
-    const b = await c.llamar("mediaFileFind.factory.create"); const buscador = b && b.result; if (!buscador) throw new Error("el equipo no deja buscar grabaciones");
-    let infos = [];
-    try {
-        await c.llamar("mediaFileFind.findFile", { condition: { Channel: canal - 1, StartTime: await horaDelEquipo(c, desdeMs - 90_000), EndTime: await horaDelEquipo(c, hastaMs + 90_000), Types: ["dav"], Flags: ["*"], Events: ["*"] } }, buscador);
-        const r = await c.llamar("mediaFileFind.findNextFile", { count: 8 }, buscador); infos = (r.params && r.params.infos) || [];
-    } finally { c.llamar("mediaFileFind.destroy", null, buscador); }
-    const cubre = infos.filter((i) => i.FilePath && i.StartTime <= ini && i.EndTime > ini);
-    if (!cubre.length) throw new Error(infos.length ? "la grabación todavía no llega a ese instante" : "no hay grabación de ese canal en ese momento");
-    const info = cubre.find((i) => /extra/i.test(i.VideoStream || "")) || cubre[0];
-    // Si el archivo termina antes (grabación por evento, o el corte de la hora), se entrega hasta donde hay.
-    const finReal = info.EndTime < fin ? info.EndTime : fin;
-    const a = await c.llamar("mediaFile.factory.create"); const archivo = a && a.result; if (!archivo) throw new Error("el equipo no deja leer archivos");
-    try {
-        const ab = await c.llamar("mediaFile.open", { filename: info.FilePath }, archivo); if (!ab.result) throw new Error("no se pudo abrir la grabación");
-        const posDe = async (t) => { const s = await c.llamar("mediaFile.seekByTime", { time: t }, archivo); if (!s.result) return null; const p = await c.llamar("mediaFile.getPosition", null, archivo); return p.params && Number.isFinite(p.params.position) ? p.params.position : null; };
-        const hasta = await posDe(finReal), desde = await posDe(ini);
-        if (desde == null || hasta == null || hasta <= desde) throw new Error("la grabación todavía no llega a ese instante");
-        const total = Math.min(hasta - desde, TRAMO_MAX_BYTES); const partes = []; let leido = 0;
-        while (leido < total) {
-            const r = await c.llamar("mediaFile.read", { count: Math.min(TRAMO, total - leido) }, archivo);
-            if (!r.binario) break;
-            const t = Buffer.from(r.binario, "base64"); if (!t.length) break; partes.push(t); leido += t.length;
-        }
-        if (!leido) throw new Error("no se pudo leer la grabación");
-        return { dav: Buffer.concat(partes), flujo: info.VideoStream || "Main" };
-    } finally { await c.llamar("mediaFile.close", null, archivo); c.llamar("mediaFile.destroy", null, archivo); }
-}
-function tramoPorCanal(deviceId, canal, desdeMs, hastaMs) {
-    const c = canales.get(deviceId);
-    if (!c || !c.desde || c.s.destroyed) return Promise.reject(new Error("ese grabador no tiene el canal abierto"));
-    if (!(hastaMs > desdeMs) || hastaMs - desdeMs > 120_000) return Promise.reject(new Error("el tramo tiene que durar entre 1 s y 2 min"));
-    const previa = fotosEnCurso.get(deviceId) || Promise.resolve();
-    const esta = previa.catch(() => { }).then(() => tramoDeGrabacion(c, canal, desdeMs, hastaMs));
-    fotosEnCurso.set(deviceId, esta);
-    return esta;
-}
-
 const fotosEnCurso = new Map(); // por grabador: de a una, para no pisarle el disco
 async function fotoPorCanal(deviceId, canal, instanteMs) {
     const c = canales.get(deviceId);
@@ -407,9 +367,7 @@ async function fotoPorCanal(deviceId, canal, instanteMs) {
         // La grabación va unos segundos atrás del evento: si todavía no llegó, se espera y se reintenta.
         let ultimo = null;
         for (let i = 0; i < 4; i++) {
-            // Se arranca unos segundos antes y se toma el primer cuadro CLAVE: uno que depende de otros
-            // que no se leyeron sale como una mancha rosa (1/12, canal 11).
-            try { return await cuadroDe(await leerGrabacion(c, canal, instanteMs - 3000, 5_000_000)); }
+            try { return await cuadroDe((await tramoDeGrabacion(c, canal, instanteMs - 8000, instanteMs + 500)).dav); }
             catch (e) { ultimo = e; if (!/todavía no llega|sacar un cuadro/.test(e.message)) throw e; await new Promise((r) => setTimeout(r, 4000)); }
         }
         throw ultimo;
