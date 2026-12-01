@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { montarVivo } from "@/lib/vivo";
-import { Girando as Loader2 } from "@/components/brand/CargaOmni";
+import { VideoOff, ImageOff } from "lucide-react";
+import { IsotipoAnimado } from "@/components/brand/CargaOmni";
 import { cn } from "@/lib/utils";
 
 /**
@@ -74,12 +75,25 @@ export function Escenario({ deviceId, fondo, nonce, children, alCargarFoto, aSan
                 ) : (
                     <video ref={video} muted playsInline autoPlay className={cn("absolute inset-0 h-full w-full bg-neutral-900 object-fill", !aSangre && "rounded-[10px]")} />
                 )}
-                {children}
+                {/* Lo dibujado sólo se muestra sobre una imagen. Antes quedaba a la vista mientras cargaba
+                    el fondo: el relleno de la zona teñía todo el cuadro y su rótulo, que va al centro,
+                    caía justo encima del texto de carga («Conectando el vivo…» con «Zona 1» pisándolo,
+                    1/12). `contents` no arma caja: las capas siguen midiendo contra el cuadro. */}
+                <div className={cn("contents", estado !== "listo" && "invisible")} aria-hidden={estado !== "listo"}>{children}</div>
                 {estado !== "listo" && (
-                    <div className={cn("pointer-events-none absolute inset-0 grid place-items-center bg-black/40", !aSangre && "rounded-[10px]")}>
-                        <span className="flex items-center gap-2 text-[12.5px] font-semibold text-white/80">
-                            {estado === "cargando" ? <><Loader2 size={15} className="animate-spin" /> {fondo === "vivo" ? "Conectando el vivo…" : "Trayendo la foto de la cámara…"}</> : fondo === "vivo" ? "No llega video de esta cámara." : "La cámara no devolvió una foto."}
-                        </span>
+                    <div role="status" aria-live="polite" className={cn("pointer-events-none absolute inset-0 grid place-items-center bg-neutral-950", !aSangre && "rounded-[10px]")}>
+                        {estado === "cargando" ? (
+                            <div className="oa-carga-asoma flex flex-col items-center gap-3 text-white/85">
+                                <IsotipoAnimado size={44} titulo={fondo === "vivo" ? "Conectando el vivo" : "Trayendo la foto"} />
+                                <span className="text-[12.5px] font-medium tracking-[-0.01em] text-white/70">{fondo === "vivo" ? "Conectando el vivo…" : "Trayendo la foto de la cámara…"}</span>
+                            </div>
+                        ) : (
+                            <div className="flex max-w-[320px] flex-col items-center gap-2 text-center">
+                                {fondo === "vivo" ? <VideoOff size={22} className="text-white/45" /> : <ImageOff size={22} className="text-white/45" />}
+                                <span className="text-[13px] font-semibold text-white/85">{fondo === "vivo" ? "No llega video de esta cámara" : "La cámara no devolvió una foto"}</span>
+                                <span className="text-[11.5px] text-white/50">{fondo === "vivo" ? "Probá con la foto, o volvé a intentar con el botón de actualizar." : "Volvé a intentar con el botón de actualizar, o pasá al vivo."}</span>
+                            </div>
+                        )}
                     </div>
                 )}
             </div>
