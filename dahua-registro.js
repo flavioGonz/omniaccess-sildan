@@ -353,6 +353,50 @@ function cuadroDe(dav) {
         f.stdin.on("error", () => { }); f.stdin.end(dav);
     });
 }
+/**
+ * Un tramo de la grabación de un canal, entre dos instantes, tal cual está en el disco del equipo
+ * (contenedor de Dahua). Se pregunta en qué byte cae cada instante y se lee de uno a otro. Con eso
+ * se arma el clip del evento sin llegar al grabador.
+ */
+const TRAMO_MAX_BYTES = 60_000_000;
+async function tramoDeGrabacion(c, canal, desdeMs, hastaMs) {
+    const ini = await horaDelEquipo(c, desdeMs), fin = await horaDelEquipo(c, hastaMs);
+    const b = await c.llamar("mediaFileFind.factory.create"); const buscador = b && b.result; if (!buscador) throw new Error("el equipo no deja buscar grabaciones");
+    let infos = [];
+    try {
+        await c.llamar("mediaFileFind.findFile", { condition: { Channel: canal - 1, StartTime: await horaDelEquipo(c, desdeMs - 90_000), EndTime: await horaDelEquipo(c, hastaMs + 90_000), Types: ["dav"], Flags: ["*"], Events: ["*"] } }, buscador);
+        const r = await c.llamar("mediaFileFind.findNextFile", { count: 8 }, buscador); infos = (r.params && r.params.infos) || [];
+    } finally { c.llamar("mediaFileFind.destroy", null, buscador); }
+    const cubre = infos.filter((i) => i.FilePath && i.StartTime <= ini && i.EndTime > ini);
+    if (!cubre.length) throw new Error(infos.length ? "la grabación todavía no llega a ese instante" : "no hay grabación de ese canal en ese momento");
+    const info = cubre.find((i) => /extra/i.test(i.VideoStream || "")) || cubre[0];
+    if (info.EndTime < fin) throw new Error("la grabación todavía no llega a ese instante");
+    const a = await c.llamar("mediaFile.factory.create"); const archivo = a && a.result; if (!archivo) throw new Error("el equipo no deja leer archivos");
+    try {
+        const ab = await c.llamar("mediaFile.open", { filename: info.FilePath }, archivo); if (!ab.result) throw new Error("no se pudo abrir la grabación");
+        const posDe = async (t) => { const s = await c.llamar("mediaFile.seekByTime", { time: t }, archivo); if (!s.result) return null; const p = await c.llamar("mediaFile.getPosition", null, archivo); return p.params && Number.isFinite(p.params.position) ? p.params.position : null; };
+        const hasta = await posDe(fin), desde = await posDe(ini);
+        if (desde == null || hasta == null || hasta <= desde) throw new Error("la grabación todavía no llega a ese instante");
+        const total = Math.min(hasta - desde, TRAMO_MAX_BYTES); const partes = []; let leido = 0;
+        while (leido < total) {
+            const r = await c.llamar("mediaFile.read", { count: Math.min(TRAMO, total - leido) }, archivo);
+            if (!r.binario) break;
+            const t = Buffer.from(r.binario, "base64"); if (!t.length) break; partes.push(t); leido += t.length;
+        }
+        if (!leido) throw new Error("no se pudo leer la grabación");
+        return { dav: Buffer.concat(partes), flujo: info.VideoStream || "Main" };
+    } finally { await c.llamar("mediaFile.close", null, archivo); c.llamar("mediaFile.destroy", null, archivo); }
+}
+function tramoPorCanal(deviceId, canal, desdeMs, hastaMs) {
+    const c = canales.get(deviceId);
+    if (!c || !c.desde || c.s.destroyed) return Promise.reject(new Error("ese grabador no tiene el canal abierto"));
+    if (!(hastaMs > desdeMs) || hastaMs - desdeMs > 120_000) return Promise.reject(new Error("el tramo tiene que durar entre 1 s y 2 min"));
+    const previa = fotosEnCurso.get(deviceId) || Promise.resolve();
+    const esta = previa.catch(() => { }).then(() => tramoDeGrabacion(c, canal, desdeMs, hastaMs));
+    fotosEnCurso.set(deviceId, esta);
+    return esta;
+}
+
 const fotosEnCurso = new Map(); // por grabador: de a una, para no pisarle el disco
 async function fotoPorCanal(deviceId, canal, instanteMs) {
     const c = canales.get(deviceId);
@@ -416,6 +460,18 @@ http.createServer((q, r) => {
             let a = null; try { a = JSON.parse(b); } catch { return fin(400, { error: "JSON inválido" }); }
             fotoPorCanal(String(a.deviceId), Number(a.canal), Number(a.instanteMs) || Date.now())
                 .then((jpg) => { r.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": jpg.length }); r.end(jpg); })
+                .catch((e) => fin(503, { error: e.message }));
+        });
+        return;
+    }
+    // Un tramo de la grabación de un canal (para el clip del evento). Devuelve el archivo del equipo tal cual.
+    if (q.method === "POST" && q.url === "/tramo") {
+        let b = ""; q.on("data", (d) => { b += d; if (b.length > 1e4) q.destroy(); });
+        q.on("end", () => {
+            let a = null; try { a = JSON.parse(b); } catch { return fin(400, { error: "JSON inválido" }); }
+            const t0 = Date.now();
+            tramoPorCanal(String(a.deviceId), Number(a.canal), Number(a.desdeMs), Number(a.hastaMs))
+                .then((x) => { r.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": x.dav.length, "X-Flujo": x.flujo, "X-Lectura-Ms": String(Date.now() - t0) }); r.end(x.dav); })
                 .catch((e) => fin(503, { error: e.message }));
         });
         return;

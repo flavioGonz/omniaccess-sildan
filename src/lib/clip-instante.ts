@@ -9,6 +9,7 @@ import { cortarDesdeNvr } from "@/lib/clip-nvr";
 import { tramosHik, diaLocal } from "@/lib/nvr-tramos";
 import { editarClip, cuandoLargo, unirEscenas, type EscenaDeClip } from "@/lib/clip-editado";
 import { ventanaPlayback } from "@/lib/ventana-playback";
+import { cortarDesdeRegistro } from "@/lib/clip-registro";
 import { relojDelGrabador } from "@/lib/reloj-grabador";
 import {
     AJUSTE_ALERTA_ANTES, AJUSTE_ALERTA_DESPUES, ALERTA_ANTES_POR_DEFECTO, ALERTA_DESPUES_POR_DEFECTO,
@@ -227,8 +228,15 @@ export async function clipDeInstante(p: { deviceId: string; instante: number; an
     const marca = p.para === "envio" ? await marcaAgua() : null;
     if (fuente.tipo === "nvr") {
         const cfgCorte: ConfigClip = p.para === "alerta" ? { ...cfg, altura: ALTURA_ALERTA } : cfg;
-        ok = await cortarDesdeNvr(fuente.conn, String(fuente.ch), inicioMs, (finMs - inicioMs) / 1000, destino, { cfg: cfgCorte, marcaAgua: marca, topeMs: marca ? 75_000 : undefined });
+        // Un grabador sólo P2P no tiene a dónde ir a buscarlo: su grabación se lee por el canal que abrió él.
+        const soloP2P = String(fuente.conn.ip || "").startsWith("p2p:");
+        if (!soloP2P) ok = await cortarDesdeNvr(fuente.conn, String(fuente.ch), inicioMs, (finMs - inicioMs) / 1000, destino, { cfg: cfgCorte, marcaAgua: marca, topeMs: marca ? 75_000 : undefined });
         if (!ok) motivo = "el grabador no entregó grabación de ese horario";
+        // Dahua: si no salió por RTSP (o no se puede ir), se lee de su grabación por el canal de registro.
+        if (!ok && fuente.nvrId && String(fuente.conn.brand).toUpperCase() === "DAHUA") {
+            const r = await cortarDesdeRegistro(fuente.nvrId, fuente.ch, inicioMs, (finMs - inicioMs) / 1000, destino, cfgCorte.altura || ALTURA_ALERTA);
+            ok = r.ok; if (!r.ok && soloP2P) motivo = r.motivo || motivo; if (r.ok) console.log(`[clip] ${fuente.conn.ip} canal ${fuente.ch}: salió por el canal de registro`);
+        }
     } else {
         const r = await cortarDesdeAnillo(fuente.dir, inicioMs, finMs, destino);
         ok = r.ok; motivo = r.motivo || "";
