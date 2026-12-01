@@ -1,0 +1,71 @@
+import { NextRequest, NextResponse } from "next/server";
+import { verifyApiAuth, unauthorizedResponse, forbiddenResponse } from "@/lib/api-auth";
+import { prisma } from "@/lib/prisma";
+
+export const dynamic = "force-dynamic";
+const SIN_CACHE = { "Cache-Control": "no-store" } as const;
+const CLAVE = "DAHUA_REGISTRO";
+const CONTROL = `http://127.0.0.1:${process.env.DAHUA_REGISTRO_CONTROL || 8557}`;
+const PUERTO_DEFECTO = 7000;
+
+/**
+ * El registro automático de Dahua (dahua-registro.js): el grabador llama al centro y por esa
+ * conexión llegan sus eventos, sin abrir puertos en el sitio.
+ *  GET  → el ajuste, cómo está el servicio y los grabadores Dahua con su ID de registro.
+ *  POST { activo, puerto, equipos: { <deviceId>: <ID> } } → guarda; el servicio lo toma solo.
+ */
+type Ajuste = { activo: boolean; puerto: number; equipos: Record<string, string> };
+
+async function leer(): Promise<Ajuste> {
+    const fila = await prisma.setting.findUnique({ where: { key: CLAVE } }).catch(() => null);
+    let j: any = {}; try { j = fila ? JSON.parse(fila.value) : {}; } catch { j = {}; }
+    const puerto = Number(j.puerto);
+    return { activo: !!j.activo, puerto: puerto >= 1024 && puerto <= 65535 ? puerto : PUERTO_DEFECTO, equipos: j.equipos && typeof j.equipos === "object" ? j.equipos : {} };
+}
+async function servicio(ruta = "/estado", metodo = "GET") {
+    try { const r = await fetch(`${CONTROL}${ruta}`, { method: metodo, cache: "no-store", signal: AbortSignal.timeout(4000) }); return r.ok ? await r.json() : null; } catch { return null; }
+}
+/** Un ID por defecto, estable, para un grabador que todavía no tiene uno. */
+const idSugerido = (deviceId: string) => `OMNI-${deviceId.replace(/[^a-z0-9]/gi, "").slice(-8).toUpperCase()}`;
+
+export async function GET(req: NextRequest) {
+    const auth = await verifyApiAuth();
+    if (!auth.authenticated) return unauthorizedResponse();
+    if (auth.pantalla) return forbiddenResponse();
+    const [ajuste, estado, grabadores] = await Promise.all([
+        leer(), servicio(),
+        prisma.device.findMany({ where: { deviceType: "NVR", brand: "DAHUA" }, select: { id: true, name: true }, orderBy: { name: "asc" } }).catch(() => []),
+    ]);
+    const vivos = new Map<string, any>((estado?.equipos || []).map((e: any) => [e.deviceId, e]));
+    const host = String(req.headers.get("x-forwarded-host") || req.headers.get("host") || "").split(":")[0];
+    return NextResponse.json({
+        ajuste, host, servicio: estado ? { corre: true, escuchando: !!estado.escuchando, puerto: estado.puerto, error: estado.error || null, subidas: estado.subidas?.total || 0 } : { corre: false, escuchando: false, puerto: null, error: null, subidas: 0 },
+        grabadores: grabadores.map((g) => { const v = vivos.get(g.id); return { id: g.id, nombre: g.name, idRegistro: ajuste.equipos[g.id] || "", sugerido: idSugerido(g.id), conectado: !!v?.conectado, ip: v?.ip || null, desde: v?.desde || null, eventos: v?.eventos || 0, ultimoEvento: v?.ultimoEvento || null, suscrito: !!v?.suscrito, rechazo: !!v?.rechazo }; }),
+        desconocidos: estado?.desconocidos || [],
+    }, { headers: SIN_CACHE });
+}
+
+export async function POST(req: NextRequest) {
+    const auth = await verifyApiAuth();
+    if (!auth.authenticated) return unauthorizedResponse();
+    if (auth.pantalla) return forbiddenResponse();
+    if (auth.role === "OPERATOR") return forbiddenResponse("Tu usuario no puede cambiar los drivers.");
+    const b = await req.json().catch(() => ({}));
+    const puerto = Number(b?.puerto);
+    if (!Number.isInteger(puerto) || puerto < 1024 || puerto > 65535) return NextResponse.json({ error: "El puerto tiene que ser un número entre 1024 y 65535." }, { status: 400 });
+    const propios = [10000, 10001, 1984, 8554, 8555, 8556, 8557, 9000, 9001, 5432, 6379];
+    if (propios.includes(puerto)) return NextResponse.json({ error: `El puerto ${puerto} ya lo usa otro servicio de OmniAccess.` }, { status: 400 });
+    const validos = new Set((await prisma.device.findMany({ where: { deviceType: "NVR", brand: "DAHUA" }, select: { id: true } })).map((d) => d.id));
+    const equipos: Record<string, string> = {}; const usados = new Set<string>();
+    for (const [deviceId, crudo] of Object.entries((b?.equipos && typeof b.equipos === "object" ? b.equipos : {}) as Record<string, unknown>)) {
+        const id = String(crudo ?? "").trim();
+        if (!id || !validos.has(deviceId)) continue;
+        if (!/^[A-Za-z0-9_.-]{3,32}$/.test(id)) return NextResponse.json({ error: `El ID «${id}» no sirve: de 3 a 32 letras, números, guion, punto o guion bajo.` }, { status: 400 });
+        if (usados.has(id)) return NextResponse.json({ error: `El ID «${id}» está repetido: cada grabador necesita el suyo.` }, { status: 400 });
+        usados.add(id); equipos[deviceId] = id;
+    }
+    const valor = JSON.stringify({ activo: !!b?.activo, puerto, equipos });
+    await prisma.setting.upsert({ where: { key: CLAVE }, update: { value: valor }, create: { key: CLAVE, value: valor } });
+    await servicio("/releer", "POST"); // que lo tome ya, sin esperar su relectura
+    return NextResponse.json({ ok: true });
+}

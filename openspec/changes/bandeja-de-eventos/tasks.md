@@ -24,3 +24,10 @@
 
 - [x] 4.1 Calibrador: isotipo animado y lo dibujado oculto hasta tener imagen.
 - [ ] 4.2 Repasar las pantallas de intrusión y video que cargan con piezas propias.
+
+## 5. Registro automático de Dahua (el grabador llama al centro)
+
+- [x] 5.1 `dahua-registro.js` (pm2): recibe el registro, entra por DVRIP, mantiene el canal, se suscribe a eventos y los pasa a `dahua-events.js` por `/internal/dahua-evento` (una detección aunque lleguen por las dos vías).
+- [x] 5.2 Ajuste `DAHUA_REGISTRO` (activo, puerto, ID por grabador), `/api/dahua/registro` y su sección en Ajustes → Drivers → Dahua. El puerto se cambia sin reiniciar.
+- [ ] 5.3 Foto del evento sin llegar al grabador (subida HTTP del equipo): en estudio.
+- [ ] 5.4 Video por el canal: sin resolver.

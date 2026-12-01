@@ -1,0 +1,259 @@
+/**
+ * Registro automático de Dahua: el grabador llama al centro, no al revés (SST, 1/12).
+ *
+ * Un grabador con «Registro automático» abre él una conexión hacia este puerto y se presenta con
+ * un ID. Sobre ESA conexión —la abrió el equipo, así que en el sitio no hay puerto que abrir ni
+ * VPN— se entra con su usuario (DVRIP) y se le habla en el mismo JSON-RPC que usa por HTTP:
+ * suscripción a eventos, lectura y escritura de configuración.
+ *
+ * Qué hace hoy: mantiene el canal de cada grabador conocido, recibe sus eventos de perímetro y se
+ * los pasa a dahua-events.js (el mismo camino que la escucha por HTTP: una detección, no dos), y
+ * deja un control local para mandar llamadas por el canal. También atiende, en el mismo puerto, lo
+ * que el grabador sube por HTTP (foto y evento), que por ahora sólo se guarda para estudiarlo.
+ * Qué NO hace: video. El vivo y la grabación siguen yendo por RTSP/HTTP al sitio.
+ *
+ * Ajuste DAHUA_REGISTRO: { activo, puerto, equipos: { <id del grabador en OmniAccess>: <ID de registro> } }.
+ * Se relee solo: cambiar el puerto desde Ajustes → Drivers → Dahua no pide reiniciar nada.
+ */
+try { require("dotenv").config({ quiet: true }); } catch { /* sin dotenv se usa el entorno */ }
+const net = require("net");
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const { PrismaClient } = require("@prisma/client");
+const prisma = require("./lib-cifrado-datos").enPrisma(new PrismaClient());
+
+const CLAVE = "DAHUA_REGISTRO";
+const PUERTO_DEFECTO = 7000;
+const CONTROL = Number(process.env.DAHUA_REGISTRO_CONTROL) || 8557;
+const WEBHOOKS = `http://127.0.0.1:${process.env.WEBHOOK_PORT || 10000}`;
+/** Los mismos eventos que escucha dahua-events.js. */
+const CODIGOS = ["CrossLineDetection", "CrossRegionDetection", "IntrusionDetection", "CrossFenceDetection"];
+const LATIDO_MS = 20_000, SILENCIO_MAX_MS = 70_000, PRESENTACION_MS = 12_000;
+const DIR_SUBIDAS = path.join(__dirname, "data", "dahua-subidas"), SUBIDAS_MAX = 60;
+
+const dice = (t) => console.log(`[dahua-registro] ${t}`);
+const md5 = (s) => crypto.createHash("md5").update(s);
+const MD5 = (s) => md5(s).digest("hex").toUpperCase();
+/** El resumen viejo de Dahua (8 letras): el equipo lo sigue pidiendo pegado al nuevo. */
+const gen1 = (p) => { const m = md5(p).digest(); let o = ""; for (let i = 0; i < 16; i += 2) { let j = (m[i] + m[i + 1]) % 62; j += j < 10 ? 48 : j < 36 ? 55 : 61; o += String.fromCharCode(j); } return o; };
+const cabecera = (hex8, largo, cola8) => { const h = Buffer.alloc(32); Buffer.from(hex8, "hex").copy(h, 0); h.writeUInt32LE(largo, 4); Buffer.from(cola8, "hex").copy(h, 24); return h; };
+
+let ajuste = { activo: false, puerto: PUERTO_DEFECTO, equipos: {} };
+let servidor = null, puertoAbierto = null, errorPuerto = null;
+/** Por grabador: el canal vivo y sus cuentas. */
+const canales = new Map();
+/** IDs que se presentaron y no son de ningún grabador cargado: se muestran para poder asignarlos. */
+const desconocidos = new Map();
+/** Un inicio de sesión rechazado no se repite con la misma clave: el equipo bloquea al usuario. */
+const frenos = new Map();
+const subidas = { total: 0, ultima: null };
+
+async function leerAjuste() {
+    try {
+        const fila = await prisma.setting.findUnique({ where: { key: CLAVE } });
+        const j = fila ? JSON.parse(fila.value) : {};
+        const puerto = Number(j.puerto);
+        ajuste = { activo: !!j.activo, puerto: puerto >= 1024 && puerto <= 65535 ? puerto : PUERTO_DEFECTO, equipos: j.equipos && typeof j.equipos === "object" ? j.equipos : {} };
+    } catch (e) { dice(`no se pudo leer el ajuste: ${e.message}`); }
+}
+
+function cerrarTodo() {
+    for (const c of canales.values()) { try { c.s.destroy(); } catch { } }
+    canales.clear();
+    if (servidor) { try { servidor.close(); } catch { } servidor = null; }
+    puertoAbierto = null;
+}
+
+async function acomodar() {
+    await leerAjuste();
+    if (!ajuste.activo) { if (servidor) { dice("apagado desde Ajustes"); cerrarTodo(); } errorPuerto = null; return; }
+    if (servidor && puertoAbierto === ajuste.puerto) return;
+    if (servidor) { dice(`el puerto cambió a ${ajuste.puerto}`); cerrarTodo(); }
+    const s = net.createServer(alConectar);
+    s.on("error", (e) => { errorPuerto = e.code === "EADDRINUSE" ? `El puerto ${ajuste.puerto} ya lo usa otro programa.` : e.message; dice(`no se pudo abrir el puerto ${ajuste.puerto}: ${e.message}`); if (servidor === s) { servidor = null; puertoAbierto = null; } });
+    s.listen(ajuste.puerto, "0.0.0.0", () => { puertoAbierto = ajuste.puerto; errorPuerto = null; dice(`escuchando en el puerto ${ajuste.puerto}`); });
+    servidor = s;
+}
+
+/** A qué grabador de OmniAccess corresponde un ID de registro. */
+function grabadorDe(idRegistro) {
+    for (const [deviceId, id] of Object.entries(ajuste.equipos)) if (String(id).trim() === idRegistro) return deviceId;
+    return null;
+}
+
+function alConectar(s) {
+    const de = `${s.remoteAddress}:${s.remotePort}`;
+    let buf = Buffer.alloc(0), modo = null, paso = "espera", sesion = 0, sec = 0, canal = null, cred = null;
+    const espera = new Map();
+    s.setNoDelay(true);
+    // Quien no se presenta enseguida no es un grabador: se corta.
+    const presentacion = setTimeout(() => { if (paso === "espera" && modo !== "web") s.destroy(); }, PRESENTACION_MS);
+    presentacion.unref();
+
+    const llamar = (method, params, object) => new Promise((ok) => {
+        if (s.destroyed) return ok({ result: false, error: { message: "sin canal" } });
+        const id = ++sec; const cuerpo = { method, params: params ?? null, id, session: sesion, ...(object != null ? { object } : {}) };
+        const p = Buffer.from(JSON.stringify(cuerpo) + "\n\0"); const h = Buffer.alloc(32);
+        h[0] = 0xf6; h.writeUInt32LE(p.length, 4); h.writeUInt32LE(id, 8); h.writeUInt32LE(p.length, 16); h.writeUInt32LE(sesion >>> 0, 24);
+        const t = setTimeout(() => { espera.delete(id); ok({ result: false, error: { message: "el equipo no contestó en 15 s" } }); }, 15_000);
+        espera.set(id, (j) => { clearTimeout(t); ok(j); });
+        s.write(Buffer.concat([h, p]));
+    });
+
+    async function suscribir() {
+        const r = await llamar("eventManager.attach", { codes: CODIGOS });
+        if (canal) canal.suscrito = !!r.result;
+        if (!r.result) dice(`${canal ? canal.nombre : de}: no aceptó la suscripción a eventos`);
+    }
+
+    async function alRegistro(idRegistro) {
+        const deviceId = grabadorDe(idRegistro);
+        if (!deviceId) {
+            desconocidos.set(idRegistro, { id: idRegistro, ip: s.remoteAddress, visto: Date.now() });
+            if (desconocidos.size > 30) desconocidos.delete(desconocidos.keys().next().value);
+            paso = "quieto"; setTimeout(() => s.destroy(), 2000).unref(); return;
+        }
+        // Tras entrar, el grabador abre varias conexiones más: con el canal ya vivo no se usan.
+        const previo = canales.get(deviceId);
+        if (previo && !previo.s.destroyed) { paso = "quieto"; return; }
+        const n = await prisma.device.findUnique({ where: { id: deviceId }, select: { id: true, name: true, username: true, password: true } }).catch(() => null);
+        if (!n) { paso = "quieto"; return; }
+        cred = { u: n.username || "admin", p: n.password || "" };
+        const huella = MD5(`${cred.u}:${cred.p}`);
+        if (frenos.get(deviceId) === huella) { paso = "quieto"; return; }
+        canal = { s, llamar, deviceId, nombre: n.name, idRegistro, ip: s.remoteAddress, desde: null, ultimo: Date.now(), eventos: 0, ultimoEvento: null, suscrito: false, huella, entrando: true };
+        canales.set(deviceId, canal);
+        paso = "desafio"; s.write(cabecera("a0010000", 0, "050201010000a1aa"));
+    }
+
+    function alPaquete(tipo, h, cuerpo) {
+        if (canal) canal.ultimo = Date.now();
+        if (tipo === 0xb4) { if (paso === "espera") { clearTimeout(presentacion); paso = "registro"; alRegistro(cuerpo.toString("latin1").replace(/\0+$/, "").trim()).catch((e) => dice(`registro: ${e.message}`)); } return; }
+        if (tipo === 0xb0 && paso === "desafio") {
+            const t = cuerpo.toString("latin1"); const realm = (t.match(/Realm:([^\r\n]*)/) || [])[1], random = (t.match(/Random:([^\r\n]*)/) || [])[1];
+            if (!realm || !random) { dice(`${canal.nombre}: el equipo no mandó el desafío (firmware sin este inicio de sesión)`); s.destroy(); return; }
+            const datos = Buffer.from(`${cred.u}&&${MD5(`${cred.u}:${random}:${MD5(`${cred.u}:${realm}:${cred.p}`)}`)}${gen1(cred.p)}`, "latin1");
+            paso = "entrada"; s.write(Buffer.concat([cabecera("a0050000", datos.length, "050200080000a1aa"), datos])); return;
+        }
+        if (tipo === 0xb0 && paso === "entrada") {
+            if (h[8] !== 0) { frenos.set(canal.deviceId, canal.huella); dice(`${canal.nombre}: rechazó el usuario o la clave. No se reintenta hasta que cambien en su ficha.`); canal.rechazo = true; s.destroy(); return; }
+            sesion = h.readUInt32LE(16); paso = "vivo"; canal.entrando = false; canal.desde = Date.now(); frenos.delete(canal.deviceId);
+            dice(`${canal.nombre}: canal abierto desde ${canal.ip} (ID ${canal.idRegistro})`);
+            suscribir().catch(() => { });
+            const latido = setInterval(() => {
+                if (s.destroyed) return clearInterval(latido);
+                if (Date.now() - canal.ultimo > SILENCIO_MAX_MS) { dice(`${canal.nombre}: sin respuesta, se corta para que reconecte`); return s.destroy(); }
+                llamar("global.keepAlive", { timeout: 60 });
+            }, LATIDO_MS);
+            latido.unref();
+            return;
+        }
+        if (tipo === 0xf6) {
+            let j = null; try { j = JSON.parse(cuerpo.toString("utf8").replace(/[\n\0]+$/, "")); } catch { return; }
+            if (j.method === "client.notifyEventStream") { for (const e of (j.params && j.params.eventList) || []) alEvento(canal, e); return; }
+            const f = j.id != null ? espera.get(j.id) : null; if (f) { espera.delete(j.id); f(j); }
+        }
+    }
+
+    s.on("data", (d) => {
+        buf = buf.length ? Buffer.concat([buf, d]) : d;
+        if (modo === null && buf.length >= 5) modo = /^(POST|PUT|GET) /.test(buf.subarray(0, 5).toString("latin1")) ? "web" : "dvrip";
+        if (modo === "web") { clearTimeout(presentacion); return alWeb(); }
+        while (buf.length >= 32) {
+            const largo = buf.readUInt32LE(4);
+            if (largo > 16e6) { s.destroy(); return; }
+            if (buf.length < 32 + largo) break;
+            const h = Buffer.from(buf.subarray(0, 32)), cuerpo = Buffer.from(buf.subarray(32, 32 + largo)); buf = buf.subarray(32 + largo);
+            try { alPaquete(h[0], h, cuerpo); } catch (e) { dice(`paquete: ${e.message}`); }
+        }
+        if (buf.length > 32e6) s.destroy();
+    });
+
+    /** Lo que el grabador sube por HTTP (foto/evento): se guarda lo último para estudiarlo. */
+    function alWeb() {
+        for (;;) {
+            const fin = buf.indexOf("\r\n\r\n"); if (fin < 0) { if (buf.length > 65536) s.destroy(); return; }
+            const cabeza = buf.subarray(0, fin).toString("latin1"); const largo = +((cabeza.match(/content-length:\s*(\d+)/i) || [])[1] || 0);
+            if (largo > 16e6) { s.destroy(); return; }
+            if (buf.length < fin + 4 + largo) return;
+            const cuerpo = buf.subarray(fin + 4, fin + 4 + largo); buf = buf.subarray(fin + 4 + largo);
+            const linea = cabeza.split("\r\n")[0];
+            if (/^(POST|PUT) /.test(linea)) guardarSubida(linea, cabeza, cuerpo, s.remoteAddress);
+            s.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nOK");
+            if (!buf.length) return;
+        }
+    }
+
+    s.on("close", () => {
+        clearTimeout(presentacion);
+        for (const f of espera.values()) f({ result: false, error: { message: "se cortó el canal" } });
+        if (canal && canales.get(canal.deviceId) === canal) { canales.delete(canal.deviceId); if (canal.desde) dice(`${canal.nombre}: se cortó el canal`); }
+    });
+    s.on("error", () => { });
+}
+
+/** Un evento del grabador va por el mismo camino que los de la escucha por HTTP (dahua-events.js). */
+function alEvento(canal, e) {
+    if (!canal || !e || !CODIGOS.includes(e.Code)) return;
+    if (e.Action === "Stop") return;
+    canal.eventos++; canal.ultimoEvento = Date.now();
+    const cuerpo = JSON.stringify({ nvrId: canal.deviceId, code: e.Code, action: e.Action, index: e.Index, data: e.Data || null });
+    const r = http.request(`${WEBHOOKS}/internal/dahua-evento`, { method: "POST", headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(cuerpo) }, timeout: 8000 }, (x) => x.resume());
+    r.on("error", (err) => dice(`no se pudo pasar el evento a webhooks: ${err.message}`)); r.on("timeout", () => r.destroy());
+    r.end(cuerpo);
+}
+
+function guardarSubida(linea, cabeza, cuerpo, ip) {
+    subidas.total++; subidas.ultima = { al: new Date().toISOString(), linea, bytes: cuerpo.length, ip };
+    try {
+        fs.mkdirSync(DIR_SUBIDAS, { recursive: true });
+        const base = path.join(DIR_SUBIDAS, String(Date.now()));
+        fs.writeFileSync(base + ".txt", cabeza); fs.writeFileSync(base + ".bin", cuerpo);
+        const viejos = fs.readdirSync(DIR_SUBIDAS).sort(); for (const f of viejos.slice(0, Math.max(0, viejos.length - SUBIDAS_MAX * 2))) fs.unlinkSync(path.join(DIR_SUBIDAS, f));
+    } catch (e) { dice(`no se pudo guardar la subida: ${e.message}`); }
+    dice(`subida HTTP de ${ip}: ${linea} (${cuerpo.length} B)`);
+}
+
+function estado() {
+    const ahora = Date.now();
+    return {
+        al: new Date(ahora).toISOString(), activo: ajuste.activo, puerto: ajuste.puerto, escuchando: !!servidor && puertoAbierto === ajuste.puerto, error: errorPuerto,
+        equipos: Object.entries(ajuste.equipos).map(([deviceId, idRegistro]) => {
+            const c = canales.get(deviceId); const vivo = !!c && !!c.desde && !c.s.destroyed;
+            return {
+                deviceId, idRegistro, conectado: vivo, ip: c ? c.ip : null, desde: vivo ? new Date(c.desde).toISOString() : null,
+                suscrito: vivo ? c.suscrito : false, eventos: c ? c.eventos : 0, ultimoEvento: c && c.ultimoEvento ? new Date(c.ultimoEvento).toISOString() : null,
+                rechazo: frenos.has(deviceId),
+            };
+        }),
+        desconocidos: [...desconocidos.values()].filter((d) => ahora - d.visto < 15 * 60_000 && !grabadorDe(d.id)).map((d) => ({ id: d.id, ip: d.ip, visto: new Date(d.visto).toISOString() })),
+        subidas,
+    };
+}
+
+// El control: sólo desde la propia máquina. Lo usan la app (estado) y los drivers (llamadas por el canal).
+http.createServer((q, r) => {
+    const fin = (c, o) => { r.writeHead(c, { "Content-Type": "application/json" }); r.end(JSON.stringify(o)); };
+    const de = String(q.socket.remoteAddress || "");
+    if (!(de === "127.0.0.1" || de === "::1" || de === "::ffff:127.0.0.1")) return fin(403, {});
+    if (q.method === "GET" && q.url === "/estado") return fin(200, estado());
+    if (q.method === "POST" && q.url === "/releer") { acomodar().then(() => fin(200, estado())); return; }
+    if (q.method === "POST" && q.url === "/rpc") {
+        let b = ""; q.on("data", (d) => { b += d; if (b.length > 2e6) q.destroy(); });
+        q.on("end", async () => {
+            let a = null; try { a = JSON.parse(b); } catch { return fin(400, { error: "JSON inválido" }); }
+            const c = canales.get(a.deviceId);
+            if (!c || !c.desde || c.s.destroyed) return fin(503, { error: "Ese grabador no tiene el canal abierto." });
+            fin(200, await c.llamar(a.method, a.params, a.object));
+        });
+        return;
+    }
+    fin(404, {});
+}).listen(CONTROL, "127.0.0.1", () => dice(`control en 127.0.0.1:${CONTROL}`));
+
+acomodar();
+setInterval(() => { acomodar().catch(() => { }); }, 20_000);
+process.on("uncaughtException", (e) => dice(`excepción: ${e && e.message}`));
+process.on("unhandledRejection", (e) => dice(`promesa: ${e && e.message}`));

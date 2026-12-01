@@ -119,7 +119,7 @@ export const SOPORTE: Soporte[] = [
         marca: "DAHUA", rotulo: "Dahua", estado: "parcial",
         hace: ["video", "analiticas"],
         hook: null,
-        nota: "Lo que anda es de LECTURA y va al revés que las demás: Dahua no nos avisa por un hook, nosotros le dejamos una conexión abierta y él manda por ahí (dahua-events.js, modelo attach). Con eso llegan sus eventos de intrusión, y se le leen las analíticas IVS y la salud del grabador por RPC2. Lo que NO hace: cargarle credenciales ni abrirle la puerta — esas funciones del driver siguen vacías y avisan en vez de simular. En la rama `sst` hay bastante más hecho para el NVR WizSense (búsqueda IA, vivo y playback por HTTP sin RTSP, clips, PTZ por modelo): está medido allá y todavía no se trajo acá.",
+        nota: "Los eventos de intrusión de un grabador Dahua llegan por dos vías. La de siempre: OmniAccess le deja una conexión HTTP abierta y él manda por ahí (dahua-events.js), que necesita llegar al grabador. Y la nueva (1/12): el registro automático, donde es el grabador el que llama al centro y por esa conexión llegan los eventos y se le lee y escribe la configuración, sin abrir puertos en el sitio (dahua-registro.js; se prende y se le cambia el puerto acá abajo). Si las dos están activas queda una sola detección. Lo que todavía necesita llegar al grabador: el video (vivo, grabación y la foto del evento). Lo que NO hace el driver: cargarle credenciales ni abrirle la puerta; esas funciones siguen vacías y avisan en vez de simular.",
     },
     {
         marca: "INTELBRAS", rotulo: "Intelbras", estado: "sin hacer", hace: [], hook: null,

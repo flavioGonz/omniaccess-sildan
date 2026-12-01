@@ -2513,6 +2513,20 @@ const requestHandler = async (req, res) => {
         return;
     }
 
+    // INTERNO: un evento de un grabador Dahua que llegó por su registro automático (dahua-registro.js).
+    if (url === '/internal/dahua-evento' && req.method === 'POST') {
+        const de = String(req.socket.remoteAddress || "");
+        if (!(de === "127.0.0.1" || de === "::1" || de === "::ffff:127.0.0.1")) { res.writeHead(403); res.end("{}"); return; }
+        let cuerpo = '';
+        req.on('data', (d) => { cuerpo += d; if (cuerpo.length > 1e6) req.destroy(); });
+        req.on('end', () => {
+            let ev = null; try { ev = JSON.parse(cuerpo); } catch { ev = null; }
+            res.writeHead(ev ? 200 : 400, { "Content-Type": "application/json" }); res.end(JSON.stringify({ ok: !!ev }));
+            if (ev) require("./dahua-events").recibirDeRegistro(ev).catch((e) => console.error("[dahua-registro] evento:", e && e.message));
+        });
+        return;
+    }
+
     // INTERNAL: Socket event emitter (called by Next.js onvif-polling)
     if (url === '/internal/emit' && req.method === 'POST') {
         let body = '';

@@ -278,4 +278,22 @@ function estadoDeEscucha() {
     });
 }
 
-module.exports = { start, estadoDeEscucha };
+/**
+ * Un evento que llegó por el canal del registro automático (dahua-registro.js) en vez de por la
+ * escucha HTTP. Sigue el mismo camino: si las dos vías traen el mismo evento, la repetición por
+ * canal y tipo (REPETICION_MS) deja una sola detección.
+ */
+const porRegistro = {}; // por NVR: { eventos, ultimo }
+async function recibirDeRegistro({ nvrId, code, action, index, data }) {
+    if (!nvrId || action === "Stop") return false;
+    const gtype = CODE_MAP[code]; if (!gtype) return false;
+    let nvr = estado[nvrId] && estado[nvrId].nvr;
+    if (!nvr) { try { nvr = await prisma.device.findUnique({ where: { id: nvrId }, select: SELECCION }); } catch { nvr = null; } }
+    if (!nvr) return false;
+    const c = porRegistro[nvrId] = porRegistro[nvrId] || { eventos: 0, ultimo: null };
+    c.eventos++; c.ultimo = Date.now();
+    await onEvent(nvr, code, gtype, parseInt(index, 10) || 0, data || null);
+    return true;
+}
+
+module.exports = { start, estadoDeEscucha, recibirDeRegistro };

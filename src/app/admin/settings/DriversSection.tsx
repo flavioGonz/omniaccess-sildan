@@ -20,6 +20,7 @@ import { Cajon, CajonContenido, CajonSeccion } from "@/components/ui/cajon";
 import { Pista } from "@/components/ui/pista";
 import { sileo as toast } from "sileo";
 import { ProtocoloAnimado } from "./ProtocoloAnimado";
+import { RegistroDahua } from "./RegistroDahua";
 import { getDriverLogos, saveDriverLogo, deleteDriverLogo } from "@/app/actions/devices";
 import { SOPORTE, QUE_ES, NECESITA, evaluar, type Soporte, type Capacidad } from "@/lib/drivers/catalogo";
 import { cn } from "@/lib/utils";
@@ -159,10 +160,16 @@ function DriverDrawer({ soporte, onClose, logo, onLogoChange }: { soporte: Sopor
                             ) : (
                                 <p className="text-[12.5px] text-muted-foreground leading-snug">
                                     Esta marca no avisa sola: o no hay integración de eventos, o es OmniAccess el que le pregunta
-                                    (Dahua deja una conexión abierta y el equipo manda por ahí). No hay nada que cargarle al equipo.
+                                    {soporte.marca === "DAHUA" ? "(a Dahua se le deja una conexión abierta y manda por ahí). Con el registro automático de abajo es al revés: el grabador llama al centro." : "No hay nada que cargarle al equipo."}
                                 </p>
                             )}
                         </CajonSeccion>
+
+                        {soporte.marca === "DAHUA" && (
+                            <CajonSeccion titulo="Registro automático · sin abrir puertos" icono={Radar}>
+                                <RegistroDahua />
+                            </CajonSeccion>
+                        )}
 
                         <CajonSeccion titulo="Qué sabe hacer" icono={Blocks}>
                             <ul className="space-y-1.5">
