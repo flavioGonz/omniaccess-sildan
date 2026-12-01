@@ -130,6 +130,20 @@ function alConectar(s) {
         s.write(Buffer.concat([h, p]));
     });
 
+    /**
+     * Las órdenes de texto del protocolo (tramas 0xf4): por ahí se pide el video. Cada una lleva su
+     * número y la respuesta vuelve con el mismo.
+     */
+    const esperaF4 = new Map(); let secF4 = 100;
+    const f4 = (texto) => new Promise((ok) => {
+        if (s.destroyed) return ok("");
+        const id = ++secF4; const b = Buffer.from(`TransactionID:${id}\r\n${texto}\r\n`, "latin1"); const h = Buffer.alloc(32); h[0] = 0xf4; h.writeUInt32LE(b.length, 4);
+        const t = setTimeout(() => { esperaF4.delete(id); ok(""); }, 6000);
+        esperaF4.set(id, (r) => { clearTimeout(t); ok(r); });
+        s.write(Buffer.concat([h, b]));
+    });
+    sub.f4 = f4;
+
     async function suscribir() {
         const r = await llamar("eventManager.attach", { codes: CODIGOS });
         if (canal) canal.suscrito = !!r.result;
@@ -170,14 +184,18 @@ function alConectar(s) {
         cred = { u: n.username || "admin", p: n.password || "" };
         const huella = MD5(`${cred.u}:${cred.p}`);
         if (frenos.get(deviceId) === huella) { paso = "quieto"; return; }
-        canal = { s, llamar, deviceId, nombre: n.name, idRegistro, ip, desde: null, ultimo: Date.now(), eventos: 0, ultimoEvento: null, suscrito: false, huella, entrando: true };
+        canal = { s, llamar, f4, deviceId, nombre: n.name, idRegistro, ip, desde: null, ultimo: Date.now(), eventos: 0, ultimoEvento: null, suscrito: false, huella, entrando: true };
         canales.set(deviceId, canal);
         paso = "desafio"; s.write(cabecera("a0010000", 0, "050201010000a1aa"));
     }
 
     function alPaquete(tipo, h, cuerpo) {
         if (canal) canal.ultimo = Date.now();
-        if (subDe) { if (tipo !== 0xb4 && sub.alOtro) sub.alOtro(tipo, h, cuerpo); return; }
+        if (tipo === 0xf4 && esperaF4.size) {
+            const t = cuerpo.toString("latin1"); const f = esperaF4.get(+((t.match(/TransactionID:(\d+)/) || [])[1] || 0));
+            if (f) { esperaF4.delete(+((t.match(/TransactionID:(\d+)/) || [])[1])); f(t); return; }
+        }
+        if (subDe) { if (tipo === 0xbc && sub.alVideo) sub.alVideo(cuerpo); else if (tipo !== 0xb4 && sub.alOtro) sub.alOtro(tipo, h, cuerpo); return; }
         if (tipo === 0xb4) { if (paso === "espera") { clearTimeout(presentacion); paso = "registro"; alRegistro(cuerpo.toString("latin1").replace(/\0+$/, "").trim()).catch((e) => dice(`registro: ${e.message}`)); } return; }
         if (tipo === 0xb0 && paso === "desafio") {
             const t = cuerpo.toString("latin1"); const realm = (t.match(/Realm:([^\r\n]*)/) || [])[1], random = (t.match(/Random:([^\r\n]*)/) || [])[1];
@@ -209,7 +227,12 @@ function alConectar(s) {
             // La trama puede traer, después del JSON, datos binarios (la lectura de un archivo): van aparte, en base64.
             const largoJson = h.readUInt32LE(16); const hayBin = largoJson > 0 && largoJson < cuerpo.length;
             let j = null; try { j = JSON.parse((hayBin ? cuerpo.subarray(0, largoJson) : cuerpo).toString("utf8").replace(/[\n\0]+$/, "")); } catch { return; }
-            if (hayBin) j.binario = cuerpo.subarray(largoJson).toString("base64");
+            if (hayBin) {
+                // El binario queda crudo para quien lee de a mucho (grabaciones) y en base64 para el control por HTTP.
+                const crudo = cuerpo.subarray(largoJson);
+                Object.defineProperty(j, "bin", { value: crudo, enumerable: false });
+                Object.defineProperty(j, "binario", { get: () => crudo.toString("base64"), enumerable: true });
+            }
             if (j.method === "client.notifyEventStream") { for (const e of (j.params && j.params.eventList) || []) alEvento(canal, e); return; }
             const f = j.id != null && !j.method ? espera.get(j.id) : null; if (f) { espera.delete(j.id); f(j); return; }
             if (j.method) alAviso(canal, j);
@@ -313,7 +336,29 @@ function guardarSubida(linea, cabeza, cuerpo, ip) {
  * reproducción— sin llegar al grabador. Medido en el NVR5464-EI: tramos de hasta ~32 KB, unos
  * 15 ms cada uno (≈2 MB/s), más que el flujo principal.
  */
-const TRAMO = 32000;
+/*
+ * El equipo redondea lo pedido a una potencia de dos y avanza eso en el archivo, pero en una trama
+ * no entran más de ~32.660 bytes: pidiendo 32.000 avanzaba 32.768 y entregaba 102 menos. Faltaban
+ * 102 bytes cada 32 KB: los cuadros chicos salían enteros y los grandes (los cuadros clave) rotos,
+ * y por eso la grabación leída por el canal se veía verde y rosa (1/12). De a 16.384 entra justo.
+ */
+const TRAMO = 16384, TUBERIA = 8;
+/** Lee `total` bytes desde donde está parado el archivo, con varios pedidos en vuelo. Entrega cada pedazo en orden. */
+async function leerSeguido(c, archivo, total, alPedazo, sigue = () => true) {
+    let pedido = 0, leido = 0; const cola = [];
+    const pedir = () => { pedido += TRAMO; cola.push(c.llamar("mediaFile.read", { count: TRAMO }, archivo)); };
+    while (pedido < total && cola.length < TUBERIA) pedir();
+    while (cola.length) {
+        const r = await cola.shift(); const t = r && r.bin;
+        if (!t || !t.length) break;
+        const util = leido + t.length > total ? t.subarray(0, total - leido) : t;
+        leido += util.length; await alPedazo(util);
+        if (t.length < TRAMO || !sigue()) break;
+        if (pedido < total) pedir();
+    }
+    await Promise.allSettled(cola);
+    return leido;
+}
 const pad = (n) => String(n).padStart(2, "0");
 /** La hora local del EQUIPO para un instante nuestro: sus archivos se buscan en su hora. */
 async function horaDelEquipo(c, instanteMs) {
@@ -408,16 +453,107 @@ async function tramoDeGrabacion(c, canal, desdeMs, hastaMs) {
         const posDe = async (t) => { const s = await c.llamar("mediaFile.seekByTime", { time: t }, archivo); if (!s.result) return null; const p = await c.llamar("mediaFile.getPosition", null, archivo); return p.params && Number.isFinite(p.params.position) ? p.params.position : null; };
         const hasta = await posDe(finReal), desde = await posDe(ini);
         if (desde == null || hasta == null || hasta <= desde) throw new Error("la grabación todavía no llega a ese instante");
-        const total = Math.min(hasta - desde, TRAMO_MAX_BYTES); const partes = []; let leido = 0;
-        while (leido < total) {
-            const r = await c.llamar("mediaFile.read", { count: Math.min(TRAMO, total - leido) }, archivo);
-            if (!r.binario) break;
-            const t = Buffer.from(r.binario, "base64"); if (!t.length) break; partes.push(t); leido += t.length;
-        }
+        const total = Math.min(hasta - desde, TRAMO_MAX_BYTES); const partes = [];
+        const leido = await leerSeguido(c, archivo, total, (t) => { partes.push(t); });
         if (!leido) throw new Error("no se pudo leer la grabación");
         return { dav: Buffer.concat(partes), flujo: info.VideoStream || "Main" };
     } finally { await c.llamar("mediaFile.close", null, archivo); c.llamar("mediaFile.destroy", null, archivo); }
 }
+/* ───────────────────────── Video por el canal: vivo y grabación ───────────────────────── */
+
+/**
+ * Parte un flujo DHAV (el envoltorio de Dahua) en cuadros. Cada cuadro: «DHAV», tipo (0xFD clave,
+ * 0xFC común, 0xF0 audio, 0xF1 datos), largo en el byte 12, y una cola «dhav» + largo.
+ */
+function partidorDhav(alCuadro) {
+    let b = Buffer.alloc(0);
+    return (d) => {
+        b = b.length ? Buffer.concat([b, d]) : d;
+        for (;;) {
+            const i = b.indexOf("DHAV"); if (i < 0) { if (b.length > 3) b = b.subarray(b.length - 3); return; }
+            if (i) b = b.subarray(i);
+            if (b.length < 24) return;
+            const L = b.readUInt32LE(12);
+            if (L < 32 || L > 8e6) { b = b.subarray(4); continue; }
+            if (b.length < L) return;
+            if (b.toString("latin1", L - 8, L - 4) !== "dhav") { b = b.subarray(4); continue; }
+            const tipo = b[4], ext = b[22];
+            alCuadro(tipo, b.subarray(24 + ext, L - 8), b.subarray(0, L));
+            b = b.subarray(L);
+        }
+    };
+}
+
+const vivos = new Set();
+/**
+ * El VIVO de un canal por el canal que abrió el grabador (1/12). El equipo, además de la conexión
+ * principal, deja abiertas otras de más: son para esto. Se le pide un número de conexión
+ * (ControlConnection.Passive), se lo ata a una de esas conexiones (AckSubChannel) y se le ordena
+ * mandar por ahí el canal (Monitor.General). El video llega en tramas 0xBC con cuadros DHAV.
+ * `flujo`: 0 principal, 1 secundario. Devuelve cómo cortarlo.
+ */
+async function abrirVivo(c, canal, flujo, alVideo) {
+    const orden = (estado, id) => `Method:GetParameterNames\r\nParameterName:Dahua.Device.Network.Monitor.General\r\nchannel:${canal - 1}\r\nstate:${estado}\r\nConnectionID:${id}\r\nstream:${flujo}\r\n`;
+    let ultimo = "no le quedan conexiones libres para el video";
+    for (let intento = 0; intento < 3; intento++) {
+        const su = (c.ociosas || []).find((x) => !x.s.destroyed && !x.ocupada); if (!su) break;
+        su.ocupada = true;
+        try {
+            if (!su.conexion) {
+                const r = await c.f4("Method:AddObject\r\nParameterName:Dahua.Device.Network.ControlConnection.Passive\r\nConnectProtocol:0\r\n");
+                const id = (r.match(/ConnectionID:(\d+)/) || [])[1];
+                if (!/FaultCode:OK/.test(r) || !id) throw new Error("el equipo no dio una conexión para el video");
+                const a = await su.f4(`Method:GetParameterNames\r\nParameterName:Dahua.Device.Network.ControlConnection.AckSubChannel\r\nSessionID:${c.sesion}\r\nConnectionID:${id}\r\n`);
+                if (!/FaultCode:OK/.test(a)) { su.s.destroy(); throw new Error("la conexión de video no respondió"); }
+                su.conexion = id;
+            }
+            su.alVideo = alVideo;
+            const r = await c.f4(orden(1, su.conexion));
+            if (!/FaultCode:OK/.test(r)) throw new Error("el equipo no entrega ese canal en vivo");
+            const v = { deviceId: c.deviceId, canal, flujo, desde: Date.now() }; vivos.add(v);
+            let cortado = false;
+            const cortar = () => { if (cortado) return; cortado = true; vivos.delete(v); su.alVideo = null; c.f4(orden(0, su.conexion)).then(() => { su.ocupada = false; }); };
+            su.s.once("close", cortar); c.s.once("close", cortar);
+            return { cortar, alCerrarse: (f) => { su.s.once("close", f); c.s.once("close", f); } };
+        } catch (e) { ultimo = e.message; su.alVideo = null; su.ocupada = false; }
+    }
+    throw new Error(ultimo);
+}
+
+/**
+ * La GRABACIÓN de un canal desde un instante, de corrido y siguiendo de un archivo al otro. Se lee
+ * tan rápido como dé el enlace (no en tiempo real): quien la reproduce la tiene antes de mirarla.
+ */
+async function grabacionSeguida(c, canal, desdeMs, hastaMs, alPedazo, sigue) {
+    const b = await c.llamar("mediaFileFind.factory.create"); const buscador = b && b.result; if (!buscador) throw new Error("el equipo no deja buscar grabaciones");
+    let infos = [];
+    try {
+        await c.llamar("mediaFileFind.findFile", { condition: { Channel: canal - 1, StartTime: await horaDelEquipo(c, desdeMs - 5000), EndTime: await horaDelEquipo(c, hastaMs + 5000), Types: ["dav"], Flags: ["*"], Events: ["*"] } }, buscador);
+        const r = await c.llamar("mediaFileFind.findNextFile", { count: 16 }, buscador); infos = (r.params && r.params.infos) || [];
+    } finally { c.llamar("mediaFileFind.destroy", null, buscador); }
+    const ini = await horaDelEquipo(c, desdeMs), fin = await horaDelEquipo(c, hastaMs);
+    const sirven = infos.filter((i) => i.FilePath && i.EndTime > ini && i.StartTime < fin && !/extra/i.test(i.VideoStream || "")).sort((x, y) => (x.StartTime < y.StartTime ? -1 : 1));
+    if (!sirven.length) { const e = new Error("no hay grabación de ese canal en ese momento"); e.sinGrabacion = true; throw e; }
+    let total = 0;
+    for (const info of sirven) {
+        if (!sigue()) break;
+        const a = await c.llamar("mediaFile.factory.create"); const archivo = a && a.result; if (!archivo) throw new Error("el equipo no deja leer archivos");
+        try {
+            const ab = await c.llamar("mediaFile.open", { filename: info.FilePath }, archivo); if (!ab.result) continue;
+            const posDe = async (t) => { const s = await c.llamar("mediaFile.seekByTime", { time: t }, archivo); if (!s.result) return null; const p = await c.llamar("mediaFile.getPosition", null, archivo); return p.params && Number.isFinite(p.params.position) ? p.params.position : null; };
+            let hasta = info.EndTime <= fin ? null : await posDe(fin);
+            if (hasta == null) { const l = await c.llamar("mediaFile.getLength", null, archivo); hasta = (l.params && l.params.length) || 0; }
+            let desde = info.StartTime >= ini ? 0 : await posDe(ini);
+            if (desde == null) continue;
+            if (info.StartTime >= ini) await c.llamar("mediaFile.seek", { offset: 0, whence: 0 }, archivo).catch(() => { });
+            if (hasta <= desde) continue;
+            total += await leerSeguido(c, archivo, Math.min(hasta - desde, 600e6), alPedazo, sigue);
+        } finally { await c.llamar("mediaFile.close", null, archivo); c.llamar("mediaFile.destroy", null, archivo); }
+    }
+    if (!total) { const e = new Error("la grabación todavía no llega a ese instante"); e.sinGrabacion = true; throw e; }
+    return total;
+}
+
 function tramoPorCanal(deviceId, canal, desdeMs, hastaMs) {
     const c = canales.get(deviceId);
     if (!c || !c.desde || c.s.destroyed) return Promise.reject(new Error("ese grabador no tiene el canal abierto"));
@@ -457,11 +593,12 @@ function estado() {
                 ultimoContacto: vivo ? new Date(c.ultimo).toISOString() : (historial.get(deviceId) && historial.get(deviceId).ultimo ? new Date(historial.get(deviceId).ultimo).toISOString() : null),
                 cortes: (historial.get(deviceId) || { cortes: 0 }).cortes,
                 suscrito: vivo ? c.suscrito : false, fotos: vivo ? !!c.fotos : false, eventos: c ? c.eventos : 0, ultimoEvento: c && c.ultimoEvento ? new Date(c.ultimoEvento).toISOString() : null,
-                rechazo: frenos.has(deviceId),
+                rechazo: frenos.has(deviceId), paraVideo: vivo ? (c.ociosas || []).filter((x) => !x.s.destroyed).length : 0,
             };
         }),
         desconocidos: [...desconocidos.values()].filter((d) => ahora - d.visto < 15 * 60_000 && !grabadorDe(d.id)).map((d) => ({ id: d.id, ip: d.ip, visto: new Date(d.visto).toISOString() })),
         subidas,
+        video: { vivos: [...vivos].map((v) => ({ deviceId: v.deviceId, canal: v.canal, flujo: v.flujo, desde: new Date(v.desde).toISOString() })) },
         seguridad: { rechazadas, bloqueadas: [...faltas.entries()].filter(([, f]) => f.hasta > ahora).map(([ip, f]) => ({ ip, hasta: new Date(f.hasta).toISOString() })).slice(0, 50) },
     };
 }
@@ -473,6 +610,41 @@ http.createServer((q, r) => {
     if (!(de === "127.0.0.1" || de === "::1" || de === "::ffff:127.0.0.1")) return fin(403, {});
     if (q.method === "GET" && q.url === "/estado") return fin(200, estado());
     if (q.method === "GET" && q.url === "/avisos") return fin(200, avisos);
+    /*
+     * El vivo de un canal: GET /vivo/<grabador>/<canal>/<0|1>[?dhav=1]. Sale el video tal cual lo manda
+     * la cámara (H.265 o H.264 sin envoltorio, que es lo que go2rtc lee solo), desde el primer cuadro
+     * clave. Con ?dhav=1, el flujo DHAV entero. Se corta cuando quien lee cierra.
+     */
+    const mv = q.method === "GET" && /^\/vivo\/([\w-]+)\/(\d+)\/([01])(\?.*)?$/.exec(q.url);
+    if (mv) {
+        const c = canales.get(mv[1]);
+        if (!c || !c.desde || c.s.destroyed) return fin(503, { error: "Ese grabador no tiene el canal abierto." });
+        const entero = /dhav=1/.test(mv[4] || ""); let arranco = false, cabeza = false, v = null, cerrado = false;
+        const mandar = (b) => { if (!cabeza) { cabeza = true; r.writeHead(200, { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" }); } if (r.writableLength < 8e6) r.write(b); };
+        const partir = partidorDhav((tipo, carga, cuadro) => {
+            if (tipo !== 0xfd && tipo !== 0xfc && tipo !== 0xfe) { if (entero && arranco) mandar(cuadro); return; }
+            if (!arranco) { if (tipo !== 0xfd) return; arranco = true; }
+            mandar(entero ? cuadro : carga);
+        });
+        const cerrar = () => { if (cerrado) return; cerrado = true; if (v) v.cortar(); try { r.end(); } catch { } };
+        q.on("close", cerrar); r.on("close", cerrar);
+        abrirVivo(c, Number(mv[2]), Number(mv[3]), partir).then((x) => { v = x; if (cerrado) x.cortar(); else x.alCerrarse(cerrar); setTimeout(() => { if (!arranco) { if (!cabeza) fin(504, { error: "el canal no mandó video" }); cerrar(); } }, 12_000).unref(); })
+            .catch((e) => { if (!cabeza) fin(503, { error: e.message }); cerrado = true; });
+        return;
+    }
+    // La grabación de un canal, de corrido: GET /grabacion/<grabador>/<canal>?desde=<ms>&hasta=<ms>. Sale DHAV.
+    const mg = q.method === "GET" && /^\/grabacion\/([\w-]+)\/(\d+)\?desde=(\d+)&hasta=(\d+)$/.exec(q.url);
+    if (mg) {
+        const c = canales.get(mg[1]);
+        if (!c || !c.desde || c.s.destroyed) return fin(503, { error: "Ese grabador no tiene el canal abierto." });
+        let cabeza = false, vivo = true; q.on("close", () => { vivo = false; }); r.on("close", () => { vivo = false; });
+        grabacionSeguida(c, Number(mg[2]), Number(mg[3]), Number(mg[4]), async (b) => {
+            if (!cabeza) { cabeza = true; r.writeHead(200, { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" }); }
+            if (!r.write(b) && vivo) await new Promise((ok) => { const f = () => { r.off("drain", f); r.off("close", f); ok(); }; r.once("drain", f); r.once("close", f); });
+        }, () => vivo).then(() => { try { r.end(); } catch { } })
+            .catch((e) => { if (!cabeza) fin(e.sinGrabacion ? 404 : 503, { error: e.message }); else { try { r.end(); } catch { } } });
+        return;
+    }
     if (q.method === "POST" && q.url === "/releer") { acomodar().then(() => fin(200, estado())); return; }
     if (q.method === "POST" && q.url === "/rpc") {
         let b = ""; q.on("data", (d) => { b += d; if (b.length > 2e6) q.destroy(); });
