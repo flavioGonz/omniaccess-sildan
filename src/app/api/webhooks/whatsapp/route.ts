@@ -10,7 +10,7 @@ import { Readable } from 'stream';
 import { HikvisionDriver } from '@/lib/drivers/HikvisionDriver';
 import { DeviceBrand, DeviceType } from '@prisma/client';
 import { fecha, fechaHora, hora } from "@/lib/fechas";
-import { atenderIntrusion, modoBot } from "@/lib/bot-intrusion";
+import { atenderIntrusion, modoBot, loArroban } from "@/lib/bot-intrusion";
 
 // Helper to convert stream to buffer
 async function streamToBuffer(stream: Readable): Promise<Buffer> {
@@ -125,18 +125,26 @@ export async function POST(req: Request) {
 
         // Esta instancia es un centro de eventos de intrusión: el bot contesta sobre eso (CHATBOT_MODO).
         if ((await modoBot()) === "intrusion") {
+            // La conversación es el grupo, no quien escribió adentro: ahí se contesta y ahí vale la lista.
+            const chat = String(msg.chatId || '').endsWith('@g.us') ? String(msg.chatId) : String(from);
             // Fotos y video de un cliente no se le dan a cualquiera que escriba: sin lista blanca
             // prendida, sólo se atiende al destinatario configurado de los avisos (persona o grupo).
             if ((await getSetting('WHATSAPP_ALLOWLIST_ENABLED'))?.value !== 'true') {
                 const def = String((await getSetting('OPENWA_DEFAULT_CHAT'))?.value || '').trim();
-                const mismo = !!def && (def.includes('@') ? def === from : (waDigits(def).slice(-8).length >= 6 && waDigits(def).slice(-8) === waDigits(String(from)).slice(-8) && !String(from).endsWith('@g.us')));
+                const defD = waDigits(def.split('@')[0]);
+                const mismo = !!defD && (chat.endsWith('@g.us') ? defD === waDigits(chat.split('@')[0]) : (defD.slice(-8).length >= 6 && defD.slice(-8) === waDigits(chat.split('@')[0]).slice(-8)));
                 if (!mismo) {
                     await logToHistory(from, messageBody, 'blocked', 'Intrusión: no es el destinatario configurado y la lista blanca está apagada');
                     return NextResponse.json({ status: 'blocked' });
                 }
             }
-            const hecho = await atenderIntrusion(String(from), messageBody);
-            await logToHistory(from, messageBody, hecho ? 'replied' : 'ignored', hecho ? `Intrusión: ${hecho}` : 'No es un comando (grupo)');
+            // En un grupo la gente también conversa: el bot sólo contesta cuando lo arroban.
+            if (chat.endsWith('@g.us') && !(await loArroban(chat, messageBody, msg.mentionedIds || msg.mentions || msg._data?.mentionedJidList))) {
+                await logToHistory(from, messageBody, 'ignored', 'Intrusión: en el grupo, sin arrobar al bot');
+                return NextResponse.json({ status: 'ignored', reason: 'sin_mencion' });
+            }
+            const hecho = await atenderIntrusion(chat, messageBody);
+            await logToHistory(from, messageBody, hecho ? 'replied' : 'ignored', hecho ? `Intrusión: ${hecho}` : 'No es un comando');
             return NextResponse.json({ status: hecho ? 'ok' : 'ignored' });
         }
 

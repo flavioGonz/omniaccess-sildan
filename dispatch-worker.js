@@ -430,6 +430,7 @@ async function handle(job) {
             // antes eso sólo quedaba en el log como "SIN CLIP (null)" y el panel decía "activo".
             let clip = null;
             let notaVideo = null;
+            let clipDespues = false;
             // Sin cámara (una prueba de canal, un aviso de sistema) no hay video que pedir ni nada que anotar.
             // Un clip ya grabado por el operador (boton «Grabar» del vivo, api/clip/grabar): se manda
             // ESE, este o no prendido el video de las alertas. Solo un nombre de archivo de la carpeta
@@ -438,7 +439,11 @@ async function handle(job) {
             if (hecho && (dj.channel === "whatsapp" || dj.channel === "telegram")) {
                 if (fs.existsSync(path.join(DIR_CLIPS, hecho))) clip = { ok: true, nombre: hecho, fuente: "grabado" };
                 else notaVideo = "sin video: el clip grabado ya no esta (se guardan unos minutos para el envio)";
-            } else if (animated && dj.deviceId && (dj.channel === "whatsapp" || dj.channel === "telegram")) {
+            } else if (animated && dj.deviceId && dj.channel === "whatsapp") {
+                // WhatsApp (1/12, SST): la FOTO sale ya y el video llega después, en otro mensaje.
+                // Esperar el clip (hasta que el tramo se grabe y se corte) demoraba el aviso un minuto.
+                clipDespues = true;
+            } else if (animated && dj.deviceId && dj.channel === "telegram") {
                 {
                     const inst = Date.parse(p.instante || p.timestamp || "") || Number(p.alertTs) || new Date(dj.createdAt).getTime();
                     const r = await pedirClip(dj.deviceId, inst);
@@ -513,6 +518,18 @@ async function handle(job) {
                     r = b64 ? await openwaSendImage(url, key, session, chatId, b64, text) : await openwaSend(url, key, session, chatId, text);
                 }
                 if (!r.ok) throw new Error("WhatsApp: " + (r.body || r.status));
+                if (clipDespues) {
+                    // Por detrás: el aviso ya salió. Si el video no se puede armar, queda en el registro.
+                    const inst = Date.parse(p.instante || p.timestamp || "") || Number(p.alertTs) || new Date(dj.createdAt).getTime();
+                    const pie = "🎬 Video del evento" + (p.deviceName ? " · " + p.deviceName : "");
+                    pedirClip(dj.deviceId, inst).then(async (c) => {
+                        if (!c || !c.ok || !c.nombre) { console.log("[wa-video] sin video después de la foto: " + ((c && c.motivo) || "no se pudo armar") + " device=" + dj.deviceId); return; }
+                        let b64 = null;
+                        try { b64 = fs.readFileSync(path.join(DIR_CLIPS, c.nombre)).toString("base64"); } catch {}
+                        const v = b64 ? await openwaSendVideo(url, key, session, chatId, b64, pie) : null;
+                        console.log(v && v.ok ? "[wa-video] OK después de la foto " + c.nombre : "[wa-video] el clip no salió: " + String((v && (v.body || v.status)) || "sin archivo").slice(0, 160));
+                    }).catch((e) => console.error("[wa-video] después de la foto:", e && e.message));
+                }
             } else if (dj.channel === "email") {
                 const host = await getSetting("SMTP_HOST", process.env.SMTP_HOST);
                 const port = Number(await getSetting("SMTP_PORT", process.env.SMTP_PORT || "587"));

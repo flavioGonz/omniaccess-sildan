@@ -3,7 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { sendWahaText, sendWahaImage, enviarVideoWaha } from "@/lib/whatsapp";
 import { bytesDeImagen } from "@/lib/imagen-bytes";
 import { clipDeInstante } from "@/lib/clip-instante";
-import { leerAjuste } from "@/lib/ajustes-db";
+import { leerAjuste, guardarAjuste } from "@/lib/ajustes-db";
+import { getWhatsAppConfig } from "@/lib/whatsapp";
 
 /**
  * El bot de WhatsApp de un centro de eventos de intrusión (1/12, SST).
@@ -47,108 +48,215 @@ function leyenda(d: Det, n: Map<string, { name: string; tipo: string }>): string
         j.regla ? `📐 Regla: ${j.regla}` : "", d.label ? `🔎 ${d.label}` : "", d.acknowledged ? "✅ Atendido" : "⏳ Sin atender"].filter(Boolean).join("\n");
 }
 
-/** La última lista que se le mostró a ese chat, para que «foto 2» y «clip 2» sepan de cuál se habla. */
-async function guardarLista(chat: string, ids: string[]) {
-    await prisma.whatsAppSession.upsert({ where: { phoneNumber: chat }, update: { step: "INTRUSION_LISTA", data: JSON.stringify(ids) }, create: { phoneNumber: chat, step: "INTRUSION_LISTA", data: JSON.stringify(ids) } }).catch(() => { });
+/*
+ * EPISODIOS, no detecciones sueltas (1/12, Mauricio: «le pido clip 1, clip 2… y siempre entrega el
+ * mismo»). Una persona que cruza dispara la misma cámara varias veces en segundos: eran renglones
+ * distintos de la lista, pero el video de cada uno era el mismo tramo. Las detecciones seguidas de
+ * una cámara (menos de CORTE_S entre una y otra) son UN episodio: un renglón, una foto, un clip que
+ * lo cubre de punta a punta.
+ */
+const CORTE_S = 90;
+const HORAS_ATRAS = 72;
+type Episodio = { clave: string; dets: Det[]; desde: Date; hasta: Date; camara: string; deviceId: string | null; sinAtender: number };
+
+async function episodios(donde: any = {}): Promise<{ eps: Episodio[]; n: Map<string, { name: string; tipo: string }> }> {
+    const dets = (await prisma.detection.findMany({ where: { timestamp: { gte: new Date(Date.now() - HORAS_ATRAS * 3_600_000) }, ...donde }, orderBy: { timestamp: "desc" }, take: 1500, select: CAMPOS })) as Det[];
+    const n = await nombres(dets.map((d) => d.deviceId));
+    const eps: Episodio[] = []; const abierto = new Map<string, Episodio>();
+    for (const d of dets) {                                   // del más nuevo al más viejo
+        const camara = camaraDe(d, n); const k = `${d.deviceId || ""}|${camara}`;
+        const e = abierto.get(k);
+        if (e && e.desde.getTime() - d.timestamp.getTime() <= CORTE_S * 1000) { e.dets.push(d); e.desde = d.timestamp; if (!d.acknowledged) e.sinAtender++; continue; }
+        const nuevo: Episodio = { clave: d.id, dets: [d], desde: d.timestamp, hasta: d.timestamp, camara, deviceId: d.deviceId, sinAtender: d.acknowledged ? 0 : 1 };
+        abierto.set(k, nuevo); eps.push(nuevo);
+    }
+    return { eps, n };
 }
-async function eventoN(chat: string, n: number): Promise<Det | null> {
-    let ids: string[] = [];
-    try { const s = await prisma.whatsAppSession.findUnique({ where: { phoneNumber: chat } }); if (s?.step === "INTRUSION_LISTA") ids = JSON.parse(s.data || "[]"); } catch { }
-    // Sin lista (o más vieja que el pedido), el número se cuenta desde el evento más reciente.
-    if (ids[n - 1]) return (await prisma.detection.findUnique({ where: { id: ids[n - 1] }, select: CAMPOS })) as Det | null;
-    const r = await prisma.detection.findMany({ orderBy: { timestamp: "desc" }, skip: n - 1, take: 1, select: CAMPOS });
-    return (r[0] as Det) || null;
+const tiposDe = (e: Episodio) => [...new Set(e.dets.map((d) => d.type))];
+const clasesDe = (e: Episodio) => [...new Set(e.dets.map((d) => (d.label || "").trim()).filter(Boolean))].slice(0, 3);
+const duracion = (e: Episodio) => Math.round((e.hasta.getTime() - e.desde.getTime()) / 1000);
+function renglon(e: Episodio, i: number): string {
+    const hoy = dia(new Date()); const t = tiposDe(e);
+    const cuanto = e.dets.length > 1 ? ` · ×${e.dets.length}${duracion(e) >= 5 ? ` en ${duracion(e) < 90 ? duracion(e) + " s" : Math.round(duracion(e) / 60) + " min"}` : ""}` : "";
+    return `*${i + 1}.* ${dia(e.desde) === hoy ? "" : dia(e.desde) + " "}${hora(e.desde)} · ${ICONO[t[0]] || "📹"} ${t.map((x) => NOMBRE[x] || "Evento").join(" + ")} · ${e.camara}${clasesDe(e).length ? ` · ${clasesDe(e).join(", ")}` : ""}${cuanto}${e.sinAtender ? " ⏳" : ""}`;
+}
+function leyendaEp(e: Episodio): string {
+    const t = tiposDe(e); const reglas = [...new Set(e.dets.map((d) => detalle(d).regla).filter(Boolean))].slice(0, 3);
+    return [`${ICONO[t[0]] || "📹"} *${t.map((x) => NOMBRE[x] || "Evento").join(" + ")}*`, `📍 ${e.camara}`,
+        `🕒 ${dia(e.desde)} ${hora(e.desde)}${duracion(e) >= 5 ? ` → ${hora(e.hasta)}` : ""}`,
+        e.dets.length > 1 ? `🔁 ${e.dets.length} detecciones` : "", reglas.length ? `📐 ${reglas.join(", ")}` : "", clasesDe(e).length ? `🔎 ${clasesDe(e).join(", ")}` : "",
+        e.sinAtender ? "⏳ Sin atender" : "✅ Atendido"].filter(Boolean).join("\n");
+}
+
+/** La última lista que se le mostró a ese chat, para que «foto 2» y «clip 2» sepan de cuál se habla. */
+async function guardarLista(chat: string, eps: Episodio[]) {
+    const data = JSON.stringify({ t: Date.now(), claves: eps.map((e) => e.clave) });
+    await prisma.whatsAppSession.upsert({ where: { phoneNumber: chat }, update: { step: "INTRUSION_LISTA", data }, create: { phoneNumber: chat, step: "INTRUSION_LISTA", data } }).catch(() => { });
+}
+async function listaDe(chat: string): Promise<string[]> {
+    try {
+        const s = await prisma.whatsAppSession.findUnique({ where: { phoneNumber: chat } });
+        const j = s?.step === "INTRUSION_LISTA" ? JSON.parse(s.data || "{}") : null;
+        // Una lista de hace horas ya no es «la que tengo adelante»: se cuenta desde lo más reciente.
+        return j && Array.isArray(j.claves) && Date.now() - Number(j.t || 0) < 3 * 3_600_000 ? j.claves : [];
+    } catch { return []; }
+}
+
+const sinTildes = (x: string) => x.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+/**
+ * De qué episodios habla el pedido: por número («clip 2», «clip 1 y 3»), por hora («foto 18:07»)
+ * o por cámara («clip salida», «eventos portón»). Sin nada, el más reciente.
+ */
+async function elegir(chat: string, resto: string): Promise<{ eps: Episodio[]; todos: Episodio[] }> {
+    const { eps: todos } = await episodios();
+    const horaPedida = /\b([01]?\d|2[0-3])[:.h]([0-5]\d)\b/.exec(resto);
+    const numeros = [...resto.replace(/\b([01]?\d|2[0-3])[:.h]([0-5]\d)\b/g, " ").matchAll(/\b(\d{1,2})\b/g)].map((m) => parseInt(m[1], 10)).filter((x) => x >= 1 && x <= 50);
+    const palabras = sinTildes(resto).replace(/[\d:.]+/g, " ").split(/\s+/).filter((w) => w.length >= 3 && !/^(del|las|los|una|uno|para|por|con|que|evento|eventos|ultimo|ultima|ultimos|camara|canal|video|foto|clip|hoy|ayer)$/.test(w));
+    let base = todos;
+    if (palabras.length) { const f = todos.filter((e) => palabras.every((w) => sinTildes(e.camara).includes(w))); if (f.length) base = f; else return { eps: [], todos }; }
+    if (horaPedida) {
+        const objetivo = parseInt(horaPedida[1], 10) * 60 + parseInt(horaPedida[2], 10);
+        const min = (d: Date) => { const [h, m] = d.toLocaleTimeString("es-UY", { timeZone: ZONA, hour: "2-digit", minute: "2-digit", hour12: false }).split(":").map(Number); return h * 60 + m; };
+        // El más cercano a esa hora, entre los que la tocan con dos minutos de margen (el más nuevo primero).
+        const cerca = base.filter((e) => min(e.desde) - 2 <= objetivo && objetivo <= min(e.hasta) + 2);
+        return { eps: cerca.slice(0, 1), todos };
+    }
+    if (numeros.length) {
+        // Con una búsqueda por cámara el número cuenta dentro de lo filtrado; si no, es el de la lista mostrada.
+        const claves = palabras.length ? [] : await listaDe(chat);
+        const porClave = new Map(todos.map((e) => [e.clave, e]));
+        const eps = [...new Set(numeros)].slice(0, 3).map((x) => (claves.length ? porClave.get(claves[x - 1]) : base[x - 1])).filter(Boolean) as Episodio[];
+        return { eps, todos };
+    }
+    return { eps: base.slice(0, 1), todos };
 }
 
 const AYUDA = (grupo: boolean) => [
     "🛡️ *OmniAccess · Intrusión*", "",
-    "• *eventos* — los últimos eventos (o *eventos 10*)",
+    "• *eventos* — los últimos (o *eventos 10*, *eventos portón*)",
     "• *foto 2* — la foto del evento 2 de la lista",
-    "• *clip 2* — el video del evento 2",
+    "• *clip 2* — el video del evento 2 (*clip 1 y 3* manda los dos)",
+    "• *clip 18:07* o *clip portón* — por hora o por cámara",
     "• *pendientes* — lo que está sin atender",
-    "• *hoy* — resumen del día por cámara",
-    "", "Sin número, *foto* y *clip* traen el evento más reciente.",
-    grupo ? "" : "Escribí *ayuda* para ver esto de nuevo.",
-].filter((l, i, a) => l !== "" || a[i - 1] !== "").join("\n").trim();
+    "• *hoy* — resumen del día",
+    "", "Sin más datos, *foto* y *clip* traen lo más reciente.",
+    grupo ? "En el grupo, arrobame para que te conteste." : "",
+].filter(Boolean).join("\n").replace("Intrusión*\n•", "Intrusión*\n\n•").replace("día\nSin", "día\n\nSin");
 
-async function listar(chat: string, donde: any, titulo: string, cuantos: number): Promise<string> {
-    const evs = (await prisma.detection.findMany({ where: donde, orderBy: { timestamp: "desc" }, take: cuantos, select: CAMPOS })) as Det[];
-    if (!evs.length) return `${titulo}\n\nNo hay eventos.`;
-    const n = await nombres(evs.map((e) => e.deviceId));
-    await guardarLista(chat, evs.map((e) => e.id));
-    const hoy = dia(new Date());
-    const filas = evs.map((e, i) => `*${i + 1}.* ${dia(e.timestamp) === hoy ? "" : dia(e.timestamp) + " "}${hora(e.timestamp)} · ${ICONO[e.type] || "📹"} ${NOMBRE[e.type] || "Evento"} · ${camaraDe(e, n)}${e.acknowledged ? "" : " ⏳"}`);
-    return `${titulo}\n\n${filas.join("\n")}\n\nPedí *foto N* o *clip N*.`;
+async function listar(chat: string, donde: any, titulo: string, cuantos: number, resto = ""): Promise<string> {
+    let { eps } = await episodios(donde);
+    const palabras = sinTildes(resto).replace(/[\d:.]+/g, " ").split(/\s+/).filter((w) => w.length >= 3);
+    if (palabras.length) eps = eps.filter((e) => palabras.every((w) => sinTildes(e.camara).includes(w)));
+    eps = eps.slice(0, cuantos);
+    if (!eps.length) return `${titulo}\n\nNo hay eventos${palabras.length ? " de esa cámara" : ""}.`;
+    await guardarLista(chat, eps);
+    return `${titulo}\n\n${eps.map(renglon).join("\n")}\n\nPedí *foto N* o *clip N*.`;
 }
 
-async function mandarFoto(chat: string, d: Det) {
-    const n = await nombres([d.deviceId]);
-    const bytes = await bytesDeImagen(d.snapshotPath);
-    if (!bytes) { await sendWahaText(chat, `${leyenda(d, n)}\n\n_Ese evento no tiene foto guardada. Probá con *clip*._`); return; }
-    const r = await sendWahaImage(chat, { base64: bytes.toString("base64") }, leyenda(d, n));
-    if (!r.success) await sendWahaText(chat, `${leyenda(d, n)}\n\n_No se pudo mandar la foto: ${r.error}_`);
+async function mandarFoto(chat: string, e: Episodio) {
+    // La primera detección con foto: es la del momento en que empezó.
+    const conFoto = [...e.dets].reverse().find((d) => d.snapshotPath) || null;
+    const bytes = conFoto ? await bytesDeImagen(conFoto.snapshotPath) : null;
+    if (!bytes) { await sendWahaText(chat, `${leyendaEp(e)}\n\n_Ese evento no tiene foto guardada. Probá con *clip*._`); return; }
+    const r = await sendWahaImage(chat, { base64: bytes.toString("base64") }, leyendaEp(e));
+    if (!r.success) await sendWahaText(chat, `${leyendaEp(e)}\n\n_No se pudo mandar la foto: ${r.error}_`);
 }
 
-async function mandarClip(chat: string, d: Det) {
-    const n = await nombres([d.deviceId]);
+/** Los clips salen de a uno: cortar varios a la vez del mismo grabador los hace más lentos a todos. */
+let cola: Promise<void> = Promise.resolve();
+function mandarClip(chat: string, e: Episodio, n: Map<string, { name: string; tipo: string }>) {
+    cola = cola.then(async () => {
+        try {
+            const primero = e.dets[e.dets.length - 1];
+            if (!e.deviceId) { await sendWahaText(chat, "Ese evento no quedó asociado a una cámara: no hay de dónde cortar el video."); return; }
+            const dev = n.get(e.deviceId); const j = detalle(primero);
+            // Un canal sin cámara dada de alta queda a nombre del grabador: se corta por grabador y canal.
+            const porCanal = dev?.tipo === "NVR" && Number(j.canal) > 0 ? { nvrId: e.deviceId, ch: Number(j.canal) } : {};
+            // El clip cubre el episodio entero: desde un poco antes de la primera detección hasta un poco después de la última.
+            const clip = await clipDeInstante({ deviceId: e.deviceId, instante: e.desde.getTime(), antes: 5, despues: Math.min(55, duracion(e) + 8), para: "envio", ...porCanal });
+            if (!clip.ok) { await sendWahaText(chat, `No pude traer el video de ${e.camara} (${hora(e.desde)}): ${clip.motivo}.`); return; }
+            const r = await enviarVideoWaha({ telefono: chat, urlRelativa: clip.url, base64: async () => { try { return fs.readFileSync(clip.archivo).toString("base64"); } catch { return null; } }, leyenda: leyendaEp(e) });
+            if (!r.ok) await sendWahaText(chat, `El clip de ${e.camara} se armó pero WhatsApp no lo aceptó: ${r.error}`);
+        } catch (err: any) {
+            await sendWahaText(chat, `No pude traer el video de ${e.camara}: ${err?.message || "error"}.`).catch(() => { });
+        }
+    });
+}
+
+/*
+ * En un grupo sólo se contesta si lo ARROBAN (1/12, Mauricio). El teléfono vinculado tiene dos
+ * identidades en WhatsApp: su número y un «lid» que es el que hoy viaja en las menciones de los
+ * grupos. El número lo dice la sesión; el lid se aprende una vez, del identificador de un mensaje
+ * que el propio bot mandó a un grupo, y se guarda en el ajuste CHATBOT_IDS_PROPIOS.
+ */
+let propiosEnMemoria: { ids: string[]; t: number } | null = null;
+async function idsPropios(grupo: string): Promise<string[]> {
+    if (propiosEnMemoria && Date.now() - propiosEnMemoria.t < 600_000) return propiosEnMemoria.ids;
+    const ids = new Set<string>(String((await leerAjuste("CHATBOT_IDS_PROPIOS").catch(() => null))?.value || "").split(",").map((x) => x.replace(/\D/g, "")).filter((x) => x.length >= 7));
     try {
-        const dev = d.deviceId ? n.get(d.deviceId) : null; const j = detalle(d);
-        if (!d.deviceId) { await sendWahaText(chat, "Ese evento no quedó asociado a una cámara: no hay de dónde cortar el video."); return; }
-        // Un canal sin cámara dada de alta queda a nombre del grabador: se corta por grabador y canal.
-        const porCanal = dev?.tipo === "NVR" && Number(j.canal) > 0 ? { nvrId: d.deviceId, ch: Number(j.canal) } : {};
-        const clip = await clipDeInstante({ deviceId: d.deviceId, instante: d.timestamp.getTime(), para: "envio", ...porCanal });
-        if (!clip.ok) { await sendWahaText(chat, `No pude traer el video de ese evento: ${clip.motivo}.`); return; }
-        const r = await enviarVideoWaha({ telefono: chat, urlRelativa: clip.url, base64: async () => { try { return fs.readFileSync(clip.archivo).toString("base64"); } catch { return null; } }, leyenda: leyenda(d, n) });
-        if (!r.ok) await sendWahaText(chat, `El clip se armó pero WhatsApp no lo aceptó: ${r.error}`);
-    } catch (e: any) {
-        await sendWahaText(chat, `No pude traer el video de ese evento: ${e?.message || "error"}.`).catch(() => { });
-    }
+        const cfg = await getWhatsAppConfig(); const h = { "X-Api-Key": cfg.apiKey }; const base = `${cfg.url}/api/sessions/${encodeURIComponent(cfg.session)}`;
+        const antes = ids.size;
+        const s: any = await fetch(base, { headers: h, signal: AbortSignal.timeout(5000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+        const tel = String(s?.phone || s?.data?.phone || "").replace(/\D/g, ""); if (tel.length >= 7) ids.add(tel);
+        if (ids.size < 2) {
+            const r = await fetch(`${base}/messages?chatId=${encodeURIComponent(grupo)}&limit=20`, { headers: h, signal: AbortSignal.timeout(20000) }).catch(() => null);
+            const t = r && r.ok ? await r.text() : "";
+            const m = /"waMessageId":"true_[^"]*?_(\d{7,})@lid"/.exec(t); if (m) ids.add(m[1]);
+        }
+        if (ids.size !== antes) await guardarAjuste("CHATBOT_IDS_PROPIOS", [...ids].join(",")).catch(() => { });
+    } catch { }
+    propiosEnMemoria = { ids: [...ids], t: ids.size >= 2 ? Date.now() : Date.now() - 540_000 };
+    return propiosEnMemoria.ids;
+}
+export async function loArroban(grupo: string, texto: string, mencionados: unknown): Promise<boolean> {
+    const propios = await idsPropios(grupo);
+    const dichos = [...(Array.isArray(mencionados) ? mencionados.map((m) => String(typeof m === "string" ? m : (m as any)?._serialized || (m as any)?.id || "")) : []), ...[...texto.matchAll(/@(\d{7,})/g)].map((m) => m[1])]
+        .map((x) => x.split("@")[0].replace(/\D/g, "")).filter(Boolean);
+    return dichos.some((d) => propios.some((p) => p === d || (p.length >= 8 && d.length >= 8 && p.slice(-8) === d.slice(-8))));
 }
 
 /**
- * Atiende un mensaje. Devuelve qué hizo, para el historial del webhook; null = no era para el bot
- * (en un grupo no se contesta a lo que no es un comando: ahí la gente también conversa).
+ * Atiende un mensaje. Devuelve qué hizo, para el historial del webhook; null = no era para el bot.
+ * En un grupo, quien llama ya comprobó que lo arrobaron.
  */
 export async function atenderIntrusion(chat: string, texto: string): Promise<string | null> {
     const grupo = chat.endsWith("@g.us");
-    const t = texto.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[¿?¡!.]+/g, " ").replace(/\s+/g, " ").trim();
-    const num = (def: number, max: number) => { const m = /\b(\d{1,3})\b/.exec(t); return Math.min(max, Math.max(1, m ? parseInt(m[1], 10) : def)); };
+    const t = sinTildes(texto).replace(/@\d{5,}/g, " ").replace(/[¿?¡!,;]+/g, " ").replace(/\s+/g, " ").trim();
+    const cantidad = (def: number, max: number) => { const m = /\b(\d{1,2})\b/.exec(t); return Math.min(max, Math.max(1, m ? parseInt(m[1], 10) : def)); };
 
-    if (/^(menu|ayuda|help|hola|buenas|buen dia|buenos dias|buenas tardes|buenas noches|comandos)\b/.test(t)) { await sendWahaText(chat, AYUDA(grupo)); return "ayuda"; }
+    if (!t || /^(menu|ayuda|help|hola|buenas|buen dia|buenos dias|buenas tardes|buenas noches|comandos)\b/.test(t)) { await sendWahaText(chat, AYUDA(grupo)); return "ayuda"; }
 
-    if (/^(eventos?|ultimos?( eventos?)?|ultimo evento|lista|intrusiones|alarmas)\b/.test(t)) {
-        await sendWahaText(chat, await listar(chat, {}, "🛡️ *Últimos eventos*", num(5, 15))); return "eventos";
-    }
+    const lista = /^(eventos?|ultimos?( eventos?)?|ultimo evento|lista|intrusiones|alarmas|que paso|novedades)\b(.*)$/.exec(t);
+    if (lista) { await sendWahaText(chat, await listar(chat, {}, "🛡️ *Últimos eventos*", cantidad(6, 15), lista[lista.length - 1])); return "eventos"; }
+
     if (/^(pendientes?|sin atender|abiertos?)\b/.test(t)) {
         const total = await prisma.detection.count({ where: { acknowledged: false } });
-        await sendWahaText(chat, await listar(chat, { acknowledged: false }, `⏳ *Sin atender: ${total}*`, num(8, 15))); return "pendientes";
+        await sendWahaText(chat, await listar(chat, { acknowledged: false }, `⏳ *Sin atender: ${total} detecciones*`, cantidad(8, 15))); return "pendientes";
     }
     if (/^(hoy|resumen|estado|reporte)\b/.test(t)) {
-        const desde = inicioDeHoy();
-        const evs = await prisma.detection.findMany({ where: { timestamp: { gte: desde } }, select: { deviceId: true, type: true, acknowledged: true, details: true, id: true, label: true, snapshotPath: true, timestamp: true }, orderBy: { timestamp: "desc" }, take: 5000 }) as Det[];
-        if (!evs.length) { await sendWahaText(chat, "📊 *Hoy*\n\nSin eventos de intrusión en lo que va del día."); return "hoy"; }
-        const n = await nombres(evs.map((e) => e.deviceId));
-        const porCam = new Map<string, number>(); const porTipo = new Map<string, number>();
-        for (const e of evs) { const c = camaraDe(e, n); porCam.set(c, (porCam.get(c) || 0) + 1); porTipo.set(e.type, (porTipo.get(e.type) || 0) + 1); }
+        const { eps } = await episodios({ timestamp: { gte: inicioDeHoy() } });
+        if (!eps.length) { await sendWahaText(chat, "📊 *Hoy*\n\nSin eventos de intrusión en lo que va del día."); return "hoy"; }
+        const porCam = new Map<string, number>(); const porTipo = new Map<string, number>(); let dets = 0, sin = 0;
+        for (const e of eps) { porCam.set(e.camara, (porCam.get(e.camara) || 0) + 1); for (const x of tiposDe(e)) porTipo.set(x, (porTipo.get(x) || 0) + 1); dets += e.dets.length; if (e.sinAtender) sin++; }
         const orden = (m: Map<string, number>) => [...m.entries()].sort((a, b) => b[1] - a[1]);
-        const sin = evs.filter((e) => !e.acknowledged).length;
-        await sendWahaText(chat, [`📊 *Hoy · ${evs.length} evento${evs.length === 1 ? "" : "s"}*`, `⏳ Sin atender: ${sin}`, `🕒 Último: ${hora(evs[0].timestamp)} · ${camaraDe(evs[0], n)}`, "",
+        await sendWahaText(chat, [`📊 *Hoy · ${eps.length} evento${eps.length === 1 ? "" : "s"}* (${dets} detecciones)`, `⏳ Sin atender: ${sin}`, `🕒 Último: ${hora(eps[0].hasta)} · ${eps[0].camara}`, "",
             "*Por tipo*", ...orden(porTipo).map(([k, v]) => `${ICONO[k] || "📹"} ${NOMBRE[k] || k}: ${v}`), "", "*Por cámara*", ...orden(porCam).slice(0, 12).map(([k, v]) => `• ${k}: ${v}`)].join("\n"));
         return "hoy";
     }
-    const pide = /^(foto|imagen|captura|evento|clip|video|grabacion)\b/.exec(t);
+    const pide = /^(fotos?|imagen|captura|evento|clips?|videos?|grabacion)\b(.*)$/.exec(t);
     if (pide) {
-        const d = await eventoN(chat, num(1, 200));
-        if (!d) { await sendWahaText(chat, "No encontré ese evento. Escribí *eventos* para ver la lista."); return "sin evento"; }
-        if (/^(clip|video|grabacion)$/.test(pide[1])) {
-            await sendWahaText(chat, "🎬 Preparando el clip… puede tardar hasta un minuto.");
+        const { eps } = await elegir(chat, pide[2] || "");
+        if (!eps.length) { await sendWahaText(chat, "No encontré ese evento. Escribí *eventos* para ver la lista."); return "sin evento"; }
+        if (/^(clips?|videos?|grabacion)$/.test(pide[1])) {
+            const n = await nombres(eps.map((e) => e.deviceId));
+            await sendWahaText(chat, eps.length === 1 ? `🎬 Preparando el clip de ${eps[0].camara} (${hora(eps[0].desde)})… puede tardar hasta un minuto.` : `🎬 Preparando ${eps.length} clips: ${eps.map((e) => `${e.camara} ${hora(e.desde)}`).join(" · ")}. Salen de a uno.`);
             // El corte tarda más de lo que espera quien avisó del mensaje: se sigue por detrás.
-            void mandarClip(chat, d);
-            return "clip pedido";
+            for (const e of eps) mandarClip(chat, e, n);
+            return `clip pedido (${eps.length})`;
         }
-        await mandarFoto(chat, d); return "foto";
+        for (const e of eps) await mandarFoto(chat, e);
+        return `foto (${eps.length})`;
     }
-    if (grupo) return null;
-    await sendWahaText(chat, `No entendí ese mensaje.\n\n${AYUDA(false)}`);
+    await sendWahaText(chat, `No entendí ese mensaje.\n\n${AYUDA(grupo)}`);
     return "ayuda (no reconocido)";
 }
