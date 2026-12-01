@@ -21,6 +21,7 @@ type Datos = {
     ajuste: { activo: boolean; puerto: number; equipos: Record<string, string> }; host: string;
     servicio: { corre: boolean; escuchando: boolean; puerto: number | null; error: string | null; subidas: number };
     grabadores: Grabador[]; desconocidos: { id: string; ip: string; visto: string }[];
+    seguridad?: { rechazadas: number; bloqueadas: { ip: string; hasta: string }[] };
 };
 
 export function RegistroDahua() {
@@ -125,6 +126,12 @@ export function RegistroDahua() {
                     </ul>
                     <p className="mt-1 text-[11.5px] text-muted-foreground">Si es un grabador tuyo, cargalo en Dispositivos y poné ese ID arriba.</p>
                 </div>
+            )}
+
+            {!!datos.seguridad && (datos.seguridad.bloqueadas.length > 0 || datos.seguridad.rechazadas > 0) && (
+                <p className="text-[11.5px] text-muted-foreground tabular-nums">
+                    Seguridad del puerto: {datos.seguridad.bloqueadas.length ? `${datos.seguridad.bloqueadas.length} ${datos.seguridad.bloqueadas.length === 1 ? "IP bloqueada" : "IP bloqueadas"} ahora (${datos.seguridad.bloqueadas.slice(0, 3).map((b) => b.ip).join(", ")}${datos.seguridad.bloqueadas.length > 3 ? "…" : ""})` : "ninguna IP bloqueada ahora"} · {datos.seguridad.rechazadas} conexiones rechazadas desde que arrancó.
+                </p>
             )}
 
             <div className="rounded-[10px] bg-muted/40 px-3 py-2.5 text-[12.5px] leading-relaxed">

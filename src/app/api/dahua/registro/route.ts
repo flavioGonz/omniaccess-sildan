@@ -42,6 +42,7 @@ export async function GET(req: NextRequest) {
         ajuste, host, servicio: estado ? { corre: true, escuchando: !!estado.escuchando, puerto: estado.puerto, error: estado.error || null, subidas: estado.subidas?.total || 0 } : { corre: false, escuchando: false, puerto: null, error: null, subidas: 0 },
         grabadores: grabadores.map((g) => { const v = vivos.get(g.id); return { id: g.id, nombre: g.name, idRegistro: ajuste.equipos[g.id] || "", sugerido: idSugerido(g.id), conectado: !!v?.conectado, ip: v?.ip || null, desde: v?.desde || null, eventos: v?.eventos || 0, ultimoEvento: v?.ultimoEvento || null, suscrito: !!v?.suscrito, rechazo: !!v?.rechazo }; }),
         desconocidos: estado?.desconocidos || [],
+        seguridad: { rechazadas: estado?.seguridad?.rechazadas || 0, bloqueadas: estado?.seguridad?.bloqueadas || [] },
     }, { headers: SIN_CACHE });
 }
 

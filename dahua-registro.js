@@ -49,6 +49,25 @@ const desconocidos = new Map();
 /** Un inicio de sesión rechazado no se repite con la misma clave: el equipo bloquea al usuario. */
 const frenos = new Map();
 const subidas = { total: 0, ultima: null };
+/**
+ * El puerto está abierto a internet. Quien manda basura (no se presenta como grabador, o sube por
+ * HTTP sin ser la IP de un grabador conectado) suma faltas; pasadas FALTAS_MAX en VENTANA_MS, esa
+ * IP queda afuera BLOQUEO_MS. Un grabador sin asignar NO suma: tiene que poder verse para darlo de alta.
+ */
+const FALTAS_MAX = 12, VENTANA_MS = 10 * 60_000, BLOQUEO_MS = 30 * 60_000, CONEXIONES_MAX_IP = 150, CONEXIONES_MAX = 2000;
+const faltas = new Map();   // ip → { n, desde, hasta }
+const abiertas = new Map(); // ip → conexiones vivas
+let rechazadas = 0;
+function falta(ip, porque) {
+    const ahora = Date.now(); let f = faltas.get(ip);
+    if (!f || ahora - f.desde > VENTANA_MS) f = { n: 0, desde: ahora, hasta: 0 };
+    f.n++;
+    if (f.n >= FALTAS_MAX && !f.hasta) { f.hasta = ahora + BLOQUEO_MS; dice(`${ip}: bloqueada 30 min (${porque})`); }
+    faltas.set(ip, f);
+    if (faltas.size > 5000) for (const [k, v] of faltas) if (ahora - v.desde > VENTANA_MS && v.hasta < ahora) faltas.delete(k);
+}
+const bloqueada = (ip) => { const f = faltas.get(ip); return !!f && f.hasta > Date.now(); };
+const esDeUnGrabador = (ip) => { for (const c of canales.values()) if (c.ip === ip && c.desde && !c.s.destroyed) return true; return false; };
 
 async function leerAjuste() {
     try {
@@ -84,12 +103,17 @@ function grabadorDe(idRegistro) {
 }
 
 function alConectar(s) {
-    const de = `${s.remoteAddress}:${s.remotePort}`;
+    const ip = String(s.remoteAddress || "").replace(/^::ffff:/, "");
+    const de = `${ip}:${s.remotePort}`;
+    let totalAbiertas = 0; for (const n of abiertas.values()) totalAbiertas += n;
+    if (bloqueada(ip) || (abiertas.get(ip) || 0) >= CONEXIONES_MAX_IP || totalAbiertas >= CONEXIONES_MAX) { rechazadas++; s.destroy(); return; }
+    abiertas.set(ip, (abiertas.get(ip) || 0) + 1);
+    s.once("close", () => { const n = (abiertas.get(ip) || 1) - 1; if (n > 0) abiertas.set(ip, n); else abiertas.delete(ip); });
     let buf = Buffer.alloc(0), modo = null, paso = "espera", sesion = 0, sec = 0, canal = null, cred = null;
     const espera = new Map();
     s.setNoDelay(true);
     // Quien no se presenta enseguida no es un grabador: se corta.
-    const presentacion = setTimeout(() => { if (paso === "espera" && modo !== "web") s.destroy(); }, PRESENTACION_MS);
+    const presentacion = setTimeout(() => { if (paso === "espera" && modo !== "web") { falta(ip, "no se presentó"); s.destroy(); } }, PRESENTACION_MS);
     presentacion.unref();
 
     const llamar = (method, params, object) => new Promise((ok) => {
@@ -111,7 +135,8 @@ function alConectar(s) {
     async function alRegistro(idRegistro) {
         const deviceId = grabadorDe(idRegistro);
         if (!deviceId) {
-            desconocidos.set(idRegistro, { id: idRegistro, ip: s.remoteAddress, visto: Date.now() });
+            if (!/^[A-Za-z0-9_.-]{1,48}$/.test(idRegistro)) { falta(ip, "ID de registro inválido"); s.destroy(); return; }
+            desconocidos.set(idRegistro, { id: idRegistro, ip, visto: Date.now() });
             if (desconocidos.size > 30) desconocidos.delete(desconocidos.keys().next().value);
             paso = "quieto"; setTimeout(() => s.destroy(), 2000).unref(); return;
         }
@@ -123,7 +148,7 @@ function alConectar(s) {
         cred = { u: n.username || "admin", p: n.password || "" };
         const huella = MD5(`${cred.u}:${cred.p}`);
         if (frenos.get(deviceId) === huella) { paso = "quieto"; return; }
-        canal = { s, llamar, deviceId, nombre: n.name, idRegistro, ip: s.remoteAddress, desde: null, ultimo: Date.now(), eventos: 0, ultimoEvento: null, suscrito: false, huella, entrando: true };
+        canal = { s, llamar, deviceId, nombre: n.name, idRegistro, ip, desde: null, ultimo: Date.now(), eventos: 0, ultimoEvento: null, suscrito: false, huella, entrando: true };
         canales.set(deviceId, canal);
         paso = "desafio"; s.write(cabecera("a0010000", 0, "050201010000a1aa"));
     }
@@ -163,7 +188,7 @@ function alConectar(s) {
         if (modo === "web") { clearTimeout(presentacion); return alWeb(); }
         while (buf.length >= 32) {
             const largo = buf.readUInt32LE(4);
-            if (largo > 16e6) { s.destroy(); return; }
+            if (largo > 16e6 || (paso === "espera" && buf[0] !== 0xb4)) { falta(ip, "no habla el protocolo del grabador"); s.destroy(); return; }
             if (buf.length < 32 + largo) break;
             const h = Buffer.from(buf.subarray(0, 32)), cuerpo = Buffer.from(buf.subarray(32, 32 + largo)); buf = buf.subarray(32 + largo);
             try { alPaquete(h[0], h, cuerpo); } catch (e) { dice(`paquete: ${e.message}`); }
@@ -180,7 +205,9 @@ function alConectar(s) {
             if (buf.length < fin + 4 + largo) return;
             const cuerpo = buf.subarray(fin + 4, fin + 4 + largo); buf = buf.subarray(fin + 4 + largo);
             const linea = cabeza.split("\r\n")[0];
-            if (/^(POST|PUT) /.test(linea)) guardarSubida(linea, cabeza, cuerpo, s.remoteAddress);
+            // Sólo sube quien ya tiene su canal abierto: si no, cualquiera llenaría el disco.
+            if (!esDeUnGrabador(ip)) { falta(ip, "subida HTTP de una IP que no es de un grabador"); s.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return; }
+            if (/^(POST|PUT) /.test(linea)) guardarSubida(linea, cabeza, cuerpo, ip);
             s.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nOK");
             if (!buf.length) return;
         }
@@ -230,6 +257,7 @@ function estado() {
         }),
         desconocidos: [...desconocidos.values()].filter((d) => ahora - d.visto < 15 * 60_000 && !grabadorDe(d.id)).map((d) => ({ id: d.id, ip: d.ip, visto: new Date(d.visto).toISOString() })),
         subidas,
+        seguridad: { rechazadas, bloqueadas: [...faltas.entries()].filter(([, f]) => f.hasta > ahora).map(([ip, f]) => ({ ip, hasta: new Date(f.hasta).toISOString() })).slice(0, 50) },
     };
 }
 
