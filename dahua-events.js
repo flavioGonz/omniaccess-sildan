@@ -319,6 +319,8 @@ async function recibirFoto({ nvrId, canal, code }, jpg) {
         if (d) {
             const p = await guardarFotoDe(d.id, jpg); if (!p) return false;
             fotosNativas.set(d.id, p); if (fotosNativas.size > 400) fotosNativas.delete(fotosNativas.keys().next().value);
+            // Queda dicho en la detección: sólo sobre ESTA foto (la del instante) el recuadro del objeto cae donde corresponde.
+            try { const f = await prisma.detection.findUnique({ where: { id: d.id }, select: { details: true } }); const j = f && f.details ? JSON.parse(f.details) : {}; j.fotoNativa = true; await prisma.detection.update({ where: { id: d.id }, data: { details: JSON.stringify(j) } }); } catch { /* sin la marca no se dibuja el recuadro */ }
             fotosRecibidas++;
             if (global.io) global.io.emit("detection_snapshot", { id: d.id, snapshotPath: p, origen: "grabador" });
             console.log(`[dahua-events] foto del grabador para el evento de ch=${ch} (${gtype}) · ${jpg.length} B`);
