@@ -228,11 +228,13 @@ async function onEvent(nvr, code, gtype, idx, data) {
         recientes.push({ id: det.id, nvrId: nvr.id, ch, gtype, t: Date.now() }); if (recientes.length > 200) recientes.shift();
         const nativa = (p) => p || (fotosNativas.has(det.id) ? fotosNativas.get(det.id) : null);
         captureViaGo2rtc(camId, det.id)
-            .then((p) => nativa(p) || captureViaNvr(nvr, ch, det.id))
+            // Por su dirección sólo si esa dirección está contestando: con el grabador entrando sólo por
+            // P2P (2/12, el nombre del sitio dejó de resolver) cada foto esperaba ahí en vano.
+            .then((p) => nativa(p) || (direccionViva(nvr.id) ? captureViaNvr(nvr, ch, det.id) : null))
             .then((p) => nativa(p) || captureViaRegistro(nvr, ch, det.id, det.timestamp.getTime()))
             .then((p) => nativa(p) || (camDev ? captureForDevice(camDev, det.id) : null))
             .then((p) => nativa(p))
-            .then((p) => { if (p && global.io) global.io.emit("detection_snapshot", { id: det.id, snapshotPath: p }); avisar(p); mejorarFoto(nvr, ch, det); return p; })
+            .then((p) => { if (p && global.io) global.io.emit("detection_snapshot", { id: det.id, snapshotPath: p }); avisar(p); if (p) mejorarFoto(nvr, ch, det); else fotoTardia(nvr, ch, det); return p; })
             .catch(() => { avisar(null); return null; })
             // La ficha del evento va al almacén, al lado de su foto (o sola, si no hubo foto).
             .then((p) => guardarFichaEvento({
@@ -315,6 +317,32 @@ const recientes = [];
  * cuadro de su grabación por el canal de registro —el flujo principal, en el instante del evento— y
  * reemplaza a la primera. Si el grabador mandó su propia foto, esa manda y no se toca.
  */
+/** ¿La dirección propia del grabador está contestando? (La escucha directa conectada y con latido.) */
+function direccionViva(nvrId) {
+    const st = estado[nvrId];
+    return !!st && !!st.conectado && Date.now() - st.ultimo <= SILENCIO_MAX_MS;
+}
+
+/*
+ * Un evento que quedó SIN foto (2/12, SST: el canal 11, 24 de 37 en tres horas). En las cámaras con
+ * mal enlace al grabador la grabación llega tarde: a los 16 s que se esperan en el momento todavía
+ * «no llega a ese instante». Se vuelve a buscar el cuadro del instante más tarde, sin tener a nadie
+ * esperando: a los 45 s y a los 2 minutos y medio. Si entretanto llegó la foto del grabador, no se toca.
+ */
+function fotoTardia(nvr, ch, det) {
+    for (const espera of [45_000, 150_000]) setTimeout(async () => {
+        try {
+            if (fotosNativas.has(det.id)) return;
+            const ya = await prisma.detection.findUnique({ where: { id: det.id }, select: { snapshotPath: true } }).catch(() => null);
+            if (!ya || ya.snapshotPath) return;
+            const p = await captureViaRegistro(nvr, ch, det.id, det.timestamp.getTime());
+            if (!p) return;
+            console.log(`[dahua-events] foto tardía del evento de ch=${ch} (a los ${Math.round(espera / 1000)} s)`);
+            if (global.io) global.io.emit("detection_snapshot", { id: det.id, snapshotPath: p });
+        } catch { /* queda sin foto */ }
+    }, espera).unref();
+}
+
 function mejorarFoto(nvr, ch, det) {
     setTimeout(async () => {
         try {
