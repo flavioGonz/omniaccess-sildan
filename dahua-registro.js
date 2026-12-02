@@ -460,7 +460,27 @@ async function leerGrabacion(c, canal, instanteMs, bytesMax) {
  * rosas o verdes cuando el tramo arrancaba a mitad de un grupo (los equipos con compresión
  * inteligente espacian mucho los cuadros completos). (1/12)
  */
-function cuadroDe(dav) {
+/**
+ * Deja el tramo en cuadros ENTEROS. El tramo se corta por posición en el archivo, así que su último
+ * cuadro suele venir por la mitad: el decodificador igual lo dibuja —la parte de arriba bien y el
+ * resto liso— y, como la foto es «el último cuadro», salía cortada (2/12, Mauricio: «algunas
+ * capturas de eventos salen así de cortadas»). Cada cuadro DHAV dice su largo en el byte 12 y
+ * termina en «dhav» + ese mismo largo: lo que no cierre así, no va.
+ */
+function soloCuadrosEnteros(dav) {
+    let i = dav.indexOf("DHAV"), fin = -1, ini = i;
+    while (i >= 0 && i + 24 <= dav.length) {
+        const L = dav.readUInt32LE(i + 12);
+        if (L < 32 || L > 8_000_000) { i = dav.indexOf("DHAV", i + 4); continue; }          // no era una cabecera: se busca la siguiente
+        if (i + L > dav.length) break;                                                        // el último, a medias
+        if (dav.toString("latin1", i + L - 8, i + L - 4) !== "dhav" || dav.readUInt32LE(i + L - 4) !== L) { i = dav.indexOf("DHAV", i + 4); continue; }
+        fin = i + L; i = dav.indexOf("DHAV", fin) === fin ? fin : dav.indexOf("DHAV", fin);
+    }
+    return fin > 0 ? dav.subarray(ini, fin) : dav;
+}
+
+function cuadroDe(davCrudo) {
+    const dav = soloCuadrosEnteros(davCrudo);
     return new Promise((ok, mal) => {
         const base = path.join(require("os").tmpdir(), `dahua-foto-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
         const tmp = base + ".jpg", muestra = base + ".rgb";
@@ -480,6 +500,13 @@ function cuadroDe(dav) {
             const N = 32 * 18 * 3; const ult = m && m.length >= N ? m.subarray(m.length - N) : null;
             const tonos = ult ? new Set(Array.from({ length: 32 * 18 }, (_, k) => (ult[k * 3] << 16) | (ult[k * 3 + 1] << 8) | ult[k * 3 + 2])).size : 0;
             if (ult && tonos < 150) return mal(new Error(`la grabación de ese canal no se puede decodificar (cuadro liso, ${errores} errores)`));
+            // Y uno armado a medias tiene imagen arriba y una franja lisa abajo: tampoco es la foto del evento.
+            // (Se compara con el resto del cuadro para no descartar un piso o un cielo parejos de verdad.)
+            const fila = (y) => new Set(Array.from({ length: 32 }, (_, x) => { const k = (y * 32 + x) * 3; return (ult[k] << 16) | (ult[k + 1] << 8) | ult[k + 2]; })).size;
+            if (ult && fila(17) <= 2 && fila(16) <= 2 && fila(15) <= 2 && tonos >= 150) {
+                const mismo = (y) => { const k = y * 32 * 3; return (ult[k] << 16) | (ult[k + 1] << 8) | ult[k + 2]; };
+                if (mismo(17) === mismo(16) && mismo(16) === mismo(15)) return mal(new Error("no se pudo sacar un cuadro de la grabación (salió incompleto)"));
+            }
             ok(j);
         };
         f.on("error", (e) => fin(e)); f.on("close", () => fin(null));
