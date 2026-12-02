@@ -36,6 +36,7 @@ import { CabeceraNvr } from "@/components/devices/CabeceraNvr";
 import { ControlesLente, LecturasEnVivo } from "@/components/devices/LenteYLecturas";
 import { EstadoIntrusion, ReglasSobreVideo, useEstadoIntrusion } from "@/components/devices/EstadoIntrusion";
 import { OsdCamara } from "@/components/devices/OsdCamara";
+import { AjusteFlujos } from "@/components/video/AjusteFlujos";
 import { cn } from "@/lib/utils";
 import { sileo as toast } from "sileo";
 import { ElegirModoIntrusion, ElegirModoLpr, ModoEnFila, OPCIONES_INTRUSION_FILA, OPCIONES_LPR_FILA } from "@/components/devices/ModoCamara";
@@ -1122,6 +1123,8 @@ export function CajonDispositivo({ device, groups = [], onSuccess, open, onOpenC
                                     ayuda={tipo === "LPR_CAMERA" ? "Conviene incluir la garita y el sentido. Ej.: «P1 - Entrada (207)». Si incluye P1, P2… el monitor agrupa el semáforo en esa garita." : "El nombre del lugar dice más que el modelo. Ej.: «Perímetro Norte 12»."} />
                                 {tipo !== "NVR" && device?.id && (f.brand === "HIKVISION" || f.brand === "DAHUA") && <OsdCamara deviceId={device.id} nombre={f.name} />}
                             </div>
+                            {/* Los flujos de video de la cámara, junto a sus otras propiedades (y también en el calibrador). */}
+                            {tipo !== "NVR" && device?.id && f.brand === "DAHUA" && <AjusteFlujos variante="fila" deviceId={device.id} nombre={f.name} />}
                             <div className="grid grid-cols-2 gap-4">
                                 <Dato etiqueta="Modelo" icono={Cpu} valor={f.deviceModel ? `${f.deviceModel}${firmware ? ` · ${firmware}` : ""}` : null} faltante="Sin leer: «Comprobar» lo trae del equipo"
                                     ayuda="Modelo y firmware: los lee el equipo mismo al comprobar, y se guardan en el momento (no se escriben a mano: un modelo tipeado mal hacía elegir mal el driver y la foto)." />

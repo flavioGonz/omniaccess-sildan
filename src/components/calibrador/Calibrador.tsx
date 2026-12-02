@@ -16,6 +16,7 @@ import { useImagen } from "@/components/calibrador/modulos/imagen";
 import { useLecturaOmni } from "@/components/calibrador/modulos/lectura-omni";
 import { useIntrusion } from "@/components/calibrador/modulos/intrusion";
 import { useSeguimientoCalib } from "@/components/calibrador/modulos/seguimiento";
+import { AjusteFlujos } from "@/components/video/AjusteFlujos";
 
 /**
  * El calibrador ÚNICO (26/11). Nico: «hay como tres calibradores distintos; el de la imagen es el
@@ -181,6 +182,7 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
                     {fondo === "imagen" && <button type="button" onClick={refrescar} title="Sacar una foto nueva" className="grid h-9 w-9 place-items-center rounded-full text-foreground/60 hover:bg-foreground/[0.08] hover:text-foreground"><RefreshCw size={15} /></button>}
                     {m?.lateral && <button type="button" onClick={() => setVerPila((v) => !v)} title={verPila ? "Ocultar las últimas capturas (C)" : "Ver las últimas capturas (C)"} className={cn("grid h-9 w-9 place-items-center rounded-full hover:bg-foreground/[0.08] hover:text-foreground", verPila ? "bg-foreground/15 text-foreground" : "text-foreground/60")}><GalleryVerticalEnd size={15} /></button>}
                     <button type="button" onClick={() => setVerPanel((v) => !v)} title={verPanel ? "Plegar el panel (P)" : "Mostrar el panel (P)"} className={cn("grid h-9 w-9 place-items-center rounded-full hover:bg-foreground/[0.08] hover:text-foreground", verPanel ? "text-foreground/60" : "bg-foreground/15 text-foreground")}><PanelRight size={15} /></button>
+                    <AjusteFlujos deviceId={device.id} nombre={device.name} />
                     <button type="button" onClick={() => setAtajos((v) => !v)} title="Atajos de teclado" className="grid h-9 w-9 place-items-center rounded-full text-foreground/60 hover:bg-foreground/[0.08] hover:text-foreground"><Keyboard size={15} /></button>
                     <button type="button" onClick={cerrar} title="Cerrar (Esc)" className="grid h-9 w-9 place-items-center rounded-full bg-foreground/[0.08] text-foreground/80 hover:bg-foreground/[0.16]"><X size={17} /></button>
                 </div>
