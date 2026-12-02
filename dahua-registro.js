@@ -711,7 +711,9 @@ function estado() {
 
 // El control: sólo desde la propia máquina. Lo usan la app (estado) y los drivers (llamadas por el canal).
 http.createServer((q, r) => {
-    const fin = (c, o) => { r.writeHead(c, { "Content-Type": "application/json" }); r.end(JSON.stringify(o)); };
+    // Si ya se contestó o quien pedía se fue, no se vuelve a contestar (2/12: el aviso «el canal no mandó
+    // video» llegaba después de cerrado el pedido y dejaba una excepción en el registro).
+    const fin = (c, o) => { if (r.headersSent || r.writableEnded || r.destroyed) return; r.writeHead(c, { "Content-Type": "application/json" }); r.end(JSON.stringify(o)); };
     const de = String(q.socket.remoteAddress || "");
     if (!(de === "127.0.0.1" || de === "::1" || de === "::ffff:127.0.0.1")) return fin(403, {});
     if (q.method === "GET" && q.url === "/estado") return fin(200, estado());
