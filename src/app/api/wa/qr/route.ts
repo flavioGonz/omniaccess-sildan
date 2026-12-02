@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
 import { getWhatsAppConfig, esOpenWA } from "@/lib/whatsapp";
+import { rechazoPorPermiso } from "@/lib/permiso-servidor";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+    // El QR vincula un teléfono a la instancia: es de quien configura los avisos.
+    const no = await rechazoPorPermiso("notificaciones", "QR de WhatsApp"); if (no) return no;
     try {
         const cfg = await getWhatsAppConfig();
         // OpenWA entrega el QR como JSON con la imagen adentro; WAHA, la imagen directa.

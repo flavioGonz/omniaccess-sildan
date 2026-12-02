@@ -129,6 +129,18 @@ OmniAccess utiliza un sistema de drivers desacoplado en `src/lib/drivers`:
 
 ---
 
+## 🔐 Roles y permisos: toda pieza nueva los contempla
+
+Los usuarios del panel tienen un rol con permisos (`src/lib/permisos.ts`). **Nada nuevo se da por terminado sin su permiso.** Al agregar una sección, una ruta, una acción o una integración:
+
+1. **Elegir el permiso** del catálogo de `permisos.ts` (nivel ver / operar / configurar). Si ninguno calza, se agrega uno nuevo ahí, se suma a las plantillas de rol que corresponda y a `TRADUCCION`.
+2. **Rutas `/api` que cambian algo** (POST, PUT, PATCH, DELETE): van en `RUTAS_API` de `src/lib/permisos-api.ts`. Una ruta que no está ahí sólo la pasa un administrador. Si el permiso depende de lo que se pide, la ruta va como `"propio"` y lo exige adentro con `rechazoPorPermiso()`.
+3. **Lecturas delicadas** (un GET que muestra algo que no es para cualquier sesión): `rechazoPorPermiso()` en la ruta.
+4. **Acciones de servidor**: `ACCIONES` de `src/lib/permisos-acciones.ts`, o `exigirPermiso()` adentro.
+5. **La pantalla no ofrece lo que el servidor va a rechazar**: el GET devuelve qué puede quien mira (`puede: {…}`, `puedeGuardar`) y el botón se oculta o queda en sólo lectura, diciendo qué permiso falta.
+6. **Integraciones que no pasan por la sesión** (el bot de WhatsApp, y lo que venga): consultar puede quien esté autorizado en ese canal; lo que CAMBIA algo lo hace un usuario del panel identificado (por su teléfono) y con el mismo permiso que pediría la pantalla (`src/lib/bot-intrusion.ts`, `quienEs`).
+7. `tests/permisos-api.test.ts` y `tests/permisos-acciones.test.ts` fallan si queda algo sin clasificar.
+
 ## 🛠️ Protocolos de Desempeño (Instrucciones para la IA)
 
 ### 🚨 Manejo de Errores y Robustez

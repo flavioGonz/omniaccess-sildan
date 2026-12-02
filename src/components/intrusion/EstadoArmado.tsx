@@ -29,9 +29,11 @@ export function EstadoArmado() {
     const [estado, setEstado] = useState<Estado | null>(null);
     const [borrador, setBorrador] = useState<Cfg | null>(null);
     const [ocupado, setOcupado] = useState(false);
+    // Lo que el rol de quien mira deja hacer (lo dice el servidor, que es quien lo va a exigir).
+    const [puede, setPuede] = useState<{ armar: boolean; horario: boolean }>({ armar: false, horario: false });
 
     const traer = useCallback(() => {
-        fetch("/api/intrusion/armado", { cache: "no-store" }).then((r) => r.json()).then((j) => { if (j?.ok) { setCfg(j.cfg); setEstado(j.estado); setBorrador((b) => b || j.cfg); } }).catch(() => { });
+        fetch("/api/intrusion/armado", { cache: "no-store" }).then((r) => r.json()).then((j) => { if (j?.ok) { setCfg(j.cfg); setEstado(j.estado); setBorrador((b) => b || j.cfg); if (j.puede) setPuede(j.puede); } }).catch(() => { });
     }, []);
     useEffect(() => { traer(); const iv = setInterval(traer, 60_000); return () => clearInterval(iv); }, [traer]);
     useTiempoReal("intrusion_armado", traer);
@@ -67,21 +69,22 @@ export function EstadoArmado() {
                     <div className="text-[12px] text-muted-foreground leading-snug mt-0.5">
                         {estado.armado ? "Los eventos saltan en pantalla y avisan." : "Los eventos se guardan con su foto, pero no saltan, no avisan y no quedan pendientes."} {estado.motivo}{estado.hasta ? `, ${cuando(estado.hasta)}` : ""}.
                     </div>
-                    <div className="flex gap-2 mt-3">
+                    {puede.armar && <div className="flex gap-2 mt-3">
                         <button type="button" disabled={ocupado || (estado.armado && !estado.manual && estado.horario)} onClick={() => mandar({ accion: "armar" }, "Sitio armado")}
                             className="flex-1 h-8 rounded-lg text-[12px] font-semibold bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-40 inline-flex items-center justify-center gap-1.5"><ShieldCheck size={13} /> Armar ahora</button>
                         <button type="button" disabled={ocupado || (!estado.armado && !estado.manual)} onClick={() => mandar({ accion: "desarmar" }, "Sitio desarmado")}
                             className="flex-1 h-8 rounded-lg text-[12px] font-semibold bg-amber-500 text-white hover:bg-amber-400 disabled:opacity-40 inline-flex items-center justify-center gap-1.5"><ShieldOff size={13} /> Desarmar ahora</button>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground mt-2">A mano vale hasta el próximo cambio del horario. Sin horario, hasta que lo cambies.</p>
+                    </div>}
+                    {puede.armar ? <p className="text-[11px] text-muted-foreground mt-2">A mano vale hasta el próximo cambio del horario. Sin horario, hasta que lo cambies.</p>
+                        : <p className="text-[11px] text-muted-foreground mt-2">Tu rol no incluye «Armar y desarmar el sitio».</p>}
                 </div>
                 <div className="px-4 py-3">
                     <label className="flex items-center justify-between gap-3 cursor-pointer">
                         <span className="text-[13px] font-bold inline-flex items-center gap-1.5"><Clock size={13} /> Horario de trabajo</span>
-                        <input type="checkbox" checked={borrador.activo} onChange={(e) => setBorrador({ ...borrador, activo: e.target.checked })} className="h-4 w-4 accent-emerald-600" />
+                        <input type="checkbox" checked={borrador.activo} disabled={!puede.horario} onChange={(e) => setBorrador({ ...borrador, activo: e.target.checked })} className="h-4 w-4 accent-emerald-600" />
                     </label>
                     <p className="text-[11px] text-muted-foreground mt-1 mb-2">En estas horas el sitio queda desarmado solo. Fuera de ellas, armado.</p>
-                    <div className={cn("space-y-1", !borrador.activo && "opacity-50 pointer-events-none")}>
+                    <div className={cn("space-y-1", (!borrador.activo || !puede.horario) && "opacity-50 pointer-events-none")}>
                         {DIAS.map((nombre, i) => {
                             const d = i + 1; const f = franja(d);
                             return (
@@ -97,7 +100,8 @@ export function EstadoArmado() {
                             );
                         })}
                     </div>
-                    <button type="button" disabled={!cambio || ocupado} onClick={() => mandar({ activo: borrador.activo, desarmado: borrador.desarmado }, "Horario guardado")}
+                    {!puede.horario && <p className="text-[11px] text-muted-foreground mt-2">Cambiar el horario pide el permiso «Reglas de intrusión».</p>}
+                    <button type="button" style={!puede.horario ? { display: "none" } : undefined} disabled={!cambio || ocupado} onClick={() => mandar({ activo: borrador.activo, desarmado: borrador.desarmado }, "Horario guardado")}
                         className="mt-3 w-full h-8 rounded-lg text-[12px] font-semibold bg-foreground text-background disabled:opacity-40 inline-flex items-center justify-center gap-1.5"><Save size={13} /> Guardar horario</button>
                 </div>
             </PopoverContent>

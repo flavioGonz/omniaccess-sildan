@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getWhatsAppConfig, esOpenWA } from "@/lib/whatsapp";
+import { rechazoPorPermiso } from "@/lib/permiso-servidor";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,8 @@ export const dynamic = "force-dynamic";
  * lo más reciente primero— para tomarlo de una lista. No se guarda nada: se lee cada vez.
  */
 export async function GET() {
+    // Las conversaciones del teléfono son de quien configura los avisos, no de cualquier sesión.
+    const no = await rechazoPorPermiso("notificaciones", "conversaciones de WhatsApp"); if (no) return no;
     try {
         const cfg = await getWhatsAppConfig();
         if (!cfg.url) return NextResponse.json({ ok: false, error: "Falta la URL de la pasarela de WhatsApp" });

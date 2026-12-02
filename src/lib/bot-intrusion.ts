@@ -6,6 +6,7 @@ import { clipDeInstante } from "@/lib/clip-instante";
 import { leerAjuste, guardarAjuste } from "@/lib/ajustes-db";
 import { gestionarAlarma } from "@/lib/alarmas";
 import { estadoArmado, armarAMano } from "@/lib/armado";
+import { CLAVES_PERMISOS, PERMISOS_OPERADOR, VERSION_PERMISOS, normalizarPermisos, permisoPorClave, tieneAlguno } from "@/lib/permisos";
 import { getWhatsAppConfig } from "@/lib/whatsapp";
 
 /**
@@ -226,19 +227,48 @@ export async function loArroban(grupo: string, texto: string, mencionados: unkno
  * Atiende un mensaje. Devuelve qué hizo, para el historial del webhook; null = no era para el bot.
  * En un grupo, quien llama ya comprobó que lo arrobaron.
  */
-/**
- * Quién escribe, para la bitácora: el usuario del panel con ese teléfono si lo hay; si no, el nombre
- * que muestra WhatsApp o el número. Siempre con «WhatsApp» adelante: se decidió desde el grupo.
+/*
+ * QUIÉN escribe, y qué le deja hacer su rol (2/12, Mauricio: «tenemos usuarios con roles y permisos;
+ * todas las integraciones deben contemplar esto»). Consultar (eventos, foto, clip, estado) lo puede
+ * cualquiera del chat autorizado. Lo que CAMBIA algo —cerrar un evento, armar o desarmar— lo hace
+ * un usuario del panel, con el mismo permiso que le pediría la pantalla.
+ *
+ * En los grupos WhatsApp ya no manda el número de quien escribe sino un «lid»; la pasarela sabe a
+ * qué teléfono corresponde. Con el teléfono se busca al usuario del panel que lo tiene cargado.
  */
-async function quienEs(autor: string, nombreWa: string): Promise<string> {
-    const d = autor.endsWith("@lid") ? "" : autor.split("@")[0].replace(/\D/g, "");
-    let nombre = "";
-    if (d.length >= 8) {
-        const u = await prisma.user.findFirst({ where: { phone: { endsWith: d.slice(-8) } }, select: { name: true } }).catch(() => null);
-        nombre = u?.name || "";
-    }
-    return `WhatsApp · ${(nombre || nombreWa || (d ? "+" + d : "alguien del grupo")).slice(0, 60)}`;
+const telPorLid = new Map<string, { tel: string; t: number }>();
+async function telefonoDe(autor: string): Promise<string> {
+    if (!autor) return "";
+    if (!autor.endsWith("@lid")) return autor.split("@")[0].replace(/\D/g, "");
+    const c = telPorLid.get(autor); if (c && Date.now() - c.t < 6 * 3_600_000) return c.tel;
+    let tel = "";
+    try {
+        const cfg = await getWhatsAppConfig();
+        const r = await fetch(`${cfg.url}/api/sessions/${encodeURIComponent(cfg.session)}/contacts/${encodeURIComponent(autor)}/phone`, { headers: { "X-Api-Key": cfg.apiKey }, signal: AbortSignal.timeout(6000) });
+        if (r.ok) tel = String(((await r.json()) as any)?.phone || "").replace(/\D/g, "");
+    } catch { }
+    if (tel) telPorLid.set(autor, { tel, t: Date.now() });
+    return tel;
 }
+type Quien = { rotulo: string; permisos: string[]; conocido: boolean };
+async function quienEs(autor: string, nombreWa: string): Promise<Quien> {
+    const d = await telefonoDe(autor);
+    let nombre = ""; let permisos: string[] = [];
+    if (d.length >= 8) {
+        // Sólo cuentas con acceso al panel: un residente con ese teléfono no opera el centro de eventos.
+        const us = await prisma.user.findMany({ where: { phone: { not: null }, OR: [{ role: "ADMIN" }, { role: "OPERATOR" }, { appRoleId: { not: null } }] }, select: { name: true, role: true, phone: true, appRole: { select: { permisos: true } } } }).catch(() => []);
+        const u = us.find((x: any) => String(x.phone || "").replace(/\D/g, "").slice(-8) === d.slice(-8));
+        if (u) {
+            nombre = u.name || "";
+            const version = (await leerAjuste("PERMISOS_VERSION").catch(() => null))?.value;
+            permisos = (u as any).appRole ? normalizarPermisos((u as any).appRole.permisos, { deAntes: version !== String(VERSION_PERMISOS) }) : u.role === "ADMIN" ? CLAVES_PERMISOS : PERMISOS_OPERADOR;
+        }
+    }
+    return { rotulo: `WhatsApp · ${(nombre || nombreWa || (d ? "+" + d : "alguien del grupo")).slice(0, 60)}`, permisos, conocido: !!nombre };
+}
+const sinPermiso = (q: Quien, clave: string) => q.conocido
+    ? `🔒 Tu rol en el panel no incluye «${permisoPorClave(clave)?.rotulo || clave}».`
+    : `🔒 Eso lo hace un usuario del panel con el permiso «${permisoPorClave(clave)?.rotulo || clave}». Tu número de WhatsApp no figura en ningún usuario: cargalo en tu ficha de usuario y probá de nuevo.`;
 
 /** El episodio del que habla un mensaje citado (un aviso o una respuesta del bot): por cámara y hora. */
 function episodioCitado(citado: string, todos: Episodio[]): Episodio | null {
@@ -271,7 +301,9 @@ export async function atenderIntrusion(chat: string, texto: string, ctx: Context
             return "estado";
         }
         const quiere = /^(armar|armado|activar)/.test(arma[1]) ? "armado" : "desarmado";
-        const por = await quienEs(ctx.autor || "", ctx.nombre || "");
+        const q = await quienEs(ctx.autor || "", ctx.nombre || "");
+        if (!tieneAlguno(q.permisos, "intrusion.armar")) { await sendWahaText(chat, sinPermiso(q, "intrusion.armar")); return `sitio ${quiere}: sin permiso`; }
+        const por = q.rotulo;
         const r = await armarAMano(quiere, por);
         await sendWahaText(chat, `${r.estado.armado ? "🛡️ *Sitio armado*" : "🟡 *Sitio desarmado*"}${cuandoCambia(r.estado.hasta)}\n${r.estado.armado ? "Los eventos vuelven a avisar." : "Los eventos se guardan pero no avisan."}\n👤 ${por.replace("WhatsApp · ", "")}`);
         return `sitio ${quiere}`;
@@ -301,6 +333,8 @@ export async function atenderIntrusion(chat: string, texto: string, ctx: Context
      */
     const cierra = /^(falsas?( alarmas?)?|es falsa|era falsa|real(es)?|es real|confirmad[oa]|atendid[oa]s?|atender|visto|ok)\b(.*)$/.exec(t);
     if (cierra) {
+        const q = await quienEs(ctx.autor || "", ctx.nombre || "");
+        if (!tieneAlguno(q.permisos, ["intrusion.atender", "alarmas.atender"])) { await sendWahaText(chat, sinPermiso(q, "intrusion.atender")); return "cierre: sin permiso"; }
         const resultado: "real" | "falsa" | null = /^(falsa|es falsa|era falsa)/.test(cierra[1]) ? "falsa" : /^(real|es real|confirmad)/.test(cierra[1]) ? "real" : null;
         const resto = (cierra[cierra.length - 1] || "").trim();
         // Lo que sigue a dos puntos o a «nota» es el comentario del operador, no un filtro.
@@ -314,7 +348,7 @@ export async function atenderIntrusion(chat: string, texto: string, ctx: Context
         else if (filtro.trim()) eps = (await elegir(chat, filtro)).eps;
         else eps = todos.filter((e) => e.sinAtender).slice(0, 1);
         if (!eps.length) { await sendWahaText(chat, ctx.citado || filtro.trim() ? "No encontré ese evento. Escribí *pendientes* para ver la lista." : "No hay nada sin atender. 👌"); return "cierre: sin evento"; }
-        const por = await quienEs(ctx.autor || "", ctx.nombre || "");
+        const por = q.rotulo;
         const hechos: string[] = [];
         for (const e of eps) {
             // Si ya estaba atendido, corregirlo también vale («era falsa» después de confirmarla).

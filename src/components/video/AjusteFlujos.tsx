@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 
 type Flujo = { codec: string; ancho: number; alto: number; fps: number; bitrate: number; control: string; activo: boolean };
 type Opciones = { resoluciones: { nombre: string; ancho: number; alto: number }[]; codecs: string[]; fpsMax: number; bitrateMin: number; bitrateMax: number; bitrateSugerido: number | null };
-type Leido = { ok: true; canal: number; grabador: string; principal: Flujo; secundario: Flujo; opciones: { principal: Opciones; secundario: Opciones } | null; error?: string } | { ok: false; motivo: string };
+type Leido = { puedeGuardar?: boolean } & ({ ok: true; canal: number; grabador: string; principal: Flujo; secundario: Flujo; opciones: { principal: Opciones; secundario: Opciones } | null; error?: string } | { ok: false; motivo: string });
 
 const CUADROS = [1, 2, 3, 5, 8, 10, 12, 15, 20, 25, 30];
 const BITRATES = [128, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 10240, 12288, 16384];
@@ -60,6 +60,8 @@ export function AjusteFlujos({ deviceId, nombre, variante = "icono", className }
     }, [abierto]);
 
     const ok = leido && leido.ok ? leido : null;
+    // Sin el permiso «Editar dispositivos» se ve, pero no se cambia (el servidor lo rechazaría igual).
+    const soloVer = !!leido && leido.puedeGuardar === false;
     const cambioP = ok && p ? !igual(p, ok.principal) : false, cambioS = ok && s ? !igual(s, ok.secundario) : false;
     const guardar = async () => {
         if (!ok || !p || !s) return;
@@ -104,8 +106,8 @@ export function AjusteFlujos({ deviceId, nombre, variante = "icono", className }
                         {ok && p && s && (
                             <>
                                 <div className="grid gap-3 p-5 sm:grid-cols-2">
-                                    <Tarjeta titulo="Principal" ayuda="La grabación, la reproducción, la foto del evento y el clip." icono={Film} f={p} op={ok.opciones?.principal || null} original={ok.principal} alCambiar={setP} bloqueado={paso !== "editar"} />
-                                    <Tarjeta titulo="Secundario" ayuda="La grilla del monitor y el vivo liviano." icono={MonitorPlay} f={s} op={ok.opciones?.secundario || null} original={ok.secundario} alCambiar={setS} bloqueado={paso !== "editar"}
+                                    <Tarjeta titulo="Principal" ayuda="La grabación, la reproducción, la foto del evento y el clip." icono={Film} f={p} op={ok.opciones?.principal || null} original={ok.principal} alCambiar={setP} bloqueado={paso !== "editar" || soloVer} />
+                                    <Tarjeta titulo="Secundario" ayuda="La grilla del monitor y el vivo liviano." icono={MonitorPlay} f={s} op={ok.opciones?.secundario || null} original={ok.secundario} alCambiar={setS} bloqueado={paso !== "editar" || soloVer}
                                         nota={forma(s) !== forma(p) ? `Tiene otra forma que el principal (${forma(s)} contra ${forma(p)}): el visor lo estira para que coincida.` : undefined} />
                                 </div>
                                 {!ok.opciones && <p className="mx-5 mb-3 rounded-lg bg-amber-500/12 px-3 py-2 text-[12px] text-amber-700 dark:text-amber-400">El grabador no dijo qué valores acepta este canal, así que sólo se muestra lo que tiene: no se escribe a ciegas.</p>}
@@ -119,9 +121,9 @@ export function AjusteFlujos({ deviceId, nombre, variante = "icono", className }
                                         </>
                                     ) : (
                                         <>
-                                            <p className="min-w-0 flex-1 text-[11.5px] text-muted-foreground">{cambioP || cambioS ? "Hay cambios sin guardar." : "Las opciones son las que acepta esta cámara."}</p>
+                                            <p className="min-w-0 flex-1 text-[11.5px] text-muted-foreground">{soloVer ? "Sólo lectura: cambiarlo pide el permiso «Editar dispositivos»." : cambioP || cambioS ? "Hay cambios sin guardar." : "Las opciones son las que acepta esta cámara."}</p>
                                             {(cambioP || cambioS) && paso === "editar" && <button type="button" onClick={() => { setP(ok.principal); setS(ok.secundario); }} className="h-9 rounded-lg px-3.5 text-[12.5px] font-semibold text-muted-foreground hover:bg-muted">Deshacer</button>}
-                                            <button type="button" disabled={!(cambioP || cambioS) || !ok.opciones || paso === "guardando"} onClick={() => setPaso("confirmar")}
+                                            <button type="button" style={soloVer ? { display: "none" } : undefined} disabled={!(cambioP || cambioS) || !ok.opciones || paso === "guardando"} onClick={() => setPaso("confirmar")}
                                                 className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-foreground px-4 text-[12.5px] font-semibold text-background disabled:opacity-40">{paso === "guardando" ? <><Loader2 size={14} /> Escribiendo…</> : "Guardar en la cámara"}</button>
                                         </>
                                     )}

@@ -36,6 +36,9 @@ export const RUTAS_API: [RegExp, ClaseApi][] = [
     // Armar y desarmar pide «Control de centrales»; vincular y probar, «Configurar centrales»: lo decide la ruta.
     [/^\/api\/centrales\/[^/]+\/accion$/, "propio"],
 
+    // El armado del sitio (2/12): armar y desarmar a mano pide «Armar y desarmar el sitio»; cambiar el horario, «Reglas de intrusión». Lo decide la ruta.
+    [/^\/api\/intrusion\/armado$/, "propio"],
+
     // ── Operación ──
     [/^\/api\/alarmas$/, P("alarmas.atender", "intrusion.atender")],
     [/^\/api\/avisos\/activas$/, P("alarmas.atender", "intrusion.atender", "guardia")],
@@ -57,6 +60,10 @@ export const RUTAS_API: [RegExp, ClaseApi][] = [
     [/^\/api\/devices\/(ptz|stream)$/, P("video", "dispositivos.editar")],
     // ── Intrusión ──
     [/^\/api\/intrusion\//, P("intrusion.reglas")],
+    // Los clientes de los que se reciben eventos: su ficha, contactos y cámaras.
+    [/^\/api\/clientes$/, P("intrusion.reglas")],
+    // El registro P2P de Dahua: prenderlo, su puerto y dar de alta un grabador que se presentó.
+    [/^\/api\/dahua\/registro(\/|$)/, P("dispositivos.editar")],
     // ── Alarm Hub ──
     [/^\/api\/centrales\/eventos(\/|$)/, P("hub.tratar")],
     [/^\/api\/centrales(\/|$)/, P("hub.config")],
