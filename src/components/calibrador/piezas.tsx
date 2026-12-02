@@ -114,3 +114,33 @@ export function BotonPanel({ children, onClick, deshabilitado, peligro, primario
         </button>
     );
 }
+
+/**
+ * Una elección de una lista larga (2/12): resoluciones, cuadros por segundo, bitrates. Las píldoras
+ * sirven hasta tres o cuatro opciones; con doce no entran. Es el desplegable del sistema, vestido
+ * como el resto del panel: en un teléfono abre la rueda nativa, que es mejor que cualquier menú propio.
+ */
+export function Selector<T extends string | number>({ etiqueta, valor, opciones, cambiar, ayuda, deshabilitado, cambiado }: {
+    etiqueta: string; valor: T | null; opciones: { v: T; t: string }[]; cambiar: (v: T) => void; ayuda?: string; deshabilitado?: boolean;
+    /** Distinto de lo que tiene la cámara: se marca, para ver de un vistazo qué se va a escribir. */
+    cambiado?: boolean;
+}) {
+    const numerico = typeof opciones[0]?.v === "number";
+    return (
+        <label className="block">
+            <span className="mb-1.5 flex items-center gap-1.5 text-[12px] font-semibold text-foreground/80">
+                {etiqueta}{ayuda && <span title={ayuda} className="cursor-help text-foreground/35"><Info size={11} /></span>}
+                {cambiado && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-amber-400" title="Distinto de lo que tiene la cámara" />}
+            </span>
+            <span className="relative block">
+                <select value={valor == null ? "" : String(valor)} disabled={deshabilitado} onChange={(e) => cambiar((numerico ? Number(e.target.value) : e.target.value) as T)}
+                    className={cn("h-9 w-full cursor-pointer appearance-none rounded-[6px] border bg-foreground/[0.05] pl-2.5 pr-8 text-[12.5px] font-semibold tabular-nums text-foreground outline-none focus:border-[var(--accion)] disabled:cursor-not-allowed disabled:opacity-50",
+                        cambiado ? "border-amber-400/60" : "border-transparent")}>
+                    {valor == null && <option value="">—</option>}
+                    {opciones.map((o) => <option key={String(o.v)} value={String(o.v)} className="bg-popover text-foreground">{o.t}</option>)}
+                </select>
+                <ChevronDown size={14} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-foreground/45" />
+            </span>
+        </label>
+    );
+}
