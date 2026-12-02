@@ -41,6 +41,8 @@ const gen1 = (p) => { const m = md5(p).digest(); let o = ""; for (let i = 0; i <
 const cabecera = (hex8, largo, cola8) => { const h = Buffer.alloc(32); Buffer.from(hex8, "hex").copy(h, 0); h.writeUInt32LE(largo, 4); Buffer.from(cola8, "hex").copy(h, 24); return h; };
 
 let ajuste = { activo: false, puerto: PUERTO_DEFECTO, equipos: {} };
+/** Cuándo se cortó por última vez cada equipo por haber entrado sin conexiones para el video. */
+const cortePorVideo = new Map();
 let servidor = null, puertoAbierto = null, errorPuerto = null;
 /** Por grabador: el canal vivo y sus cuentas. */
 const canales = new Map();
@@ -77,7 +79,7 @@ async function leerAjuste() {
         const fila = await prisma.setting.findUnique({ where: { key: CLAVE } });
         const j = fila ? JSON.parse(fila.value) : {};
         const puerto = Number(j.puerto);
-        ajuste = { activo: !!j.activo, puerto: puerto >= 1024 && puerto <= 65535 ? puerto : PUERTO_DEFECTO, equipos: j.equipos && typeof j.equipos === "object" ? j.equipos : {} };
+        ajuste = { activo: !!j.activo, puerto: puerto >= 1024 && puerto <= 65535 ? puerto : PUERTO_DEFECTO, equipos: j.equipos && typeof j.equipos === "object" ? j.equipos : {}, video: j.video === true };
     } catch (e) { dice(`no se pudo leer el ajuste: ${e.message}`); }
 }
 
@@ -235,6 +237,19 @@ function alConectar(s) {
                 // La suscripción que no entró se vuelve a pedir; y el último contacto queda en la ficha del equipo.
                 if (!canal.suscrito) suscribir().catch(() => { });
                 if (!canal.fotos) suscribirFotos().catch(() => { });
+                /*
+                 * Sin conexiones para el video (2/12): el equipo las abre al entrar, pero después de un
+                 * reinicio NUESTRO a veces vuelve con el canal principal solo —eventos y fotos sí, vivo y
+                 * grabación no— y se quedaba así hasta que algo lo hiciera entrar de nuevo (medido: 14
+                 * minutos sin video, hasta que al sitio le cambió la IP). Si pasa, se corta una vez para
+                 * que entre de cero. No más de una vez cada diez minutos: si no las trae, no es por esto.
+                 */
+                if (ajuste.video && Date.now() - canal.desde > 45_000 && !(canal.ociosas || []).some((x) => !x.s.destroyed && x.conexion)
+                    && Date.now() - (cortePorVideo.get(canal.deviceId) || 0) > 600_000) {
+                    cortePorVideo.set(canal.deviceId, Date.now());
+                    dice(`${canal.nombre}: entró sin conexiones para el video, se corta para que entre de nuevo`);
+                    return s.destroy();
+                }
                 if (!canal.guardado || Date.now() - canal.guardado > 60_000) { canal.guardado = Date.now(); prisma.device.updateMany({ where: { id: canal.deviceId }, data: { lastOnlinePush: new Date() } }).catch(() => { }); }
             }, LATIDO_MS);
             latido.unref();

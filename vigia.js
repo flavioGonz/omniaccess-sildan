@@ -195,7 +195,17 @@ async function porDahua() {
         if (!r.ok) return { ok: false, detalle: `los webhooks contestaron HTTP ${r.status}` };
         const g = ((await r.json()).grabadores) || [];
         if (!g.length) return { ok: false, detalle: "hay grabadores Dahua cargados y ninguno se está escuchando" };
-        const mudos = g.filter((x) => !x.escuchando);
+        // Un grabador que entra por el registro P2P manda sus eventos por ahí: que no se lo pueda
+        // escuchar por su dirección no es una caída (2/12, SST: el nombre del sitio dejó de resolver
+        // y avisaba cada media hora, con los eventos llegando igual por P2P).
+        let porP2P = new Set();
+        try {
+            const e = await (await fetch("http://127.0.0.1:8557/estado", { signal: AbortSignal.timeout(3000) })).json();
+            porP2P = new Set((e.equipos || []).filter((x) => x.conectado && x.suscrito).map((x) => x.deviceId));
+        } catch { }
+        const mudos = g.filter((x) => !x.escuchando && !porP2P.has(x.id));
+        const soloP2P = g.filter((x) => !x.escuchando && porP2P.has(x.id)).length;
+        if (!mudos.length && soloP2P === g.length) return { ok: true, detalle: `${g.length} ${g.length === 1 ? "grabador" : "grabadores"} por P2P (su dirección no contesta: ${g.map((x) => x.motivo || "sin conexión").join(" · ").slice(0, 120)})` };
         if (mudos.length) return { ok: false, detalle: mudos.map((x) => `${x.nombre || x.id}: ${x.motivo || "sin conexión"}`).join(" · ") };
         const ultimo = g.map((x) => Date.parse(x.ultimoEvento || "")).filter(Number.isFinite).sort((a, b) => b - a)[0];
         const hace = ultimo ? Math.round((Date.now() - ultimo) / 60_000) : null;
