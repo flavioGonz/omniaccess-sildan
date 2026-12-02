@@ -66,7 +66,6 @@ import {
     ScanLine
 } from "lucide-react";
 import { Megaphone } from "lucide-react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { sileo } from "sileo";
 // Adaptador estilo sonner (title, {description}) → sileo ({title, description})
@@ -118,7 +117,7 @@ import {
 import { cn } from "@/lib/utils";
 import { HardDrive as HardDriveIco, ScanSearch, Calculator } from "lucide-react";
 import { CajonDispositivo } from "@/components/devices/CajonDispositivo";
-import { AjusteAltavoz } from "@/components/intrusion/Disuasion";
+import { CajonAltavoz } from "@/components/devices/CajonAltavoz";
 import { CajonCentral } from "@/components/centrales/CajonCentral";
 import { VistaCentrales } from "@/components/centrales/VistaCentrales";
 import { ChipModo } from "@/components/devices/ModoCamara";
@@ -435,7 +434,7 @@ export default function DevicesPage() {
     const [versionCentrales, setVersionCentrales] = useState(0);
     /** La ficha de un portero o un control de acceso (CajonPortero): `null` cerrada, "nuevo" para dar de alta uno. */
     const [portero, setPortero] = useState<any | "nuevo" | null>(null);
-    const abrir = (d: any) => (d.deviceType === "ALARM_HUB" ? setCentral(d.id) : vistaDe(d) === "QUEUE_COUNTER" ? setContador(d) : ES_PORTERO.includes(vistaDe(d)) ? setPortero(d) : ["LPR_CAMERA", "CAMERA", "NVR"].includes(vistaDe(d)) ? setEditando(d) : null);
+    const abrir = (d: any) => (d.deviceType === "SPEAKER" ? setAltavoz(d) : d.deviceType === "ALARM_HUB" ? setCentral(d.id) : vistaDe(d) === "QUEUE_COUNTER" ? setContador(d) : ES_PORTERO.includes(vistaDe(d)) ? setPortero(d) : ["LPR_CAMERA", "CAMERA", "NVR"].includes(vistaDe(d)) ? setEditando(d) : null);
     const setCalibIntr = (d: any) => setCalibrar(d ? { d, m: "intrusion" } : null);
     const setCalibLect = (d: any) => setCalibrar(d ? { d, m: "lectura" } : null);
     // Sincronizar hora: siempre se pregunta antes (lista de equipos + desfase actual).
@@ -977,7 +976,11 @@ export default function DevicesPage() {
                                                         llamando a un modal viejo»): la lectura de OmniVision es una LPR_INTERIOR y caía en el
                                                         modal viejo. El modal viejo queda sólo para los tipos que la ficha no cubre (lector
                                                         facial, intercomunicador…). */}
-                                                    {["LPR_CAMERA", "CAMERA", "NVR", "QUEUE_COUNTER", ...ES_PORTERO].includes(vistaDe(dev)) || dev.deviceType === "QUEUE_COUNTER" ? (
+                                                    {dev.deviceType === "SPEAKER" ? (
+                                                        <DropdownMenuItem onClick={() => setAltavoz(dev)} className="cursor-pointer gap-2 text-xs font-bold hover:bg-accent hover:text-orange-400 focus:bg-foreground/10 focus:text-orange-400">
+                                                            <Megaphone size={14} /> Editar: conexión, mensajes y cámaras
+                                                        </DropdownMenuItem>
+                                                    ) : ["LPR_CAMERA", "CAMERA", "NVR", "QUEUE_COUNTER", ...ES_PORTERO].includes(vistaDe(dev)) || dev.deviceType === "QUEUE_COUNTER" ? (
                                                         <DropdownMenuItem onClick={() => abrir(dev)} className="cursor-pointer gap-2 text-xs font-bold hover:bg-accent hover:text-blue-400 focus:bg-foreground/10 focus:text-blue-400">
                                                             <Settings2 size={14} /> Editar configuración
                                                         </DropdownMenuItem>
@@ -987,12 +990,6 @@ export default function DevicesPage() {
                                                             <Settings2 size={14} /> Editar Configuración
                                                         </div>
                                                     </DeviceFormDialog>
-                                                    )}
-                                                    {/* Un altavoz: sus mensajes de disuasión, la prueba y qué cámaras cubre. */}
-                                                    {dev.deviceType === "SPEAKER" && (
-                                                        <DropdownMenuItem onClick={() => setAltavoz(dev)} className="cursor-pointer gap-2 text-xs font-bold hover:bg-accent hover:text-orange-400 focus:bg-foreground/10 focus:text-orange-400">
-                                                            <Megaphone size={14} /> Disuasión: mensajes y cámaras
-                                                        </DropdownMenuItem>
                                                     )}
 
                                                     <DropdownMenuSeparator className="bg-foreground/10" />
@@ -1223,14 +1220,9 @@ export default function DevicesPage() {
             <CajonDispositivo groups={groups} open={alta === "lpr"} onOpenChange={(v) => !v && setAlta(null)} onSuccess={() => { loadData(); cargarGrab(); }}
                 alCalibrar={(d) => setCalibIntr(d)} alImportar={(d) => setImportandoDe(d)} alAgregarCentral={recepcionOn ? () => { setAlta(null); setCentral(""); } : undefined}
                 alAgregarPortero={() => { setAlta(null); setPortero("nuevo"); }}
-                alAgregarAltavoz={() => { setAltaInicial({ deviceType: "SPEAKER", brand: "DAHUA" }); setAlta("otro"); }} />
+                alAgregarAltavoz={() => { setAlta(null); setAltavoz("nuevo"); }} />
             <CajonCentral abierto={central !== null} centralId={central || null} alCerrar={() => setCentral(null)} alCambiar={() => { loadData(); setVersionCentrales((v) => v + 1); }} />
-            <Dialog open={!!altavoz} onOpenChange={(v) => !v && setAltavoz(null)}>
-                <DialogContent className="max-w-[560px] max-h-[88vh] overflow-y-auto">
-                    <DialogHeader><DialogTitle className="flex items-center gap-2"><Megaphone size={18} className="text-orange-500" /> Disuasión · {altavoz?.name}</DialogTitle></DialogHeader>
-                    {altavoz && <AjusteAltavoz altavozId={altavoz.id} />}
-                </DialogContent>
-            </Dialog>
+            <CajonAltavoz device={altavoz && altavoz !== "nuevo" ? altavoz : null} open={!!altavoz} onOpenChange={(v) => !v && setAltavoz(null)} onSuccess={() => { loadData(); }} />
             <CajonContadorFila device={contador} open={!!contador} onOpenChange={(v) => !v && setContador(null)} onSuccess={() => { loadData(); }} />
             <CajonPortero device={portero === "nuevo" ? null : portero} open={!!portero} onOpenChange={(v) => !v && setPortero(null)} onSuccess={() => { loadData(); }} />
             <CajonDispositivo device={editando} groups={groups} open={!!editando} onOpenChange={(v) => !v && setEditando(null)} onSuccess={() => { loadData(); cargarGrab(); }}

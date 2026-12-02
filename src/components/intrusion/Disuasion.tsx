@@ -65,7 +65,7 @@ export function BotonDisuadir({ camaraId, clave, className }: { camaraId: string
  * La parte de disuasión en la ficha de un altavoz: qué cámaras cubre, los mensajes (son de toda la
  * instancia, no de un altavoz) y la prueba. Sin el permiso de configurar queda en sólo lectura.
  */
-export function AjusteAltavoz({ altavozId }: { altavozId: string }) {
+export function AjusteAltavoz({ altavozId, sinPruebaDeConexion }: { altavozId: string; /** La ficha del altavoz ya tiene su propio «Probar la conexión». */ sinPruebaDeConexion?: boolean }) {
     const [d, setD] = useState<{ mensajes: Mensaje[]; cobertura: { camaras: string[]; todas: boolean }; camaras: { id: string; name: string }[]; puede: Puede } | null>(null);
     const [ocupado, setOcupado] = useState<string | null>(null);
     const [prueba, setPrueba] = useState<{ bien: boolean; texto: string } | null>(null);
@@ -125,7 +125,7 @@ export function AjusteAltavoz({ altavozId }: { altavozId: string }) {
                 </ul>
                 <p className="mt-1.5 text-[11px] text-muted-foreground">Los mensajes son de toda la instancia: los comparten todos los altavoces.</p>
                 {prueba && <p className={cn("mt-2 flex items-start gap-2 rounded-lg px-3 py-2 text-[12px]", prueba.bien ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400" : "bg-red-500/12 text-red-600 dark:text-red-400")}>{prueba.bien ? <Check size={14} className="mt-0.5 shrink-0" /> : <AlertTriangle size={14} className="mt-0.5 shrink-0" />}{prueba.texto}</p>}
-                <button type="button" disabled={!!ocupado} onClick={conectar} className="mt-2 inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-[11.5px] font-semibold hover:bg-muted disabled:opacity-60">{ocupado === "probar" ? <Loader2 size={12} /> : null} Probar la conexión (sin sonido)</button>
+                {!sinPruebaDeConexion && <button type="button" disabled={!!ocupado} onClick={conectar} className="mt-2 inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-[11.5px] font-semibold hover:bg-muted disabled:opacity-60">{ocupado === "probar" ? <Loader2 size={12} /> : null} Probar la conexión (sin sonido)</button>}
             </section>
 
             <section>
