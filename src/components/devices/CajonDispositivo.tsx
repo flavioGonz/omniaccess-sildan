@@ -10,8 +10,7 @@ import {
     ChevronRight, ChevronLeft, Tag, Hash, Type, Plug, Car, Ban, Link2, Save, Crosshair, Download, Activity, ShieldCheck, Users, Sparkles, Image as ImageIcon,
     FolderTree, Plus, ChevronDown,
     Siren, Trash2,
-    Waypoints, Globe,
-} from "lucide-react";
+    Waypoints, Globe, Megaphone } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { leerAreas, crearArea, type Area } from "@/app/actions/areas";
 import { guardarGrupo } from "@/app/actions/groups";
@@ -381,7 +380,7 @@ function TipoDeCamara({ tipo, original, caps, leyendo, modoLpr, modoIntr, onCamb
 
 /* ── El cajón ─────────────────────────────────────────────────────────────────── */
 
-export function CajonDispositivo({ device, groups = [], onSuccess, open, onOpenChange, alCalibrar, alCalibrarImagen, alCalibrarLectura, alImportar, alAgregarCentral, alAgregarPortero }: {
+export function CajonDispositivo({ device, groups = [], onSuccess, open, onOpenChange, alCalibrar, alCalibrarImagen, alCalibrarLectura, alImportar, alAgregarCentral, alAgregarPortero, alAgregarAltavoz }: {
     /** Con equipo: ficha de edición. Sin equipo: alta por pasos. */
     device?: any | null;
     groups?: any[];
@@ -400,6 +399,8 @@ export function CajonDispositivo({ device, groups = [], onSuccess, open, onOpenC
     alAgregarCentral?: () => void;
     /** Un portero o un control de acceso no sigue los pasos de una cámara: abre su propia ficha (CajonPortero). */
     alAgregarPortero?: () => void;
+    /** Abre el alta de un altavoz de disuasión (2/12). */
+    alAgregarAltavoz?: () => void;
 }) {
     const esEdicion = !!device;
     const [paso, setPaso] = useState(0);
@@ -1247,6 +1248,21 @@ export function CajonDispositivo({ device, groups = [], onSuccess, open, onOpenC
                                             <span className="block text-[12.5px] text-muted-foreground leading-snug mt-0.5">El equipo del timbre o la lectora que abre una puerta o una barrera. Se le pregunta qué puertas tiene y se abren desde su ficha.</span>
                                             <span className="mt-2 flex flex-wrap gap-1.5">
                                                 {["Equipo", "Conexión", "Puertas"].map((p, i) => <span key={p} className="px-2 py-0.5 rounded-full bg-muted/70 text-[10.5px] font-semibold text-muted-foreground">{i + 1}. {p}</span>)}
+                                            </span>
+                                        </span>
+                                        <ChevronRight size={18} className="self-center text-muted-foreground group-hover:text-foreground transition-colors" />
+                                    </button>
+                                )}
+                                {alAgregarAltavoz && (
+                                    // Altavoz (2/12): no sigue los pasos de una cámara; se da de alta con sus datos de red y después se le cargan mensajes y cámaras.
+                                    <button type="button" onClick={() => { onOpenChange(false); alAgregarAltavoz(); }}
+                                        className="group text-left rounded-2xl border p-4 flex gap-4 transition-colors border-border bg-card/40 hover:bg-accent/50">
+                                        <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl border text-orange-500 bg-orange-500/10 border-orange-500/30"><Megaphone size={22} /></span>
+                                        <span className="min-w-0 flex-1">
+                                            <span className="flex items-center gap-2 text-[14.5px] font-bold text-foreground">Altavoz de disuasión</span>
+                                            <span className="block text-[12.5px] text-muted-foreground leading-snug mt-0.5">Un altavoz IP en el sitio. Ante un evento de intrusión hace sonar un mensaje grabado; se le dice qué cámaras cubre.</span>
+                                            <span className="mt-2 flex flex-wrap gap-1.5">
+                                                {["Equipo", "Conexión", "Mensajes y cámaras"].map((p, i) => <span key={p} className="px-2 py-0.5 rounded-full bg-muted/70 text-[10.5px] font-semibold text-muted-foreground">{i + 1}. {p}</span>)}
                                             </span>
                                         </span>
                                         <ChevronRight size={18} className="self-center text-muted-foreground group-hover:text-foreground transition-colors" />

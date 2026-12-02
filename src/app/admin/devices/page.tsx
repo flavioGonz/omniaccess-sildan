@@ -1222,7 +1222,8 @@ export default function DevicesPage() {
             {/* Altas desde el botón «Agregar» */}
             <CajonDispositivo groups={groups} open={alta === "lpr"} onOpenChange={(v) => !v && setAlta(null)} onSuccess={() => { loadData(); cargarGrab(); }}
                 alCalibrar={(d) => setCalibIntr(d)} alImportar={(d) => setImportandoDe(d)} alAgregarCentral={recepcionOn ? () => { setAlta(null); setCentral(""); } : undefined}
-                alAgregarPortero={() => { setAlta(null); setPortero("nuevo"); }} />
+                alAgregarPortero={() => { setAlta(null); setPortero("nuevo"); }}
+                alAgregarAltavoz={() => { setAltaInicial({ deviceType: "SPEAKER", brand: "DAHUA" }); setAlta("otro"); }} />
             <CajonCentral abierto={central !== null} centralId={central || null} alCerrar={() => setCentral(null)} alCambiar={() => { loadData(); setVersionCentrales((v) => v + 1); }} />
             <Dialog open={!!altavoz} onOpenChange={(v) => !v && setAltavoz(null)}>
                 <DialogContent className="max-w-[560px] max-h-[88vh] overflow-y-auto">
