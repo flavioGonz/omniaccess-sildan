@@ -49,6 +49,8 @@ const aCamara = (p: Pt) => ({ x: Math.round(p.x * 1000), y: Math.round((1 - p.y)
 export function useImagen(deviceId: string, activo: boolean, anpr: boolean, alRefrescar: () => void): Modulo {
     const [cfg, setCfg] = useState<Cfg | null>(null);
     const [cargando, setCargando] = useState(false);
+    /** La web de la cámara no contesta (colgada o sin red): el motivo, para el panel. */
+    const [sinRespuesta, setSinRespuesta] = useState<string | null>(null);
     const [ocupado, setOcupado] = useState<string | null>(null);
     const [confirmar, setConfirmar] = useState<string | null>(null);
     const [auto, setAuto] = useState<{ key: string; label: string; status: "pending" | "ok" | "fail"; error?: string }[] | null>(null);
@@ -59,17 +61,27 @@ export function useImagen(deviceId: string, activo: boolean, anpr: boolean, alRe
     const [guardando, setGuardando] = useState(false);
 
     const leer = useCallback(async () => {
-        setCargando(true);
-        try { const j = await fetch(`/api/devices/camera-config?deviceId=${deviceId}`, { cache: "no-store" }).then((r) => r.json()); if (j.ok) setCfg(j.config); else toast.error({ title: "No se pudo leer la imagen de la cámara", description: j.error }); }
-        catch { toast.error({ title: "No se pudo leer la cámara" }); }
-        finally { setCargando(false); }
-        if (anpr) {
+        setCargando(true); setSinRespuesta(null);
+        /* Las dos lecturas a la vez (2/12). Iban una atrás de la otra: con la web de la cámara colgada
+           eran 6 s de la imagen y después 7 s de la región. Y si la cámara no contesta, se dice en el
+           panel con el motivo, no en un aviso que se va: el panel quedaba con todos los valores en «—». */
+        const imagen = (async () => {
+            try {
+                const j = await fetch(`/api/devices/camera-config?deviceId=${deviceId}`, { cache: "no-store" }).then((r) => r.json());
+                if (j.ok) setCfg(j.config);
+                else if (j.sinRespuesta) { setCfg(null); setSinRespuesta(j.error || "La cámara no contesta."); }
+                else toast.error({ title: "No se pudo leer la imagen de la cámara", description: j.error });
+            } catch { toast.error({ title: "No se pudo leer la cámara" }); }
+        })();
+        const zona = !anpr ? Promise.resolve() : (async () => {
             try {
                 const r = await fetch(`/api/devices/anpr-region?deviceId=${deviceId}`, { cache: "no-store" }); const j = await r.json();
                 if (j.ok) { setRegion(j.region); setRegionOriginal(JSON.stringify(j.region)); setRegionError(null); }
-                else setRegionError(/403|404|notSupport/i.test(`${r.status} ${j.error}`) ? "La cámara no deja leer su región ANPR." : j.error || "No se pudo leer la región.");
+                else setRegionError(j.sinRespuesta ? "La cámara no contesta." : /403|404|notSupport/i.test(`${r.status} ${j.error}`) ? "La cámara no deja leer su región ANPR." : j.error || "No se pudo leer la región.");
             } catch { setRegionError("No se pudo leer la región."); }
-        }
+        })();
+        await Promise.all([imagen, zona]);
+        setCargando(false);
     }, [deviceId, anpr]);
     useEffect(() => { if (!activo) return; const t = setTimeout(leer, 0); return () => clearTimeout(t); }, [activo, leer]);
 
@@ -159,7 +171,12 @@ export function useImagen(deviceId: string, activo: boolean, anpr: boolean, alRe
 
         <Seccion titulo="Ajustes de la imagen" icono={Aperture} ayuda="Cada cambio se escribe en la cámara al confirmarlo y es reversible: el mismo botón lo vuelve atrás."
             accion={<button type="button" onClick={leer} title="Volver a leer la cámara" className="grid h-6 w-6 place-items-center rounded-md text-foreground/50 hover:bg-foreground/10 hover:text-foreground">{cargando ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}</button>}>
-            {!cfg ? (cargando ? <div className="space-y-1.5">{[0, 1, 2, 3].map((i) => <div key={i} className="h-11 animate-pulse rounded-[10px] bg-foreground/[0.05]" />)}</div> : <Vacio>La cámara no devolvió su configuración de imagen.</Vacio>) : (
+            {!cfg ? (cargando ? <div className="space-y-1.5">{[0, 1, 2, 3].map((i) => <div key={i} className="h-11 animate-pulse rounded-[10px] bg-foreground/[0.05]" />)}</div> : sinRespuesta ? (
+                <div className="space-y-2.5 rounded-[10px] bg-red-500/10 px-3 py-3">
+                    <p className="flex items-start gap-2 text-[12.5px] leading-snug text-red-600 dark:text-red-300"><AlertTriangle size={15} className="mt-0.5 shrink-0" /><span><b>No se pudo leer la cámara.</b> {sinRespuesta}</span></p>
+                    <BotonPanel onClick={() => void leer()}><RefreshCw size={13} /> Reintentar</BotonPanel>
+                </div>
+            ) : <Vacio>La cámara no devolvió su configuración de imagen.</Vacio>) : (
                 <div className="space-y-1">
                     {controles.map((c) => {
                         const on = c.activo?.(cfg);

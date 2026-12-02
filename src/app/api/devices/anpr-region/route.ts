@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { readAnprRegion, writeAnprRegion } from "@/lib/isapi-anpr";
+import { respondeWeb } from "@/lib/equipo-responde";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,9 @@ export async function GET(req: NextRequest) {
     if (!id) return NextResponse.json({ ok: false, error: "deviceId requerido" }, { status: 400 });
     const d = await load(id);
     if (!d) return NextResponse.json({ ok: false, error: "device no existe" }, { status: 404 });
+    // Si la web de la cámara no contesta se sabe en 4 s (o ya, si otra lectura acaba de preguntar), no en 7.
+    const vive = await respondeWeb(d.ip);
+    if (!vive.ok) return NextResponse.json({ ok: false, error: vive.motivo, sinRespuesta: true }, { status: 502 });
     try {
         const region = await readAnprRegion(d as any);
         return NextResponse.json({ ok: true, region });

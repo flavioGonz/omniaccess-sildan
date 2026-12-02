@@ -9,6 +9,7 @@ import {
     readCamConfig, setShutter, setGain, setWDR, setHLC, setOverexpose,
     setIrcut, setSupplementLight, setSharpness, setFocusStyle, setAnprRoad,
 } from "@/lib/isapi-camera";
+import { respondeWeb } from "@/lib/equipo-responde";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,10 @@ export async function GET(req: NextRequest) {
     if (!id) return NextResponse.json({ ok: false, error: "deviceId requerido" }, { status: 400 });
     const d = await loadDevice(id);
     if (!d) return NextResponse.json({ ok: false, error: "device no existe" }, { status: 404 });
+    // Una pregunta corta antes de las once largas (lib/equipo-responde): con la web de la cámara
+    // colgada, esto esperaba 6 s y devolvía «ok» con todo vacío, como si hubiera leído.
+    const vive = await respondeWeb(d.ip);
+    if (!vive.ok) return NextResponse.json({ ok: false, error: vive.motivo, sinRespuesta: true }, { status: 502 });
     try {
         const cfg = await readCamConfig(d as any);
         delete cfg._raw;

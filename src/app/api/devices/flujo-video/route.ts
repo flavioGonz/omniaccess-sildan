@@ -12,6 +12,7 @@ import { prisma } from "@/lib/prisma";
 import { esSoloLectura } from "@/lib/solo-lectura";
 import { FLUJOS, resumenFlujo, type Cambios, type FlujoId } from "@/lib/flujo-video";
 import { escribirFlujo, leerFlujosDeCamara } from "@/lib/flujo-video-camara";
+import { respondeWeb } from "@/lib/equipo-responde";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,9 @@ async function equipoDe(req: NextRequest) {
 
 export async function GET(req: NextRequest) {
     const { d, error } = await equipoDe(req); if (error) return error;
+    // Si la web de la cámara no contesta se sabe en 4 s, no en 8 (lib/equipo-responde).
+    const vive = await respondeWeb(d.ip, d.httpPort);
+    if (!vive.ok) return NextResponse.json({ ok: false, error: vive.motivo, sinRespuesta: true }, { status: 502 });
     const flujos = await leerFlujosDeCamara(d);
     // Si ninguno contestó, es la cámara (red o clave) y no «no hay flujos»: se dice con su motivo.
     if (flujos.every((f) => !f.actual)) return NextResponse.json({ ok: false, error: flujos[0]?.error || "La cámara no contestó." }, { status: 502 });
@@ -50,6 +54,8 @@ export async function PUT(req: NextRequest) {
     const cambios = limpiar(cuerpo?.cambios);
     if (!flujo || !Object.keys(cambios).length) return NextResponse.json({ ok: false, error: "Falta el flujo o qué cambiarle." }, { status: 400 });
     if (esSoloLectura(d.ip)) return NextResponse.json({ ok: false, error: "Esta cámara es de sólo lectura para este servidor: desde acá no se le cambia la configuración." }, { status: 403 });
+    const vive = await respondeWeb(d.ip, d.httpPort);
+    if (!vive.ok) return NextResponse.json({ ok: false, error: vive.motivo, sinRespuesta: true }, { status: 502 });
     const r = await escribirFlujo(d, flujo, cambios);
     const s = await getSession().catch(() => null) as { name?: string; sub?: string } | null;
     await prisma.accionSistema.create({
