@@ -20,7 +20,7 @@ import { saludNvr, type SaludNvr } from "@/lib/salud-nvr";
 export const ROTULO_TIPO: Record<string, string> = {
     LPR_CAMERA: "Cámara LPR", LPR_INTERIOR: "LPR interior", CAMERA: "Cámara de intrusión", NVR: "NVR / grabador",
     FACE_TERMINAL: "Terminal facial", ACCESS_CONTROL: "Control de acceso", DOOR_INTERCOM: "Portero", QUEUE_COUNTER: "Contador de filas",
-    ALARM_HUB: "Central de alarma", GPS: "Rastreador GPS",
+    ALARM_HUB: "Central de alarma", GPS: "Rastreador GPS", SPEAKER: "Altavoz",
 };
 const MARCA: Record<string, string> = { GENERICA: "Genérica", HIKVISION: "Hikvision", DAHUA: "Dahua", AKUVOX: "Akuvox", INTELBRAS: "Intelbras", ZKTECO: "ZKTeco", AVICAM: "Avicam", MILESIGHT: "Milesight" };
 const SENTIDO: Record<string, string> = { ENTRY: "Entrada", EXIT: "Salida", INTERIOR: "Interior" };

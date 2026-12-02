@@ -23,7 +23,7 @@
  */
 
 /** Las cosas que un equipo puede hacer por OmniAccess. */
-export type Capacidad = "lpr" | "rostro" | "rfid" | "bitacora" | "relé" | "conteo" | "video" | "usuarios" | "sesiones" | "alarmas" | "analiticas" | "posicion" | "comandos";
+export type Capacidad = "lpr" | "rostro" | "rfid" | "bitacora" | "relé" | "conteo" | "video" | "usuarios" | "sesiones" | "alarmas" | "analiticas" | "posicion" | "comandos" | "altavoz";
 
 export const QUE_ES: Record<Capacidad, string> = {
     lpr: "Cargarle matrículas y que abra por patente",
@@ -39,6 +39,7 @@ export const QUE_ES: Record<Capacidad, string> = {
     analiticas: "Recibir sus analíticas (cruces, zonas, conteos) sin mirarle el video",
     posicion: "Saber dónde está, por dónde anduvo y cómo está el vehículo que lo lleva",
     comandos: "Preguntarle y mandarle órdenes por la conexión que él mismo abre, sin gastar un SMS",
+    altavoz: "Hacer sonar un mensaje en el sitio (disuasión)",
 };
 
 export type EstadoDriver = "andando" | "parcial" | "sin hacer";
@@ -266,6 +267,7 @@ export const NECESITA: Record<string, Capacidad[]> = {
     DOOR_INTERCOM: ["relé"],
     QUEUE_COUNTER: ["conteo"],
     GPS: ["posicion"],
+    SPEAKER: ["altavoz"],
 };
 
 export type Veredicto = {

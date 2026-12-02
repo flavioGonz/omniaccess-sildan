@@ -46,7 +46,7 @@ export async function GET() {
 }
 
 /** Lo que se acepta al dar de alta: el resto del alta (grupos, fotos) se hace en la ficha. */
-const TIPOS = new Set(["LPR_CAMERA", "LPR_INTERIOR", "CAMERA", "NVR", "FACE_TERMINAL", "ACCESS_CONTROL", "DOOR_INTERCOM", "QUEUE_COUNTER", "GPS"]);
+const TIPOS = new Set(["LPR_CAMERA", "LPR_INTERIOR", "CAMERA", "NVR", "FACE_TERMINAL", "ACCESS_CONTROL", "DOOR_INTERCOM", "QUEUE_COUNTER", "GPS", "SPEAKER"]);
 const MARCAS = new Set(["GENERICA", "HIKVISION", "AKUVOX", "INTELBRAS", "DAHUA", "ZKTECO", "AVICAM", "MILESIGHT", "UNIFI", "UNIVIEW", "BOSCH", "AXIS", "GRANDSTREAM"]);
 const ALTA_MAX = 40;
 /** Direcciones por tanda de identificación: con puertos, web, SNMP y claves, seis en paralelo caben en ~20 s. */

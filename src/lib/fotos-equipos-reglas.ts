@@ -24,7 +24,7 @@ export type AnchoFoto = (typeof ANCHOS_FOTO)[number];
 /** Cuántos equipos entran en un pedido. */
 export const TOPE_IDS = 400;
 /** Los que no tienen cámara que fotografiar. */
-export const SIN_FOTO = new Set(["NVR", "ALARM_HUB", "GPS"]);
+export const SIN_FOTO = new Set(["NVR", "ALARM_HUB", "GPS", "SPEAKER"]);
 
 const ID = /^[\w-]{1,64}$/;
 export const esIdDeEquipo = (x: unknown): x is string => typeof x === "string" && ID.test(x);

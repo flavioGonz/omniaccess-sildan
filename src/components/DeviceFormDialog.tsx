@@ -440,6 +440,7 @@ export function DeviceFormDialog({ device, groups, onSuccess, children, abierto,
                                                             y su vista en Dispositivos (que aparece cuando hay al menos uno) nunca se mostraba. */}
                                                         <SelectItem value="ACCESS_CONTROL" className="py-3 font-bold">Control de acceso</SelectItem>
                                                         <SelectItem value="GPS" className="py-3 font-bold">GPS</SelectItem>
+                                                        <SelectItem value="SPEAKER" className="py-3 font-bold">Altavoz (disuasión)</SelectItem>
                                                     </SelectContent>
                                                 </Select>
                                             </div>

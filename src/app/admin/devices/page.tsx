@@ -65,6 +65,8 @@ import {
     Play,
     ScanLine
 } from "lucide-react";
+import { Megaphone } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { sileo } from "sileo";
 // Adaptador estilo sonner (title, {description}) → sileo ({title, description})
@@ -116,6 +118,7 @@ import {
 import { cn } from "@/lib/utils";
 import { HardDrive as HardDriveIco, ScanSearch, Calculator } from "lucide-react";
 import { CajonDispositivo } from "@/components/devices/CajonDispositivo";
+import { AjusteAltavoz } from "@/components/intrusion/Disuasion";
 import { CajonCentral } from "@/components/centrales/CajonCentral";
 import { VistaCentrales } from "@/components/centrales/VistaCentrales";
 import { ChipModo } from "@/components/devices/ModoCamara";
@@ -169,6 +172,8 @@ const TYPE_META: Record<string, { label: string; color: string; activeClass: str
     ACCESS_CONTROL: { label: "Control de acceso", color: "text-indigo-400", activeClass: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30" },
     // Rastreadores GPS (17/11). Se dan de alta y se agrupan como los demás; todavía no se les pide nada.
     GPS: { label: "GPS", color: "text-emerald-400", activeClass: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" },
+    // Altavoces IP para disuasión de intrusión (2/12).
+    SPEAKER: { label: "Altavoces", color: "text-orange-400", activeClass: "bg-orange-500/15 text-orange-300 border-orange-500/30" },
     // Equipos que llaman al centro (1/12, registro automático de Dahua). Es una vista: el equipo sigue en su tipo.
     P2P: { label: "P2P", color: "text-sky-400", activeClass: "bg-sky-500/15 text-sky-300 border-sky-500/30" },
 };
@@ -402,6 +407,7 @@ export default function DevicesPage() {
     // Porteros IP y control de acceso: su propia vista cuando hay al menos uno (como ALARM_HUB).
     if (devices.some((d) => vistaDe(d) === "DOOR_INTERCOM")) allowedTypes.push("DOOR_INTERCOM");
     if (devices.some((d) => vistaDe(d) === "ACCESS_CONTROL")) allowedTypes.push("ACCESS_CONTROL");
+    if (devices.some((d) => d.deviceType === "SPEAKER")) allowedTypes.push("SPEAKER");
     /* Los GPS se ven si hay alguno dado de alta O si alguno se presentó en el receptor: el
        rastreador se anota solo al conectarse (GpsEquipo) y, mirando sólo los Device, estaba
        reportando sin que esta pantalla supiera que existía (20/11). */
@@ -422,6 +428,8 @@ export default function DevicesPage() {
     const [editando, setEditando] = useState<any>(null);
     /** Un contador de filas tiene su propia ficha (CajonContadorFila), no la de las cámaras ni el formulario viejo. */
     const [contador, setContador] = useState<any>(null);
+    /** El altavoz cuya disuasión (mensajes, prueba y cámaras que cubre) está abierta. */
+    const [altavoz, setAltavoz] = useState<any>(null);
     /** La ficha de una central de alarma (CajonCentral): `null` cerrada, "" alta nueva. */
     const [central, setCentral] = useState<string | null>(null);
     const [versionCentrales, setVersionCentrales] = useState(0);
@@ -980,6 +988,12 @@ export default function DevicesPage() {
                                                         </div>
                                                     </DeviceFormDialog>
                                                     )}
+                                                    {/* Un altavoz: sus mensajes de disuasión, la prueba y qué cámaras cubre. */}
+                                                    {dev.deviceType === "SPEAKER" && (
+                                                        <DropdownMenuItem onClick={() => setAltavoz(dev)} className="cursor-pointer gap-2 text-xs font-bold hover:bg-accent hover:text-orange-400 focus:bg-foreground/10 focus:text-orange-400">
+                                                            <Megaphone size={14} /> Disuasión: mensajes y cámaras
+                                                        </DropdownMenuItem>
+                                                    )}
 
                                                     <DropdownMenuSeparator className="bg-foreground/10" />
 
@@ -1210,6 +1224,12 @@ export default function DevicesPage() {
                 alCalibrar={(d) => setCalibIntr(d)} alImportar={(d) => setImportandoDe(d)} alAgregarCentral={recepcionOn ? () => { setAlta(null); setCentral(""); } : undefined}
                 alAgregarPortero={() => { setAlta(null); setPortero("nuevo"); }} />
             <CajonCentral abierto={central !== null} centralId={central || null} alCerrar={() => setCentral(null)} alCambiar={() => { loadData(); setVersionCentrales((v) => v + 1); }} />
+            <Dialog open={!!altavoz} onOpenChange={(v) => !v && setAltavoz(null)}>
+                <DialogContent className="max-w-[560px] max-h-[88vh] overflow-y-auto">
+                    <DialogHeader><DialogTitle className="flex items-center gap-2"><Megaphone size={18} className="text-orange-500" /> Disuasión · {altavoz?.name}</DialogTitle></DialogHeader>
+                    {altavoz && <AjusteAltavoz altavozId={altavoz.id} />}
+                </DialogContent>
+            </Dialog>
             <CajonContadorFila device={contador} open={!!contador} onOpenChange={(v) => !v && setContador(null)} onSuccess={() => { loadData(); }} />
             <CajonPortero device={portero === "nuevo" ? null : portero} open={!!portero} onOpenChange={(v) => !v && setPortero(null)} onSuccess={() => { loadData(); }} />
             <CajonDispositivo device={editando} groups={groups} open={!!editando} onOpenChange={(v) => !v && setEditando(null)} onSuccess={() => { loadData(); cargarGrab(); }}

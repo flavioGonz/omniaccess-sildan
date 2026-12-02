@@ -38,6 +38,8 @@ export const RUTAS_API: [RegExp, ClaseApi][] = [
 
     // El armado del sitio (2/12): armar y desarmar a mano pide «Armar y desarmar el sitio»; cambiar el horario, «Reglas de intrusión». Lo decide la ruta.
     [/^\/api\/intrusion\/armado$/, "propio"],
+    // La disuasión por altavoz: hacerlo sonar pide «Disuadir por altavoz»; sus mensajes y qué cámaras cubre, «Reglas de intrusión». Lo decide la ruta.
+    [/^\/api\/intrusion\/disuasion$/, "propio"],
 
     // ── Operación ──
     [/^\/api\/alarmas$/, P("alarmas.atender", "intrusion.atender")],

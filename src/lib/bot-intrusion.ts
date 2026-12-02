@@ -6,6 +6,7 @@ import { clipDeInstante } from "@/lib/clip-instante";
 import { leerAjuste, guardarAjuste } from "@/lib/ajustes-db";
 import { gestionarAlarma } from "@/lib/alarmas";
 import { estadoArmado, armarAMano } from "@/lib/armado";
+import { disuadir } from "@/lib/disuasion";
 import { CLAVES_PERMISOS, PERMISOS_OPERADOR, VERSION_PERMISOS, normalizarPermisos, permisoPorClave, tieneAlguno } from "@/lib/permisos";
 import { getWhatsAppConfig } from "@/lib/whatsapp";
 
@@ -143,6 +144,7 @@ const AYUDA = (grupo: boolean) => [
     "• *foto 2* — la foto del evento 2 de la lista",
     "• *clip 2* — el video del evento 2 (*clip 1 y 3* manda los dos)",
     "• *clip 18:07* o *clip portón* — por hora o por cámara",
+    "• *disuadir* — hace sonar el altavoz de esa cámara (respondiendo a un aviso, o *disuadir 2*)",
     "• *armar* / *desarmar* / *estado* — el sitio; desarmado guarda pero no avisa",
     "• *pendientes* — lo que está sin atender",
     "• *falsa* / *real* / *atendido* — cierra lo último sin atender; o respondé a un aviso, o *falsa 2*, *real 18:07*",
@@ -361,6 +363,20 @@ export async function atenderIntrusion(chat: string, texto: string, ctx: Context
         const que = resultado === "falsa" ? "❎ *Falsa alarma*" : resultado === "real" ? "🚨 *Confirmada real*" : "✅ *Atendido*";
         await sendWahaText(chat, `${que}\n${hechos.map((h) => `📍 ${h}`).join("\n")}${nota ? `\n📝 ${nota}` : ""}\n👤 ${por.replace("WhatsApp · ", "")}`);
         return `cierre ${resultado || "atendido"} (${hechos.length})`;
+    }
+
+    // Disuadir: hacer sonar el mensaje de siempre por el altavoz que cubre la cámara del evento.
+    const disuade = /^(disuadir|disuasion|altavoz|sirena|sonar|hablar)\b(.*)$/.exec(t);
+    if (disuade) {
+        const q = await quienEs(ctx.autor || "", ctx.nombre || "");
+        if (!tieneAlguno(q.permisos, "intrusion.disuadir")) { await sendWahaText(chat, sinPermiso(q, "intrusion.disuadir")); return "disuadir: sin permiso"; }
+        const { eps: todos } = await episodios();
+        const citado = ctx.citado ? episodioCitado(ctx.citado, todos) : null;
+        const e = citado || (await elegir(chat, disuade[2] || "")).eps[0];
+        if (!e || !e.deviceId) { await sendWahaText(chat, "No encontré ese evento. Escribí *eventos* para ver la lista."); return "disuadir: sin evento"; }
+        const r = await disuadir({ camaraId: e.deviceId, clave: `d:${e.dets[e.dets.length - 1].id}`, por: q.rotulo });
+        await sendWahaText(chat, r.ok ? `📢 *Sonó «${r.mensaje}»* en ${r.sonaron.join(", ")}\n📍 ${e.camara} · ${hora(e.desde)}\n👤 ${q.rotulo.replace("WhatsApp · ", "")}` : `No sonó: ${r.error || "sin motivo"}.`);
+        return r.ok ? "disuadió" : "disuadir: no sonó";
     }
 
     const pide = /^(fotos?|imagen|captura|evento|clips?|videos?|grabacion)\b(.*)$/.exec(t);

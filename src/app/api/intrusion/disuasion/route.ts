@@ -1,0 +1,61 @@
+import { NextRequest, NextResponse } from "next/server";
+import { verifyApiAuth, unauthorizedResponse, forbiddenResponse } from "@/lib/api-auth";
+import { rechazoPorPermiso } from "@/lib/permiso-servidor";
+import { getSession } from "@/app/actions/auth";
+import { permisosDeSesion, tieneAlguno } from "@/lib/permisos";
+import { prisma } from "@/lib/prisma";
+import { leerConfig, altavoces, altavocesDeCamara, disuadir, agregarMensaje, quitarMensaje, elegirPorDefecto, guardarCobertura, probar } from "@/lib/disuasion";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * GET ?camara=<id> — para el botón «Disuadir» de un evento: qué altavoces la cubren y qué mensajes hay.
+ * GET ?altavoz=<id> — para la ficha del altavoz: su cobertura, los mensajes y las cámaras para elegir.
+ * Siempre con `puede`, para que la pantalla no ofrezca lo que se va a rechazar.
+ */
+export async function GET(req: NextRequest) {
+    const auth = await verifyApiAuth();
+    if (!auth.authenticated) return unauthorizedResponse();
+    const perms = permisosDeSesion((await getSession().catch(() => null)) as any);
+    const puede = { disuadir: !auth.pantalla && tieneAlguno(perms, "intrusion.disuadir"), configurar: !auth.pantalla && tieneAlguno(perms, "intrusion.reglas") };
+    const c = await leerConfig();
+    const mensajes = c.mensajes.map((m) => ({ id: m.id, nombre: m.nombre, seg: m.seg, porDefecto: m.id === c.porDefecto }));
+    const altavozId = req.nextUrl.searchParams.get("altavoz");
+    if (altavozId) {
+        const camaras = await prisma.device.findMany({ where: { deviceType: { in: ["CAMERA", "LPR_CAMERA", "LPR_INTERIOR"] as any } }, select: { id: true, name: true }, orderBy: { name: "asc" } });
+        return NextResponse.json({ ok: true, puede, mensajes, cobertura: c.altavoces[altavozId] || { camaras: [], todas: false }, camaras });
+    }
+    const camara = req.nextUrl.searchParams.get("camara");
+    const lista = camara ? await altavocesDeCamara(camara) : await altavoces();
+    return NextResponse.json({ ok: true, puede, mensajes, altavoces: lista.map((a) => ({ id: a.id, nombre: a.name })) });
+}
+
+export async function POST(req: NextRequest) {
+    const auth = await verifyApiAuth();
+    if (!auth.authenticated) return unauthorizedResponse();
+    if (auth.pantalla) return forbiddenResponse("Un enlace de pantalla no hace sonar el altavoz.");
+    const s: any = await getSession().catch(() => null);
+    const por = s?.name || s?.username || auth.userId || null;
+
+    // Subir un mensaje viaja como formulario (trae el archivo).
+    if ((req.headers.get("content-type") || "").includes("multipart/form-data")) {
+        const no = await rechazoPorPermiso("intrusion.reglas", "mensajes de disuasión"); if (no) return no;
+        const f = await req.formData(); const archivo = f.get("archivo");
+        if (!(archivo instanceof File)) return NextResponse.json({ ok: false, error: "Falta el archivo de audio." }, { status: 400 });
+        const r = await agregarMensaje(String(f.get("nombre") || archivo.name.replace(/\.[^.]+$/, "")), Buffer.from(await archivo.arrayBuffer()), (archivo.name.split(".").pop() || "bin"));
+        return NextResponse.json(r, { status: r.ok ? 200 : 400 });
+    }
+
+    const b: any = await req.json().catch(() => ({}));
+    if (b?.accion === "sonar") {
+        const no = await rechazoPorPermiso("intrusion.disuadir", "disuadir por altavoz"); if (no) return no;
+        if (!b.camara && !b.altavoz) return NextResponse.json({ ok: false, error: "Falta la cámara o el altavoz." }, { status: 400 });
+        return NextResponse.json(await disuadir({ camaraId: b.camara || null, altavozId: b.altavoz || null, mensajeId: b.mensaje || null, clave: typeof b.clave === "string" && /^[a-z]+:[A-Za-z0-9_-]{6,60}$/.test(b.clave) ? b.clave : null, por }));
+    }
+    const no = await rechazoPorPermiso("intrusion.reglas", "configurar la disuasión"); if (no) return no;
+    if (b?.accion === "cobertura" && b.altavoz) { await guardarCobertura(String(b.altavoz), { camaras: Array.isArray(b.camaras) ? b.camaras : [], todas: !!b.todas }); return NextResponse.json({ ok: true }); }
+    if (b?.accion === "quitar" && b.mensaje) { await quitarMensaje(String(b.mensaje)); return NextResponse.json({ ok: true }); }
+    if (b?.accion === "porDefecto" && b.mensaje) { await elegirPorDefecto(String(b.mensaje)); return NextResponse.json({ ok: true }); }
+    if (b?.accion === "probar" && b.altavoz) return NextResponse.json(await probar(String(b.altavoz)));
+    return NextResponse.json({ ok: false, error: "No entendí el pedido." }, { status: 400 });
+}

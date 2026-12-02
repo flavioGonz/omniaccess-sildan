@@ -1,4 +1,4 @@
-import { Camera, Video, HardDrive, ScanFace, DoorOpen, Phone, Users } from "lucide-react";
+import { Camera, Video, HardDrive, ScanFace, DoorOpen, Phone, Users, Megaphone } from "lucide-react";
 import type { ModuleId } from "@/lib/module-definitions";
 
 /**
@@ -101,6 +101,13 @@ export const TIPOS_DE_EQUIPO = [
         vivo: true,
         icono: Users,
         que: "Cuenta cuánta gente hay y cuántos entran y salen de una zona.",
+        sentido: false,
+    },
+    {
+        valor: "SPEAKER",
+        rotulo: "Altavoz (disuasión)",
+        icono: Megaphone,
+        que: "Un altavoz IP en el sitio. Ante un evento de intrusión hace sonar un mensaje grabado; se le dice qué cámaras cubre.",
         sentido: false,
     },
 ] as const;

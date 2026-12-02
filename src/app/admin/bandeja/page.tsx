@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { Girando as Loader2, IsotipoAnimado } from "@/components/brand/CargaOmni";
 import { EstadoArmado } from "@/components/intrusion/EstadoArmado";
+import { BotonDisuadir } from "@/components/intrusion/Disuasion";
 import { cn } from "@/lib/utils";
 import { useTiempoReal } from "@/lib/tiempo-real";
 import { Button } from "@/components/ui/button";
@@ -510,6 +511,7 @@ function Escenario({ c, via, modo, setModo, cliente, ocupado, ahora, nota, setNo
                 )}
                 {pendiente && !esCentral && <Button variant="outline" className="h-10" title="Queda a tu nombre: aparece en «Mis casos» y tus compañeros ven que lo tenés vos (T)"
                     onClick={() => { void tomarGestion(c.senales[0].id, c.senales[0].deviceId).then(() => window.dispatchEvent(new Event("oa-mis-casos"))); }}><Hand size={15} /> Tomar</Button>}
+                {!esCentral && <BotonDisuadir camaraId={e.deviceId} clave={c.senales[0].id} />}
                 <Button variant="outline" className="h-10" onClick={() => alAbrir(e)} title="La ficha completa de la detección (Enter)"><FileText size={15} /> Ficha</Button>
                 {esCentral ? (pendiente && <Button className="h-10 pleno-mal hover:brightness-110" onClick={() => alAbrir(e)}><Check size={15} /> Tratar evento</Button>)
                     : pendiente ? (<>

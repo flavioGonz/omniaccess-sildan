@@ -117,6 +117,7 @@ const SECCIONES: Seccion[] = [
     { modulo: "intrusion", seccion: "intrusion", nombre: "Intrusión", permisos: [
         ["intrusion", "ver", "Monitor de intrusión", "El monitor de intrusión: cruces de línea y zonas de las perimetrales.", ["/admin/monitor-intrusion", "/admin/bandeja", "/admin/clientes"]],
         ["intrusion.atender", "operar", "Atender intrusiones", "Tomar, pasar, aceptar y marcar como falsa una detección."],
+        ["intrusion.disuadir", "operar", "Disuadir por altavoz", "Hacer sonar un mensaje por el altavoz del sitio ante un evento, desde la bandeja o desde WhatsApp."],
         ["intrusion.armar", "operar", "Armar y desarmar el sitio", "Armar o desarmar el sitio a mano, desde la bandeja o desde WhatsApp. Desarmado, los eventos se guardan pero no saltan ni avisan."],
         ["intrusion.reglas", "configurar", "Reglas de intrusión", "Calibrar las reglas en las cámaras, los horarios (también el horario de armado del sitio), los clientes y el seguimiento entre cámaras."],
     ] },
@@ -246,7 +247,7 @@ export const PAGINAS_LIBRES = ["/admin", "/admin/dashboard", "/admin/sin-permiso
  */
 export const TRADUCCION: Record<string, string[]> = {
     monitor: ["lpr", "lpr.operar", "video", "grabaciones", "rostros", "rostros.listas", "filas", "alarmas", "alarmas.atender", "hub", "hub.tratar"],
-    intrusion: ["intrusion", "intrusion.atender", "intrusion.armar", "intrusion.reglas", "grabaciones"],
+    intrusion: ["intrusion", "intrusion.atender", "intrusion.armar", "intrusion.disuadir", "intrusion.reglas", "grabaciones"],
     historial: ["historial", "historial.exportar", "grabaciones"],
     mapa: ["mapa", "mapa.editar"],
     invitados: ["invitados", "invitados.gestionar"],
@@ -389,10 +390,10 @@ const verDe = (...modulos: ModuloId[]) => PERMISOS.filter((p) => modulos.include
 export const PLANTILLAS_ROL: { id: string; nombre: string; descripcion: string; permisos: string[] }[] = [
     { id: "supervisor", nombre: "Supervisor", descripcion: "Ve y opera todo lo del día, revisa la auditoría y edita el padrón. No toca la configuración ni los accesos.", permisos: normalizarPermisos([
         "alarmas.atender", "historial.exportar", "mapa", "monitores", "lpr.operar", "vigilancia", "invitados.gestionar", "plazas",
-        "video", "grabaciones", "acuseek", "intrusion.atender", "intrusion.armar", "hub.tratar", "vision", "rostros.listas", "filas", "guardia", "visitas",
+        "video", "grabaciones", "acuseek", "intrusion.atender", "intrusion.armar", "intrusion.disuadir", "hub.tratar", "vision", "rostros.listas", "filas", "guardia", "visitas",
         "usuarios.editar", "unidades.editar", "vehiculos.editar", "dispositivos", "gps.operar", "auditoria"]) },
     { id: "monitoreo", nombre: "Operador de monitoreo", descripcion: "El centro de monitoreo: atiende alarmas, intrusiones y eventos de las centrales con video y grabaciones.", permisos: normalizarPermisos([
-        "alarmas.atender", "historial", "mapa", "monitores", "lpr", "video", "grabaciones", "intrusion.atender", "intrusion.armar", "hub.tratar", "vision"]) },
+        "alarmas.atender", "historial", "mapa", "monitores", "lpr", "video", "grabaciones", "intrusion.atender", "intrusion.armar", "intrusion.disuadir", "hub.tratar", "vision"]) },
     { id: "garita", nombre: "Guardia de garita", descripcion: "El puesto de entrada: matrículas, invitados, visitas, la bitácora y la lista de vigilancia.", permisos: normalizarPermisos([
         "alarmas.atender", "historial", "lpr.operar", "vigilancia", "invitados.gestionar", "guardia", "visitas", "usuarios", "vehiculos"]) },
     { id: "tecnico", nombre: "Técnico", descripcion: "Instala y ajusta: equipos, reglas de intrusión, OmniVision, centrales, mapas, plazas, filas y monitores.", permisos: normalizarPermisos([

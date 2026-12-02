@@ -13,8 +13,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import {
     BadgeCheck, AlertTriangle, CircleSlash, Car, ScanFace, Nfc, ScrollText,
     DoorOpen, Users as UsersIcon, Video, UserCog, Wifi, Cpu, Check, X, Blocks,
-    Upload, Trash2, ImageIcon, Siren, Radar, Webhook, MapPin, TerminalSquare, FileText, Download, BookOpen,
-} from "lucide-react";
+    Upload, Trash2, ImageIcon, Siren, Radar, Webhook, MapPin, TerminalSquare, FileText, Download, BookOpen, Megaphone } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { Cajon, CajonContenido, CajonSeccion } from "@/components/ui/cajon";
 import { Pista } from "@/components/ui/pista";
@@ -35,12 +34,12 @@ const LOGOS_DEFAULT: Record<string, string> = {
 const CAP_ICONO: Record<Capacidad, React.ComponentType<{ size?: number; className?: string }>> = {
     lpr: Car, rostro: ScanFace, rfid: Nfc, bitacora: ScrollText, "relé": DoorOpen,
     conteo: UsersIcon, video: Video, usuarios: UserCog, sesiones: Wifi,
-    alarmas: Siren, analiticas: Radar, posicion: MapPin, comandos: TerminalSquare,
+    alarmas: Siren, analiticas: Radar, posicion: MapPin, comandos: TerminalSquare, altavoz: Megaphone,
 };
 const CAP_CORTO: Record<Capacidad, string> = {
     lpr: "Matrículas", rostro: "Rostros", rfid: "Tarjetas", bitacora: "Bitácora", "relé": "Abrir puerta",
     conteo: "Aforo", video: "Video", usuarios: "Usuarios", sesiones: "Sesiones",
-    alarmas: "Alarmas", analiticas: "Analíticas", posicion: "Posición", comandos: "Comandos",
+    alarmas: "Alarmas", analiticas: "Analíticas", posicion: "Posición", comandos: "Comandos", altavoz: "Altavoz",
 };
 const TODAS_CAP = Object.keys(QUE_ES) as Capacidad[];
 
