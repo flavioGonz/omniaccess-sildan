@@ -91,7 +91,7 @@ function ControlesFlujo({ id, leido, valor, cambiar, bloqueado }: { id: FlujoId;
     );
 }
 
-export function useVideo(deviceId: string, activo: boolean, leeMatriculas: boolean, alRefrescar: () => void): Modulo {
+export function useVideo(deviceId: string, activo: boolean, leeMatriculas: boolean, alRefrescar: () => void, /** El rol puede cambiar equipos; si no, se ve y no se escribe (el cartel lo pone el calibrador). */ puedeEditar = true): Modulo {
     const [leidos, setLeidos] = useState<FlujoLeido[] | null>(null);
     const [valores, setValores] = useState<Estado>({ principal: null, secundario: null });
     const [error, setError] = useState<string | null>(null);
@@ -154,7 +154,7 @@ export function useVideo(deviceId: string, activo: boolean, leeMatriculas: boole
                     <Seccion key={f.id} titulo={f.rotulo} icono={ICONO[f.id]} ayuda={PARA_QUE[f.id]}>
                         <p className="text-[11.5px] leading-snug text-foreground/55">{PARA_QUE[f.id]}</p>
                         {f.actual && valores[f.id]
-                            ? <ControlesFlujo id={f.id} leido={f} valor={valores[f.id]!} bloqueado={soloLectura || guardando} cambiar={(c) => setValores((v) => ({ ...v, [f.id]: { ...v[f.id]!, ...c } }))} />
+                            ? <ControlesFlujo id={f.id} leido={f} valor={valores[f.id]!} bloqueado={soloLectura || guardando || !puedeEditar} cambiar={(c) => setValores((v) => ({ ...v, [f.id]: { ...v[f.id]!, ...c } }))} />
                             : <p className="text-[12px] text-foreground/55">{f.error || "La cámara no tiene este flujo."}</p>}
                     </Seccion>
                 ))}
@@ -182,7 +182,7 @@ export function useVideo(deviceId: string, activo: boolean, leeMatriculas: boole
         alCrear: () => { }, alCambiar: () => { },
         panel,
         sucio, guardando,
-        guardar: soloLectura ? undefined : guardar,
+        guardar: soloLectura || !puedeEditar ? undefined : guardar,
         revertir: () => setValores({ principal: leidos?.find((f) => f.id === "principal")?.actual || null, secundario: leidos?.find((f) => f.id === "secundario")?.actual || null }),
         rotuloGuardar: "Guardar en la cámara",
     };

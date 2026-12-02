@@ -190,7 +190,7 @@ const SECCIONES: Seccion[] = [
     // ── Equipos ──
     { modulo: "equipos", seccion: "dispositivos", nombre: "Dispositivos", permisos: [
         ["dispositivos", "ver", "Dispositivos", "Cámaras, grabadores y lectoras: su estado y su salud.", ["/admin/devices"]],
-        ["dispositivos.editar", "configurar", "Editar dispositivos", "Dar de alta y editar equipos, sincronizar matrículas, la hora, los canales y el modo de cada cámara."],
+        ["dispositivos.editar", "configurar", "Editar dispositivos", "Dar de alta y editar equipos, sincronizar matrículas, la hora, los canales y el modo de cada cámara; calibrar su imagen, su lectura y su video, y abrir la web del equipo ya ingresada."],
     ] },
     // Las cuentas locales de los equipos (openspec usuarios-de-equipos). Sección propia: es delicado y
     // no va con «editar dispositivos» (cambiar la IP de una cámara no es dar acceso a sus cuentas).

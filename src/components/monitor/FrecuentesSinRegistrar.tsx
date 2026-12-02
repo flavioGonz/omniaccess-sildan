@@ -1,5 +1,6 @@
 "use client";
 
+import { usePermisos } from "@/hooks/usePermisos";
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CalendarDays, Car, EyeOff, Repeat, RotateCw, Search, Undo2, UserPlus } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
@@ -51,6 +52,12 @@ export function FrecuentesSinRegistrar({ abierto, alCerrar, deviceIds, alRegistr
 }) {
     const [e, setE] = useState<Estado>({ fase: "cargando" });
     const [ocupada, setOcupada] = useState<string | null>(null);
+    /* Roles (2/12). Ver la bandeja lo puede quien ve LPR. Registrar una matrícula lo acepta el servidor
+       a quien opera el LPR o edita vehículos o personas; marcar «no es de acá» cambia lo que ven todos,
+       y es de quien opera. A quien no puede, el botón no se le ofrece. */
+    const permisos = usePermisos();
+    const puedeOperar = permisos.tiene("lpr.operar");
+    const puedeRegistrar = permisos.tiene("lpr.operar", "vehiculos.editar", "usuarios.editar");
     const [falla, setFalla] = useState("");
     const clave = deviceIds ? deviceIds.join(",") : "";
 
@@ -78,6 +85,7 @@ export function FrecuentesSinRegistrar({ abierto, alCerrar, deviceIds, alRegistr
                 descripcion="Matrículas que no son de nadie del padrón y que se leyeron en varios días distintos de la última semana.">
                 <CajonSeccion titulo="Qué hacer con cada una" icono={Repeat}
                     ayuda={<>Si es de alguien del barrio o de un proveedor, <b>registrala</b>: deja de pasar como desconocida. Si es alguien que pasa por la calle, <b>«No es de acá»</b> la saca de esta lista; no cambia ninguna decisión de acceso y se sigue viendo en el monitor y en el historial.</>}>
+                    {permisos.listo && !puedeOperar && !puedeRegistrar && <p className="rounded-[10px] bg-muted/60 px-3 py-2.5 text-[12px] leading-snug text-muted-foreground"><b className="text-foreground">Sólo para mirar.</b> Tu rol puede ver esta bandeja e investigar cada matrícula; registrarlas o sacarlas de la lista lo hace quien opera el LPR.</p>}
                     {e.fase === "cargando" && <p className="flex items-center gap-2 py-6 text-[12.5px] text-muted-foreground"><Loader2 size={15} /> Buscando en la última semana…</p>}
                     {e.fase === "error" && (
                         <div className="flex items-center gap-3 rounded-[10px] border border-border p-3.5 text-[12.5px]">
@@ -111,10 +119,10 @@ export function FrecuentesSinRegistrar({ abierto, alCerrar, deviceIds, alRegistr
                                                 {f.lecturas} lectura{f.lecturas === 1 ? "" : "s"} · última {hace(f.ultima)}{f.camara ? ` · ${f.camara}` : ""}{[f.color, f.tipo].filter(Boolean).length ? ` · ${[f.color, f.tipo].filter(Boolean).join(" · ")}` : ""}
                                             </p>
                                             <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                                                <Button size="sm" onClick={() => alRegistrar(f.plate)} className="h-8 gap-1.5 text-[12px]"><UserPlus size={13} /> Registrar</Button>
-                                                <Button size="sm" variant="outline" onClick={() => marcar(f.plate, true)} disabled={ocupada === f.plate} title="No es del barrio: sacarla de esta lista" className="h-8 gap-1.5 text-[12px]">
+                                                {puedeRegistrar && <Button size="sm" onClick={() => alRegistrar(f.plate)} className="h-8 gap-1.5 text-[12px]"><UserPlus size={13} /> Registrar</Button>}
+                                                {puedeOperar && <Button size="sm" variant="outline" onClick={() => marcar(f.plate, true)} disabled={ocupada === f.plate} title="No es del barrio: sacarla de esta lista" className="h-8 gap-1.5 text-[12px]">
                                                     {ocupada === f.plate ? <Loader2 size={13} /> : <EyeOff size={13} />} No es de acá
-                                                </Button>
+                                                </Button>}
                                                 <Button size="sm" variant="ghost" onClick={() => alInvestigar(f.plate)} title="Ver todo lo que se sabe de esta matrícula" className="h-8 gap-1.5 text-[12px] text-muted-foreground"><Search size={13} /> Investigar</Button>
                                             </div>
                                         </div>
@@ -132,9 +140,9 @@ export function FrecuentesSinRegistrar({ abierto, alCerrar, deviceIds, alRegistr
                                 <li key={f.plate} className="flex items-center gap-3 px-3 py-2">
                                     <span className="text-[13px] font-bold tabular-nums tracking-[0.04em]">{f.plate}</span>
                                     <span className="flex-1 text-[11.5px] text-muted-foreground">{fraseDeFrecuencia(f.dias, d.ventana)}</span>
-                                    <Button size="sm" variant="ghost" onClick={() => marcar(f.plate, false)} disabled={ocupada === f.plate} className="h-8 gap-1.5 text-[12px] text-muted-foreground">
+                                    {puedeOperar && <Button size="sm" variant="ghost" onClick={() => marcar(f.plate, false)} disabled={ocupada === f.plate} className="h-8 gap-1.5 text-[12px] text-muted-foreground">
                                         {ocupada === f.plate ? <Loader2 size={13} /> : <Undo2 size={13} />} Volver a mostrar
-                                    </Button>
+                                    </Button>}
                                 </li>
                             ))}
                         </ul>

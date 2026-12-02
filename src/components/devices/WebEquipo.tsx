@@ -1,5 +1,6 @@
 "use client";
 
+import { usePermisos } from "@/hooks/usePermisos";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, ArrowLeft, ExternalLink, Eye, FlaskConical, Globe, KeyRound, LogIn, Network, RotateCw, Save, Undo2, UserRound, X } from "lucide-react";
@@ -381,7 +382,10 @@ export function AnfitrionWebEquipo() {
 
 /** El ícono de la fila: abre la web del equipo sin pasar por su ficha. Sólo en equipos Hikvision con dirección. */
 export function BotonWebEquipo({ device, className, tt }: { device: { id: string; name: string; brand?: string | null; ip?: string | null }; className?: string; /** El globo de ayuda de la tabla donde va (cada una tiene el suyo). */ tt?: string }) {
-    if (device.brand !== "HIKVISION" || !device.ip) return null;
+    // Abrir la web de un equipo ya ingresada pide «Editar dispositivos» (la ruta lo corta, 403). A quien
+    // no lo tiene no se le ofrece: el ícono abría una pantalla que sólo decía que no (2/12).
+    const permisos = usePermisos();
+    if (device.brand !== "HIKVISION" || !device.ip || !permisos.tiene("dispositivos.editar")) return null;
     const ayuda = "Abrir la web del equipo acá, ya ingresada";
     return (
         <button type="button" onClick={(ev) => { ev.stopPropagation(); abrirWebEquipo(device); }} aria-label={`Abrir la web de ${device.name}`}

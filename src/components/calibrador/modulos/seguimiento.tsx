@@ -38,8 +38,10 @@ export const zonaDelCuadro = (x: number, y: number) => {
 };
 
 /** Los puntos sobre la escena: se arrastran. Va encima del lienzo (que en este módulo no dibuja nada). */
-function CapaEnlaces({ links, nombreDe, seleccion, alElegir, alMover, alQuitar }: {
+function CapaEnlaces({ links, nombreDe, seleccion, alElegir, alMover, alQuitar, editable }: {
     links: TrackLink[]; nombreDe: (id: string) => string | null; seleccion: string | null;
+    /** Sin permiso para cambiar el seguimiento: los puntos se ven donde están y no se mueven ni se quitan. */
+    editable: boolean;
     alElegir: (id: string | null) => void; alMover: (id: string, x: number, y: number) => void; alQuitar: (id: string) => void;
 }) {
     const caja = useRef<HTMLDivElement>(null);
@@ -50,19 +52,19 @@ function CapaEnlaces({ links, nombreDe, seleccion, alElegir, alMover, alQuitar }
         alMover(id, lim((e.clientX - r.left) / r.width), lim((e.clientY - r.top) / r.height));
     };
     return (
-        <div ref={caja} className="absolute inset-0 z-10 touch-none select-none" onPointerMove={mover}
+        <div ref={caja} className={cn("absolute inset-0 z-10 touch-none select-none", !editable && "pointer-events-none")} onPointerMove={mover}
             onPointerUp={() => { arrastrando.current = null; }} onPointerDown={() => alElegir(null)}>
             {links.map((l) => {
                 const nombre = nombreDe(l.to), sel = seleccion === l.to;
                 return (
                     <div key={l.to} className="absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${l.x * 100}%`, top: `${l.y * 100}%`, zIndex: sel ? 2 : 1 }}>
                         <div onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); arrastrando.current = l.to; alElegir(l.to); (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId); }}
-                            className={cn("flex h-10 cursor-move items-center gap-1.5 rounded-full pl-2.5 pr-1 text-white visor-panel ring-2", sel ? "ring-white" : "ring-[var(--accion-en-oscuro)]", !nombre && "opacity-60")}
+                            className={cn("flex h-10 items-center gap-1.5 rounded-full pl-2.5 text-white visor-panel ring-2", editable ? "cursor-move pr-1" : "pr-3.5", sel ? "ring-white" : "ring-[var(--accion-en-oscuro)]", !nombre && "opacity-60")}
                             title={nombre ? "Arrastrá hasta el punto por donde se sale hacia esta cámara" : "Esta cámara ya no está en la pared"}>
                             <Crosshair size={15} className="shrink-0 text-[var(--accion-en-oscuro)]" />
                             <span className="max-w-[180px] truncate text-[13px] font-semibold">{nombre || "Cámara que ya no está"}</span>
-                            <button type="button" aria-label={`Quitar ${nombre || "el enlace"}`} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); alQuitar(l.to); }}
-                                className="grid h-8 w-8 place-items-center rounded-full text-white/85 hover:bg-[var(--mal)]"><Trash2 size={14} /></button>
+                            {editable && <button type="button" aria-label={`Quitar ${nombre || "el enlace"}`} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); alQuitar(l.to); }}
+                                className="grid h-8 w-8 place-items-center rounded-full text-white/85 hover:bg-[var(--mal)]"><Trash2 size={14} /></button>}
                         </div>
                     </div>
                 );
@@ -71,7 +73,7 @@ function CapaEnlaces({ links, nombreDe, seleccion, alElegir, alMover, alQuitar }
     );
 }
 
-export function useVisualTrack(deviceId: string, activo: boolean): Modulo {
+export function useVisualTrack(deviceId: string, activo: boolean, /** El rol puede cambiar el seguimiento (reglas de intrusión o ajustes); si no, se ve y no se toca. */ puedeEditar = true): Modulo {
     const [links, setLinks] = useState<TrackLink[] | null>(null);
     const [original, setOriginal] = useState("[]");
     const [canales, setCanales] = useState<Canal[] | null>(null);
@@ -194,9 +196,9 @@ export function useVisualTrack(deviceId: string, activo: boolean): Modulo {
         herramienta: null, setHerramienta: () => { },
         dock: [],
         alCrear: () => { }, alCambiar: () => { },
-        capa: activo && links ? <CapaEnlaces links={actuales} nombreDe={(id) => (canales ? porId.get(id)?.nombre || null : "…")} seleccion={seleccion} alElegir={setSeleccion} alMover={mover} alQuitar={quitar} /> : null,
+        capa: activo && links ? <CapaEnlaces links={actuales} nombreDe={(id) => (canales ? porId.get(id)?.nombre || null : "…")} seleccion={seleccion} alElegir={setSeleccion} alMover={mover} alQuitar={quitar} editable={puedeEditar} /> : null,
         panel,
         sucio, guardando,
-        guardar, revertir: () => { try { setLinks(JSON.parse(original)); } catch { setLinks([]); } setSeleccion(null); },
+        guardar: puedeEditar ? guardar : undefined, revertir: () => { try { setLinks(JSON.parse(original)); } catch { setLinks([]); } setSeleccion(null); },
     };
 }

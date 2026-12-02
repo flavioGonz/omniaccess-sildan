@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { X, Image as ImageIcon, Video, RefreshCw, Aperture, ScanLine, Radar, Crosshair, Film, MousePointer2, Save, RotateCcw, Camera, Keyboard, PanelRight, GalleryVerticalEnd } from "lucide-react";
+import { X, Image as ImageIcon, Video, RefreshCw, Aperture, ScanLine, Radar, Crosshair, Film, MousePointer2, Save, RotateCcw, Camera, Keyboard, PanelRight, GalleryVerticalEnd, Lock } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { cn } from "@/lib/utils";
 import { equipoParaCalibrar } from "@/app/actions/devices";
@@ -17,6 +17,8 @@ import { useLecturaOmni } from "@/components/calibrador/modulos/lectura-omni";
 import { useIntrusion } from "@/components/calibrador/modulos/intrusion";
 import { useVisualTrack } from "@/components/calibrador/modulos/seguimiento";
 import { useVideo } from "@/components/calibrador/modulos/video";
+import { usePermisos } from "@/hooks/usePermisos";
+import { permisoPorClave } from "@/lib/permisos";
 
 /**
  * El calibrador ÚNICO (26/11). Nico: «hay como tres calibradores distintos; el de la imagen es el
@@ -47,6 +49,18 @@ import { useVideo } from "@/components/calibrador/modulos/video";
  */
 export type ModuloId = "imagen" | "lectura" | "intrusion" | "video" | "seguimiento";
 type Equipo = { id: string; name: string; deviceType: string; brand: string; deviceModel: string | null; direction: string; trackAcceso: boolean; lprVerifica: boolean; intrusionModo: string | null; tieneRtsp: boolean };
+
+/**
+ * Qué permiso pide el servidor para CAMBIAR lo de cada módulo (2/12). Mirar una calibración lo puede
+ * quien ve Dispositivos; cambiarla, no. Imagen, lectura, intrusión y video escriben por
+ * /api/devices/… («Editar dispositivos», lib/permisos-api); el seguimiento visual por una acción que
+ * pide «Reglas de intrusión» o «Ajustes» (lib/permisos-acciones). Si una de esas clasificaciones
+ * cambia, cambia acá: esto no protege nada, sólo evita ofrecer lo que después se rechaza.
+ */
+const PERMISO_DE_MODULO: Record<ModuloId, string[]> = {
+    imagen: ["dispositivos.editar"], lectura: ["dispositivos.editar"], intrusion: ["dispositivos.editar"], video: ["dispositivos.editar"],
+    seguimiento: ["intrusion.reglas", "ajustes"],
+};
 
 const ROTULO_TIPO: Record<string, string> = { LPR_CAMERA: "Cámara LPR", LPR_INTERIOR: "LPR interior", CAMERA: "Cámara de intrusión", DOOR_INTERCOM: "Portero", FACE_TERMINAL: "Terminal facial" };
 
@@ -91,15 +105,22 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
         const t = setTimeout(() => setActivo(primero || null), 0); return () => clearTimeout(t);
     }, [disp, activo]);
 
+    const permisos = usePermisos();
+    const puedeCambiar = useCallback((id: ModuloId) => permisos.tiene(...PERMISO_DE_MODULO[id]), [permisos]);
     const refrescar = useCallback(() => setNonce(Date.now()), []);
     const mImagen = useImagen(device.id, !!disp?.imagen.ok && activo === "imagen", !!disp?.anpr, refrescar);
     const mLectura = useLecturaOmni(device.id, !!disp?.lectura.ok && activo === "lectura", eq ? { direction: eq.direction, trackAcceso: eq.trackAcceso, intrusionModo: eq.intrusionModo } : null, !!disp?.anpr);
     const mIntr = useIntrusion(device.id, !!disp?.intrusion.ok && activo === "intrusion", eq?.deviceType === "CAMERA");
-    const mSeg = useVisualTrack(device.id, activo === "seguimiento");
-    const mVideo = useVideo(device.id, !!disp?.video.ok && activo === "video", !!disp && (disp.anpr || disp.lectura.ok), refrescar);
+    const mSeg = useVisualTrack(device.id, activo === "seguimiento", puedeCambiar("seguimiento"));
+    const mVideo = useVideo(device.id, !!disp?.video.ok && activo === "video", !!disp && (disp.anpr || disp.lectura.ok), refrescar, puedeCambiar("video"));
     const mods: Record<ModuloId, Modulo> = { imagen: mImagen, lectura: mLectura, intrusion: mIntr, video: mVideo, seguimiento: mSeg };
     const m = activo ? mods[activo] : null;
     const algunoSucio = (Object.keys(mods) as ModuloId[]).some((k) => mods[k].sucio);
+    /* Sólo mirar: el rol no tiene el permiso para cambiar este módulo. Mientras se pregunta por los
+       permisos tampoco se deja tocar, pero sin el cartel: no se le dice «no podés» a quien sí puede. */
+    const soloMirar = !!activo && permisos.listo && !puedeCambiar(activo);
+    const quieto = !!activo && !puedeCambiar(activo);
+    const falta = activo ? PERMISO_DE_MODULO[activo].map((c) => `«${permisoPorClave(c)?.rotulo || c}»`).join(" o ") : "";
 
     const cerrar = useCallback(() => { if (algunoSucio) setSalir(true); else onClose(); }, [algunoSucio, onClose]);
     // Teclado: 1–9 eligen herramienta, V vuelve a elegir, F alterna foto/vivo, Esc cierra (si nada lo tomó antes).
@@ -108,16 +129,17 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
             if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
             if (e.key === "Escape") { if (salir) setSalir(false); else cerrar(); return; }
             if (!m) return;
+            if (e.key.toLowerCase() === "f") { setFondo((f) => (f === "imagen" ? "vivo" : "imagen")); return; }
+            if (e.key.toLowerCase() === "p") { setVerPanel((v) => !v); return; }
+            if (e.key.toLowerCase() === "c") { setVerPila((v) => !v); return; }
+            if (quieto) return;   // sin permiso para cambiar: las herramientas de dibujo no se eligen
             if (e.key.toLowerCase() === "v") m.setHerramienta(null);
-            if (e.key.toLowerCase() === "f") setFondo((f) => (f === "imagen" ? "vivo" : "imagen"));
-            if (e.key.toLowerCase() === "p") setVerPanel((v) => !v);
-            if (e.key.toLowerCase() === "c") setVerPila((v) => !v);
             const n = Number(e.key);
             if (n >= 1 && n <= m.dock.length) { const d = m.dock[n - 1]; if (d.deshabilitado) return; if (d.accion) d.accion(); else { m.setSeleccion(null); m.setHerramienta(m.herramienta === d.key ? null : d.key); } }
         };
         window.addEventListener("keydown", k);
         return () => window.removeEventListener("keydown", k);
-    }, [m, cerrar, salir]);
+    }, [m, cerrar, salir, quieto]);
 
     const herramienta = m?.herramienta ? m.dock.find((d) => d.key === m.herramienta)?.herramienta || m.herramientasPanel?.[m.herramienta] || null : null;
     const MODULOS: { id: ModuloId; t: string; icono: typeof Aperture }[] = [
@@ -143,11 +165,12 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
             <div className="absolute inset-0">
                 <Escenario deviceId={device.id} fondo={fondo} nonce={nonce} alCargarFoto={setLupa} aSangre>
                     {m?.capa}
-                    {m && <Lienzo formas={m.formas} seleccion={m.seleccion} herramienta={herramienta} lupa={lupa}
-                        alSeleccionar={m.setSeleccion} alCambiar={m.alCambiar} alCrear={m.alCrear} alCancelar={() => m.setHerramienta(null)} alBorrar={m.alBorrar} />}
+                    {/* Sin permiso para cambiar, lo dibujado se ve y no se agarra. */}
+                    {m && <div className={cn("absolute inset-0", quieto && "pointer-events-none")}><Lienzo formas={m.formas} seleccion={quieto ? null : m.seleccion} herramienta={quieto ? null : herramienta} lupa={lupa}
+                        alSeleccionar={m.setSeleccion} alCambiar={m.alCambiar} alCrear={m.alCrear} alCancelar={() => m.setHerramienta(null)} alBorrar={m.alBorrar} /></div>}
                 </Escenario>
             </div>
-            {activo === "imagen" && <ControlesLente deviceId={device.id} className="z-20" />}
+            {activo === "imagen" && !quieto && <ControlesLente deviceId={device.id} className="z-20" />}
 
             {/* ── La barra, flotando ── */}
             <header className="pointer-events-none absolute inset-x-3 top-3 z-30 flex items-start gap-2">
@@ -207,9 +230,18 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
                         <div className="min-h-0 flex-1 overflow-y-auto">
                             {!eq || !disp ? <div className="flex items-center gap-2 p-5 text-[12.5px] text-foreground/60"><Loader2 size={14} className="animate-spin" /> Leyendo el equipo…</div>
                                 : !m ? <div className="p-5 text-[12.5px] text-foreground/60">Esta cámara no tiene nada para calibrar desde acá.</div>
-                                    : <AnimatePresence mode="wait"><motion.div key={activo} initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }} transition={{ duration: 0.16 }}>{m.panel}</motion.div></AnimatePresence>}
+                                    : <AnimatePresence mode="wait"><motion.div key={activo} initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }} transition={{ duration: 0.16 }}>
+                                        {soloMirar && (
+                                            <div className="flex items-start gap-2.5 border-b border-foreground/[0.07] bg-foreground/[0.05] px-5 py-3.5">
+                                                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-foreground/[0.08] text-foreground/70"><Lock size={13} /></span>
+                                                <p className="text-[12px] leading-snug text-foreground/65"><b className="text-foreground/90">Sólo para mirar.</b> Tu rol no tiene el permiso {falta}: se ve cómo está calibrada la cámara, pero no se puede cambiar. Lo da quien administra los accesos al panel.</p>
+                                            </div>
+                                        )}
+                                        {/* `inert`: nada de adentro se puede apretar ni enfocar con el teclado. Vale para los cinco módulos sin tocar cada control. */}
+                                        <div inert={quieto} className={cn(quieto && "opacity-70")}>{m.panel}</div>
+                                    </motion.div></AnimatePresence>}
                         </div>
-                        {m?.guardar && (
+                        {m?.guardar && !quieto && (
                             <footer className="flex shrink-0 items-center gap-2 border-t border-foreground/[0.08] px-4 py-3">
                                 <span className={cn("flex-1 whitespace-nowrap text-[11.5px]", m.sucio ? "text-amber-600 dark:text-amber-300" : "text-foreground/45")}>{m.guardando ? "Aplicando…" : m.sucio ? "Sin guardar" : "Guardado"}</span>
                                 <button type="button" onClick={m.revertir} disabled={!m.sucio || m.guardando} className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-[6px] px-3 text-[12.5px] font-semibold text-foreground/75 hover:bg-foreground/[0.07] disabled:opacity-35"><RotateCcw size={14} /> Revertir</button>
@@ -229,7 +261,7 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
             )}
 
             {/* ── Las herramientas, flotando abajo ── */}
-            {m && m.dock.length > 0 && (
+            {m && m.dock.length > 0 && !quieto && (
                 <div className="absolute bottom-4 left-1/2 z-30 -translate-x-1/2">
                     <div className={cn("flex items-center gap-1 rounded-[16px] p-1.5", vidrio)}>
                         <BotonDock activo={!m.herramienta} onClick={() => m.setHerramienta(null)} icono={MousePointer2} label="Elegir" atajo="V" color="var(--foreground)" ayuda="Elegir y ajustar lo dibujado: arrastrá vértices o la figura entera." />

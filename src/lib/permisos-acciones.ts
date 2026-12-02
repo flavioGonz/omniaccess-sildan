@@ -204,7 +204,9 @@ export const ACCIONES: Record<string, Archivo> = {
     },
     "matriculas-parecidas": { defecto: P("lpr", "historial", "vehiculos") },
     // El pedido del Monitor LPR: una lectura, alcanza con la sesión (como getAccessEvents).
-    "monitor-lpr": { defecto: P("lpr", "lpr.operar") },
+    // Mirar el monitor lo puede quien ve LPR; sacar una chapa de la bandeja de frecuentes cambia lo
+    // que ven todos los operadores, así que es de quien opera (2/12).
+    "monitor-lpr": { defecto: P("lpr", "lpr.operar"), por: { ignorarFrecuente: P("lpr.operar") } },
     vehicles: { defecto: P("vehiculos.editar") },
     visitas: { defecto: P("visitas", "guardia"), por: { guardarAjustesVisitas: P("ajustes") } },
     watchlist: {
