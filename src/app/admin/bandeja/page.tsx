@@ -563,9 +563,20 @@ function VistaEvento({ e, alAbrir }: { e: Evento; alAbrir: () => void }) {
             {foto && ok ? <img key={foto} src={foto} alt="" className="absolute inset-0 h-full w-full object-contain" onError={() => setOk(false)} onLoad={(ev) => { const i = ev.currentTarget; if (i.naturalWidth) setProporcion(i.naturalWidth / i.naturalHeight); }} />
                 : !enVideo && <span className="absolute inset-0 grid place-items-center text-muted-foreground"><span className="flex flex-col items-center gap-2 text-[12.5px]"><ImageOff size={24} />Este evento llegó sin foto{conClip ? ". Probá con «En vivo» o «Grabación»." : "."}</span></span>}
             {c.clipOn && c.clip.estado === "listo" && c.clip.url && (
-                <video key={c.clip.url} ref={peli} src={c.clip.url} autoPlay muted loop playsInline onPlaying={() => c.setClipVisible(true)} onError={() => c.setClipVisible(false)}
-                    onLoadedData={(ev) => { try { ev.currentTarget.playbackRate = 1.5; } catch { } }}
-                    className={cn("absolute inset-0 h-full w-full object-contain transition-opacity duration-500", c.clipVisible ? "opacity-100" : "opacity-0")} />
+                /*
+                 * El video va en la MISMA caja que la foto y la llena (2/12, Mauricio: «como doble, uno
+                 * encima del otro»). El clip de algunos canales sale del flujo secundario, que es
+                 * anamórfico (704×576 para una imagen 16:9): «contenido» quedaba más angosto y más alto
+                 * que la foto, y se veían las dos a la vez. Sin foto, ese 704×576 se muestra en 16:9.
+                 */
+                <span className="pointer-events-none absolute inset-0 grid place-items-center" style={{ containerType: "size" }}>
+                    <span className="relative block bg-black" style={{ width: `min(100cqw, calc(100cqh * ${proporcion}))`, height: `min(100cqh, calc(100cqw / ${proporcion}))`, opacity: c.clipVisible ? 1 : 0, transition: "opacity .5s" }}>
+                        <video key={c.clip.url} ref={peli} src={c.clip.url} autoPlay muted loop playsInline onPlaying={() => c.setClipVisible(true)} onError={() => c.setClipVisible(false)}
+                            onLoadedData={(ev) => { try { ev.currentTarget.playbackRate = 1.5; } catch { } }}
+                            onLoadedMetadata={(ev) => { const v = ev.currentTarget; if (!(foto && ok) && v.videoWidth && v.videoHeight) { const r = v.videoWidth / v.videoHeight; setProporcion(r > 1.15 && r < 1.3 ? 16 / 9 : r); } }}
+                            className="absolute inset-0 h-full w-full object-fill" />
+                    </span>
+                </span>
             )}
             {conDibujo && capa && (foto && ok || enVideo) && (
                 /* Una caja del tamaño exacto de la imagen (que va «contenida»): el ancho o el alto que entre, según la proporción. */

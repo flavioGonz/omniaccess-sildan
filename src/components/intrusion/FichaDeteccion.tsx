@@ -423,6 +423,8 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
                         {/* El clip en loop, sobre la foto: entra cuando ya corre, así no hay un cuadro negro. */}
                         {clipOn && clip.estado === "listo" && clip.url && !enPropio && (
                             <video key={clip.url} ref={clipRef} src={clip.url} autoPlay muted loop playsInline onPlaying={() => setClipVisible(true)} onError={() => setClipVisible(false)}
+                                // Un clip del flujo secundario es anamórfico (704×576 para una imagen 16:9): se estira a la caja en vez de recortarse.
+                                onLoadedMetadata={(ev) => { const v = ev.currentTarget; const r = v.videoWidth / (v.videoHeight || 1); if (r > 1.15 && r < 1.3) v.style.objectFit = "fill"; }}
                                 className={cn("absolute inset-0 w-full h-full object-cover transition-opacity duration-500", clipVisible ? "opacity-100" : "opacity-0")} />
                         )}
                         {/* La hora de cada cuadro del video y la marca del instante del evento. */}
