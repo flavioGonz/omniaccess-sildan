@@ -46,7 +46,7 @@ export function PilaAvisos({ soloCriticos = false }: {
     const [, setTic] = useState(0);
     useEffect(() => { const iv = setInterval(() => setTic((n) => n + 1), 15000); return () => clearInterval(iv); }, []);
 
-    const avisos = useMemo(() => todos.filter((a) => a.nivel === "critico" || (!soloCriticos && !prefs.apagados.includes(a.tipo))), [todos, prefs.apagados, soloCriticos]);
+    const avisos = useMemo(() => todos.filter((a) => !prefs.apagados.includes(a.tipo) && (a.nivel === "critico" || !soloCriticos)), [todos, prefs.apagados, soloCriticos]);
     const hayCritico = avisos.some((a) => a.nivel === "critico");
 
     // Suena al llegar un aviso nuevo (alerta: una vez; crítico: también cada tanto mientras siga).
@@ -252,7 +252,7 @@ export function IconosAvisosMonitor() {
     );
 }
 
-/** Qué salta en esta pantalla. Lo crítico no se ofrece: lista negra e intrusión saltan siempre. */
+/** Qué salta en esta pantalla. Lo crítico no se ofrece: lista negra e intrusión confirmada saltan siempre. */
 function AjustesAvisos({ alCerrar, abajo }: { alCerrar: () => void; abajo?: boolean }) {
     const prefs = usePrefsAvisos();
     const ref = useRef<HTMLDivElement>(null);
@@ -278,7 +278,7 @@ function AjustesAvisos({ alCerrar, abajo }: { alCerrar: () => void; abajo?: bool
             <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground mt-3 mb-1.5 px-2 pt-2.5 border-t border-border">Cómo avisan</div>
             <FilaInterruptor prendido={prefs.voz} onCambio={() => cambiarPrefs({ voz: !prefs.voz })} icono={<Speech size={14} />} texto="Leer en voz alta" />
             <FilaInterruptor prendido={!prefs.silencio} onCambio={() => cambiarPrefs({ silencio: !prefs.silencio })} icono={prefs.silencio ? <VolumeX size={14} /> : <Volume2 size={14} />} texto="Sonido" />
-            <p className="mt-2 px-2 text-[11px] text-muted-foreground leading-snug">Lista negra e intrusión saltan siempre. Lo apagado acá sigue en Gestión de alarmas. Vale para este navegador.</p>
+            <p className="mt-2 px-2 text-[11px] text-muted-foreground leading-snug">Lista negra e intrusión confirmada saltan siempre. Lo apagado acá sigue en la Bandeja y en Gestión de alarmas. Vale para este navegador.</p>
         </div>
     );
 }

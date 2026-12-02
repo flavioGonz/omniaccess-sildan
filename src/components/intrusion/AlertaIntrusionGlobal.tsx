@@ -10,7 +10,7 @@ import { getActiveAlarms, ackAlarms, setAttending, getIntrusionCameras, reclasif
 import { FichaDeteccion } from "@/components/intrusion/FichaDeteccion";
 import type { Geom } from "@/components/intrusion/comun";
 import { getImagePath } from "@/lib/image-path";
-import { usePublicarAvisos, useSilencioAvisos, type Aviso } from "@/lib/avisos-pantalla";
+import { usePublicarAvisos, useSilencioAvisos, usePrefsAvisos, type Aviso } from "@/lib/avisos-pantalla";
 
 /**
  * La alerta de intrusión que se ve en TODA la aplicación.
@@ -262,7 +262,9 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
 
     // Suena al aparecer y cada tanto mientras siga sin aceptar.
     const ultimaCantidad = useRef(0);
-    const suena = visible || alertaPanel;
+    // Apagada en esta pantalla (Avisos en pantalla → Intrusión): la barra no sale, así que tampoco suena.
+    const apagadaAca = usePrefsAvisos().apagados.includes("intrusion");
+    const suena = (visible || alertaPanel) && !apagadaAca;
     useEffect(() => {
         if (!suena) { ultimaCantidad.current = 0; return; }
         if (!silencio && alarmas.length > ultimaCantidad.current) pitido(true);

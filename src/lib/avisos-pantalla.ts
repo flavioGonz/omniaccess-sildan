@@ -86,7 +86,10 @@ export const FONDO_TIPO: Record<TipoAviso, { fondo: string; texto: string; nombr
     central: { fondo: "var(--mal)", texto: "#fff", nombre: "Central de alarma" },
 };
 /** Los que se pueden apagar por pantalla. Lo crítico (lista negra, intrusión) no. */
-export const TIPOS_APAGABLES: TipoAviso[] = ["busqueda", "merodeo", "vision", "patron"];
+// 2/12 (SST, Mauricio): la intrusión sin confirmar también se puede apagar en una pantalla. En un
+// centro de eventos salta todo el día, y quien está en el calibrador o en un monitor no la atiende
+// desde ahí. La CONFIRMADA real y la lista negra siguen saltando siempre.
+export const TIPOS_APAGABLES: TipoAviso[] = ["intrusion", "busqueda", "merodeo", "vision", "patron"];
 
 // ───────────────────────── el almacén ─────────────────────────
 
