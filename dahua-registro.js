@@ -741,7 +741,10 @@ http.createServer((q, r) => {
         const cerrar = () => { if (cerrado) return; cerrado = true; if (v) v.cortar(); try { r.end(); } catch { } };
         q.on("close", cerrar); r.on("close", cerrar);
         const extra = process.env.DAHUA_REGISTRO_PRUEBAS ? ((mv[4] || "").match(/extra=([^&]+)/) || [])[1] : null;
-        abrirVivo(c, Number(mv[2]), Number(mv[3]), partir, extra ? decodeURIComponent(extra) : null).then((x) => { v = x; if (cerrado) x.cortar(); else x.alCerrarse(cerrar); setTimeout(() => { if (!arranco) { if (!cabeza) fin(504, { error: "el canal no mandó video" }); cerrar(); } }, 12_000).unref(); })
+        // ?crudo=1: los bytes tal como llegan del equipo, sin partir en cuadros (para diagnosticar un canal
+        // que «parece una foto»: si acá hay más que cuadros clave, el que pierde es el partidor).
+        const crudo = /crudo=1/.test(mv[4] || "");
+        abrirVivo(c, Number(mv[2]), Number(mv[3]), crudo ? (d) => { arranco = true; mandar(d); } : partir, extra ? decodeURIComponent(extra) : null).then((x) => { v = x; if (cerrado) x.cortar(); else x.alCerrarse(cerrar); setTimeout(() => { if (!arranco) { if (!cabeza) fin(504, { error: "el canal no mandó video" }); cerrar(); } }, 12_000).unref(); })
             .catch((e) => { if (!cabeza) fin(503, { error: e.message }); cerrado = true; });
         return;
     }
