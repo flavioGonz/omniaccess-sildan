@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Speech, Siren, ShieldAlert, Eye, Hand, ArrowRightLeft, Check, X, Power, History, Volume2, VolumeX, SlidersHorizontal, ChevronUp, ChevronDown, UserRound, Radar, ScanEye, Repeat, Search } from "lucide-react";
+import { Speech, Siren, ShieldAlert, Eye, Hand, ArrowRightLeft, Check, X, Power, History, Volume2, VolumeX, SlidersHorizontal, ChevronUp, ChevronDown, UserRound, Radar, ScanEye, Repeat, Search, BellOff } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { cn } from "@/lib/utils";
 import { hora } from "@/lib/fechas";
@@ -68,7 +68,17 @@ export function PilaAvisos({ soloCriticos = false }: {
     }, [criticosSinSonido, prefs.silencio]);
     useEffect(() => { if (avisos.length <= VISIBLES) setAbierta(false); }, [avisos.length]);
 
-    if (!montado || !avisos.length) return null;
+    if (!montado) return null;
+    /*
+     * Con un tipo apagado y nada más que mostrar, la pila desaparecía entera, botón de ajustes
+     * incluido, y no había por dónde volver a prenderlo (2/12, Mauricio: «desaparece ok, pero no sé
+     * cómo volver a activarlos»). Queda una pastilla chica que dice qué está apagado y lo reabre.
+     */
+    if (!avisos.length) {
+        const ocultos = todos.filter((a) => prefs.apagados.includes(a.tipo)).length;
+        if (soloCriticos || !prefs.apagados.length) return null;
+        return createPortal(<PastillaApagados ocultos={ocultos} />, document.body);
+    }
     const vista = abierta ? avisos : avisos.slice(0, VISIBLES);
     const resto = avisos.length - vista.length;
 
@@ -198,6 +208,28 @@ function BarraAviso({ a }: { a: Aviso }) {
                     <button type="button" onClick={a.cerrar} aria-label="Quitar de la pantalla" title="Quitar de la pantalla (no decide nada: sigue en Gestión de alarmas)"
                         className={cn("h-9 w-9 rounded-[9px] grid place-items-center", translucido)}><X size={15} /></button>
                 )}
+            </div>
+        </div>
+    );
+}
+
+/** Lo que queda en pantalla cuando hay tipos apagados y ningún aviso a la vista: de acá se vuelven a prender. */
+function PastillaApagados({ ocultos }: { ocultos: number }) {
+    const prefs = usePrefsAvisos();
+    const [abierto, setAbierto] = useState(false);
+    const nombres = prefs.apagados.map((t) => FONDO_TIPO[t]?.nombre || t).join(", ");
+    return (
+        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[2380]">
+            <div className="relative flex items-center gap-1 rounded-full bg-popover/95 text-popover-foreground border border-border shadow-lg pl-3 pr-1 py-1 backdrop-blur">
+                <button type="button" onClick={() => setAbierto((v) => !v)} aria-expanded={abierto} title="Elegir qué avisos saltan en esta pantalla"
+                    className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-muted-foreground hover:text-foreground">
+                    <BellOff size={13} />
+                    <span>{nombres}: no salta{prefs.apagados.length === 1 ? "" : "n"} acá</span>
+                    {ocultos > 0 && <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-muted-foreground text-background text-[10px] font-bold grid place-items-center tabular-nums" title={`${ocultos} aviso${ocultos === 1 ? "" : "s"} sin mostrar`}>{ocultos}</span>}
+                </button>
+                <button type="button" onClick={() => cambiarPrefs({ apagados: [] })}
+                    className="h-7 px-3 rounded-full bg-foreground text-background text-[11.5px] font-semibold hover:opacity-90">Volver a mostrar</button>
+                {abierto && <AjustesAvisos alCerrar={() => setAbierto(false)} />}
             </div>
         </div>
     );
