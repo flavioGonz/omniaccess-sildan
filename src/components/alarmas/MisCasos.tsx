@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Inbox, ChevronDown, Check, X, CornerUpLeft, UserRound, CarFront, ImageOff, Hand } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
@@ -43,11 +43,52 @@ export function MisCasos() {
      * de ésta: se mira si algún diálogo abierto ocupa esta esquina y, si es así, la bandeja se aparta.
      */
     const [tapa, setTapa] = useState(false);
+    /*
+     * Se arrastra a donde no moleste (2/12, Mauricio). `pos` es la esquina superior izquierda de la
+     * pastilla en píxeles; null = abajo a la derecha, como siempre. Se recuerda en este navegador.
+     * El panel se abre hacia el lado donde hay lugar.
+     */
+    const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+    const posRef = useRef<{ x: number; y: number } | null>(null);
+    const pastilla = useRef<HTMLButtonElement>(null);
+    const arrastre = useRef<{ dx: number; dy: number; x0: number; y0: number; movio: boolean } | null>(null);
+    const ajustar = (x: number, y: number) => {
+        const w = pastilla.current?.offsetWidth || 150, h = pastilla.current?.offsetHeight || 44;
+        return { x: Math.min(Math.max(8, x), window.innerWidth - w - 8), y: Math.min(Math.max(8, y), window.innerHeight - h - 8) };
+    };
+    useEffect(() => {
+        try { const j = JSON.parse(localStorage.getItem("oa-miscasos-pos") || "null"); if (j && Number.isFinite(j.x) && Number.isFinite(j.y)) { const a = ajustar(j.x, j.y); posRef.current = a; setPos(a); } } catch { }
+        const alAchicar = () => { if (posRef.current) { const a = ajustar(posRef.current.x, posRef.current.y); posRef.current = a; setPos(a); } };
+        window.addEventListener("resize", alAchicar);
+        return () => window.removeEventListener("resize", alAchicar);
+    }, []);
+    const alBajar = (e: React.PointerEvent<HTMLButtonElement>) => {
+        if (e.button !== 0) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        arrastre.current = { dx: e.clientX - r.left, dy: e.clientY - r.top, x0: e.clientX, y0: e.clientY, movio: false };
+        e.currentTarget.setPointerCapture(e.pointerId);
+    };
+    const alMover = (e: React.PointerEvent<HTMLButtonElement>) => {
+        const a = arrastre.current; if (!a) return;
+        if (!a.movio && Math.hypot(e.clientX - a.x0, e.clientY - a.y0) < 6) return;      // un clic con pulso no es un arrastre
+        a.movio = true;
+        const n = ajustar(e.clientX - a.dx, e.clientY - a.dy); posRef.current = n; setPos(n);
+    };
+    const alSoltar = (e: React.PointerEvent<HTMLButtonElement>) => {
+        const a = arrastre.current; if (!a) return;
+        try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { }
+        if (a.movio && posRef.current) { try { localStorage.setItem("oa-miscasos-pos", JSON.stringify(posRef.current)); } catch { } }
+        // El clic que sigue a un arrastre no abre ni cierra el panel.
+        setTimeout(() => { arrastre.current = null; }, 0);
+    };
+    const volverAlRincon = () => { posRef.current = null; setPos(null); try { localStorage.removeItem("oa-miscasos-pos"); } catch { } };
     useEffect(() => {
         let cuadro = 0;
         const mirar = () => {
             cuadro = 0;
-            const x = window.innerWidth - 90, y = window.innerHeight - 40;
+            // Dónde está la pastilla: en su esquina de siempre, o donde la hayan arrastrado.
+            const p = posRef.current;
+            const x = p ? p.x + 70 : window.innerWidth - 90, y = p ? p.y + 22 : window.innerHeight - 40;
             let hay = false;
             for (const el of Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'))) {
                 const r = el.getBoundingClientRect();
@@ -71,8 +112,15 @@ export function MisCasos() {
     const soltar = async (c: MiCaso) => { setOcupado(c.clave); await pasarGestion(c.clave, null, c.deviceId).catch(() => null); setOcupado(null); traer(); };
 
     if (!casos.length || tapa) return null;
+    const pw = pastilla.current?.offsetWidth || 150, ph = pastilla.current?.offsetHeight || 44;
+    const aLaIzquierda = !!pos && pos.x + pw / 2 < (typeof window === "undefined" ? 0 : window.innerWidth) / 2;
+    const arriba = !!pos && pos.y + ph / 2 < (typeof window === "undefined" ? 0 : window.innerHeight) / 2;
+    const lugar: React.CSSProperties = !pos ? { right: 16, bottom: 16 } : {
+        ...(aLaIzquierda ? { left: pos.x } : { right: window.innerWidth - pos.x - pw }),
+        ...(arriba ? { top: pos.y } : { bottom: window.innerHeight - pos.y - ph }),
+    };
     return (
-        <div className="fixed bottom-4 right-4 z-[60] flex flex-col items-end gap-2">
+        <div style={lugar} className={cn("fixed z-[60] flex gap-2", arriba ? "flex-col-reverse" : "flex-col", aLaIzquierda ? "items-start" : "items-end")}>
             {abierto && (
                 <section aria-label="Mis casos" className="w-[360px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-[14px] border border-border bg-card shadow-[0_18px_50px_rgba(0,0,0,0.28)]">
                     <header className="flex items-center gap-2 border-b border-border px-3.5 py-2.5">
@@ -106,8 +154,12 @@ export function MisCasos() {
                     </ul>
                 </section>
             )}
-            <button type="button" onClick={() => setAbierto((v) => !v)} aria-expanded={abierto}
-                className={cn("inline-flex h-11 items-center gap-2 rounded-full border border-border bg-card pl-3.5 pr-4 text-[13px] font-semibold shadow-[0_10px_30px_rgba(0,0,0,0.22)] hover:bg-muted", abierto && "bg-muted")}>
+            <button ref={pastilla} type="button" aria-expanded={abierto}
+                onClick={() => { if (arrastre.current?.movio) return; setAbierto((v) => !v); }}
+                onPointerDown={alBajar} onPointerMove={alMover} onPointerUp={alSoltar} onPointerCancel={alSoltar}
+                onDoubleClick={volverAlRincon}
+                title="Arrastrá para moverla · doble clic la devuelve a su rincón"
+                className={cn("touch-none select-none cursor-grab active:cursor-grabbing inline-flex h-11 items-center gap-2 rounded-full border border-border bg-card pl-3.5 pr-4 text-[13px] font-semibold shadow-[0_10px_30px_rgba(0,0,0,0.22)] hover:bg-muted", abierto && "bg-muted")}>
                 <Inbox size={16} className="text-[var(--accion)]" /> Mis casos
                 <span className="pleno-mal grid h-5 min-w-5 place-items-center rounded-full px-1.5 text-[11px] font-bold tabular-nums">{casos.length}</span>
             </button>
