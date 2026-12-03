@@ -64,7 +64,36 @@ export function Hablar({ camaraId, altavozId, clave }: { camaraId?: string | nul
     );
 }
 
-export function BotonDisuadir({ camaraId, clave, className }: { camaraId: string | null | undefined; clave?: string | null; className?: string }) {
+/*
+ * Qué cámaras tienen altavoz, para toda la pantalla (la pared de cámaras, 3/12): se pregunta una
+ * vez y se guarda un minuto; al cambiar la cobertura de un altavoz se vuelve a preguntar.
+ */
+type MapaAltavoces = { todas: boolean; camaras: Set<string>; puede: boolean };
+let mapaGuardado: { t: number; p: Promise<MapaAltavoces> } | null = null;
+const traerMapa = (): Promise<MapaAltavoces> => {
+    if (mapaGuardado && Date.now() - mapaGuardado.t < 60_000) return mapaGuardado.p;
+    const p = fetch("/api/intrusion/disuasion?mapa=1", { cache: "no-store" }).then((r) => r.json())
+        .then((j) => ({ todas: !!j?.todas, camaras: new Set<string>(j?.camaras || []), puede: !!j?.puede?.disuadir }))
+        .catch(() => ({ todas: false, camaras: new Set<string>(), puede: false }));
+    mapaGuardado = { t: Date.now(), p };
+    return p;
+};
+/** ¿Esta cámara tiene un altavoz que la cubre (y quien mira puede disuadir)? */
+export function useTieneAltavoz(camaraId: string | null | undefined): boolean {
+    const [si, setSi] = useState(false);
+    useEffect(() => {
+        let vivo = true;
+        const leer = () => { if (!camaraId) { setSi(false); return; } void traerMapa().then((m) => { if (vivo) setSi(m.puede && (m.todas || m.camaras.has(camaraId))); }); };
+        leer();
+        const otra = () => { mapaGuardado = null; leer(); };
+        window.addEventListener("oa-disuasion", otra);
+        return () => { vivo = false; window.removeEventListener("oa-disuasion", otra); };
+    }, [camaraId]);
+    return si;
+}
+
+export function BotonDisuadir({ camaraId, clave, className, compacto }: { camaraId: string | null | undefined; clave?: string | null; className?: string;
+    /** Sólo el ícono, para la baldosa y la barra del vivo en la pared de cámaras. */ compacto?: "baldosa" | "ficha" }) {
     const [d, setD] = useState<{ altavoces: { id: string; nombre: string }[]; mensajes: Mensaje[]; puede: Puede } | null>(null);
     const [sonando, setSonando] = useState<string | null>(null);
     const [abierto, setAbierto] = useState(false);
@@ -89,12 +118,21 @@ export function BotonDisuadir({ camaraId, clave, className }: { camaraId: string
     return (
         <Popover open={abierto} onOpenChange={setAbierto}>
             <PopoverTrigger asChild>
+                {compacto ? (
+                    <button type="button" title={`Disuadir: hablar o hacer sonar un mensaje en ${d.altavoces.map((a) => a.nombre).join(", ")}`} aria-label="Disuadir por el altavoz"
+                        onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}
+                        className={cn("rounded-full grid place-items-center transition-colors text-orange-300 hover:text-white hover:bg-orange-500/70", compacto === "baldosa" ? "w-8 h-8" : "w-11 h-11", abierto && "bg-orange-500 text-white", className)}>
+                        <Megaphone size={compacto === "baldosa" ? 15 : 18} />
+                    </button>
+                ) : (
                 <button type="button" title={`Hacer sonar un mensaje en ${d.altavoces.map((a) => a.nombre).join(", ")}`}
                     className={cn("inline-flex h-10 items-center gap-2 rounded-md border border-orange-500/40 bg-orange-500/10 px-3.5 text-[13px] font-semibold text-orange-600 hover:bg-orange-500/20 dark:text-orange-400", className)}>
                     <Megaphone size={15} /> Disuadir
                 </button>
+                )}
             </PopoverTrigger>
-            <PopoverContent align="end" side="top" className="w-[300px] p-1.5">
+            {/* Lo que pasa adentro no llega a la baldosa (que se abriría a pantalla completa). */}
+            <PopoverContent align="end" side={compacto ? "bottom" : "top"} className="z-[3000] w-[300px] p-1.5" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
                 <p className="px-2.5 pb-1.5 pt-1 text-[11px] font-bold uppercase tracking-[0.09em] text-muted-foreground">Suena en {d.altavoces.map((a) => a.nombre).join(", ")}</p>
                 <Hablar camaraId={camaraId || null} clave={clave || null} />
                 {!d.mensajes.length && <p className="px-2.5 py-1.5 text-[11.5px] text-muted-foreground">Todavía no hay mensajes grabados: se suben en la ficha del altavoz.</p>}
@@ -108,6 +146,70 @@ export function BotonDisuadir({ camaraId, clave, className }: { camaraId: string
                 <p className="px-2.5 pb-1 pt-1.5 text-[10.5px] leading-snug text-muted-foreground">Queda anotado en la bitácora del evento con tu nombre.</p>
             </PopoverContent>
         </Popover>
+    );
+}
+
+/**
+ * Grabar un mensaje con el micrófono, acá mismo (3/12, Mauricio: «grabar audios para subirlos al
+ * parlante»): se graba, se escucha, se le pone nombre y queda en la lista como cualquier otro.
+ */
+function GrabarMensaje({ alGuardar, ocupado }: { alGuardar: (f: File) => void | Promise<void>; ocupado: boolean }) {
+    const [estado, setEstado] = useState<"quieto" | "grabando" | "listo">("quieto");
+    const [seg, setSeg] = useState(0);
+    const [nombre, setNombre] = useState("");
+    const [url, setUrl] = useState<string | null>(null);
+    const rec = useRef<MediaRecorder | null>(null), trozos = useRef<Blob[]>([]), toma = useRef<Blob | null>(null), reloj = useRef<ReturnType<typeof setInterval> | null>(null), desde = useRef(0);
+    const parar = () => { if (reloj.current) { clearInterval(reloj.current); reloj.current = null; } const r = rec.current; if (r && r.state !== "inactive") r.stop(); };
+    useEffect(() => () => { parar(); }, []);
+    useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+    const descartar = () => { toma.current = null; setUrl(null); setNombre(""); setEstado("quieto"); };
+    const empezar = async () => {
+        if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") { toast.error("Este navegador no deja usar el micrófono"); return; }
+        let flujo: MediaStream;
+        try { flujo = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+        catch { toast.error("No hay permiso para usar el micrófono"); return; }
+        trozos.current = [];
+        const r = new MediaRecorder(flujo); rec.current = r;
+        r.ondataavailable = (e) => { if (e.data.size) trozos.current.push(e.data); };
+        r.onstop = () => {
+            flujo.getTracks().forEach((t) => t.stop());
+            if ((Date.now() - desde.current) / 1000 < 1) { setEstado("quieto"); toast.error("La grabación quedó muy corta"); return; }
+            toma.current = new Blob(trozos.current, { type: r.mimeType || "audio/webm" });
+            setUrl(URL.createObjectURL(toma.current)); setEstado("listo");
+        };
+        desde.current = Date.now(); setSeg(0); setEstado("grabando"); r.start();
+        reloj.current = setInterval(() => { const s = (Date.now() - desde.current) / 1000; setSeg(s); if (s >= 60) parar(); }, 250);
+    };
+    const guardar = async () => {
+        const b = toma.current; if (!b || !nombre.trim()) return;
+        const ext = /ogg/.test(b.type) ? "ogg" : /mp4|aac/.test(b.type) ? "m4a" : "webm";
+        await alGuardar(new File([b], `${nombre.trim().slice(0, 60)}.${ext}`, { type: b.type }));
+        descartar();
+    };
+    const caja = "mb-3 rounded-lg border border-border p-2.5";
+    if (estado === "quieto") return (
+        <button type="button" onClick={() => void empezar()} className={cn(caja, "flex w-full items-center gap-2.5 text-left hover:bg-muted")}>
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-orange-500/15 text-orange-600 dark:text-orange-400"><Mic size={14} /></span>
+            <span className="min-w-0 flex-1"><span className="block text-[13px] font-semibold">Grabar un mensaje</span><span className="block text-[11px] text-muted-foreground">Con el micrófono de esta computadora, hasta un minuto.</span></span>
+        </button>
+    );
+    if (estado === "grabando") return (
+        <div className={cn(caja, "flex items-center gap-2.5 bg-red-500/10")}>
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-red-500 text-white animate-pulse"><Mic size={14} /></span>
+            <span className="flex-1 text-[13px] font-semibold tabular-nums">Grabando… {seg.toFixed(0)} s</span>
+            <button type="button" onClick={parar} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-3 text-[12px] font-semibold text-background"><Square size={12} /> Terminar</button>
+        </div>
+    );
+    return (
+        <div className={cn(caja, "space-y-2")}>
+            {url && <audio src={url} controls className="h-9 w-full" />}
+            <div className="flex items-center gap-2">
+                <input value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={60} autoFocus placeholder="Nombre del mensaje (ej.: Aviso de zona vigilada)" aria-label="Nombre del mensaje"
+                    onKeyDown={(e) => { if (e.key === "Enter") void guardar(); }} className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 text-[12.5px]" />
+                <button type="button" onClick={descartar} className="h-8 rounded-md border border-border px-2.5 text-[12px] font-semibold hover:bg-muted">Descartar</button>
+                <button type="button" disabled={!nombre.trim() || ocupado} onClick={() => void guardar()} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accion)] px-3 text-[12px] font-semibold text-white disabled:opacity-50">{ocupado ? <Loader2 size={12} /> : <Check size={12} />} Guardar</button>
+            </div>
+        </div>
     );
 }
 
@@ -130,7 +232,7 @@ export function AjusteAltavoz({ altavozId, sinPruebaDeConexion }: { altavozId: s
 
     if (!d) return <div className="flex items-center gap-2 py-6 text-[12.5px] text-muted-foreground"><Loader2 size={14} /> Leyendo la disuasión…</div>;
     const cfg = d.puede.configurar;
-    const cubrir = async (camaras: string[], todas: boolean) => { setD({ ...d, cobertura: { camaras, todas } }); const j = await pedir({ accion: "cobertura", altavoz: altavozId, camaras, todas }); if (!j?.ok) { toast.error(j?.error || "No se pudo guardar"); void traer(); } };
+    const cubrir = async (camaras: string[], todas: boolean) => { setD({ ...d, cobertura: { camaras, todas } }); const j = await pedir({ accion: "cobertura", altavoz: altavozId, camaras, todas }); window.dispatchEvent(new Event("oa-disuasion")); if (!j?.ok) { toast.error(j?.error || "No se pudo guardar"); void traer(); } };
     const subir = async (f: File) => {
         setOcupado("subir");
         const fd = new FormData(); fd.append("archivo", f); fd.append("nombre", f.name.replace(/\.[^.]+$/, ""));
@@ -163,6 +265,7 @@ export function AjusteAltavoz({ altavozId, sinPruebaDeConexion }: { altavozId: s
                 </section>
             )}
             <section>
+                {cfg && <GrabarMensaje ocupado={ocupado === "subir"} alGuardar={(f) => subir(f)} />}
                 <div className="flex items-center justify-between gap-2"><h4 className={titulo}>Mensajes</h4>
                     {cfg && <><input ref={archivo} type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void subir(f); }} />
                         <button type="button" disabled={ocupado === "subir"} onClick={() => archivo.current?.click()} className="mb-2 inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-[11.5px] font-semibold hover:bg-muted disabled:opacity-60">{ocupado === "subir" ? <Loader2 size={12} /> : <Upload size={12} />} Subir audio</button></>}

@@ -32,6 +32,7 @@ import { geomDeIntrusion } from "@/lib/vision-capa";
 import { cn } from "@/lib/utils";
 import { CapasDeAnaliticas, useCapasDelCanal } from "./CapasDeAnaliticas";
 import { MenuDeCapas } from "./MenuDeCapas";
+import { BotonDisuadir, useTieneAltavoz } from "@/components/intrusion/Disuasion";
 import { CAPAS_DEFECTO, CLAVE_CAPAS, leerCapas, objetosVisibles, pideAnalisis, type CapasVisibles, type ClaveCapa } from "@/lib/capas-visibles";
 
 /**
@@ -476,6 +477,8 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
     const [rec, setRec] = useState<number | null>(null);
     const [errorClip, setErrorClip] = useState<string | null>(null);
     const puedeGrabar = !pantalla && hayGrabacion && !!alGrabado;
+    /* El canal tiene un altavoz que lo cubre: la barra lleva el ícono de disuadir (3/12). */
+    const conAltavoz = useTieneAltavoz(pantalla ? null : c?.equipoId);
     // Mientras se graba, la ficha no se cierra sola.
     const ocupadaRef = useRef(false); ocupadaRef.current = rec != null;
     const alGrabadoRef = useRef(alGrabado); alGrabadoRef.current = alGrabado;
@@ -776,6 +779,7 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
                                     <Icono onClick={() => setGrabacionDesde((g) => (g != null ? null : alerta ? +new Date(alerta.ts) - GRABACION_ANTES_ALERTA_MS : Date.now() - GRABACION_ANTES_MS))}
                                         activo={grabacion != null} titulo={grabacion != null ? "Volver al vivo  ( Esc )" : "Ver la grabación sobre este mismo cuadro"}><History size={18} /></Icono>
                                 )}
+                                {conAltavoz && <BotonDisuadir compacto="ficha" camaraId={c.equipoId} />}
                                 {foto && <span className="hidden sm:contents"><Icono href={foto.replace(/[?&]w=\d+/, "")} titulo="Abrir la foto de ahora en una pestaña"><Camera size={18} /></Icono></span>}
                                 {alVentana && <span className="hidden md:contents"><Icono onClick={alVentana} titulo="Abrir este canal solo en otra ventana (para otro monitor)"><AppWindow size={18} /></Icono></span>}
                                 <Icono onClick={alternarLleno} titulo={lleno ? "Salir de pantalla completa" : "Pantalla completa"}>{lleno ? <Minimize2 size={18} /> : <Maximize2 size={18} />}</Icono>

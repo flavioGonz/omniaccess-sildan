@@ -25,6 +25,7 @@ import { DISPOSICIONES, disposicionDe, disposicionDeGrilla, DISPOSICION_POR_DEFE
 import { Vivo, Foto, Geometria, Glifo, Flotante, estiloCasilla, fotoDe, vivoDe, ubicacion, grupoDe, idCanal, reproduceH265, usaHls, FOTO_MS, type Canal, type Alerta, type Lectura, type Modo } from "@/components/monitor/camaras/piezas";
 import { Recursos } from "@/components/monitor/camaras/Recursos";
 import { FichaCanal } from "@/components/monitor/camaras/Ficha";
+import { BotonDisuadir, useTieneAltavoz } from "@/components/intrusion/Disuasion";
 import { PasoVisionCanal, type PasoVision } from "@/components/monitor/camaras/PasoVision";
 import { EnlacesBaldosa, cuadroCover, aCuadro, type Enlace } from "@/components/monitor/camaras/EnlacesBaldosa";
 import { setVisualTrackLinks, type TrackLink } from "@/app/actions/detections";
@@ -269,6 +270,8 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
     useEffect(() => { setVivoListo(false); }, [celda.canal?.clave, modo]);
     const ocupadoVision = pasoVision?.fase === "enviando" || pasoVision?.fase === "retirando";
     const c = celda.canal;
+    /* El canal tiene un altavoz que lo cubre: lleva el ícono de disuadir (3/12). */
+    const conAltavoz = useTieneAltavoz(c?.equipoId);
     const grande = celda.casilla.w > 1;
     if (!c) {
         /* Una casilla vacía invita a llenarla (27/11, Nico: «un canal vacío tendrá un botón en el centro
@@ -371,6 +374,7 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
             <div className={cn("absolute top-2 right-2 hidden [@media(hover:hover)]:flex items-center gap-0.5 rounded-full visor-panel p-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity", editandoSeg && "[@media(hover:hover)]:hidden")}>
                 <AccionBaldosa titulo="Abrir a pantalla completa" onClick={alTocar}><Maximize2 size={15} /></AccionBaldosa>
                 {alGrabacion && <AccionBaldosa titulo="Ver la grabación" onClick={alGrabacion}><History size={15} /></AccionBaldosa>}
+                {conAltavoz && <BotonDisuadir compacto="baldosa" camaraId={c?.equipoId} />}
                 {foto && <AccionBaldosa titulo="Abrir la foto de ahora en una pestaña" href={foto.replace(/[?&]w=\d+/, "")}><Camera size={15} /></AccionBaldosa>}
                 {alVentana && <AccionBaldosa titulo="Abrir este canal solo en otra ventana (para otro monitor)" onClick={alVentana}><AppWindow size={15} /></AccionBaldosa>}
                 {alVision && (

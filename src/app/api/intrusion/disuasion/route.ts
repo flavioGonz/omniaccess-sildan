@@ -20,6 +20,13 @@ export async function GET(req: NextRequest) {
     const puede = { disuadir: !auth.pantalla && tieneAlguno(perms, "intrusion.disuadir"), configurar: !auth.pantalla && tieneAlguno(perms, "intrusion.reglas") };
     const c = await leerConfig();
     const mensajes = c.mensajes.map((m) => ({ id: m.id, nombre: m.nombre, seg: m.seg, porDefecto: m.id === c.porDefecto }));
+    // ?mapa=1 — qué cámaras tienen altavoz, de una sola vez: la pared de cámaras lo usa para dibujar
+    // el ícono de disuadir sólo en los canales cubiertos, sin preguntar por cada uno.
+    if (req.nextUrl.searchParams.get("mapa")) {
+        const ids = new Set((await altavoces()).map((a) => a.id));
+        const cubren = Object.entries(c.altavoces).filter(([id]) => ids.has(id)).map(([, cob]) => cob);
+        return NextResponse.json({ ok: true, puede, todas: cubren.some((x) => x.todas), camaras: [...new Set(cubren.flatMap((x) => x.camaras))] });
+    }
     const altavozId = req.nextUrl.searchParams.get("altavoz");
     if (altavozId) {
         const camaras = await prisma.device.findMany({ where: { deviceType: { in: ["CAMERA", "LPR_CAMERA", "LPR_INTERIOR"] as any } }, select: { id: true, name: true }, orderBy: { name: "asc" } });
