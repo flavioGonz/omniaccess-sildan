@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Radar, Radio, Siren, type LucideIcon } from "lucide-react";
+import { Car, Radar, Radio, ScanFace, ShieldCheck, Siren, Users, type LucideIcon } from "lucide-react";
 import { sileo as toast } from "sileo";
 import { Button } from "@/components/ui/button";
 import { Cajon, CajonContenido, CajonSeccion } from "@/components/ui/cajon";
 import { FilaFuncion } from "@/components/ajustes/piezas-funciones";
 import { FUNCIONES, FUNCIONES_INSTALACION, dependenciaCumplida, type FuncionId, type Funcion } from "@/lib/funciones";
 import { MODULE_DEFINITIONS, type ModuleId } from "@/lib/module-definitions";
-import { getEnabledModules } from "@/app/actions/modules";
+import { getEnabledModules, toggleModule } from "@/app/actions/modules";
 import { getFunciones, toggleFuncion } from "@/app/actions/funciones";
 import { fijarMarcasCamara } from "@/lib/marca-vehiculo";
 import { fijarFuncion } from "@/lib/funciones-cliente";
@@ -29,6 +29,22 @@ import { fijarFuncion } from "@/lib/funciones-cliente";
  */
 const ICONO_FUNCION: Partial<Record<FuncionId, LucideIcon>> = { FUNC_INTRUSION: Radar, FUNC_ALARMAS_RECEPCION: Radio, FUNC_ALARMAS_GESTION: Siren };
 
+/*
+ * Los que eran «modos» (3/12, SST: «ya no existen más modos, sino características activables»).
+ * Matrículas, Rostro, Filas y Guardia se prenden y se apagan acá como cualquier otra característica:
+ * pueden convivir, y pueden estar todos apagados (una instalación sólo de intrusión). Se dibujan con
+ * la misma fila, así que se les da la forma de una función.
+ */
+const ICONO_MODULO: Record<ModuleId, LucideIcon> = { MODULE_LPR: Car, MODULE_FACE: ScanFace, MODULE_QUEUE: Users, MODULE_GUARD: ShieldCheck };
+const SI_SE_APAGA_MODULO: Record<ModuleId, string> = {
+    MODULE_LPR: "Desaparecen del menú el Monitor LPR, Vehículos y matrículas, Invitados, Plazas y el Procesamiento LPR, y las características que cuelgan de Matrículas. Las lecturas, los vehículos y las listas guardadas no se borran: vuelven al prenderlo.",
+    MODULE_FACE: "Desaparece del menú el monitor de entrada y salida por rostro. Los rostros cargados y las capturas no se borran.",
+    MODULE_QUEUE: "Desaparecen del menú las pantallas de filas (monitor, flujo, despachos, reportes, kiosko) y la alerta de aforo. Lo medido no se borra.",
+    MODULE_GUARD: "Desaparecen del menú la bitácora, las visitas y los puestos de guardia. Lo registrado no se borra.",
+};
+const comoFuncion = (m: (typeof MODULE_DEFINITIONS)[number]): Funcion =>
+    ({ id: m.id as any, alcance: "instalacion", nombre: m.name, que: m.description, siSeApaga: SI_SE_APAGA_MODULO[m.id], porDefecto: m.defaultEnabled });
+
 export default function CaracteristicasSection({ extra }: {
     /** Lo que es una característica pero no vive en `lib/funciones` todavía: hoy, Omni-LPR. */
     extra?: React.ReactNode;
@@ -46,7 +62,21 @@ export default function CaracteristicasSection({ extra }: {
 
     const prendido = (id: ModuleId) => modulos[id] ?? MODULE_DEFINITIONS.find((m) => m.id === id)?.defaultEnabled ?? false;
 
+    const esModulo = (id: string) => MODULE_DEFINITIONS.some((m) => m.id === id);
+    const alternarModulo = async (f: Funcion) => {
+        setAlternando(f.id);
+        const valor = !prendido(f.id as any);
+        const r = await toggleModule(f.id as any, valor).catch(() => ({ success: false }));
+        if (r.success) {
+            setModulos((p) => ({ ...p, [f.id]: valor }));
+            window.dispatchEvent(new Event("oa-modulos"));  // el menú del panel lo ve sin recargar
+            toast.success({ title: valor ? `${f.nombre}: activado` : `${f.nombre}: apagado` });
+        } else toast.error({ title: "No se pudo cambiar", description: "Hace falta el permiso Ajustes." });
+        setAlternando(null);
+    };
+
     const alternarFuncion = async (f: Funcion) => {
+        if (esModulo(f.id)) return alternarModulo(f);
         setAlternando(f.id);
         // `f.porDefecto` y no `true`: una característica que nace apagada tiene que prenderse al
         // primer clic aunque su valor todavía no esté leído.
@@ -65,7 +95,7 @@ export default function CaracteristicasSection({ extra }: {
 
     /** Prender es directo; apagar pasa por el cajón que dice qué deja de pasar. */
     const pedir = (f: Funcion) => {
-        const encendida = funciones[f.id] ?? f.porDefecto;
+        const encendida = esModulo(f.id) ? prendido(f.id as any) : (funciones[f.id] ?? f.porDefecto);
         if (f.alcance === "instalacion" && encendida) setConfirmar(f); else alternarFuncion(f);
     };
 
@@ -87,10 +117,13 @@ export default function CaracteristicasSection({ extra }: {
             <section className="space-y-2.5">
                 <h3 className="text-[9px] font-bold uppercase leading-none tracking-[0.14em] text-muted-foreground">De la instalación</h3>
                 <p className="max-w-2xl text-[11px] leading-[1.45] text-muted-foreground">
-                    Valen igual con cualquier modo puesto: cambiar de modo no las toca. Se prenden y se apagan
-                    sin recargar — el menú, las alertas y las vistas de pared obedecen enseguida.
+                    Lo que esta instalación hace. Cada una se prende y se apaga por separado, sin recargar:
+                    el menú, las alertas y las vistas de pared obedecen enseguida. Apagar no borra nada.
                 </p>
                 <div className="divide-y divide-border rounded-[var(--radius)] border border-border bg-card">
+                    {MODULE_DEFINITIONS.map((m) => { const f = comoFuncion(m); return (
+                        <FilaFuncion key={m.id} f={f} icono={ICONO_MODULO[m.id]} encendida={prendido(m.id)} ocupada={alternando === m.id} bloqueada={false} onToggle={() => pedir(f)} />
+                    ); })}
                     {FUNCIONES_INSTALACION().map(fila)}
                 </div>
             </section>
@@ -102,8 +135,8 @@ export default function CaracteristicasSection({ extra }: {
                     <section key={`fn-${mod.id}`} className="space-y-2.5">
                         <h3 className="text-[9px] font-bold uppercase leading-none tracking-[0.14em] text-muted-foreground">De {mod.name}</h3>
                         <p className="max-w-2xl text-[11px] leading-[1.45] text-muted-foreground">
-                            Cuelgan del modo que está puesto: sin él no existen. No cambian qué pantallas se ven;
-                            cambian cuánto trabajo hace el servidor y qué se registra.
+                            Cuelgan de {mod.name}: con {mod.name} apagado no aparecen. No cambian qué pantallas se
+                            ven; cambian cuánto trabajo hace el servidor y qué se registra.
                         </p>
                         <div className="divide-y divide-border rounded-[var(--radius)] border border-border bg-card">
                             {delModulo.map(fila)}
@@ -112,11 +145,12 @@ export default function CaracteristicasSection({ extra }: {
                 );
             })}
 
-            {extra}
+            {/* Omni-LPR es de Matrículas: sin Matrículas no se ofrece. */}
+            {prendido("MODULE_LPR") && extra}
 
             <Cajon open={!!confirmar} onOpenChange={(o) => { if (!o) setConfirmar(null); }}>
                 <CajonContenido ancho="angosto" titulo={confirmar ? `Apagar ${confirmar.nombre}` : ""}
-                    descripcion="Vale para toda la instalación, en cualquier modo. Queda registrado con tu nombre."
+                    descripcion="Vale para toda la instalación. Queda registrado con tu nombre."
                     pie={<>
                         <Button variant="outline" onClick={() => setConfirmar(null)}>Cancelar</Button>
                         <Button variant="destructive" disabled={alternando === confirmar?.id}
@@ -125,7 +159,7 @@ export default function CaracteristicasSection({ extra }: {
                     {confirmar && (
                         <CajonSeccion titulo="Qué deja de pasar">
                             <p className="text-[13px] leading-relaxed">{confirmar.siSeApaga}</p>
-                            {FUNCIONES.some((x) => x.requiere === confirmar.id && (funciones[x.id] ?? x.porDefecto)) && (
+                            {!esModulo(confirmar.id) && FUNCIONES.some((x) => x.requiere === confirmar.id && (funciones[x.id] ?? x.porDefecto)) && (
                                 <p className="mt-2 text-[12.5px] text-[var(--aviso-texto)]">
                                     También queda sin efecto «{FUNCIONES.filter((x) => x.requiere === confirmar.id).map((x) => x.nombre).join("», «")}», que depende de ésta. Su ajuste se conserva: vuelve a andar al prender ésta.
                                 </p>

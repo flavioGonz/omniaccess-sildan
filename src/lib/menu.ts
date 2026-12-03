@@ -99,11 +99,18 @@ export function armarMenu(c: ContextoMenu): SeccionMenu[] {
     const sola = (si: boolean, e: { id: string; rotulo: string; icono: IconoMenu; href: string; insignia?: Insignia; prefijo?: boolean; tambien?: string[] }): EntradaMenu[] =>
         (si && c.puede(sinConsulta(e.href)) ? [e] : []);
 
+    /*
+     * ¿Esta instalación controla accesos? (matrículas, rostro, porteros o guardia.) Sin nada de eso
+     * —una instalación sólo de intrusión, como SST (3/12)— no hay a quién dejar pasar: el padrón, las
+     * listas de vigilancia, los tags y el historial de accesos no aparecen.
+     */
+    const conAccesos = m.lpr || m.rostro || m.guardia || c.hay.accesos;
+
     /* Las listas de vigilancia son pestañas de Usuarios. Con matrículas van en ese módulo, que es
        donde se las busca con apuro; sin él (una instalación sólo de rostro) quedan con las personas. */
     const listas: HojaMenu[] = [
-        ...hoja(!m.filas, { id: "lista-negra", rotulo: "Lista negra", href: "/admin/users?tab=listanegra", insignia: insignia(c.cuentas.negra, "mal") }),
-        ...hoja(!m.filas && f.amarilla, { id: "lista-amarilla", rotulo: "Lista amarilla", href: "/admin/users?tab=listaamarilla", insignia: insignia(c.cuentas.amarilla, "aviso") }),
+        ...hoja(!m.filas && conAccesos, { id: "lista-negra", rotulo: "Lista negra", href: "/admin/users?tab=listanegra", insignia: insignia(c.cuentas.negra, "mal") }),
+        ...hoja(!m.filas && conAccesos && f.amarilla, { id: "lista-amarilla", rotulo: "Lista amarilla", href: "/admin/users?tab=listaamarilla", insignia: insignia(c.cuentas.amarilla, "aviso") }),
     ];
     const conMatriculas = m.lpr && !m.filas;
 
@@ -114,7 +121,7 @@ export function armarMenu(c: ContextoMenu): SeccionMenu[] {
         /* En Filas no hay mapa del barrio: la entrada es el editor de planos. */
         ...sola(m.filas, { id: "mapas", rotulo: "Mapas", icono: "mapa", href: "/admin/mapas" }),
         ...grupo("historial", "Historial", "historial", [
-            ...hoja(!m.filas, { id: "historial-accesos", rotulo: "Accesos", href: "/admin/history" }),
+            ...hoja(!m.filas && conAccesos, { id: "historial-accesos", rotulo: "Accesos", href: "/admin/history" }),
             ...hoja(conMatriculas, { id: "historial-lecturas", rotulo: "Procesamiento LPR", href: "/admin/procesamiento-lpr" }),
         ]),
         ...sola(true, { id: "evidencias", rotulo: "Evidencias", icono: "evidencias", href: "/admin/evidencias" }),
@@ -182,7 +189,7 @@ export function armarMenu(c: ContextoMenu): SeccionMenu[] {
         ]) : []),
     ];
 
-    const padron: EntradaMenu[] = m.filas ? [] : [
+    const padron: EntradaMenu[] = m.filas || !conAccesos ? [] : [
         ...grupo("personas", "Personas", "personas", [
             ...hoja(true, { id: "personas-residentes", rotulo: "Residentes", href: "/admin/users" }),
             ...(conMatriculas ? [] : listas),

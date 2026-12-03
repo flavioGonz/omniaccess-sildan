@@ -9,7 +9,7 @@ export function pantallaInicio(modules: { MODULE_QUEUE?: boolean; MODULE_FACE?: 
     if (modules.MODULE_QUEUE) return "/admin/monitor-queue";
     if (modules.MODULE_FACE) return "/admin/monitor-face";
     if (modules.MODULE_LPR) return "/admin/monitor-lpr";
-    return "/admin/dashboard";   // sin ningún modo activo: el panel general
+    return "/admin/bandeja";     // sin matrículas, rostro ni filas: una instalación de intrusión
 }
 
 import { puedeAbrir } from "@/lib/permisos";

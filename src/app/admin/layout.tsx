@@ -76,7 +76,7 @@ export default function AdminLayout({
     const { loaded: roleLoaded, tiene, puede, name: quien, rolApp } = useSessionRole();
     const [loggingOut, setLoggingOut] = useState(false);
     const [modules, setModules] = useState<Record<ModuleId, boolean>>({
-        MODULE_LPR: true,
+        MODULE_LPR: false,
         MODULE_FACE: false,
         MODULE_QUEUE: false,
         MODULE_GUARD: false,
@@ -104,7 +104,11 @@ export default function AdminLayout({
         return () => clearInterval(iv);
     }, [pathname]);
     useEffect(() => {
-        getEnabledModules().then(setModules).catch(() => { }).finally(() => setModulosListos(true));
+        const leer = () => getEnabledModules().then(setModules).catch(() => { }).finally(() => setModulosListos(true));
+        leer();
+        // Ajustes → Características prende y apaga módulos: el menú obedece sin recargar.
+        window.addEventListener("oa-modulos", leer);
+        return () => window.removeEventListener("oa-modulos", leer);
     }, []);
 
     /* El menú de esta instalación para este rol (lib/menu.ts tiene el árbol y el porqué de su orden).

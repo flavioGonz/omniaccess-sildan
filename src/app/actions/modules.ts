@@ -21,15 +21,9 @@ export async function getEnabledModules(): Promise<Record<ModuleId, boolean>> {
         result[mod.id] = setting ? setting.value === 'true' : mod.defaultEnabled;
     }
 
-    // Los modos se excluyen: si lo guardado (o lo de fábrica) deja más de uno prendido, vale el
-    // primero en el orden de MODULE_DEFINITIONS y los demás se leen apagados. Mostrar dos «en
-    // uso» sería un estado que la aplicación no sabe correr: cada pantalla elegiría distinto.
-    // No se escribe nada acá; el modo se cambia por setExclusiveMode, con su clave.
-    let hayModo = false;
-    for (const mod of MODULE_DEFINITIONS) {
-        if (!mod.exclusive || !result[mod.id]) continue;
-        if (hayModo) result[mod.id] = false; else hayModo = true;
-    }
+    // Ya no hay «modos» que se excluyan (3/12, SST): Matrículas, Rostro, Filas y Guardia son
+    // características de la instalación, cada una con su interruptor en Ajustes → Características.
+    // Pueden estar todas apagadas (una instalación sólo de intrusión) o varias prendidas a la vez.
 
     return result as Record<ModuleId, boolean>;
 }

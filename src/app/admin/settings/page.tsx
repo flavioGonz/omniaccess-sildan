@@ -83,7 +83,6 @@ import { getEnabledModules, toggleModule, setExclusiveMode } from "@/app/actions
 import { OtpInput, type OtpStatus } from "@/components/ui/otp-input";
 import axios from "axios";
 import { MODULE_DEFINITIONS, type ModuleId } from "@/lib/module-definitions";
-import ModosSection from "./ModosSection";
 import VisitasSection from "./VisitasSection";
 import PrioridadesCentralesSection from "./PrioridadesCentralesSection";
 import EmpresasSection from "./EmpresasSection";
@@ -234,11 +233,14 @@ const NAV_GROUPS = [
     { id: "notificaciones", label: "Notificaciones", icon: Bell, items: TABS_NOTIFICACIONES.map((t) => (
         { sec: "notificaciones", btab: "", ntab: t.k, label: t.l, icon: t.icon }
     )) },
-    { id: "modos", label: "Modos", icon: Layers, items: [
-        { sec: "modo", btab: "", label: "Modos (LPR / Face / Cola)", icon: Layers },
-        { sec: "motor_rostros", btab: "", label: "Motor de rostros (CompreFace)", icon: ScanFace },
-        { sec: "visitas", btab: "", label: "Visitas y patrones", icon: Clock },
-        { sec: "empresas", btab: "", label: "Empresas (delivery, taxis)", icon: Building2 },
+    /* Ya no hay «Modos» (3/12): los módulos se prenden en Sistema → Características. Acá queda lo que
+       cada característica tiene para configurar, y cada entrada aparece sólo si la suya está prendida
+       (`pide`: alguno de esos módulos; ver `visibles` más abajo). */
+    { id: "modos", label: "Por característica", icon: Layers, items: [
+        { sec: "modo", btab: "", label: "Comportamiento (Matrículas / Rostro / Filas)", icon: Layers, pide: ["MODULE_LPR", "MODULE_FACE", "MODULE_QUEUE"] },
+        { sec: "motor_rostros", btab: "", label: "Motor de rostros (CompreFace)", icon: ScanFace, pide: ["MODULE_FACE", "MODULE_LPR", "MODULE_GUARD"] },
+        { sec: "visitas", btab: "", label: "Visitas y patrones", icon: Clock, pide: ["MODULE_LPR", "MODULE_FACE", "MODULE_GUARD"] },
+        { sec: "empresas", btab: "", label: "Empresas (delivery, taxis)", icon: Building2, pide: ["MODULE_LPR", "MODULE_FACE", "MODULE_GUARD"] },
         // Prioridad de los eventos de las centrales de alarma (22/10, Nico): la edita un administrador.
         { sec: "centrales_prioridades", btab: "", label: "Centrales de alarma", icon: Siren },
     ]},
@@ -312,7 +314,11 @@ export default function SettingsPage() {
        adivinaba la pestaña inicial con un encadenado de ternarios que terminaba en
        "mode_lpr" — o sea que sin ningún modo prendido mostraba igual la configuración de
        matrículas, como si estuviera activa. */
-    useEffect(() => { getEnabledModules().then(setEnabledModules).catch(() => { }); }, []);
+    useEffect(() => {
+        const leer = () => getEnabledModules().then(setEnabledModules).catch(() => { });
+        leer(); window.addEventListener("oa-modulos", leer);
+        return () => window.removeEventListener("oa-modulos", leer);
+    }, []);
     const [pinEstado, setPinEstado] = useState<OtpStatus>("idle");
     const [verificando, setVerificando] = useState(false);
     const confirmSwitch = async () => { if (!pendingMode) return; const { moduleId, label } = pendingMode; setPendingMode(null); setPinEstado("idle"); setSwitchingTo(label); try { await setExclusiveMode(moduleId as ModuleId); } catch {} setTimeout(() => window.location.reload(), 1800); };
@@ -348,7 +354,7 @@ export default function SettingsPage() {
             <div className="sticky top-0 z-50 bg-card/95 backdrop-blur-xl border-b border-border mb-6 -mx-6 px-4 py-3 shadow-md shadow-black/20">
                 {openGroup && <div className="fixed inset-0 z-40" onClick={() => { setOpenGroup(null); setSubAbierto(null); }} />}
                 <div className="relative z-50 flex items-center gap-1.5 flex-wrap">
-                    {NAV_GROUPS.map((g) => {
+                    {NAV_GROUPS.map((g) => ({ ...g, items: (g.items as any[]).filter((it) => !it.pide || it.pide.some((m: string) => enabledModules[m])) })).filter((g) => g.items.length).map((g) => {
                         const GIcon = g.icon;
                         const groupActive = g.items.some((it: any) => esActivo(it) || (it.hijos ?? []).some(esActivo));
                         const isOpen = openGroup === g.id;
@@ -482,7 +488,14 @@ export default function SettingsPage() {
                               * Es la misma clase de defecto que el resto de la auditoría, sólo
                               * que al revés: acá no es una pantalla que dice algo falso, es una
                               * función que existe y no tiene puerta. */}
-                            <ModosSection onActivar={(moduleId, label) => setPendingMode({ moduleId, label })} />
+                            <div className="rounded-[var(--radius)] border border-border bg-card p-5">
+                                <div className="text-[13px] font-semibold text-foreground">Los módulos se prenden en Características</div>
+                                <p className="mt-1 max-w-xl text-[11px] leading-[1.45] text-muted-foreground">
+                                    Matrículas, Rostro, Filas y Guardia ya no son modos que se excluyen: cada uno se prende y se
+                                    apaga en <span className="font-semibold text-foreground">Sistema → Características</span>. Acá
+                                    queda cómo se comporta cada uno de los que están prendidos.
+                                </p>
+                            </div>
 
                             {/*
                               * La configuración del modo QUE ESTÁ PUESTO. Sin sub-pestañas.
@@ -499,8 +512,7 @@ export default function SettingsPage() {
                               * posible y se pierde a propósito; no compensa una segunda fila de
                               * controles con los mismos nombres.
                               */}
-                            {(() => {
-                                const activo = MODULE_DEFINITIONS.find((m) => m.exclusive && enabledModules[m.id]);
+                            {(MODULE_DEFINITIONS.filter((m) => m.exclusive && enabledModules[m.id]) as (typeof MODULE_DEFINITIONS[number] | null)[]).concat(MODULE_DEFINITIONS.some((m) => m.exclusive && enabledModules[m.id]) ? [] : [null]).map((activo) => <div key={activo?.id || "ninguno"}>{(() => {
 
                                 /* Ningún modo puesto es un estado posible —alcanza con apagar el
                                    que había— y hay que decirlo. Una pantalla en blanco acá se lee
@@ -508,10 +520,10 @@ export default function SettingsPage() {
                                 if (!activo) {
                                     return (
                                         <div className="rounded-[var(--radius)] border border-border bg-card p-6">
-                                            <div className="text-[13px] font-semibold text-foreground">Esta instalación no tiene ningún modo puesto</div>
+                                            <div className="text-[13px] font-semibold text-foreground">Matrículas, Rostro y Filas están apagados</div>
                                             <p className="mt-1 max-w-xl text-[11px] leading-[1.45] text-muted-foreground">
-                                                Sin un modo activo no hay nada que configurar acá, y el sistema no
-                                                está leyendo matrículas ni rostros. Elegí uno arriba.
+                                                No hay nada que configurar acá: el sistema no está leyendo matrículas ni
+                                                rostros. Se prenden en Sistema → Características.
                                             </p>
                                         </div>
                                     );
@@ -565,7 +577,7 @@ export default function SettingsPage() {
                                         ]}
                                     />
                                 );
-                            })()}
+                            })()}</div>)}
 
                             {/* Modal de confirmación */}
                             {pendingMode && (

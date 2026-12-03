@@ -155,3 +155,12 @@ test("con la característica Rastreo GPS apagada no hay módulo GPS aunque haya 
     assert.ok(!rotulos(m, "modulos").includes("Rastreo GPS"));
     assert.ok(rotulos(armarMenu(barrio()), "modulos").includes("Rastreo GPS"), "sin dato, prendida");
 });
+
+test("una instalación sólo de intrusión no muestra nada de matrículas, padrón ni accesos (3/12, SST)", () => {
+    const menu = armarMenu(barrio({ modos: { lpr: false, rostro: false, filas: false, guardia: false }, hay: { accesos: false, gps: false } }));
+    const ids = hojasDe(menu).map((h) => h.id);
+    for (const no of ["lpr-monitor", "lpr-vehiculos", "lpr-invitados", "lpr-plazas", "historial-lecturas", "historial-accesos", "lista-negra", "lista-amarilla",
+        "personas-residentes", "unidades-lotes", "tags", "grupos", "calendario", "guardia-bitacora"]) assert.ok(!ids.includes(no), `sobra ${no}`);
+    for (const si of ["intrusion-bandeja", "intrusion-clientes", "alarmas", "evidencias", "equipos-lista", "config-ajustes"]) assert.ok(ids.includes(si), `falta ${si}`);
+    assert.ok(!menu.some((s) => s.id === "padron"), "la sección Padrón no debe existir");
+});
