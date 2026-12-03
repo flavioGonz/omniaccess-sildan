@@ -747,7 +747,20 @@ http.createServer((q, r) => {
         // que «parece una foto»: si acá hay más que cuadros clave, el que pierde es el partidor).
         const crudo = /crudo=1/.test(mv[4] || "");
         abrirVivo(c, Number(mv[2]), Number(mv[3]), crudo ? (d) => { arranco = true; mandar(d); } : partir, extra ? decodeURIComponent(extra) : null).then((x) => { v = x; if (cerrado) x.cortar(); else x.alCerrarse(cerrar); setTimeout(() => { if (!arranco) { if (!cabeza) fin(504, { error: "el canal no mandó video" }); cerrar(); } }, 12_000).unref(); })
-            .catch((e) => { if (!cabeza) fin(503, { error: e.message }); cerrado = true; });
+            .catch((e) => {
+                if (!cabeza) fin(503, { error: e.message }); cerrado = true;
+                /*
+                 * Sin conexión útil para el video (3/12: amaneció con 14 de 65, todas ya usadas por otro
+                 * canal, y pedirles otro canal no anda: toda la instalación sin vivo hasta reiniciar a
+                 * mano). El equipo sólo abre conexiones al entrar, así que se lo hace entrar de nuevo:
+                 * 12 s de corte y vuelve con las 65. No más de una vez cada tres minutos.
+                 */
+                if (/no se pudo reusar|no le quedan conexiones/.test(e.message) && Date.now() - (cortePorVideo.get(c.deviceId) || 0) > 180_000) {
+                    cortePorVideo.set(c.deviceId, Date.now());
+                    dice(`${c.nombre || c.deviceId}: sin conexiones útiles para el video (${e.message}), se corta para que entre de nuevo`);
+                    try { c.s.destroy(); } catch { }
+                }
+            });
         return;
     }
     // Qué tiene grabado un canal entre dos instantes: GET /tramos/<grabador>/<canal>?desde=<ms>&hasta=<ms> → { tramos: [[desdeMs, hastaMs]] }
