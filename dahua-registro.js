@@ -606,7 +606,7 @@ async function abrirVivo(c, canal, flujo, alVideo, extra) {
     const su = libres.find((x) => x.lleva === clave) || libres.find((x) => !x.lleva) || libres.sort((a, b) => (a.usada || 0) - (b.usada || 0))[0];
     if (!su) throw new Error("no le quedan conexiones libres para el video");
     su.ocupada = true; su.usada = Date.now();
-    if (su.lleva && su.lleva !== clave) {
+    if (su.lleva && su.lleva !== clave && process.env.DAHUA_REUSO !== "mismo") {
         const r = await c.f4(PASIVA); const id = (r.match(/ConnectionID:(\d+)/) || [])[1];
         const a = id ? await su.f4(`Method:GetParameterNames\r\nParameterName:Dahua.Device.Network.ControlConnection.AckSubChannel\r\nSessionID:${c.sesion}\r\nConnectionID:${id}\r\n`) : "";
         if (!/FaultCode:OK/.test(a)) { su.ocupada = false; throw new Error("la conexión de video no se pudo reusar"); }
