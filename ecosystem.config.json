@@ -207,7 +207,7 @@
             "script": "dahua-registro.js",
             "cwd": "./",
             "autorestart": true,
-            "max_memory_restart": "200M",
+            "max_memory_restart": "900M",
             "error_file": "./logs/dahua-registro-error.log",
             "out_file": "./logs/dahua-registro-out.log",
             "log_date_format": "YYYY-MM-DD HH:mm:ss Z",

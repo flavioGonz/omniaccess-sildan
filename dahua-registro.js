@@ -619,7 +619,10 @@ async function abrirVivo(c, canal, flujo, alVideo, extra) {
         if (!/FaultCode:OK/.test(r)) throw new Error("el equipo no entrega ese canal en vivo");
         const v = { deviceId: c.deviceId, canal, flujo, desde: Date.now() }; vivos.add(v);
         let cortado = false;
-        const cortar = () => { if (cortado) return; cortado = true; vivos.delete(v); su.alVideo = null; c.f4(orden(0, su.conexion)).then(() => { su.ocupada = false; }); };
+        // Al cortar se sacan los avisos de cierre: quedaban uno por cada vivo abierto, colgados del canal
+        // principal para siempre (3/12: el proceso crecía hasta los 200 MB y pm2 lo reiniciaba, cortando
+        // el video de toda la instalación cada 12 minutos con la pared de cámaras abierta).
+        const cortar = () => { if (cortado) return; cortado = true; vivos.delete(v); su.alVideo = null; su.s.off("close", cortar); c.s.off("close", cortar); c.f4(orden(0, su.conexion)).then(() => { su.ocupada = false; }); };
         su.s.once("close", cortar); c.s.once("close", cortar);
         return { cortar, alCerrarse: (f) => { su.s.once("close", f); c.s.once("close", f); } };
     } catch (e) { su.alVideo = null; su.ocupada = false; throw e; }
@@ -728,7 +731,7 @@ http.createServer((q, r) => {
         const c = canales.get(mv[1]);
         if (!c || !c.desde || c.s.destroyed) return fin(503, { error: "Ese grabador no tiene el canal abierto." });
         const entero = /dhav=1/.test(mv[4] || ""); let arranco = false, cabeza = false, v = null, cerrado = false;
-        const mandar = (b) => { if (!cabeza) { cabeza = true; r.writeHead(200, { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" }); } if (r.writableLength < 8e6) r.write(b); };
+        const mandar = (b) => { if (!cabeza) { cabeza = true; r.writeHead(200, { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" }); } if (r.writableLength < 2e6) r.write(b); };
         const partir = partidorDhav((tipo, carga, cuadro) => {
             if (tipo !== 0xfd && tipo !== 0xfc && tipo !== 0xfe) { if (entero && arranco) mandar(cuadro); return; }
             if (!arranco) {

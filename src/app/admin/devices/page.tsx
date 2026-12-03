@@ -387,7 +387,10 @@ export default function DevicesPage() {
 
     // Cada clase de equipo en su vista (como san-nicolas): LPR, intrusión y NVR no se mezclan.
     const allowedTypes: string[] = [];
-    if (modules.MODULE_LPR) { allowedTypes.push("LPR_CAMERA"); allowedTypes.push("CAMERA"); allowedTypes.push("NVR"); }
+    // Las cámaras de video/intrusión y los grabadores no son de Matrículas: están siempre (3/12, SST:
+    // al apagar Matrículas la lista de dispositivos quedó vacía, con las 40 cámaras dadas de alta).
+    if (modules.MODULE_LPR || devices.some((d) => vistaDe(d) === "LPR_CAMERA")) allowedTypes.push("LPR_CAMERA");
+    allowedTypes.push("CAMERA"); allowedTypes.push("NVR");
     // (SN) Sólo si hay alguna: en una instalación sin LPR interior la vista vacía no suma nada.
     if (modules.MODULE_LPR && devices.some((d) => vistaDe(d) === "LPR_INTERIOR")) allowedTypes.splice(1, 0, "LPR_INTERIOR");
     /* Con el módulo prendido, o si hay alguna dada de alta. 18/11, Nico: «no veo el otro dispositivo

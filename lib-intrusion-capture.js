@@ -146,6 +146,41 @@ async function captureViaGo2rtc(camId, detId) {
     } catch (e) { return null; }
 }
 
+/*
+ * El ENTORNO del evento (3/12, Mauricio: «si una cámara tiene cámaras de visual track agregadas,
+ * cuando un evento ocurre debe traer de la cámara principal y de las de visual track, para ver el
+ * entorno»). En el mismo instante en que llega el evento se saca un cuadro del vivo de cada cámara
+ * vecina (las del seguimiento visual de la que disparó) y se guarda al lado de la foto del evento,
+ * con un nombre que se puede calcular: <evento>-e-<vecina>.jpg. Así la bandeja las muestra sin
+ * esperar a nadie. Los enlaces se leen cada minuto, no en cada evento.
+ */
+let enlacesVT = { t: 0, v: {} };
+async function vecinasDe(camId) {
+    if (!camId) return [];
+    if (Date.now() - enlacesVT.t > 60_000) {
+        try { const r = await prisma.setting.findUnique({ where: { key: "VISUAL_TRACK_LINKS" } }); enlacesVT = { t: Date.now(), v: JSON.parse((r && r.value) || "{}") || {} }; }
+        catch { enlacesVT = { t: Date.now(), v: enlacesVT.v || {} }; }
+    }
+    const a = Array.isArray(enlacesVT.v[camId]) ? enlacesVT.v[camId] : [];
+    return [...new Set(a.map((l) => l && String(l.to)).filter((x) => x && /^[\w-]{1,100}$/.test(x) && x !== camId))].slice(0, 6);
+}
+const claveEntorno = (detId, vecinaId, cuando) => claveDe(`${detId}-e-${vecinaId}`, "jpg", cuando);
+async function capturarEntorno(detId, cuando, camId) {
+    const vecinas = await vecinasDe(camId);
+    if (!vecinas.length) return 0;
+    const hechas = await Promise.all(vecinas.map(async (v) => {
+        try {
+            const r = await fetch(`${GO2RTC}/api/frame.jpeg?src=lpr_${encodeURIComponent(v)}`, { cache: "no-store", signal: AbortSignal.timeout(9000) });
+            if (!r.ok) return 0;
+            const buf = Buffer.from(await r.arrayBuffer());
+            if (buf.length < 1000 || buf[0] !== 0xff || buf[1] !== 0xd8) return 0;
+            await uploadToS3(buf, claveEntorno(detId, v, cuando), "image/jpeg", "intrusion");
+            return 1;
+        } catch { return 0; }
+    }));
+    return hechas.reduce((a, b) => a + b, 0);
+}
+
 /** Guardar como foto del evento una imagen que ya se tiene (la que mandó el propio grabador). */
 async function guardarFotoDe(detId, buf) {
     if (!(buf && buf.length >= 1000 && buf[0] === 0xff && buf[1] === 0xd8)) return null;
@@ -154,4 +189,4 @@ async function guardarFotoDe(detId, buf) {
     return p;
 }
 
-module.exports = { captureForDevice, captureViaNvr, captureViaGo2rtc, captureViaRegistro, guardarFotoDe, guardarFichaEvento, claveDe };
+module.exports = { capturarEntorno, vecinasDe, captureForDevice, captureViaNvr, captureViaGo2rtc, captureViaRegistro, guardarFotoDe, guardarFichaEvento, claveDe };
