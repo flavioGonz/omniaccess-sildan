@@ -55,6 +55,10 @@ export const RUTAS_API: [RegExp, ClaseApi][] = [
     // La grilla de Dispositivos pregunta de cuándo es la foto guardada de cada equipo: una lectura que viaja por POST.
     [/^\/api\/devices\/fotos$/, "sesion"],
     [/^\/api\/devices\/(ptz|stream)$/, P("video", "dispositivos.editar")],
+    // Exportar el inventario es LEER: lo baja quien ve Dispositivos. Las claves y los usuarios los decide
+    // la ruta, que para eso pide «Editar dispositivos» (3/12: antes caía en la regla general y el botón
+    // se le ofrecía a un rol al que el servidor le contestaba 403).
+    [/^\/api\/devices\/exportar$/, P("dispositivos", "dispositivos.editar")],
     // ── Intrusión ──
     [/^\/api\/intrusion\//, P("intrusion.reglas")],
     // ── Alarm Hub ──

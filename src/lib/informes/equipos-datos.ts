@@ -53,7 +53,13 @@ export function aplanarAreas(areas: { id: string; nombre: string; padre: string 
     return out;
 }
 
-export async function armarInventario(o: { conClaves: boolean; conSalud: boolean }): Promise<Inventario> {
+/**
+ * `conUsuarios` (3/12): el nombre de la cuenta con la que se entra a cada equipo va sólo para quien
+ * puede editar dispositivos. El informe lo puede bajar quien sólo los ve, y a ese rol la ficha del
+ * equipo tampoco le muestra con qué cuenta se entra. Si falta, vale lo de antes (van).
+ */
+export async function armarInventario(o: { conClaves: boolean; conSalud: boolean; conUsuarios?: boolean }): Promise<Inventario> {
+    const conUsuarios = o.conUsuarios !== false;
     const devs = await prisma.device.findMany({
         select: { id: true, name: true, deviceType: true, brand: true, deviceModel: true, firmware: true, ip: true, httpPort: true, mac: true, location: true, direction: true, username: true, password: true, authType: true, trackAcceso: true, comprobadoAt: true, createdAt: true },
         orderBy: { name: "asc" },
@@ -88,7 +94,7 @@ export async function armarInventario(o: { conClaves: boolean; conSalud: boolean
             areaId, area: areaId ? caminoDe.get(areaId)! : "Sin área",
             nvr: g?.nvrId ? nombrePorId.get(g.nvrId) || null : null, canal: g?.ch ?? null,
             retencion: tipo !== "NVR" && d.ip ? retenciones[d.ip] || null : null,
-            usuario: d.username || null, clave: o.conClaves ? d.password || null : null, tieneClave: !!d.password,
+            usuario: conUsuarios ? d.username || null : null, clave: o.conClaves ? d.password || null : null, tieneClave: !!d.password,
             enLinea: s ? s.reachable : null, latenciaMs: s?.latencyMs ?? null, ultimaMuestra: s ? s.ts.toISOString() : null,
             alertas: alertasDe.get(d.id) || [],
             comprobado: d.comprobadoAt ? d.comprobadoAt.toISOString() : null, alta: d.createdAt.toISOString(),

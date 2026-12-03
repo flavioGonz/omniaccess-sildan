@@ -1,7 +1,9 @@
 /**
  * El inventario de equipos en PDF (A4 apaisado), con la tapa común de los informes (26/11).
  *
- * Tapa → los grabadores (cada NVR con su hardware y sus discos) → los equipos, agrupados por área.
+ * Tapa → las partes que se pidieron (lib/informes/equipos-vistas), cada una en su hoja: los
+ * grabadores (cada NVR con su hardware y sus discos), las cantidades, la lista completa de corrido,
+ * los equipos por área y los equipos por tipo. Sin pedir nada sale lo de siempre: grabadores y por área.
  * Mismas reglas que los otros informes: color sólo donde dice algo (en línea, fuera de línea, un
  * disco con error, una cámara que no graba), sin sombras ni degradés, y cada hoja de adentro dice
  * de qué es y de cuándo.
@@ -15,11 +17,12 @@ import { COLOR, rgb, suave, fuentesOutfit, isotipoPng, type Marca } from "@/lib/
 import { EN_TAPA } from "@/lib/informes/paleta";
 import { dibujarTapa } from "@/lib/informes/tapa";
 import { discoBien, estadoDiscoTxt, retencionTxt, tiempoPrendido, type Inventario, type EquipoInv } from "@/lib/informes/equipos-datos";
+import { areaCorta, cantidades, gruposPorArea, gruposPorTipo, listaCompleta, SECCIONES_POR_DEFECTO, SIN_MODELO, type Grupo, type Seccion } from "@/lib/informes/equipos-vistas";
 
 const W = 297, H = 210, M = 12;
 const ZONA = "America/Montevideo";
 
-export async function inventarioPdf(inv: Inventario, marca: Marca, generadoPor: string): Promise<Buffer> {
+export async function inventarioPdf(inv: Inventario, marca: Marca, generadoPor: string, secciones: Seccion[] = SECCIONES_POR_DEFECTO.pdf): Promise<Buffer> {
     const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
     const f = await fuentesOutfit();
     doc.addFileToVFS("Outfit-Regular.ttf", f.regular); doc.addFont("Outfit-Regular.ttf", "Outfit", "normal");
@@ -62,93 +65,186 @@ export async function inventarioPdf(inv: Inventario, marca: Marca, generadoPor: 
         emitido, por: generadoPor, marca,
     });
 
-    /* ══ LOS GRABADORES ══ */
-    doc.addPage();
+    // La cuenta de cada equipo va sólo para quien puede editarlos: si no vino ninguna, ni la columna ni el dato figuran.
+    const hayUsuarios = inv.equipos.some((e) => e.usuario);
+
+    /* Cada parte del informe abre su hoja. */
     let y = 24;
-    const titulo = (s: string, bajada?: string) => {
-        if (y > H - 50) { doc.addPage(); y = 24; }
+    const seccion = (s: string, bajada?: string) => {
+        doc.addPage(); y = 24;
         texto(s, M, y, { tam: 13, negrita: true, col: COLOR.tinta });
         y += 5;
         if (bajada) y += texto(bajada, M, y, { tam: 8, col: COLOR.gris, ancho: W - M * 2 }) * 3.7;
         y += 4;
     };
-    titulo("Grabadores", inv.conSalud ? "El hardware y los discos de cada NVR, preguntados al grabador al armar este informe." : "Sin la salud en vivo: se pidió el informe sin preguntar a los grabadores.");
-    if (!inv.nvrs.length) { texto("No hay grabadores dados de alta.", M, y + 3, { tam: 9, col: COLOR.gris }); y += 12; }
-    for (const n of inv.nvrs) {
-        const s = n.salud;
-        const alto = 25;
-        if (y + alto + 20 > H - 16) { doc.addPage(); y = 24; }
-        // La ficha del NVR: una banda suave con sus datos y su estado.
-        color(COLOR.superficie, "relleno"); doc.roundedRect(M, y, W - M * 2, alto, 2, 2, "F");
-        const estadoCol = !inv.conSalud ? COLOR.gris : s?.alcanzable ? COLOR.bien : COLOR.mal;
-        color(estadoCol, "relleno"); doc.circle(M + 6, y + 7.4, 1.6, "F");
-        texto(n.nombre, M + 10, y + 8.6, { tam: 11.5, negrita: true, col: COLOR.tinta });
-        texto([n.marca, n.modelo, n.firmware].filter(Boolean).join(" · "), M + 10, y + 13.6, { tam: 8, col: COLOR.gris });
-        texto(`${n.ip}${n.mac ? `  ·  ${n.mac}` : ""}  ·  ${n.area}`, M + 10, y + 18.4, { tam: 8, col: COLOR.gris });
-        const datos: [string, string][] = [
-            ["Estado", !inv.conSalud ? "sin consultar" : s?.alcanzable ? `${s.latenciaMs} ms` : "no contesta"],
-            ["Prendido", tiempoPrendido(s?.uptimeSec)],
-            ["Memoria", s?.memoriaPct != null ? `${s.memoriaPct} %` : "—"],
-            ["Cámaras", String(n.camaras)],
-            ["Usuario", n.usuario || "—"],
-            ...(inv.conClaves ? [["Clave", n.clave || "—"] as [string, string]] : []),
-        ];
-        const x0 = 128, cw = (W - M - 4 - x0) / datos.length;
-        datos.forEach(([k, v], i) => {
-            texto(k.toUpperCase(), x0 + i * cw, y + 9, { tam: 6.4, negrita: true, col: COLOR.grisClaro, espaciado: 0.3 });
-            texto(v, x0 + i * cw, y + 14.5, { tam: 9, negrita: true, col: k === "Estado" ? estadoCol : COLOR.texto, ancho: cw - 2 });
-        });
-        y += alto + 2;
-        const discos = s?.discos || [];
-        if (inv.conSalud && discos.length) {
-            autoTable(doc, {
-                startY: y, margin: { left: M + 4, right: M, top: 20, bottom: 16 },
-                head: [["Disco", "Estado", "Capacidad", "Ocupado", "Modelo"]],
-                body: discos.map((d) => [d.nombre, estadoDiscoTxt(d.estado), d.capacidadGB ? `${(d.capacidadGB / 1024).toFixed(d.capacidadGB >= 10240 ? 0 : 1).replace(".", ",")} TB` : "—", `${d.usadoPct} %`, d.modelo || "—"]),
-                styles: { font: "Outfit", fontSize: 7.8, cellPadding: { top: 1.5, bottom: 1.5, left: 2, right: 2 }, textColor: rgb(COLOR.texto), lineWidth: 0 },
-                headStyles: { font: "Outfit", fontStyle: "bold", fillColor: rgb(COLOR.tinta), textColor: [255, 255, 255], fontSize: 7.2 },
-                alternateRowStyles: { fillColor: rgb("#f7f8fa") },
-                columnStyles: { 0: { cellWidth: 34 }, 1: { cellWidth: 32 }, 2: { cellWidth: 28, halign: "right" }, 3: { cellWidth: 24, halign: "right" } },
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                didParseCell: (d: any) => {
-                    if (d.section !== "body" || d.column.index !== 1) return;
-                    const crudo = discos[d.row.index]?.estado || "";
-                    if (!discoBien(crudo)) { d.cell.styles.textColor = rgb(COLOR.mal); d.cell.styles.fontStyle = "bold"; d.cell.styles.fillColor = rgb(suave(COLOR.mal, 0.9)); }
-                },
+
+    /* ══ LOS GRABADORES ══ */
+    if (secciones.includes("grabadores")) {
+        seccion("Grabadores", inv.conSalud ? "El hardware y los discos de cada NVR, preguntados al grabador al armar este informe." : "Sin la salud en vivo: se pidió el informe sin preguntar a los grabadores.");
+        if (!inv.nvrs.length) { texto("No hay grabadores dados de alta.", M, y + 3, { tam: 9, col: COLOR.gris }); y += 12; }
+        for (const n of inv.nvrs) {
+            const s = n.salud;
+            const alto = 25;
+            if (y + alto + 20 > H - 16) { doc.addPage(); y = 24; }
+            // La ficha del NVR: una banda suave con sus datos y su estado.
+            color(COLOR.superficie, "relleno"); doc.roundedRect(M, y, W - M * 2, alto, 2, 2, "F");
+            const estadoCol = !inv.conSalud ? COLOR.gris : s?.alcanzable ? COLOR.bien : COLOR.mal;
+            color(estadoCol, "relleno"); doc.circle(M + 6, y + 7.4, 1.6, "F");
+            texto(n.nombre, M + 10, y + 8.6, { tam: 11.5, negrita: true, col: COLOR.tinta });
+            texto([n.marca, n.modelo, n.firmware].filter(Boolean).join(" · "), M + 10, y + 13.6, { tam: 8, col: COLOR.gris });
+            texto(`${n.ip}${n.mac ? `  ·  ${n.mac}` : ""}  ·  ${n.area}`, M + 10, y + 18.4, { tam: 8, col: COLOR.gris });
+            const datos: [string, string][] = [
+                ["Estado", !inv.conSalud ? "sin consultar" : s?.alcanzable ? `${s.latenciaMs} ms` : "no contesta"],
+                ["Prendido", tiempoPrendido(s?.uptimeSec)],
+                ["Memoria", s?.memoriaPct != null ? `${s.memoriaPct} %` : "—"],
+                ["Cámaras", String(n.camaras)],
+                ...(hayUsuarios ? [["Usuario", n.usuario || "—"] as [string, string]] : []),
+                ...(inv.conClaves ? [["Clave", n.clave || "—"] as [string, string]] : []),
+            ];
+            const x0 = 128, cw = (W - M - 4 - x0) / datos.length;
+            datos.forEach(([k, v], i) => {
+                texto(k.toUpperCase(), x0 + i * cw, y + 9, { tam: 6.4, negrita: true, col: COLOR.grisClaro, espaciado: 0.3 });
+                texto(v, x0 + i * cw, y + 14.5, { tam: 9, negrita: true, col: k === "Estado" ? estadoCol : COLOR.texto, ancho: cw - 2 });
             });
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            y = (doc as any).lastAutoTable.finalY + 7;
-        } else {
-            texto(inv.conSalud ? (s?.alcanzable ? (s.discos === null ? "No informó sus discos." : "Sin discos instalados.") : "No contestó: sin datos de discos.") : "", M + 4, y + 3, { tam: 8, col: COLOR.gris });
-            y += 9;
+            y += alto + 2;
+            const discos = s?.discos || [];
+            if (inv.conSalud && discos.length) {
+                autoTable(doc, {
+                    startY: y, margin: { left: M + 4, right: M, top: 20, bottom: 16 },
+                    head: [["Disco", "Estado", "Capacidad", "Ocupado", "Modelo"]],
+                    body: discos.map((d) => [d.nombre, estadoDiscoTxt(d.estado), d.capacidadGB ? `${(d.capacidadGB / 1024).toFixed(d.capacidadGB >= 10240 ? 0 : 1).replace(".", ",")} TB` : "—", `${d.usadoPct} %`, d.modelo || "—"]),
+                    styles: { font: "Outfit", fontSize: 7.8, cellPadding: { top: 1.5, bottom: 1.5, left: 2, right: 2 }, textColor: rgb(COLOR.texto), lineWidth: 0 },
+                    headStyles: { font: "Outfit", fontStyle: "bold", fillColor: rgb(COLOR.tinta), textColor: [255, 255, 255], fontSize: 7.2 },
+                    alternateRowStyles: { fillColor: rgb("#f7f8fa") },
+                    columnStyles: { 0: { cellWidth: 34 }, 1: { cellWidth: 32 }, 2: { cellWidth: 28, halign: "right" }, 3: { cellWidth: 24, halign: "right" } },
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    didParseCell: (d: any) => {
+                        if (d.section !== "body" || d.column.index !== 1) return;
+                        const crudo = discos[d.row.index]?.estado || "";
+                        if (!discoBien(crudo)) { d.cell.styles.textColor = rgb(COLOR.mal); d.cell.styles.fontStyle = "bold"; d.cell.styles.fillColor = rgb(suave(COLOR.mal, 0.9)); }
+                    },
+                });
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                y = (doc as any).lastAutoTable.finalY + 7;
+            } else {
+                texto(inv.conSalud ? (s?.alcanzable ? (s.discos === null ? "No informó sus discos." : "Sin discos instalados.") : "No contestó: sin datos de discos.") : "", M + 4, y + 3, { tam: 8, col: COLOR.gris });
+                y += 9;
+            }
         }
     }
 
-    /* ══ LOS EQUIPOS, POR ÁREA ══ */
-    doc.addPage(); y = 24;
-    titulo("Equipos por área", "Cada equipo con su grabación, su retención y su estado. La retención es la que se calculó en el NVR (más vieja grabación del canal).");
-    const grupos = [...inv.areas.map((a) => ({ titulo: a.camino, equipos: inv.equipos.filter((e) => e.areaId === a.id) })), { titulo: "Sin área", equipos: inv.equipos.filter((e) => !e.areaId) }].filter((g) => g.equipos.length);
-    const columnas: { r: string; w: number; v: (e: EquipoInv) => string; der?: boolean }[] = [
-        { r: "Nombre", w: 40, v: (e) => e.nombre },
-        { r: "Tipo", w: 28, v: (e) => e.rotuloTipo + (e.sentido ? ` · ${e.sentido}` : "") },
-        { r: "Marca / modelo", w: 34, v: (e) => [e.marca, e.modelo].filter(Boolean).join(" ") },
-        { r: "IP", w: 22, v: (e) => e.ip + (e.puertoHttp && e.puertoHttp !== 80 ? `:${e.puertoHttp}` : "") },
-        { r: "Grabación", w: 38, v: (e) => (e.tipo === "NVR" ? "—" : e.nvr ? `${e.nvr} · CH ${e.canal}` : "Sin grabación") },
-        { r: "Retención", w: 20, v: (e) => (e.tipo === "NVR" ? "—" : retencionTxt(e.retencion)), der: true },
-        { r: "Usuario", w: 15, v: (e) => e.usuario || "—" },
-        ...(inv.conClaves ? [{ r: "Clave", w: 20, v: (e: EquipoInv) => e.clave || "—" }] : []),
-        { r: "Estado", w: 28, v: (e) => (e.enLinea === null ? "sin dato" : e.enLinea ? `en línea${e.latenciaMs != null ? ` · ${e.latenciaMs} ms` : ""}` : "fuera de línea") + (e.alertas.length ? ` · ${e.alertas.length} alerta${e.alertas.length > 1 ? "s" : ""}` : "") },
+    /* ══ CANTIDADES ══ */
+    if (secciones.includes("cantidades")) {
+        seccion("Cantidades", `Cuántos equipos hay de cada tipo, de cada modelo y en cada área. Las tres tablas suman lo mismo: ${t.equipos}.`);
+        const cant = cantidades(inv);
+        const medio = W / 2, sep = 4;
+        const estilo = {
+            styles: { font: "Outfit", fontSize: 8, cellPadding: { top: 1.7, bottom: 1.7, left: 2, right: 2 }, textColor: rgb(COLOR.texto), lineWidth: 0, overflow: "linebreak" as const },
+            headStyles: { font: "Outfit", fontStyle: "bold" as const, fillColor: rgb(COLOR.tinta), textColor: [255, 255, 255] as [number, number, number], fontSize: 7.2 },
+            footStyles: { font: "Outfit", fontStyle: "bold" as const, fillColor: rgb(COLOR.superficie), textColor: rgb(COLOR.tinta), fontSize: 8 },
+            alternateRowStyles: { fillColor: rgb("#f7f8fa") },
+            showFoot: "lastPage" as const,
+        };
+        const subtitulo = (s: string, cuantos: string, x0: number, x1: number, yy: number) => {
+            texto(s, x0, yy, { tam: 10.5, negrita: true, col: COLOR.tinta });
+            texto(cuantos, x1, yy, { tam: 7.6, col: COLOR.grisClaro, alinear: "right" });
+        };
+        const pag0 = doc.getNumberOfPages(), y0 = y;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const fin = () => ({ pag: doc.getNumberOfPages() as number, y: (doc as any).lastAutoTable.finalY as number });
+
+        // A la izquierda: por tipo y, debajo, por área.
+        subtitulo("Por tipo", `${cant.porTipo.length} ${cant.porTipo.length === 1 ? "tipo" : "tipos"}`, M, medio - sep, y0);
+        autoTable(doc, {
+            ...estilo, startY: y0 + 2.5, margin: { left: M, right: medio + sep, top: 20, bottom: 16 },
+            head: [["Tipo", "Cantidad", "En línea", "Fuera de línea", "Sin dato"]],
+            body: cant.porTipo.map((x) => [x.rotulo, String(x.n), String(x.enLinea), String(x.fuera), String(x.sinDato)]),
+            foot: [["Total", String(cant.total), String(t.enLinea), String(t.fueraDeLinea), String(cant.total - t.enLinea - t.fueraDeLinea)]],
+            columnStyles: { 1: { halign: "right", fontStyle: "bold" }, 2: { halign: "right" }, 3: { halign: "right" }, 4: { halign: "right" } },
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            didParseCell: (d: any) => {
+                if (d.section !== "body" && d.column.index > 0) d.cell.styles.halign = "right";
+                if (d.section === "body" && d.column.index === 3 && cant.porTipo[d.row.index]?.fuera) { d.cell.styles.textColor = rgb(COLOR.mal); d.cell.styles.fontStyle = "bold"; }
+                if (d.section === "body" && d.column.index === 4) d.cell.styles.textColor = rgb(COLOR.gris);
+            },
+        });
+        let izq = fin();
+        if (cant.porArea.length || cant.sinArea) {
+            let ya = izq.y + 10;
+            if (ya > H - 40) { doc.addPage(); ya = 24; }
+            const filas = [...cant.porArea.map((a) => ({ r: `${"    ".repeat(a.nivel)}${a.nombre}`, n: a.n, c: a.conSubareas, raiz: a.nivel === 0 })), ...(cant.sinArea ? [{ r: "Sin área", n: cant.sinArea, c: cant.sinArea, raiz: true }] : [])];
+            subtitulo("Por área", `${cant.porArea.length} ${cant.porArea.length === 1 ? "área" : "áreas"} con equipos`, M, medio - sep, ya);
+            autoTable(doc, {
+                ...estilo, startY: ya + 2.5, margin: { left: M, right: medio + sep, top: 20, bottom: 16 },
+                head: [["Área", "En el área", "Con las de adentro"]],
+                body: filas.map((x) => [x.r, String(x.n), String(x.c)]),
+                foot: [["Total", String(cant.total), ""]],
+                columnStyles: { 1: { halign: "right", cellWidth: 24 }, 2: { halign: "right", cellWidth: 32 } },
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                didParseCell: (d: any) => {
+                    if (d.section !== "body" && d.column.index > 0) d.cell.styles.halign = "right";
+                    if (d.section !== "body") return;
+                    const f = filas[d.row.index];
+                    if (f?.raiz && d.column.index === 0) d.cell.styles.fontStyle = "bold";
+                    if (d.column.index === 1 && !f?.n) d.cell.styles.textColor = rgb(COLOR.grisClaro);
+                    if (d.column.index === 2 && f?.c === f?.n) d.cell.styles.textColor = rgb(COLOR.grisClaro);
+                },
+            });
+            izq = fin();
+        }
+
+        // A la derecha, desde arriba: por marca y modelo (la tabla larga).
+        doc.setPage(pag0);
+        subtitulo("Por marca y modelo", `${cant.porModelo.length} ${cant.porModelo.length === 1 ? "modelo" : "modelos"}`, medio + sep, W - M, y0);
+        autoTable(doc, {
+            ...estilo, startY: y0 + 2.5, margin: { left: medio + sep, right: M, top: 20, bottom: 16 },
+            head: [["Tipo", "Marca", "Modelo", "Cantidad"]],
+            body: cant.porModelo.map((x) => [x.rotulo, x.marca, x.modelo, String(x.n)]),
+            foot: [["Total", "", "", String(cant.total)]],
+            columnStyles: { 0: { cellWidth: 38 }, 1: { cellWidth: 22 }, 3: { halign: "right", cellWidth: 20, fontStyle: "bold" } },
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            didParseCell: (d: any) => {
+                if (d.section !== "body" && d.column.index === 3) d.cell.styles.halign = "right";
+                if (d.section === "body" && d.column.index === 2 && cant.porModelo[d.row.index]?.modelo === SIN_MODELO) d.cell.styles.textColor = rgb(COLOR.grisClaro);
+            },
+        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const der = { pag: (doc as any).getCurrentPageInfo().pageNumber as number, y: (doc as any).lastAutoTable.finalY as number };
+        // Lo que siga arranca debajo de la columna que llegó más lejos.
+        const ultima = Math.max(izq.pag, der.pag);
+        doc.setPage(doc.getNumberOfPages());
+        y = Math.max(izq.pag === ultima ? izq.y : 0, der.pag === ultima ? der.y : 0) + 8;
+    }
+
+    /* ══ LOS EQUIPOS: de corrido, por área y por tipo ══ */
+    type Col = { r: string; w: number; v: (e: EquipoInv, i: number) => string; der?: boolean };
+    const C = {
+        n: { r: "N.º", w: 9, v: (_e, i) => String(i + 1), der: true },
+        nombre: { r: "Nombre", w: 40, v: (e) => e.nombre },
+        tipo: { r: "Tipo", w: 30, v: (e) => e.rotuloTipo + (e.sentido ? ` · ${e.sentido}` : "") },
+        sentido: { r: "Sentido", w: 14, v: (e) => e.sentido || "—" },
+        area: { r: "Área", w: 30, v: areaCorta(inv.areas) },
+        marca: { r: "Marca / modelo", w: 40, v: (e) => [e.marca, e.modelo].filter(Boolean).join(" ") },
+        ip: { r: "IP", w: 26, v: (e) => e.ip + (e.puertoHttp && e.puertoHttp !== 80 ? `:${e.puertoHttp}` : "") },
+        grabacion: { r: "Grabación", w: 34, v: (e) => (e.tipo === "NVR" ? "—" : e.nvr ? `${e.nvr} · CH ${e.canal}` : "Sin grabación") },
+        retencion: { r: "Retención", w: 20, v: (e) => (e.tipo === "NVR" ? "—" : retencionTxt(e.retencion)), der: true },
+        usuario: { r: "Usuario", w: 15, v: (e) => e.usuario || "—" },
+        clave: { r: "Clave", w: 20, v: (e) => e.clave || "—" },
+        estado: { r: "Estado", w: 28, v: (e) => (e.enLinea === null ? "sin dato" : e.enLinea ? `en línea${e.latenciaMs != null ? ` · ${e.latenciaMs} ms` : ""}` : "fuera de línea") + (e.alertas.length ? ` · ${e.alertas.length} alerta${e.alertas.length > 1 ? "s" : ""}` : "") },
+    } satisfies Record<string, Col>;
+    /** Las columnas de cada vista: lo que ya dice el título del grupo no se repite en cada fila. */
+    const columnasDe = (vista: "lista" | "area" | "tipo", equipos: EquipoInv[]): Col[] => [
+        ...(vista === "lista" ? [C.n] : []), C.nombre,
+        ...(vista === "tipo" ? (equipos.some((e) => e.sentido) ? [C.sentido] : []) : [C.tipo]),
+        ...(vista === "area" ? [] : [C.area]),
+        C.marca, C.ip, C.grabacion, C.retencion, ...(hayUsuarios ? [C.usuario] : []), ...(inv.conClaves ? [C.clave] : []), C.estado,
     ];
-    const peso = columnas.reduce((a, c) => a + c.w, 0);
-    for (const g of grupos) {
-        if (y > H - 40) { doc.addPage(); y = 24; }
-        texto(g.titulo, M, y, { tam: 10.5, negrita: true, col: COLOR.tinta });
-        texto(`${g.equipos.length} ${g.equipos.length === 1 ? "equipo" : "equipos"}`, W - M, y, { tam: 7.6, col: COLOR.grisClaro, alinear: "right" });
-        y += 2.5;
+    const tablaEquipos = (equipos: EquipoInv[], columnas: Col[]) => {
+        const peso = columnas.reduce((a, c) => a + c.w, 0);
         autoTable(doc, {
             startY: y, margin: { left: M, right: M, top: 20, bottom: 16 },
             head: [columnas.map((c) => c.r)],
-            body: g.equipos.map((e) => columnas.map((c) => c.v(e))),
+            body: equipos.map((e, i) => columnas.map((c) => c.v(e, i))),
             styles: { font: "Outfit", fontSize: 7.4, cellPadding: { top: 1.6, bottom: 1.6, left: 1.8, right: 1.8 }, textColor: rgb(COLOR.texto), lineWidth: 0, overflow: "linebreak" },
             headStyles: { font: "Outfit", fontStyle: "bold", fillColor: rgb(COLOR.tinta), textColor: [255, 255, 255], fontSize: 7 },
             alternateRowStyles: { fillColor: rgb("#f7f8fa") },
@@ -156,16 +252,47 @@ export async function inventarioPdf(inv: Inventario, marca: Marca, generadoPor: 
             columnStyles: Object.fromEntries(columnas.map((c, i) => [i, { cellWidth: ((W - M * 2) * c.w) / peso, halign: c.der ? "right" : "left" }])) as any,
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             didParseCell: (d: any) => {
+                const col = columnas[d.column.index];
+                if (d.section === "head" && col.der) d.cell.styles.halign = "right";
                 if (d.section !== "body") return;
-                const e = g.equipos[d.row.index]; const col = columnas[d.column.index].r;
-                if (col === "Nombre") d.cell.styles.fontStyle = "bold";
-                if (col === "Estado") { d.cell.styles.textColor = rgb(e.enLinea === false ? COLOR.mal : e.alertas.length ? COLOR.avisoTexto : e.enLinea ? COLOR.bien : COLOR.gris); d.cell.styles.fontStyle = "bold"; }
-                if (col === "Retención" && e.retencion?.grabando === false) { d.cell.styles.textColor = rgb(COLOR.mal); d.cell.styles.fontStyle = "bold"; }
-                if (col === "Grabación" && e.tipo !== "NVR" && !e.nvr && ["CAMERA", "LPR_CAMERA", "LPR_INTERIOR"].includes(e.tipo)) d.cell.styles.textColor = rgb(COLOR.avisoTexto);
+                const e = equipos[d.row.index];
+                if (col === C.nombre) d.cell.styles.fontStyle = "bold";
+                if (col === C.n) d.cell.styles.textColor = rgb(COLOR.grisClaro);
+                if (col === C.area && !e.areaId) d.cell.styles.textColor = rgb(COLOR.grisClaro);
+                if (col === C.estado) { d.cell.styles.textColor = rgb(e.enLinea === false ? COLOR.mal : e.alertas.length ? COLOR.avisoTexto : e.enLinea ? COLOR.bien : COLOR.gris); d.cell.styles.fontStyle = "bold"; }
+                if (col === C.retencion && e.retencion?.grabando === false) { d.cell.styles.textColor = rgb(COLOR.mal); d.cell.styles.fontStyle = "bold"; }
+                if (col === C.grabacion && e.tipo !== "NVR" && !e.nvr && ["CAMERA", "LPR_CAMERA", "LPR_INTERIOR"].includes(e.tipo)) d.cell.styles.textColor = rgb(COLOR.avisoTexto);
             },
         });
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         y = (doc as any).lastAutoTable.finalY + 8;
+    };
+    const enGrupos = (vista: "area" | "tipo", grupos: Grupo[]) => {
+        for (const g of grupos) {
+            if (y > H - 40) { doc.addPage(); y = 24; }
+            texto(g.titulo, M, y, { tam: 10.5, negrita: true, col: COLOR.tinta });
+            texto(`${g.equipos.length} ${g.equipos.length === 1 ? "equipo" : "equipos"}`, W - M, y, { tam: 7.6, col: COLOR.grisClaro, alinear: "right" });
+            y += 2.5;
+            tablaEquipos(g.equipos, columnasDe(vista, g.equipos));
+        }
+    };
+    const NOTA_RETENCION = "La retención es la que se calculó en el NVR (más vieja grabación del canal).";
+    const sinEquipos = () => { if (!inv.equipos.length) { texto("No hay equipos dados de alta.", M, y + 3, { tam: 9, col: COLOR.gris }); y += 12; } };
+
+    if (secciones.includes("lista")) {
+        seccion("Lista completa", `Los ${t.equipos} equipos de corrido, por nombre, con su área, su grabación, su retención y su estado. ${NOTA_RETENCION}`);
+        sinEquipos();
+        if (inv.equipos.length) { const todos = listaCompleta(inv); tablaEquipos(todos, columnasDe("lista", todos)); }
+    }
+    if (secciones.includes("area")) {
+        seccion("Equipos por área", `Cada equipo con su grabación, su retención y su estado. ${NOTA_RETENCION}`);
+        sinEquipos();
+        enGrupos("area", gruposPorArea(inv));
+    }
+    if (secciones.includes("tipo")) {
+        seccion("Equipos por tipo", `Del tipo que más hay al que menos; dentro de cada uno, por nombre. ${NOTA_RETENCION}`);
+        sinEquipos();
+        enGrupos("tipo", gruposPorTipo(inv));
     }
 
     /* ── La cabecera y el pie de cada hoja de adentro ── */
