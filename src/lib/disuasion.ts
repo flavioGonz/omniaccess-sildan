@@ -83,7 +83,7 @@ export async function guardarCobertura(altavozId: string, cob: Cobertura) {
 /** El audio para escuchar un mensaje desde el panel. */
 export function archivoDeEscucha(id: string): string | null { const f = path.join(DIR, `${id.replace(/[^a-z0-9]/gi, "")}.mp3`); return fs.existsSync(f) ? f : null; }
 
-const SELECCION = { id: true, name: true, ip: true, port: true, username: true, password: true, brand: true, areaId: true } as const;
+const SELECCION = { id: true, name: true, ip: true, port: true, username: true, password: true, brand: true } as const;
 export async function altavoces() { return prisma.device.findMany({ where: { deviceType: "SPEAKER" as any }, select: SELECCION, orderBy: { name: "asc" } }); }
 /** Los altavoces que cubren una cámara. */
 export async function altavocesDeCamara(camaraId: string | null | undefined) {
