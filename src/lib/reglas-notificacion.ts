@@ -96,7 +96,9 @@ const TIPO_CENTRAL: Record<string, string> = { ROBO: "Robo", PANICO: "Pánico", 
 const CLASE: Record<string, string> = { human: "Persona", vehicle: "Vehículo" };
 
 /** Reemplaza las variables de la plantilla con lo que trae el evento. */
-function armarTexto(plantilla: string | null, ev: EventoNotificable, ahora: Date) {
+function armarTexto(plantilla: string | null, ev: EventoNotificable, ahora: Date, canal = "") {
+    // Negrita según el canal: WhatsApp *así*, Telegram <b>así</b> (va como HTML).
+    const b = (x: string) => (canal === "whatsapp" ? `*${x}*` : canal === "telegram" ? `<b>${x}</b>` : x);
     const quien = ev.plate || ev.personName || "—";
     const vars: Record<string, string> = {
         // La alarma de una central dice qué fue (robo, pánico, incendio…): viene en extra.eventType.
@@ -138,8 +140,9 @@ function armarTexto(plantilla: string | null, ev: EventoNotificable, ahora: Date
             ? "🚨 {evento}\n{device}\n{date} {time}"
         : ev.modulo === "INTRUSION" && ev.evento === "CENTRAL_ESCALADO"
             ? "⏰ {evento}\n{device}\n{motivo}\n{date} {time}"
+        // La tarjeta del aviso de intrusión (3/12): qué, dónde, quién, cuándo; debajo van los botones.
         : ev.modulo === "INTRUSION"
-            ? "🚨 {evento}\n{device} · {clase}\n{date} {time}"
+            ? `🚨 ${b("{evento}")}\n📍 {device}${CLASE[String(ev.clase || "")] ? "\n🔎 {clase}" : ""}\n🕒 {date} · {time}`
             // Una chapa especial dice qué es al lado («SAM1234 · Ambulancia de Montevideo»).
             : tipoDeChapa(ev.plate) ? "🚗 {evento}\n{plate} · {tipo}\n{device} · {channel}\n{date} {time}"
             : "🚗 {evento}\n{plate}\n{device} · {channel}\n{date} {time}");
@@ -208,7 +211,7 @@ export async function notificarEvento(ev: EventoNotificable): Promise<number> {
                 const plantilla = plantillas.find((t) => t.channel === canal) || plantillas.find((t) => t.channel === "all");
                 // La hora del texto es la del evento, no la de encolado: con el clip la alerta sale unos segundos después.
                 // Si se esperó a omni-vision, el aviso lo dice: quien lo recibe sabe que no es una sombra.
-                const texto = armarTexto(plantilla?.body || null, ev, instante) + (veredicto && VEREDICTOS[veredicto as Veredicto] ? `\nVerificado por omni-vision: ${VEREDICTOS[veredicto as Veredicto].rotulo.toLowerCase()}` : "");
+                const texto = armarTexto(plantilla?.body || null, ev, instante, canal) + (veredicto && VEREDICTOS[veredicto as Veredicto] ? `\nVerificado por omni-vision: ${VEREDICTOS[veredicto as Veredicto].rotulo.toLowerCase()}` : "");
 
                 // Un despacho por destinatario de ese canal; si no hay ninguno,
                 // uno solo y que el worker use el destino por defecto.

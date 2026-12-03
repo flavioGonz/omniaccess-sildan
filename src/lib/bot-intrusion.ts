@@ -9,6 +9,16 @@ import { estadoArmado, armarAMano } from "@/lib/armado";
 import { disuadir } from "@/lib/disuasion";
 import { CLAVES_PERMISOS, PERMISOS_OPERADOR, VERSION_PERMISOS, normalizarPermisos, permisoPorClave, tieneAlguno } from "@/lib/permisos";
 import { getWhatsAppConfig } from "@/lib/whatsapp";
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const WA = require("../../lib-wa-encuestas.js") as {
+    enviarEncuesta: (p: any, chat: string, titulo: string, opciones: string[], ctx: any, o?: any) => Promise<{ ok: boolean; id?: string; error?: string }>;
+    encuestaDe: (p: any, id: string, chat: string, titulo?: string) => Promise<any>;
+    tomar: (p: any, enc: any, opcion: string, esperaMs?: number) => Promise<boolean>;
+    reaccionar: (p: any, chat: string, msg: string, emoji: string) => Promise<void>;
+    accionesDeEvento: (p: any, chat: string, o: { det: string; camId?: string | null; camara?: string; hora?: string; conFoto?: boolean; cita?: string }) => Promise<{ ok: boolean }>;
+    OPC: Record<"foto" | "clip" | "disuadir" | "atendido" | "falsa" | "real", string>;
+};
+export const reaccionar = (chat: string, msg: string, emoji: string) => WA.reaccionar(prisma, chat, msg, emoji);
 
 /**
  * El bot de WhatsApp de un centro de eventos de intrusión (1/12, SST).
@@ -138,38 +148,69 @@ async function elegir(chat: string, resto: string): Promise<{ eps: Episodio[]; t
     return { eps: base.slice(0, 1), todos };
 }
 
+/*
+ * La ayuda (3/12, Mauricio: «mejorá la ayuda, formato premium»). Una tarjeta corta, en dos bloques
+ * (consultar / actuar), y debajo la botonera: casi nadie tiene que escribir un comando.
+ */
 const AYUDA = (grupo: boolean) => [
-    "🛡️ *OmniAccess · Intrusión*", "",
-    "• *eventos* — los últimos (o *eventos 10*, *eventos portón*)",
-    "• *foto 2* — la foto del evento 2 de la lista",
-    "• *clip 2* — el video del evento 2 (*clip 1 y 3* manda los dos)",
-    "• *clip 18:07* o *clip portón* — por hora o por cámara",
-    "• *disuadir* — hace sonar el altavoz de esa cámara (respondiendo a un aviso, o *disuadir 2*)",
-    "• *armar* / *desarmar* / *estado* — el sitio; desarmado guarda pero no avisa",
-    "• *pendientes* — lo que está sin atender",
-    "• *falsa* / *real* / *atendido* — cierra lo último sin atender; o respondé a un aviso, o *falsa 2*, *real 18:07*",
-    "• *hoy* — resumen del día",
-    "", "Sin más datos, *foto* y *clip* traen lo más reciente.",
-    grupo ? "En el grupo, arrobame para que te conteste." : "",
-].filter(Boolean).join("\n").replace("Intrusión*\n•", "Intrusión*\n\n•").replace("día\nSin", "día\n\nSin");
+    "🛡️ *OmniAccess · Centro de eventos*",
+    "_Tocá una opción de la encuesta de abajo, o escribime._",
+    "",
+    "*📋 Consultar*",
+    "› *eventos* — los últimos  _(eventos 10 · eventos portón)_",
+    "› *pendientes* — lo que falta atender",
+    "› *hoy* — resumen del día",
+    "› *foto 2* · *clip 2* — del evento 2 de la lista",
+    "› *clip 18:07* · *clip portón* — por hora o por cámara",
+    "",
+    "*⚡ Actuar*  _(respondiendo a un aviso, o con su número)_",
+    "› *disuadir* — suena el altavoz de esa cámara",
+    "› *falsa* · *real* · *atendido* — cierra el evento",
+    "› *armar* · *desarmar* · *estado* — el sitio",
+    "",
+    grupo ? "> En el grupo arrobame para escribirme. Los botones no necesitan arroba." : "> Cada aviso trae sus botones: tocá y listo.",
+].join("\n");
 
+const MENU = { eventos: "📋 Últimos eventos", pendientes: "⏳ Sin atender", hoy: "📊 Resumen de hoy", estado: "🛡️ Estado del sitio", armar: "🔒 Armar el sitio", desarmar: "🔓 Desarmar el sitio" } as const;
+async function menu(chat: string, grupo: boolean) {
+    await sendWahaText(chat, AYUDA(grupo));
+    const e = await estadoArmado().catch(() => ({ armado: true } as any));
+    await WA.enviarEncuesta(prisma, chat, `🛡️ ¿Qué necesitás?\nSitio ${e.armado ? "armado" : "desarmado"}`, [MENU.eventos, MENU.pendientes, MENU.hoy, MENU.estado, e.armado ? MENU.desarmar : MENU.armar], { tipo: "menu" });
+}
+
+/** Debajo de una lista: un botón por evento, para no tener que escribir «foto 3». */
+async function selector(chat: string, eps: Episodio[]) {
+    if (eps.length < 2) { if (eps[0]) await botonera(chat, eps[0], true); return; }
+    const hoy = dia(new Date());
+    const ops = eps.slice(0, 10).map((e, i) => `${i + 1} · ${dia(e.desde) === hoy ? "" : dia(e.desde) + " "}${hora(e.desde).slice(0, 5)} · ${e.camara}`.slice(0, 60));
+    await WA.enviarEncuesta(prisma, chat, "👆 ¿Cuál querés ver?", ops, { tipo: "lista", dets: eps.slice(0, 10).map((e) => e.clave) });
+}
+/** La botonera de un evento. */
+async function botonera(chat: string, e: Episodio, conFoto: boolean) {
+    await WA.accionesDeEvento(prisma, chat, { det: e.clave, camId: e.deviceId, camara: e.camara, hora: hora(e.desde).slice(0, 5), conFoto });
+}
+
+/** Lo último listado en cada chat, para ponerle el selector debajo. */
+const ultimaLista = new Map<string, Episodio[]>();
 async function listar(chat: string, donde: any, titulo: string, cuantos: number, resto = ""): Promise<string> {
     let { eps } = await episodios(donde);
     const palabras = sinTildes(resto).replace(/[\d:.]+/g, " ").split(/\s+/).filter((w) => w.length >= 3);
     if (palabras.length) eps = eps.filter((e) => palabras.every((w) => sinTildes(e.camara).includes(w)));
     eps = eps.slice(0, cuantos);
-    if (!eps.length) return `${titulo}\n\nNo hay eventos${palabras.length ? " de esa cámara" : ""}.`;
+    if (!eps.length) return `${titulo}\n\n_No hay eventos${palabras.length ? " de esa cámara" : ""}._ 👌`;
     await guardarLista(chat, eps);
-    return `${titulo}\n\n${eps.map(renglon).join("\n")}\n\nPedí *foto N* o *clip N*.`;
+    ultimaLista.set(chat, eps);
+    return `${titulo}\n\n${eps.map(renglon).join("\n")}`;
 }
 
-async function mandarFoto(chat: string, e: Episodio) {
+async function mandarFoto(chat: string, e: Episodio, conBotones = true) {
     // La primera detección con foto: es la del momento en que empezó.
     const conFoto = [...e.dets].reverse().find((d) => d.snapshotPath) || null;
     const bytes = conFoto ? await bytesDeImagen(conFoto.snapshotPath) : null;
     if (!bytes) { await sendWahaText(chat, `${leyendaEp(e)}\n\n_Ese evento no tiene foto guardada. Probá con *clip*._`); return; }
     const r = await sendWahaImage(chat, { base64: bytes.toString("base64") }, leyendaEp(e));
     if (!r.success) await sendWahaText(chat, `${leyendaEp(e)}\n\n_No se pudo mandar la foto: ${r.error}_`);
+    if (conBotones) await botonera(chat, e, false);
 }
 
 /** Los clips salen de a uno: cortar varios a la vez del mismo grabador los hace más lentos a todos. */
@@ -296,6 +337,84 @@ function episodioCitado(citado: string, todos: Episodio[]): Episodio | null {
     return enHora.find((e) => c.includes(sinTildes(e.camara))) || (enHora.length === 1 ? enHora[0] : null);
 }
 
+/** Cierra los episodios (todas sus detecciones) y lo cuenta en el chat. */
+async function cerrar(chat: string, eps: Episodio[], resultado: "real" | "falsa" | null, nota: string | null, q: Quien): Promise<string> {
+    const por = q.rotulo;
+    const hechos: string[] = [];
+    for (const e of eps) {
+        // Si ya estaba atendido, corregirlo también vale («era falsa» después de confirmarla).
+        const cuales = e.sinAtender ? e.dets.filter((d) => !d.acknowledged) : e.dets;
+        let n = 0;
+        for (const d of cuales) if (await gestionarAlarma(`d:${d.id}`, { atender: true, resultado, nota: n === 0 ? nota : null }, por).catch(() => false)) n++;
+        if (n) hechos.push(`${e.camara} · ${hora(e.desde)}${n > 1 ? ` (${n} detecciones)` : ""}`);
+    }
+    if (!hechos.length) { await sendWahaText(chat, "No pude cerrar ese evento (una alarma de central se trata desde su ficha)."); return "cierre: no se pudo"; }
+    const que = resultado === "falsa" ? "❎ *Falsa alarma*" : resultado === "real" ? "🚨 *Confirmada real*" : "✅ *Atendido*";
+    await sendWahaText(chat, `${que}\n${hechos.map((h) => `📍 ${h}`).join("\n")}${nota ? `\n📝 ${nota}` : ""}\n👤 ${por.replace("WhatsApp · ", "")}`);
+    return `cierre ${resultado || "atendido"} (${hechos.length})`;
+}
+/** Hace sonar el mensaje de siempre por el altavoz que cubre la cámara del episodio. */
+async function sonar(chat: string, e: Episodio, q: Quien): Promise<string> {
+    const r = await disuadir({ camaraId: e.deviceId, clave: `d:${e.dets[e.dets.length - 1].id}`, por: q.rotulo });
+    await sendWahaText(chat, r.ok ? `📢 *Sonó «${r.mensaje}»* en ${r.sonaron.join(", ")}\n📍 ${e.camara} · ${hora(e.desde)}\n👤 ${q.rotulo.replace("WhatsApp · ", "")}` : `📢 No sonó: ${r.error || "sin motivo"}.`);
+    return r.ok ? "disuadió" : "disuadir: no sonó";
+}
+/** El episodio que contiene esa detección (también si pasó con el sitio desarmado). */
+async function episodioDe(det: string): Promise<{ e: Episodio | null; n: Map<string, { name: string; tipo: string }> }> {
+    for (const donde of [{}, { __conDesarmado: true }]) {
+        const { eps, n } = await episodios(donde);
+        const e = eps.find((x) => x.dets.some((d) => d.id === det));
+        if (e) return { e, n };
+    }
+    return { e: null, n: new Map() };
+}
+
+/**
+ * Un toque en una opción de una encuesta del bot (evento `poll.vote` de OpenWA). Sólo cuenta en una
+ * encuesta que mandó el bot, en el mismo chat. Lo que cambia algo pide el mismo permiso que por texto.
+ * Devuelve qué hizo, para el historial; null si el voto no era para el bot.
+ */
+export async function atenderVoto(chat: string, votante: string, opcion: string, idEncuesta: string, titulo: string): Promise<string | null> {
+    const enc = await WA.encuestaDe(prisma, idEncuesta, chat, titulo);
+    if (!enc || enc.chat !== chat || !enc.opciones?.includes(opcion)) return null;
+    const grupo = chat.endsWith("@g.us");
+    // El mismo voto dos veces seguidas (o dos personas a la vez) es la misma decisión.
+    if (!(await WA.tomar(prisma, enc, opcion, enc.ctx?.tipo === "lista" ? 20_000 : 60_000))) return "voto repetido";
+    const ctx: Contexto = { autor: votante, nombre: "" };
+
+    if (enc.ctx?.tipo === "menu") {
+        const comando = Object.entries(MENU).find(([, v]) => v === opcion)?.[0];
+        if (!comando) return null;
+        return atenderIntrusion(chat, comando === "hoy" ? "hoy" : comando, ctx).then((x) => `botón: ${x}`);
+    }
+    if (enc.ctx?.tipo === "lista") {
+        const i = parseInt(opcion, 10) - 1; const det = enc.ctx.dets?.[i];
+        if (!det) return null;
+        const { e } = await episodioDe(det);
+        if (!e) { await sendWahaText(chat, "Ese evento ya no está en los últimos tres días."); return "botón: evento viejo"; }
+        await mandarFoto(chat, e, true);
+        return "botón: foto";
+    }
+    if (enc.ctx?.tipo === "evento") {
+        const { e, n } = await episodioDe(enc.ctx.det);
+        if (!e) { await sendWahaText(chat, "Ese evento ya no está en los últimos tres días."); return "botón: evento viejo"; }
+        const O = WA.OPC;
+        if (opcion === O.foto) { await mandarFoto(chat, e, false); return "botón: foto"; }
+        if (opcion === O.clip) { await sendWahaText(chat, `🎬 Preparando el clip de ${e.camara} (${hora(e.desde)})…`); mandarClip(chat, e, n); return "botón: clip"; }
+        const q = await quienEs(votante, "", chat);
+        if (opcion === O.disuadir) {
+            if (!tieneAlguno(q.permisos, "intrusion.disuadir")) { await sendWahaText(chat, sinPermiso(q, "intrusion.disuadir")); return "botón disuadir: sin permiso"; }
+            return sonar(chat, e, q).then((x) => `botón: ${x}`);
+        }
+        const resultado = opcion === O.falsa ? "falsa" : opcion === O.real ? "real" : opcion === O.atendido ? null : undefined;
+        if (resultado === undefined) return null;
+        if (!tieneAlguno(q.permisos, ["intrusion.atender", "alarmas.atender"])) { await sendWahaText(chat, sinPermiso(q, "intrusion.atender")); return "botón cierre: sin permiso"; }
+        return cerrar(chat, [e], resultado, null, q).then((x) => `botón: ${x}`);
+    }
+    void grupo;
+    return null;
+}
+
 export type Contexto = { autor?: string; nombre?: string; citado?: string };
 
 export async function atenderIntrusion(chat: string, texto: string, ctx: Contexto = {}): Promise<string | null> {
@@ -303,7 +422,7 @@ export async function atenderIntrusion(chat: string, texto: string, ctx: Context
     const t = sinTildes(texto).replace(/@\d{5,}/g, " ").replace(/[¿?¡!,;]+/g, " ").replace(/\s+/g, " ").trim();
     const cantidad = (def: number, max: number) => { const m = /\b(\d{1,2})\b/.exec(t); return Math.min(max, Math.max(1, m ? parseInt(m[1], 10) : def)); };
 
-    if (!t || /^(menu|ayuda|help|hola|buenas|buen dia|buenos dias|buenas tardes|buenas noches|comandos)\b/.test(t)) { await sendWahaText(chat, AYUDA(grupo)); return "ayuda"; }
+    if (!t || /^(menu|ayuda|help|hola|buenas|buen dia|buenos dias|buenas tardes|buenas noches|comandos|opciones|botones)\b/.test(t)) { await menu(chat, grupo); return "ayuda"; }
 
     // Armar y desarmar el sitio desde el grupo, como una central: vale hasta el próximo cambio del horario.
     const arma = /^(armar|armado|activar|desarmar|desarmado|desactivar|estado( del sitio)?|como esta)\b/.exec(t);
@@ -325,11 +444,12 @@ export async function atenderIntrusion(chat: string, texto: string, ctx: Context
     }
 
     const lista = /^(eventos?|ultimos?( eventos?)?|ultimo evento|lista|intrusiones|alarmas|que paso|novedades)\b(.*)$/.exec(t);
-    if (lista) { await sendWahaText(chat, await listar(chat, {}, "🛡️ *Últimos eventos*", cantidad(6, 15), lista[lista.length - 1])); return "eventos"; }
+    if (lista) { ultimaLista.delete(chat); await sendWahaText(chat, await listar(chat, {}, "🛡️ *Últimos eventos*", cantidad(6, 15), lista[lista.length - 1])); await selector(chat, ultimaLista.get(chat) || []); return "eventos"; }
 
     if (/^(pendientes?|sin atender|abiertos?)\b/.test(t)) {
         const total = await prisma.detection.count({ where: { acknowledged: false } });
-        await sendWahaText(chat, await listar(chat, { acknowledged: false }, `⏳ *Sin atender: ${total} detecciones*`, cantidad(8, 15))); return "pendientes";
+        ultimaLista.delete(chat);
+        await sendWahaText(chat, await listar(chat, { acknowledged: false }, `⏳ *Sin atender · ${total} detecci${total === 1 ? "ón" : "ones"}*`, cantidad(8, 15))); await selector(chat, ultimaLista.get(chat) || []); return "pendientes";
     }
     if (/^(hoy|resumen|estado|reporte)\b/.test(t)) {
         const { eps } = await episodios({ timestamp: { gte: inicioDeHoy() } });
@@ -363,19 +483,7 @@ export async function atenderIntrusion(chat: string, texto: string, ctx: Context
         else if (filtro.trim()) eps = (await elegir(chat, filtro)).eps;
         else eps = todos.filter((e) => e.sinAtender).slice(0, 1);
         if (!eps.length) { await sendWahaText(chat, ctx.citado || filtro.trim() ? "No encontré ese evento. Escribí *pendientes* para ver la lista." : "No hay nada sin atender. 👌"); return "cierre: sin evento"; }
-        const por = q.rotulo;
-        const hechos: string[] = [];
-        for (const e of eps) {
-            // Si ya estaba atendido, corregirlo también vale («era falsa» después de confirmarla).
-            const cuales = e.sinAtender ? e.dets.filter((d) => !d.acknowledged) : e.dets;
-            let n = 0;
-            for (const d of cuales) if (await gestionarAlarma(`d:${d.id}`, { atender: true, resultado, nota: n === 0 ? nota : null }, por).catch(() => false)) n++;
-            if (n) hechos.push(`${e.camara} · ${hora(e.desde)}${n > 1 ? ` (${n} detecciones)` : ""}`);
-        }
-        if (!hechos.length) { await sendWahaText(chat, "No pude cerrar ese evento (una alarma de central se trata desde su ficha)."); return "cierre: no se pudo"; }
-        const que = resultado === "falsa" ? "❎ *Falsa alarma*" : resultado === "real" ? "🚨 *Confirmada real*" : "✅ *Atendido*";
-        await sendWahaText(chat, `${que}\n${hechos.map((h) => `📍 ${h}`).join("\n")}${nota ? `\n📝 ${nota}` : ""}\n👤 ${por.replace("WhatsApp · ", "")}`);
-        return `cierre ${resultado || "atendido"} (${hechos.length})`;
+        return cerrar(chat, eps, resultado, nota, q);
     }
 
     // Disuadir: hacer sonar el mensaje de siempre por el altavoz que cubre la cámara del evento.
@@ -387,9 +495,7 @@ export async function atenderIntrusion(chat: string, texto: string, ctx: Context
         const citado = ctx.citado ? episodioCitado(ctx.citado, todos) : null;
         const e = citado || (await elegir(chat, disuade[2] || "")).eps[0];
         if (!e || !e.deviceId) { await sendWahaText(chat, "No encontré ese evento. Escribí *eventos* para ver la lista."); return "disuadir: sin evento"; }
-        const r = await disuadir({ camaraId: e.deviceId, clave: `d:${e.dets[e.dets.length - 1].id}`, por: q.rotulo });
-        await sendWahaText(chat, r.ok ? `📢 *Sonó «${r.mensaje}»* en ${r.sonaron.join(", ")}\n📍 ${e.camara} · ${hora(e.desde)}\n👤 ${q.rotulo.replace("WhatsApp · ", "")}` : `No sonó: ${r.error || "sin motivo"}.`);
-        return r.ok ? "disuadió" : "disuadir: no sonó";
+        return sonar(chat, e, q);
     }
 
     const pide = /^(fotos?|imagen|captura|evento|clips?|videos?|grabacion)\b(.*)$/.exec(t);
@@ -403,9 +509,10 @@ export async function atenderIntrusion(chat: string, texto: string, ctx: Context
             for (const e of eps) mandarClip(chat, e, n);
             return `clip pedido (${eps.length})`;
         }
-        for (const e of eps) await mandarFoto(chat, e);
+        for (const e of eps) await mandarFoto(chat, e, eps.length === 1);
         return `foto (${eps.length})`;
     }
-    await sendWahaText(chat, `No entendí ese mensaje.\n\n${AYUDA(grupo)}`);
+    await sendWahaText(chat, `🤔 No entendí *${texto.replace(/@\d{5,}/g, "").trim().slice(0, 40)}*. Te dejo el menú 👇`);
+    await menu(chat, grupo);
     return "ayuda (no reconocido)";
 }

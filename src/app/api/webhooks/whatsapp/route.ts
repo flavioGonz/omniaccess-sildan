@@ -10,7 +10,7 @@ import { Readable } from 'stream';
 import { HikvisionDriver } from '@/lib/drivers/HikvisionDriver';
 import { DeviceBrand, DeviceType } from '@prisma/client';
 import { fecha, fechaHora, hora } from "@/lib/fechas";
-import { atenderIntrusion, modoBot, loArroban } from "@/lib/bot-intrusion";
+import { atenderIntrusion, atenderVoto, reaccionar, modoBot, loArroban } from "@/lib/bot-intrusion";
 
 // Helper to convert stream to buffer
 async function streamToBuffer(stream: Readable): Promise<Buffer> {
@@ -60,6 +60,22 @@ export async function POST(req: Request) {
         messageBody = msg.body || msg.text || msg.content || msg.caption || msg.message?.body || "";
         from = msg.from || msg.chatId || msg.author || msg.sender || "unknown";
         const fromMe: boolean = (msg.fromMe ?? msg.self ?? body.fromMe) || false;
+
+        // Un toque en un «botón» (encuesta del bot): sólo cuenta en una encuesta que mandó el bot, en
+        // ese mismo chat (lo comprueba atenderVoto). No necesita arroba: votar no es escribir.
+        if (evtName === "poll.vote") {
+            const _on = await getSetting('CHATBOT_ENABLED');
+            if (_on?.value === 'false') return NextResponse.json({ status: 'ignored', reason: 'chatbot_disabled' });
+            const chat = String(msg.chatId || "");
+            const elegida = (Array.isArray(msg.selectedOptions) ? msg.selectedOptions : []).map((o: any) => String(typeof o === "string" ? o : o?.name || o?.text || "")).filter(Boolean)[0];
+            if (!chat || !elegida) return NextResponse.json({ status: 'ignored', reason: 'sin_opcion' });
+            const clave = `voto|${msg.pollMessageId}|${msg.voterId}|${elegida}|${msg.timestampMs || msg.timestamp || ""}`;
+            if (vistos.has(clave)) return NextResponse.json({ status: 'ignored', reason: 'repetido' });
+            vistos.set(clave, Date.now());
+            const hecho = await atenderVoto(chat, String(msg.voterId || ""), elegida, String(msg.pollMessageId || ""), String(msg.pollName || ""));
+            await logToHistory(chat, `[botón] ${elegida}`, hecho ? 'replied' : 'ignored', hecho ? `Intrusión: ${hecho}` : 'Voto en una encuesta que no es del bot');
+            return NextResponse.json({ status: hecho ? 'ok' : 'ignored' });
+        }
 
         // Only react to inbound messages; ignore ack/qr/status/sent events.
         if (evtName && !/message\.received|message\.any|onmessage|message$/i.test(evtName)) {
@@ -157,11 +173,15 @@ export async function POST(req: Request) {
                 return NextResponse.json({ status: 'ignored', reason: 'sin_mencion' });
             }
             const cita: any = msg.quotedMessage || msg.quotedMsg || msg.quoted || msg._data?.quotedMsg || null;
+            // 👀 apenas llega, ✅ cuando terminó: quien escribió sabe que el bot lo leyó.
+            const idEntrante = String(msg.waMessageId || msg.id?._serialized || msg.id || "");
+            void reaccionar(chat, idEntrante, "👀");
             const hecho = await atenderIntrusion(chat, messageBody, {
                 autor: String(msg.author || msg.participant || msg.sender || (chat.endsWith('@g.us') ? '' : from) || ''),
                 nombre: String(msg.contact?.pushName || msg.pushName || msg.notifyName || msg.senderName || msg.sender?.pushname || msg._data?.notifyName || '').trim(),
                 citado: cita ? String(typeof cita === 'string' ? cita : cita.body || cita.caption || cita.text || '') : '',
             });
+            void reaccionar(chat, idEntrante, hecho && !/sin permiso|no reconocido|sin evento|no se pudo|no sonó/.test(hecho) ? "✅" : "🤔");
             await logToHistory(from, messageBody, hecho ? 'replied' : 'ignored', hecho ? `Intrusión: ${hecho}` : 'No es un comando');
             return NextResponse.json({ status: hecho ? 'ok' : 'ignored' });
         }

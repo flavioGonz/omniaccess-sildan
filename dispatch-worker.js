@@ -255,6 +255,17 @@ function pedirClip(deviceId, instante) {
 // (/api/sessions/<s>/messages/send-image, {base64}) que ya no corre en ningún barrio:
 // cada despacho por WhatsApp moría con 404 "Cannot POST .../send-image".
 // La pasarela puede ser WAHA u OpenWA (SST): lib-whatsapp-motor traduce el pedido si hace falta.
+const ultimaBotonera = new Map();
+async function botoneraDelAviso(chatId, deviceId, p) {
+    const k = chatId + "|" + (deviceId || p.deviceName || "");
+    if (Date.now() - (ultimaBotonera.get(k) || 0) < 120_000) return;
+    ultimaBotonera.set(k, Date.now());
+    if (ultimaBotonera.size > 500) for (const [x, t] of ultimaBotonera) if (Date.now() - t > 600_000) ultimaBotonera.delete(x);
+    const inst = new Date(Date.parse(p.instante || "") || Date.now());
+    const hora = inst.toLocaleTimeString("es-UY", { timeZone: "America/Montevideo", hour: "2-digit", minute: "2-digit", hour12: false });
+    const r = await require("./lib-wa-encuestas").accionesDeEvento(prisma, chatId, { det: p.detectionId, camId: deviceId || null, camara: p.deviceName || "Evento", hora, conFoto: false });
+    if (!r.ok) console.log("[wa-botones] no salió la botonera: " + r.error);
+}
 function wahaPost(baseUrl, apiKey, ruta, cuerpo, timeout) {
     return require("./lib-whatsapp-motor").postWhatsApp(baseUrl, apiKey, ruta, cuerpo, timeout || 25000);
 }
@@ -518,6 +529,9 @@ async function handle(job) {
                     r = b64 ? await openwaSendImage(url, key, session, chatId, b64, text) : await openwaSend(url, key, session, chatId, text);
                 }
                 if (!r.ok) throw new Error("WhatsApp: " + (r.body || r.status));
+                // La botonera del evento debajo del aviso (3/12): clip, disuadir, atendido, falsa, real.
+                // Una por cámara cada 2 minutos y por chat: una persona que cruza dispara varios avisos seguidos.
+                if (p.modulo === "INTRUSION" && p.detectionId) botoneraDelAviso(chatId, dj.deviceId, p).catch((e) => console.log("[wa-botones] " + (e && e.message)));
                 if (clipDespues) {
                     // Por detrás: el aviso ya salió. Si el video no se puede armar, queda en el registro.
                     const inst = Date.parse(p.instante || p.timestamp || "") || Number(p.alertTs) || new Date(dj.createdAt).getTime();
