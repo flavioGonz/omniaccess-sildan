@@ -35,7 +35,7 @@ export async function GET(req: NextRequest) {
     if (!auth.authenticated) return unauthorizedResponse();
     if (!auth.pantalla) {
         const perms = permisosDeSesion((await getSession().catch(() => null)) as any);
-        if (!tieneAlguno(perms, "intrusion", "intrusion.ver", "alarmas", "alarmas.ver")) return NextResponse.json({ error: "Hace falta el permiso de ver intrusión." }, { status: 403 });
+        if (!tieneAlguno(perms, ["intrusion", "intrusion.ver", "alarmas", "alarmas.ver"])) return NextResponse.json({ error: "Hace falta el permiso de ver intrusión." }, { status: 403 });
     }
     const detId = req.nextUrl.searchParams.get("det") || "", cam = req.nextUrl.searchParams.get("cam");
     if (!ID.test(detId) || (cam && !ID.test(cam))) return NextResponse.json({ error: "Pedido inválido" }, { status: 400 });
