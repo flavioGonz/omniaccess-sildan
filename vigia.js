@@ -166,6 +166,16 @@ async function porDocker(nombre) {
 }
 
 const GPS_CONTROL = `http://127.0.0.1:${process.env.GPS_PUERTO_CONTROL || 10013}`;
+async function altavoces() {
+    try { return await prisma.device.findMany({ where: { deviceType: "SPEAKER" }, select: { id: true, name: true, ip: true, port: true } }); }
+    catch { return []; }
+}
+async function porAltavoz(a) {
+    try {
+        const r = await fetch(`http://${a.ip}${a.port && a.port !== 80 && a.port !== 554 ? `:${a.port}` : ""}/`, { signal: AbortSignal.timeout(6000) });
+        return { ok: r.status < 500, detalle: `contesta (HTTP ${r.status})` };
+    } catch (e) { return { ok: false, detalle: `no contesta en ${a.ip}` }; }
+}
 async function hayGps() {
     try { const { stdout } = await correr("pm2 jlist", { timeout: 15_000, maxBuffer: 16 * 1024 * 1024 }); return JSON.parse(stdout).some((a) => a.name === "gps-receiver"); }
     catch { return false; }
@@ -503,6 +513,10 @@ async function vuelta() {
        proceso que detecta que un rastreador dejó de reportar; si se cae él, se caen todos sin que
        nadie avise. */
     if (await hayGps()) await atender("gps", "el receptor de GPS", porGps, levantarPm2("gps-receiver"));
+    /* Los altavoces de disuasión (3/12): si uno se desenchufa nadie se entera hasta que hace falta y
+       no suena. Se le pregunta a su página, sin credencial y sin hacer ruido; no hay nada que
+       «levantar» desde acá, sólo avisar. */
+    for (const a of await altavoces()) await atender(`altavoz:${a.id}`, `el altavoz «${a.name}»`, () => porAltavoz(a), null);
     if (await hayDahua()) await atender("dahua:escucha", "la escucha de eventos del grabador Dahua", porDahua, null);
 
     const pausa = await visionEnPausa();

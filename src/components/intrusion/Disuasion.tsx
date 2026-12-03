@@ -143,6 +143,12 @@ export function BotonDisuadir({ camaraId, clave, className, compacto }: { camara
                         <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-semibold">{m.nombre}</span><span className="block text-[11px] text-muted-foreground">{sonando === m.id ? "Sonando…" : dura(m.seg)}{m.porDefecto ? " · el de siempre" : ""}</span></span>
                     </button>
                 ))}
+                <button type="button" onClick={async () => {
+                    const j = await fetch("/api/intrusion/disuasion", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ accion: "parar", camara: camaraId }) }).then((r) => r.json()).catch(() => null);
+                    if (j?.ok) toast.success(`Parado en ${j.parados.join(", ")}`); else toast.error(j?.error || "No se pudo parar");
+                }} className="mt-1 flex w-full items-center gap-2.5 rounded-lg border-t border-border px-2.5 py-2 text-left text-[12.5px] font-semibold text-muted-foreground hover:bg-muted hover:text-foreground">
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-muted"><Square size={12} /></span> Parar lo que está sonando
+                </button>
                 <p className="px-2.5 pb-1 pt-1.5 text-[10.5px] leading-snug text-muted-foreground">Queda anotado en la bitácora del evento con tu nombre.</p>
             </PopoverContent>
         </Popover>
@@ -218,7 +224,7 @@ function GrabarMensaje({ alGuardar, ocupado }: { alGuardar: (f: File) => void | 
  * instancia, no de un altavoz) y la prueba. Sin el permiso de configurar queda en sólo lectura.
  */
 export function AjusteAltavoz({ altavozId, sinPruebaDeConexion }: { altavozId: string; /** La ficha del altavoz ya tiene su propio «Probar la conexión». */ sinPruebaDeConexion?: boolean }) {
-    const [d, setD] = useState<{ mensajes: Mensaje[]; cobertura: { camaras: string[]; todas: boolean }; camaras: { id: string; name: string }[]; puede: Puede; volumen?: number | null } | null>(null);
+    const [d, setD] = useState<{ mensajes: Mensaje[]; cobertura: { camaras: string[]; todas: boolean }; camaras: { id: string; name: string }[]; puede: Puede; volumen?: number | null; auto?: { activo: boolean; mensaje: string | null; clase: "persona" | "vehiculo" | "todo"; esperaSeg: number } } | null>(null);
     const [vol, setVol] = useState<number | null>(null);
     useEffect(() => { if (d && typeof d.volumen === "number") setVol(d.volumen); }, [d?.volumen]); // eslint-disable-line react-hooks/exhaustive-deps
     const [ocupado, setOcupado] = useState<string | null>(null);
@@ -234,6 +240,15 @@ export function AjusteAltavoz({ altavozId, sinPruebaDeConexion }: { altavozId: s
 
     if (!d) return <div className="flex items-center gap-2 py-6 text-[12.5px] text-muted-foreground"><Loader2 size={14} /> Leyendo la disuasión…</div>;
     const cfg = d.puede.configurar;
+    const guardarAuto = async (cambio: Record<string, unknown>) => {
+        if (!d.auto) return;
+        const nuevo = { ...d.auto, ...cambio };
+        setOcupado("auto");
+        const j = await pedir({ accion: "auto", ...nuevo });
+        if (j?.ok) { setD({ ...d, auto: nuevo as any }); toast.success(nuevo.activo ? "Disuasión automática prendida" : "Disuasión automática apagada"); if (j.aviso) toast.error(j.aviso); void traer(); }
+        else toast.error(j?.error || "No se pudo guardar la regla");
+        setOcupado(null);
+    };
     const guardarVolumen = async (n: number | null) => {
         if (n == null || n === d.volumen) return;
         setOcupado("volumen");
@@ -270,7 +285,40 @@ export function AjusteAltavoz({ altavozId, sinPruebaDeConexion }: { altavozId: s
             {d.puede.disuadir && (
                 <section>
                     <h4 className={titulo}>Voceo</h4>
-                    <div className="rounded-lg border border-border"><Hablar altavozId={altavozId} /></div>
+                    <div className="rounded-lg border border-border"><Hablar altavozId={altavozId} />
+                        <button type="button" onClick={async () => { const j = await pedir({ accion: "parar", altavoz: altavozId }); if (j?.ok) toast.success("Altavoz parado"); else toast.error(j?.error || "No se pudo parar"); }}
+                            className="flex w-full items-center gap-2.5 border-t border-border px-2.5 py-2 text-left text-[12.5px] font-semibold text-muted-foreground hover:bg-muted hover:text-foreground">
+                            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-muted"><Square size={12} /></span> Parar lo que está sonando
+                        </button>
+                    </div>
+                </section>
+            )}
+            {d.auto && (
+                <section>
+                    <h4 className={titulo}>Disuasión automática</h4>
+                    <div className="space-y-2.5 rounded-lg border border-border p-3">
+                        <label className="flex items-start gap-2.5">
+                            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[var(--accion)]" checked={d.auto.activo} disabled={!cfg || ocupado === "auto"} onChange={(e) => void guardarAuto({ activo: e.target.checked })} />
+                            <span className="min-w-0"><span className="block text-[13px] font-semibold">Sonar solo cuando llega un evento</span>
+                                <span className="block text-[11.5px] leading-snug text-muted-foreground">Sólo con el sitio <b>armado</b> y en las cámaras que cubre un altavoz. Vale para toda la instalación.</span></span>
+                        </label>
+                        <div className={cn("grid grid-cols-3 gap-2", !d.auto.activo && "opacity-60")}>
+                            <label className="text-[10.5px] font-semibold text-muted-foreground">Mensaje
+                                <select className="mt-1 h-8 w-full rounded-md border border-border bg-background px-2 text-[12px] text-foreground" disabled={!cfg || ocupado === "auto"} value={d.auto.mensaje || ""} onChange={(e) => void guardarAuto({ mensaje: e.target.value })}>
+                                    {!d.mensajes.length && <option value="">Sin mensajes</option>}
+                                    {d.mensajes.map((m) => <option key={m.id} value={m.id}>{m.nombre}</option>)}
+                                </select></label>
+                            <label className="text-[10.5px] font-semibold text-muted-foreground">Ante
+                                <select className="mt-1 h-8 w-full rounded-md border border-border bg-background px-2 text-[12px] text-foreground" disabled={!cfg || ocupado === "auto"} value={d.auto.clase} onChange={(e) => void guardarAuto({ clase: e.target.value as any })}>
+                                    <option value="persona">Personas</option><option value="vehiculo">Vehículos</option><option value="todo">Cualquier evento</option>
+                                </select></label>
+                            <label className="text-[10.5px] font-semibold text-muted-foreground">No repetir antes de
+                                <select className="mt-1 h-8 w-full rounded-md border border-border bg-background px-2 text-[12px] text-foreground" disabled={!cfg || ocupado === "auto"} value={d.auto.esperaSeg} onChange={(e) => void guardarAuto({ esperaSeg: Number(e.target.value) })}>
+                                    {[[30, "30 segundos"], [60, "1 minuto"], [120, "2 minutos"], [300, "5 minutos"], [600, "10 minutos"], [1800, "30 minutos"]].map(([v, r]) => <option key={v} value={v}>{r}</option>)}
+                                </select></label>
+                        </div>
+                        <p className="text-[11px] leading-snug text-muted-foreground">Cada vez que suena queda anotado en la bitácora del evento como «regla automática». El tiempo sin repetir es por cámara.</p>
+                    </div>
                 </section>
             )}
             {vol != null && (

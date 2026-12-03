@@ -4,7 +4,7 @@ import { spawn } from "child_process";
 import { prisma } from "@/lib/prisma";
 import { registrarGestion } from "@/lib/gestion-alarma";
 import { sonarEnDahua, probarAltavoz, type Altavoz } from "@/lib/altavoz-dahua";
-import { esTerminal, probarTerminal, sonarEnTerminal, volumenTerminal, fijarVolumenTerminal } from "@/lib/altavoz-terminal";
+import { esTerminal, probarTerminal, sonarEnTerminal, volumenTerminal, fijarVolumenTerminal, asegurarEnTerminal, pararTerminal } from "@/lib/altavoz-terminal";
 
 /**
  * DISUASIÓN de intrusión (2/12, SST): ante un evento, hacer sonar un mensaje por un altavoz del sitio.
@@ -25,14 +25,21 @@ const CLAVE = "DISUASION";
 export const DIR = process.env.DISUASION_DIR || path.join(process.cwd(), "data", "disuasion");
 export type Mensaje = { id: string; nombre: string; archivo: string; seg: number };
 export type Cobertura = { camaras: string[]; todas: boolean };
-export type Config = { mensajes: Mensaje[]; altavoces: Record<string, Cobertura>; porDefecto: string | null };
-const VACIA: Config = { mensajes: [], altavoces: {}, porDefecto: null };
+/**
+ * La regla de disuasión automática: con el sitio armado, al llegar un evento de una cámara cubierta
+ * suena solo ese mensaje. La ejecuta el proceso de eventos (lib-disuasion-auto.js), no la web.
+ */
+export type Auto = { activo: boolean; mensaje: string | null; clase: "persona" | "vehiculo" | "todo"; esperaSeg: number };
+export const AUTO_INICIAL: Auto = { activo: false, mensaje: null, clase: "persona", esperaSeg: 120 };
+export type Config = { mensajes: Mensaje[]; altavoces: Record<string, Cobertura>; porDefecto: string | null; auto: Auto };
+const VACIA: Config = { mensajes: [], altavoces: {}, porDefecto: null, auto: AUTO_INICIAL };
 
 export async function leerConfig(): Promise<Config> {
     try {
         const f = await prisma.setting.findUnique({ where: { key: CLAVE } });
         const j = f?.value ? JSON.parse(f.value) : {};
-        return { mensajes: Array.isArray(j.mensajes) ? j.mensajes : [], altavoces: j.altavoces && typeof j.altavoces === "object" ? j.altavoces : {}, porDefecto: j.porDefecto || null };
+        return { mensajes: Array.isArray(j.mensajes) ? j.mensajes : [], altavoces: j.altavoces && typeof j.altavoces === "object" ? j.altavoces : {}, porDefecto: j.porDefecto || null,
+            auto: { ...AUTO_INICIAL, ...(j.auto && typeof j.auto === "object" ? j.auto : {}) } };
     } catch { return VACIA; }
 }
 async function guardarConfig(c: Config) {
@@ -191,6 +198,49 @@ export async function vocear(p: { camaraId?: string | null; altavozId?: string |
     if (p.clave) await registrarGestion(p.clave, "DISUADIO", p.por, { deviceId: p.camaraId || null, detalle: `voceo de ${seg} s${sonaron.length ? ` en ${sonaron.join(", ")}` : ""}${fallaron.length ? ` · no salió en ${fallaron.map((f) => `${f.altavoz} (${f.error})`).join(", ")}` : ""}` });
     console.log(`[disuasion] voceo de ${seg} s por ${p.por || "?"}: salió en ${sonaron.join(", ") || "ninguno"}${fallaron.length ? ` · falló ${fallaron.map((f) => `${f.altavoz}: ${f.error}`).join("; ")}` : ""}`);
     return { ok: sonaron.length > 0, sonaron, fallaron, mensaje: `voceo de ${seg} s`, error: sonaron.length ? undefined : fallaron[0]?.error };
+}
+
+/**
+ * Guardar la regla automática. Al prenderla se deja el mensaje cargado en cada altavoz, porque quien
+ * la ejecuta (el proceso de eventos) sólo ordena reproducir: no sube nada.
+ */
+export async function guardarAuto(a: Partial<Auto>): Promise<{ ok: boolean; error?: string; aviso?: string }> {
+    const c = await leerConfig();
+    const limpio = Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)) as Partial<Auto>;
+    const auto: Auto = { ...c.auto, ...limpio, clase: (["persona", "vehiculo", "todo"] as const).includes(a.clase as any) ? (a.clase as Auto["clase"]) : c.auto.clase,
+        esperaSeg: Math.max(30, Math.min(3600, Math.round(Number(a.esperaSeg ?? c.auto.esperaSeg)) || 120)) };
+    const m = c.mensajes.find((x) => x.id === auto.mensaje) || c.mensajes.find((x) => x.id === c.porDefecto) || c.mensajes[0];
+    if (auto.activo && !m) return { ok: false, error: "Primero subí o grabá un mensaje." };
+    auto.mensaje = m ? m.id : null;
+    let aviso: string | undefined;
+    if (auto.activo && m) {
+        const mp3 = await mp3DeCalidad(m); if (!mp3) return { ok: false, error: "No se pudo preparar el MP3 de ese mensaje." };
+        const fallas: string[] = [];
+        for (const x of await altavoces()) {
+            if (!c.altavoces[x.id]) continue;
+            const t = { ip: x.ip, puerto: x.port && x.port !== 554 ? x.port : 80, usuario: x.username, clave: x.password };
+            if (!(await esTerminal(t))) { fallas.push(`${x.name} (este modelo no reproduce solo)`); continue; }
+            const r = await asegurarEnTerminal(t, { nombre: `oa-${m.id.replace(/[^a-z0-9]/gi, "")}.mp3`, mp3 });
+            if (!r.ok) fallas.push(`${x.name} (${r.error})`);
+        }
+        if (fallas.length) aviso = `No quedó cargado en ${fallas.join(", ")}.`;
+    }
+    c.auto = auto; await guardarConfig(c);
+    return { ok: true, aviso };
+}
+
+/** Parar lo que suene: en un altavoz, o en los que cubren una cámara. */
+export async function parar(p: { camaraId?: string | null; altavozId?: string | null; por: string | null }): Promise<{ ok: boolean; error?: string; parados: string[] }> {
+    const lista = p.altavozId ? (await altavoces()).filter((a) => a.id === p.altavozId) : await altavocesDeCamara(p.camaraId);
+    if (!lista.length) return { ok: false, error: "Ningún altavoz para parar.", parados: [] };
+    const parados: string[] = [];
+    for (const a of lista) {
+        const previo = sonando.get(a.id); if (previo) previo.cortar = true;
+        const t = { ip: a.ip, puerto: a.port && a.port !== 554 ? a.port : 80, usuario: a.username, clave: a.password };
+        if (await esTerminal(t)) { const r = await pararTerminal(t); if (r.ok) parados.push(a.name); } else if (previo) parados.push(a.name);
+    }
+    console.log(`[disuasion] parar por ${p.por || "?"}: ${parados.join(", ") || "ninguno"}`);
+    return { ok: parados.length > 0, parados, error: parados.length ? undefined : "El altavoz no contestó." };
 }
 
 /** El volumen de un altavoz (0 a 10), si el equipo lo deja manejar. */

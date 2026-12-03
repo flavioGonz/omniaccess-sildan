@@ -66,13 +66,9 @@ async function programas(a: Terminal): Promise<{ id: string | number; name: stri
     return j && j.code === 200 ? (j.data?.files || j.data?.program || []) : null;   // medido el 3/12: la lista viene en `files`
 }
 
-const cortes = new Map<string, ReturnType<typeof setTimeout>>();
-/**
- * Hace sonar un mensaje: si el altavoz todavía no lo tiene, se lo sube (una sola vez); después le
- * ordena reproducirlo y, pasada su duración, pararlo (por si el equipo lo repite).
- */
-export async function sonarEnTerminal(a: Terminal, m: { nombre: string; mp3: Buffer; seg: number; /** Se borra del altavoz al terminar (el voceo: no es un mensaje para guardar). */ efimero?: boolean }): Promise<{ ok: boolean; error?: string }> {
-    if (m.mp3.length > 5 * 1024 * 1024) return { ok: false, error: "el mensaje pesa más de los 5 MB que acepta el altavoz" };
+type Programa = { id: string | number; name: string; playStatus?: string };
+/** Deja el mensaje guardado en el altavoz (lo sube si no está) y devuelve su entrada. No hace ruido. */
+export async function asegurarEnTerminal(a: Terminal, m: { nombre: string; mp3: Buffer }): Promise<{ ok: true; p: Programa; lista: Programa[] } | { ok: false; error: string }> {
     let lista = await programas(a);
     if (!lista) return { ok: false, error: "no se pudo leer la lista de mensajes del altavoz (¿usuario o clave?)" };
     let p = lista.find((x) => x.name === m.nombre);
@@ -83,6 +79,29 @@ export async function sonarEnTerminal(a: Terminal, m: { nombre: string; mp3: Buf
         lista = await programas(a); p = (lista || []).find((x) => x.name === m.nombre);
         if (!p) return { ok: false, error: "el mensaje se subió pero el altavoz no lo lista" };
     }
+    return { ok: true, p, lista: lista || [] };
+}
+
+/** Parar lo que esté sonando en el altavoz. Devuelve cuántos mensajes paró. */
+export async function pararTerminal(a: Terminal): Promise<{ ok: boolean; parados: number; error?: string }> {
+    const lista = await programas(a);
+    if (!lista) return { ok: false, parados: 0, error: "el altavoz no contesta" };
+    const k = base(a); const previo = cortes.get(k); if (previo) { clearTimeout(previo); cortes.delete(k); }
+    let n = 0;
+    for (const x of lista) if (x.playStatus && x.playStatus !== "0") { await pedir(a, "/program/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: x.id }) }); n++; }
+    return { ok: true, parados: n };
+}
+
+const cortes = new Map<string, ReturnType<typeof setTimeout>>();
+/**
+ * Hace sonar un mensaje: si el altavoz todavía no lo tiene, se lo sube (una sola vez); después le
+ * ordena reproducirlo y, pasada su duración, pararlo (por si el equipo lo repite).
+ */
+export async function sonarEnTerminal(a: Terminal, m: { nombre: string; mp3: Buffer; seg: number; /** Se borra del altavoz al terminar (el voceo: no es un mensaje para guardar). */ efimero?: boolean }): Promise<{ ok: boolean; error?: string }> {
+    if (m.mp3.length > 5 * 1024 * 1024) return { ok: false, error: "el mensaje pesa más de los 5 MB que acepta el altavoz" };
+    const puesto = await asegurarEnTerminal(a, m);
+    if (!puesto.ok) return { ok: false, error: puesto.error };
+    const lista = puesto.lista, p = puesto.p;
     const k = base(a);
     const previo = cortes.get(k); if (previo) { clearTimeout(previo); cortes.delete(k); }
     // Si estaba sonando otra cosa, se la para: lo que suena es lo último que se pidió.

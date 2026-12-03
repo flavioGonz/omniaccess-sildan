@@ -18,6 +18,7 @@ const crypto = require("crypto");
 const { PrismaClient } = require("@prisma/client");
 // Claves de los equipos cifradas en la base: se leen descifradas (lib-cifrado-datos, punto 5).
 const prisma = require("./lib-cifrado-datos").enPrisma(new PrismaClient());
+const { disuadirSolo } = require("./lib-disuasion-auto");
 const { captureForDevice, captureViaNvr, captureViaGo2rtc, captureViaRegistro, guardarFotoDe, guardarFichaEvento, capturarEntorno } = require("./lib-intrusion-capture");
 const retencion = require("./lib-retencion-intrusion");
 
@@ -225,6 +226,8 @@ async function onEvent(nvr, code, gtype, idx, data) {
         // Si ninguna de las dos llega al grabador, la foto sale de su grabación por el canal de registro.
         // Antes de cada intento se mira si ya llegó la foto que manda el propio grabador (recibirFoto):
         // esa es la del instante del evento y no se pisa con una sacada después.
+        // Disuasión automática: con el sitio armado y la regla prendida, el altavoz de esa cámara suena solo.
+        if (camId && arm.armado) disuadirSolo(prisma, { camId, clase, detId: det.id }).then((t) => { if (t) console.log(`[dahua-events] disuasión del evento de ch=${ch}: ${t}`); }).catch(() => { });
         // El entorno: un cuadro de cada cámara vecina (visual track) en este mismo instante, sin esperar a la foto.
         if (camId) capturarEntorno(det.id, det.timestamp, camId).then((n) => { if (n) console.log(`[dahua-events] entorno del evento de ch=${ch}: ${n} cámara(s) vecina(s)`); }).catch(() => { });
         recientes.push({ id: det.id, nvrId: nvr.id, ch, gtype, t: Date.now() }); if (recientes.length > 200) recientes.shift();
