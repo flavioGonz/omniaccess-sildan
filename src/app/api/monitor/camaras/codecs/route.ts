@@ -30,7 +30,7 @@ let enCurso: Promise<Record<string, any>> | null = null;
  *   debil → llega, pero muy poco (menos de KBPS_DEBIL): video igual, avisado
  *   ok    → normal
  */
-const KBPS_DEBIL = 400;
+const KBPS_DEBIL = 120; // los subflujos de los canales con mal enlace quedaron en 256–512 kbps (3/12): eso no es señal débil
 const VENTANA_MIN_MS = 4000;
 let muestra: { t: number; bytes: Record<string, number> } | null = null;
 let senalPrev: Record<string, { estado: "ok" | "debil" | "sin"; kbps: number }> = {};
@@ -58,7 +58,9 @@ async function leer(): Promise<Record<string, any>> {
             const prods: any[] = (s?.producers || []).filter((p: any) => p?.medias?.length);
             // Precargado (preload, sólo el subflujo) pero sin video: go2rtc lo reintenta y la cámara no contesta.
             // El _hd no se precarga: sin consumidores está quieto, no caído.
-            if (!prods.length) { if (!id.endsWith("_hd") && (s?.producers || []).some((p: any) => /127\.0\.0\.1:855[67]/.test(String(p?.url || "")))) sinVideo.add(id); continue; }
+            // Sólo el puente (8556) se precarga. Por P2P (8557) el flujo se abre al mirarlo: quieto no es
+            // «sin video» (3/12: la pared marcaba las 40 cámaras como «no envía video» y no abría ninguna).
+            if (!prods.length) { if (!id.endsWith("_hd") && (s?.producers || []).some((p: any) => /127\.0\.0\.1:8556/.test(String(p?.url || "")))) sinVideo.add(id); continue; }
             // El códec de ORIGEN está en el productor que no es la conversión (`ffmpeg:`).
             const fuente = prods.find((p) => !String(p.url || "").startsWith("ffmpeg:")) || prods[0];
             const medias: string[] = (fuente?.medias || []).filter((m: any) => /video/i.test(String(m)));

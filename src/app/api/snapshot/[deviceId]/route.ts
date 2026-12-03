@@ -194,6 +194,10 @@ async function tieneVideo(deviceId: string): Promise<boolean> {
         const j: any = await r.json();
         const ps: any[] = j?.producers || [];
         if (!ps.length) return true; // sin productor abierto todavía: que lo intente go2rtc
+        // Por P2P el vivo ya no queda abierto de antemano (2/12: eran 33 Mbps constantes de la subida del
+        // sitio): un flujo quieto no es una cámara caída, se abre al pedirlo y da el cuadro en ~0,5 s.
+        // Sin esto, toda la pared decía «Sin foto del canal» (3/12).
+        if (ps.some((p) => /127\.0\.0\.1:8557\//.test(String(p?.url || "")))) return true;
         return ps.some((p) => (p?.receivers || []).length > 0 || (p?.medias || []).length > 0);
     } catch { return true; }
 }
