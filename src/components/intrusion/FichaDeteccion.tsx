@@ -233,10 +233,15 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
             .then((j) => { if (vivo && j && j.channel != null) setCanalClip({ ch: Number(j.channel), nvr: j.nvr ? String(j.nvr) : null }); }).catch(() => { });
         return () => { vivo = false; };
     }, [camId, cur.ch, cam?.ch, cam?.nvrId]);
+    /*
+     * Las otras detecciones de ESTA cámara, para pasar con las flechas. En la alerta que salta sola
+     * van sólo las que siguen sin resolver: antes iban las últimas 60 del historial, resueltas y
+     * falsas incluidas, y el «1 / 60» al lado de «9 en esta cámara» parecía mezclar alertas (3/12).
+     */
     const [sibs, setSibs] = useState<DetHistItem[]>([]);
     useEffect(() => { setCur(det); }, [det]);
     const soloVer = !!hallazgo;
-    useEffect(() => { if (!det.deviceId || soloVer) { setSibs([]); return; } getDetectionHistory({ deviceId: det.deviceId, pageSize: 60 }).then((r) => setSibs(r.items)).catch(() => setSibs([])); }, [det.deviceId, soloVer]);
+    useEffect(() => { if (!det.deviceId || soloVer) { setSibs([]); return; } getDetectionHistory({ deviceId: det.deviceId, pageSize: 60, ack: hasAlarm ? "pending" : "all" }).then((r) => setSibs(r.items)).catch(() => setSibs([])); }, [det.deviceId, soloVer, hasAlarm]);
     useEffect(() => { setFoto("captura"); setProporcion(AR_VENTANA); setModo("foto"); setClipGrab(false); }, [cur.id]);
     useEffect(() => {
         if (modo !== "vivo" || !vivoId) return;
@@ -520,7 +525,8 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                         {extraArriba}
-                        {idx >= 0 && sibs.length > 1 && <span className="text-[11.5px] font-semibold text-white/60 tabular-nums visor-sombra-texto">{idx + 1} / {sibs.length}</span>}
+                        {idx >= 0 && sibs.length > 1 && <span className="text-[11.5px] font-semibold text-white/60 tabular-nums visor-sombra-texto"
+                            title={hasAlarm ? `Detección ${idx + 1} de las ${sibs.length} sin resolver de esta cámara (flechas ← →)` : `Detección ${idx + 1} de las últimas ${sibs.length} de esta cámara, resueltas incluidas (flechas ← →)`}>{idx + 1} / {sibs.length}</span>}
                         <button type="button" onClick={onClose} title="Cerrar  ( Esc )" aria-label="Cerrar"
                             className="visor-vidrio w-9 h-9 rounded-full text-white/85 hover:text-white flex items-center justify-center"><X size={16} /></button>
                     </div>
