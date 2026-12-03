@@ -62,7 +62,13 @@ export async function guardarVentanaFicha(v: VentanaFicha): Promise<VentanaFicha
     return ventanaFicha;
 }
 const CLAVE_CLIP = "ficha-deteccion:clip";
-const clipsHechos = new Map<string, string>();
+/*
+ * Los clips ya pedidos, para no pedirlos dos veces al volver a un evento. Se recuerdan pocos minutos:
+ * el archivo vive unos diez en el servidor, y con la pestaña abierta un rato se volvía a un evento y
+ * el video daba 404 (3/12). Vencido, se pide de nuevo.
+ */
+const CLIP_RECUERDO_MS = 4 * 60_000;
+const clipsHechos = new Map<string, { url: string; al: number }>();
 
 export type EstadoClip = { estado: "nada" | "cargando" | "listo" | "sin"; url?: string; motivo?: string };
 
@@ -92,7 +98,7 @@ export function useClipEvento({ id, deviceId, instante, nvrId, ch, activo = true
         // La clave lleva la ventana: si se cambió en Ajustes, no se reusa el corte viejo.
         const clave = `${id}:${ms}:${ventana.antes}:${ventana.despues}`;
         const hecho = clipsHechos.get(clave);
-        if (hecho) { setClip({ estado: "listo", url: hecho }); return; }
+        if (hecho && Date.now() - hecho.al < CLIP_RECUERDO_MS) { setClip({ estado: "listo", url: hecho.url }); return; }
         let vigente = true;
         const t = setTimeout(async () => {
             setClip({ estado: "cargando" });
@@ -102,7 +108,7 @@ export function useClipEvento({ id, deviceId, instante, nvrId, ch, activo = true
                     body: JSON.stringify({ deviceId, instante: ms, antes: ventana.antes, despues: ventana.despues, para: "alerta", nvrId: nvrId ?? null, ch: ch ?? null }),
                 });
                 const j = await r.json().catch(() => ({}));
-                if (j?.ok && j.url) clipsHechos.set(clave, j.url);
+                if (j?.ok && j.url) clipsHechos.set(clave, { url: j.url, al: Date.now() });
                 if (vigente) setClip(j?.ok && j.url ? { estado: "listo", url: j.url } : { estado: "sin", motivo: j?.motivo || `el servidor respondió ${r.status}` });
             } catch { if (vigente) setClip({ estado: "sin", motivo: "no se pudo pedir" }); }
         }, CLIP_ESPERA_MS);
