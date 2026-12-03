@@ -600,6 +600,8 @@ function sinSeiInicial(b) {
     return b;
 }
 
+/** Canales cuyo subflujo no trae video: «grabador/canal» → hasta cuándo ir directo por el principal. */
+const subSinVideo = new Map();
 const vivos = new Set();
 /**
  * El VIVO de un canal por el canal que abrió el grabador (1/12). El equipo, además de la conexión
@@ -738,7 +740,7 @@ http.createServer((q, r) => {
     // cuenta todo lo que tiene abierto con los equipos; «vivos», los videos que alguien está mirando.
     if (q.method === "GET" && q.url === "/estado") {
         const m = process.memoryUsage(), mb = (n) => Math.round(n / 1048576);
-        return fin(200, { ...estado(), proceso: { arribaMin: Math.round(process.uptime() / 60), memoriaMB: { total: mb(m.rss), js: mb(m.heapUsed), bufferes: mb(m.external + (m.arrayBuffers || 0)) }, vivos: vivos.size, conexiones: [...abiertas.values()].reduce((a, b) => a + b, 0) } });
+        return fin(200, { ...estado(), proceso: { arribaMin: Math.round(process.uptime() / 60), memoriaMB: { total: mb(m.rss), js: mb(m.heapUsed), bufferes: mb(m.external + (m.arrayBuffers || 0)) }, vivos: vivos.size, porElPrincipal: [...subSinVideo].filter(([, h]) => h > Date.now()).map(([k]) => Number(k.split("/")[1])).sort((a, b) => a - b), conexiones: [...abiertas.values()].reduce((a, b) => a + b, 0) } });
     }
     if (q.method === "GET" && q.url === "/avisos") return fin(200, avisos);
     /*
@@ -775,14 +777,29 @@ http.createServer((q, r) => {
          * lo da por conectado y por el secundario no manda un solo cuadro). A los 4 s sin video se pide
          * el principal por la misma respuesta: pesa más, pero el operador ve la cámara en vez de un 500.
          */
+        /*
+         * Y se RECUERDA (3/12, a la noche: en dos horas el canal 4 pasó 73 veces por el respaldo y el
+         * 11, 60: cada foto y cada vivo de esas cámaras esperaba 4 s para enterarse de lo mismo). Un
+         * canal que tuvo que ir por el principal va directo por el principal durante 10 minutos; pasado
+         * eso se le vuelve a probar el subflujo, por si volvió.
+         */
         let respaldo = false;
-        if (Number(mv[3]) === 1 && !crudo) setTimeout(() => {
+        const claveSub = `${c.deviceId}/${mv[2]}`, pedidoSub = Number(mv[3]) === 1 && !crudo;
+        const directoAlPrincipal = pedidoSub && (subSinVideo.get(claveSub) || 0) > Date.now();
+        if (pedidoSub && !directoAlPrincipal) setTimeout(() => {
             if (arranco || cerrado || cabeza) return;
             respaldo = true;
             const viejo = v; v = null; if (viejo) viejo.cortar();
-            abrirVivo(c, Number(mv[2]), 0, partir, null).then((x) => { v = x; if (cerrado) x.cortar(); else { x.alCerrarse(cerrar); dice(`${c.nombre}: el canal ${mv[2]} no manda video por el subflujo, va el principal`); } }).catch(() => { });
+            abrirVivo(c, Number(mv[2]), 0, partir, null).then((x) => {
+                v = x; if (cerrado) { x.cortar(); return; }
+                x.alCerrarse(cerrar);
+                if (!subSinVideo.has(claveSub)) dice(`${c.nombre}: el canal ${mv[2]} no manda video por el subflujo, va el principal (se recuerda 10 min)`);
+                subSinVideo.set(claveSub, Date.now() + 10 * 60_000);
+            }).catch(() => { });
         }, 4000).unref();
-        abrirVivo(c, Number(mv[2]), Number(mv[3]), crudo ? (d) => { arranco = true; mandar(d); } : partir, extra ? decodeURIComponent(extra) : null).then((x) => { if (respaldo) x.cortar(); else { v = x; if (cerrado) x.cortar(); else x.alCerrarse(cerrar); } setTimeout(() => { if (!arranco) { if (!cabeza) fin(504, { error: "el canal no mandó video" }); cerrar(); } }, 12_000).unref(); })
+        // Si el subflujo sí trajo video, se olvida la marca.
+        if (pedidoSub && !directoAlPrincipal && subSinVideo.has(claveSub)) setTimeout(() => { if (arranco && !respaldo) { subSinVideo.delete(claveSub); dice(`${c.nombre}: el canal ${mv[2]} volvió a mandar video por el subflujo`); } }, 3900).unref();
+        abrirVivo(c, Number(mv[2]), directoAlPrincipal ? 0 : Number(mv[3]), crudo ? (d) => { arranco = true; mandar(d); } : partir, extra ? decodeURIComponent(extra) : null).then((x) => { if (respaldo) x.cortar(); else { v = x; if (cerrado) x.cortar(); else x.alCerrarse(cerrar); } setTimeout(() => { if (!arranco) { if (!cabeza) fin(504, { error: "el canal no mandó video" }); cerrar(); } }, 12_000).unref(); })
             .catch((e) => {
                 if (!cabeza) fin(503, { error: e.message }); cerrado = true;
                 /*
