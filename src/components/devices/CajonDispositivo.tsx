@@ -380,7 +380,9 @@ function TipoDeCamara({ tipo, original, caps, leyendo, modoLpr, modoIntr, onCamb
 
 /* ── El cajón ─────────────────────────────────────────────────────────────────── */
 
-export function CajonDispositivo({ device, groups = [], onSuccess, open, onOpenChange, alCalibrar, alCalibrarImagen, alCalibrarLectura, alImportar, alAgregarCentral, alAgregarPortero, alAgregarAltavoz }: {
+export function CajonDispositivo({ device, groups = [], onSuccess, open, onOpenChange, alCalibrar, alCalibrarImagen, alCalibrarLectura, alImportar, alAgregarCentral, alAgregarPortero, alAgregarAltavoz, sinMatriculas }: {
+    /** La instalación no tiene Matrículas prendida: en el alta no se ofrecen las cámaras LPR. */
+    sinMatriculas?: boolean;
     /** Con equipo: ficha de edición. Sin equipo: alta por pasos. */
     device?: any | null;
     groups?: any[];
@@ -1223,7 +1225,7 @@ export function CajonDispositivo({ device, groups = [], onSuccess, open, onOpenC
                     <PasoAnimado clave={clave} hacia={hacia}>
                         {clave === "tipo" && (
                             <div className="px-6 py-6 grid gap-3">
-                                {OPCIONES_ALTA.map((t) => (
+                                {OPCIONES_ALTA.filter((t) => !sinMatriculas || t.valor !== "LPR_CAMERA").map((t) => (
                                     <button key={t.id} type="button" onClick={() => { set("deviceType", t.valor); if (t.modo) { setModoLpr(t.modo); setAbre(false); } setOpcionAlta(t.id); setHacia(1); setPaso(1); setCanales(null); setDonde(null); }}
                                         className={cn("group text-left rounded-2xl border p-4 flex gap-4 transition-colors",
                                             opcionAlta === t.id ? "border-[var(--accion)] bg-[color-mix(in_oklab,var(--accion)_6%,transparent)]" : "border-border bg-card/40 hover:bg-accent/50")}>

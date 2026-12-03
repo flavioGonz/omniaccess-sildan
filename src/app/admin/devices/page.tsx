@@ -710,7 +710,7 @@ export default function DevicesPage() {
                         <TimerReset size={17} className="text-emerald-500" />
                     </button>
                                     <span className="w-px h-7 bg-border mx-1" />
-                    <Button onClick={() => setAlta(modules.MODULE_LPR ? "lpr" : "otro")} data-tooltip-id="tt-grab" data-tooltip-content="Alta guiada: primero elegís qué equipo es (cámara LPR, cámara de intrusión o NVR) y después sólo se piden los datos de ese tipo."
+                    <Button onClick={() => setAlta("lpr")} data-tooltip-id="tt-grab" data-tooltip-content="Alta guiada: primero elegís qué equipo es (cámara LPR, cámara de intrusión o NVR) y después sólo se piden los datos de ese tipo."
                     className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold h-10 px-5 rounded-xl transition-all active:scale-95 text-sm gap-2 shrink-0 shadow-lg shadow-indigo-600/20">
                     <Plus size={16} /> Agregar
                 </Button>
@@ -1220,7 +1220,8 @@ export default function DevicesPage() {
             {calibrar && <Calibrador device={calibrar.d} modulo={calibrar.m} onClose={() => { setCalibrar(null); loadData(); }} />}
 
             {/* Altas desde el botón «Agregar» */}
-            <CajonDispositivo groups={groups} open={alta === "lpr"} onOpenChange={(v) => !v && setAlta(null)} onSuccess={() => { loadData(); cargarGrab(); }}
+            {/* «Agregar» abre SIEMPRE este cajón (3/12: con Matrículas apagada abría el modal viejo). */}
+            <CajonDispositivo sinMatriculas={!modules.MODULE_LPR} groups={groups} open={alta === "lpr"} onOpenChange={(v) => !v && setAlta(null)} onSuccess={() => { loadData(); cargarGrab(); }}
                 alCalibrar={(d) => setCalibIntr(d)} alImportar={(d) => setImportandoDe(d)} alAgregarCentral={recepcionOn ? () => { setAlta(null); setCentral(""); } : undefined}
                 alAgregarPortero={() => { setAlta(null); setPortero("nuevo"); }}
                 alAgregarAltavoz={() => { setAlta(null); setAltavoz("nuevo"); }} />
