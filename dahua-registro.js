@@ -719,7 +719,12 @@ http.createServer((q, r) => {
     const fin = (c, o) => { if (r.headersSent || r.writableEnded || r.destroyed) return; r.writeHead(c, { "Content-Type": "application/json" }); r.end(JSON.stringify(o)); };
     const de = String(q.socket.remoteAddress || "");
     if (!(de === "127.0.0.1" || de === "::1" || de === "::ffff:127.0.0.1")) return fin(403, {});
-    if (q.method === "GET" && q.url === "/estado") return fin(200, estado());
+    // Con la memoria del proceso (3/12): para ver de un vistazo si crece, sin ir a pm2. «conexiones»
+    // cuenta todo lo que tiene abierto con los equipos; «vivos», los videos que alguien está mirando.
+    if (q.method === "GET" && q.url === "/estado") {
+        const m = process.memoryUsage(), mb = (n) => Math.round(n / 1048576);
+        return fin(200, { ...estado(), proceso: { arribaMin: Math.round(process.uptime() / 60), memoriaMB: { total: mb(m.rss), js: mb(m.heapUsed), bufferes: mb(m.external + (m.arrayBuffers || 0)) }, vivos: vivos.size, conexiones: [...abiertas.values()].reduce((a, b) => a + b, 0) } });
+    }
     if (q.method === "GET" && q.url === "/avisos") return fin(200, avisos);
     /*
      * El vivo de un canal: GET /vivo/<grabador>/<canal>/<0|1>[?dhav=1]. Sale el video tal cual lo manda
