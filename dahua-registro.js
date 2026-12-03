@@ -793,8 +793,13 @@ http.createServer((q, r) => {
             abrirVivo(c, Number(mv[2]), 0, partir, null).then((x) => {
                 v = x; if (cerrado) { x.cortar(); return; }
                 x.alCerrarse(cerrar);
-                if (!subSinVideo.has(claveSub)) dice(`${c.nombre}: el canal ${mv[2]} no manda video por el subflujo, va el principal (se recuerda 10 min)`);
-                subSinVideo.set(claveSub, Date.now() + 10 * 60_000);
+                // Se recuerda sólo si el principal SÍ trajo video: una cámara que no manda nada por ninguno
+                // de los dos no es «sin subflujo», es una cámara caída, y hay que seguir probándole los dos.
+                setTimeout(() => {
+                    if (!arranco) return;
+                    if (!subSinVideo.has(claveSub)) dice(`${c.nombre}: el canal ${mv[2]} no manda video por el subflujo, va el principal (se recuerda 10 min)`);
+                    subSinVideo.set(claveSub, Date.now() + 10 * 60_000);
+                }, 6000).unref();
             }).catch(() => { });
         }, 4000).unref();
         // Si el subflujo sí trajo video, se olvida la marca.
