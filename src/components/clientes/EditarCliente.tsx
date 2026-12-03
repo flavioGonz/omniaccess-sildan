@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
     Building2, Phone, ScrollText, Plus, Trash2, HardDrive, Check, MapPin, Search, Navigation, UserRound, BadgeCheck,
-    ArrowUp, ArrowDown, FolderTree, Cctv, Palette, ExternalLink, LocateFixed, X, Siren, Clock, PhoneCall, ShieldAlert, MessageCircle,
+    ArrowUp, ArrowDown, FolderTree, Cctv, Palette, ExternalLink, LocateFixed, X, Siren, Clock, PhoneCall, ShieldAlert, MessageCircle, Archive,
 } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { cn } from "@/lib/utils";
@@ -64,6 +64,7 @@ export function EditarCliente({ inicial, asignables, nombres, alCerrar, alGuarda
         contactos: (inicial.contactos || []).map((k) => ({ ...k })), grabadores: [...(inicial.grabadores || [])], areas: [...(inicial.areas || [])],
         geo: inicial.geo ? { ...inicial.geo } : null as { lat: number; lng: number } | null,
         avisos: (inicial.avisos || []).join("\n"),
+        retencionDias: inicial.retencionDias ? String(inicial.retencionDias) : "",
     }));
     // Horario de armado: sólo de un cliente ya guardado. null = todavía no se sabe.
     const [horarioPropio, setHorarioPropio] = useState<boolean | null>(null);
@@ -127,7 +128,7 @@ export function EditarCliente({ inicial, asignables, nombres, alCerrar, alGuarda
         if (!f.nombre.trim()) { setError("El cliente necesita un nombre."); return; }
         setGuardando(true); setError(null);
         try {
-            const r = await fetch("/api/clientes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...f, avisos: f.avisos.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean), id: inicial.id }) });
+            const r = await fetch("/api/clientes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...f, retencionDias: Number(f.retencionDias) || 0, avisos: f.avisos.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean), id: inicial.id }) });
             const j = await r.json().catch(() => null);
             if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
             alGuardado(j.cliente);
@@ -296,6 +297,13 @@ export function EditarCliente({ inicial, asignables, nombres, alCerrar, alGuarda
                 <CajonSeccion titulo="Avisos de este cliente" icono={MessageCircle} ayuda="A quién de WhatsApp le llegan los eventos de ESTE cliente, además de los destinatarios generales. Un destino por renglón: un número con código de país (598…) o el identificador de un grupo (…@g.us).">
                     <Textarea value={f.avisos} rows={3} placeholder={"59899123456\n120363000000000000@g.us"} onChange={(e) => poner({ avisos: e.target.value })} />
                     <p className="mt-1.5 text-[11.5px] text-muted-foreground">Vacío: los eventos de este cliente van sólo a los destinatarios generales.</p>
+                </CajonSeccion>
+
+                <CajonSeccion titulo="Cuánto se guardan sus fotos" icono={Archive} ayuda="Las fotos de los eventos de este cliente se borran pasados estos días (el evento queda, sin foto). Sirve para guardar MENOS que el general; para guardar más, subí el general en Ajustes → Almacenamiento.">
+                    <div className="flex items-center gap-2">
+                        <Input type="number" min={0} max={730} value={f.retencionDias} placeholder="General" className="w-28" onChange={(e) => poner({ retencionDias: e.target.value })} />
+                        <span className="text-[12.5px] text-muted-foreground">días · vacío = lo que diga el general</span>
+                    </div>
                 </CajonSeccion>
 
                 <CajonSeccion titulo="Horario de armado" icono={Clock} ayuda="Con horario propio, este cliente se arma y desarma por su cuenta: el horario general y el armado a mano del sitio no lo tocan.">

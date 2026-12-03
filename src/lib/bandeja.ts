@@ -26,7 +26,7 @@ import { getChannelMap } from "@/lib/nvr-resolve";
 export type ContactoCliente = { nombre: string; telefono: string; rol: string };
 export type FichaCliente = { nombre: string; direccion: string; telefono: string; directivas: string; contactos: ContactoCliente[]; /** Dónde queda, para verlo en el mapa y mandar a alguien. */ geo?: { lat: number; lng: number } | null };
 /** `avisos`: a quién de WhatsApp (número o grupo) le llegan los eventos de ESTE cliente, además de a los destinatarios generales. */
-export type ClienteGuardado = FichaCliente & { id: string; color: string; grabadores: string[]; areas: string[]; creado: string; avisos: string[] };
+export type ClienteGuardado = FichaCliente & { id: string; color: string; grabadores: string[]; areas: string[]; creado: string; avisos: string[]; /** Días que se guardan las fotos de ESTE cliente, si son menos que el general (0 = el general). */ retencionDias: number };
 /** Un destino de WhatsApp tal como se escribe: un número con código de país, o el identificador de un grupo. */
 export function limpiarAvisos(v: any): string[] {
     const out: string[] = [];
@@ -65,7 +65,7 @@ export function limpiarFicha(f: any): FichaCliente {
 }
 export function limpiarCliente(c: any, id: string, creado: string): ClienteGuardado {
     const color = (COLORES_CLIENTE as readonly string[]).includes(c?.color) ? c.color : COLORES_CLIENTE[0];
-    return { ...limpiarFicha(c), id, color, grabadores: ids(c?.grabadores), areas: ids(c?.areas), creado, avisos: limpiarAvisos(c?.avisos) };
+    return { ...limpiarFicha(c), id, color, grabadores: ids(c?.grabadores), areas: ids(c?.areas), creado, avisos: limpiarAvisos(c?.avisos), retencionDias: Math.max(0, Math.min(730, Math.round(Number(c?.retencionDias) || 0))) };
 }
 
 export async function leerClientes(): Promise<ClienteGuardado[]> {

@@ -44,7 +44,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { sileo as toast } from "sileo";
-import { HardDrive, Cloud, RefreshCcw, Save, Info } from "lucide-react";
+import { HardDrive, Cloud, RefreshCcw, Save, Info, ShieldAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { MODULE_DEFINITIONS, type ModuleInfo } from "@/lib/module-definitions";
@@ -53,6 +53,7 @@ import {
     getSetting, updateSetting, testS3Connection,
     getBucketLifecycle, updateBucketLifecycle, getBucketStats, estadoCapturasLocales,
 } from "@/app/actions/settings";
+import { leerAlmacenIntrusion, guardarAlmacenIntrusion, type AlmacenIntrusion } from "@/app/actions/almacen-intrusion";
 
 /** Bytes en algo que se lee. `tabular-nums` en quien lo muestre, para que no baile. */
 function tamaño(bytes: number): string {
@@ -64,6 +65,52 @@ function tamaño(bytes: number): string {
 
 /** Un conteo con separador de miles. NO `fecha()`, que es lo que estaba. */
 const cuenta = (n: number) => n.toLocaleString("es-UY");
+
+/* ── El almacén de los eventos de intrusión (3/12) ─────────────────────────────── */
+function LugarIntrusion() {
+    const [a, setA] = useState<AlmacenIntrusion | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const [dias, setDias] = useState(0), [tope, setTope] = useState(0);
+    const [guardando, setGuardando] = useState(false);
+    const leer = useCallback(() => {
+        leerAlmacenIntrusion().then((r) => { if ("error" in r) setError(r.error); else { setA(r); setDias(r.dias); setTope(r.topeGb); setError(null); } }).catch((e) => setError(e?.message || "No se pudo leer"));
+    }, []);
+    useEffect(() => { leer(); }, [leer]);
+    const guardar = async () => {
+        setGuardando(true);
+        try {
+            const r = await guardarAlmacenIntrusion(dias, tope);
+            if (r.ok) { toast.success({ title: "Retención de intrusión aplicada" }); leer(); } else toast.error({ title: r.error || "No se pudo guardar" });
+        } catch (e: any) { toast.error({ title: e?.message || "No se pudo guardar" }); } finally { setGuardando(false); }
+    };
+    const porDia = a?.porDia ?? null;
+    const alcanza = porDia ? Math.floor((tope * 1e9) / porDia) : null;
+    return (
+        <Lugar
+            icono={ShieldAlert}
+            nombre={`Eventos de intrusión · ${a?.bucket || "intrusion"}`}
+            donde="Foto, ficha y entorno de cada evento"
+            archivos={a?.archivos || 0}
+            bytes={a?.bytes || 0}
+            cargando={!a && !error}
+            problema={error || undefined}
+            nota={porDia ? `Entran unos ${tamaño(porDia)} por día. Con este tope alcanzan para ${alcanza} días${alcanza != null && alcanza < dias ? `: el tope borra antes que los ${dias} días` : ""}. Cada cliente puede guardar menos desde su ficha (Intrusión → Clientes).` : undefined}
+            retencion={
+                <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-[11px] text-muted-foreground">Guardar</span>
+                    <Input type="number" min={7} max={730} value={dias} onChange={(e) => setDias(parseInt(e.target.value) || 0)} className="h-8 w-20 text-center text-[13px] font-semibold tabular-nums" />
+                    <span className="text-[11px] text-muted-foreground">días, hasta</span>
+                    <Input type="number" min={1} max={500} value={tope} onChange={(e) => setTope(parseInt(e.target.value) || 0)} className="h-8 w-20 text-center text-[13px] font-semibold tabular-nums" />
+                    <span className="text-[11px] text-muted-foreground">GB</span>
+                    <button type="button" onClick={guardar} disabled={!a || guardando}
+                        className="ml-auto rounded-[var(--radius-sm)] bg-[var(--accion)] px-3.5 py-1.5 text-[12px] font-semibold text-[var(--accion-texto)] transition-colors hover:bg-[var(--accion-sobre)] disabled:opacity-50">
+                        {guardando ? "Guardando…" : "Aplicar"}
+                    </button>
+                </div>
+            }
+        />
+    );
+}
 
 /* ── Un lugar donde hay capturas ────────────────────────────────────────────────── */
 function Lugar({ icono: Icono, nombre, donde, archivos, bytes, cargando, nota, retencion, problema }: {
@@ -224,12 +271,13 @@ export default function AlmacenamientoSection() {
                     Dónde viven las capturas
                 </h2>
                 <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
-                    Las fotos de matrículas y rostros se guardan en dos lugares distintos, y cada uno
-                    se limpia por su cuenta. Acá están los dos, con lo que ocupan ahora.
+                    Cada tipo de captura se guarda en su lugar y se limpia por su cuenta. Acá están,
+                    con lo que ocupan ahora y lo que los limpia.
                 </p>
             </header>
 
             <section className="space-y-3">
+                <LugarIntrusion />
                 {modulo ? (
                     <Lugar
                         icono={Cloud}
@@ -261,14 +309,7 @@ export default function AlmacenamientoSection() {
                             </div>
                         }
                     />
-                ) : (
-                    <div className="rounded-[var(--radius)] border border-border bg-card p-4">
-                        <div className="text-[13px] font-semibold text-foreground">No hay ningún modo puesto</div>
-                        <p className="mt-1 max-w-xl text-[11px] leading-[1.45] text-muted-foreground">
-                            El bucket que se muestra acá es el del modo activo. Elegí uno en Modos.
-                        </p>
-                    </div>
-                )}
+                ) : null /* Sin matrículas ni rostros prendidos no hay bucket de capturas que mostrar: queda el de intrusión. */}
 
                 <Lugar
                     icono={HardDrive}
