@@ -343,7 +343,7 @@ export default function BandejaDeEventos() {
                             {/* ── El escenario: se decide mirando ── */}
                             <main className="min-h-0 hidden lg:flex flex-col">
                                 {caso ? (
-                                    <Escenario key={caso.clave} c={caso} via={(caso.deviceId && datos?.vias?.[caso.deviceId]) || null} modo={modo} setModo={setModo} cliente={clientePorId.get(caso.cliente) || null} ocupado={ocupado} ahora={ahora}
+                                    <Escenario key={caso.clave} c={caso} eventos={eventos} via={(caso.deviceId && datos?.vias?.[caso.deviceId]) || null} modo={modo} setModo={setModo} cliente={clientePorId.get(caso.cliente) || null} ocupado={ocupado} ahora={ahora}
                                         nota={nota} setNota={setNota} aviso={aviso} alCerrarAviso={() => setAviso(null)} alDecidir={(r) => void decidir(caso, r)} alAbrir={abrirFicha} />
                                 ) : (
                                     <div className="flex-1 grid place-items-center">
@@ -438,13 +438,22 @@ function TarjetaCaso({ c, activo, nuevo, cliente, ahora, alElegir, alAbrir }: { 
 }
 
 /** El centro de la pantalla: el evento, el vivo y la grabación en el mismo lugar, y la decisión abajo. */
-function Escenario({ c, via, modo, setModo, cliente, ocupado, ahora, nota, setNota, aviso, alCerrarAviso, alDecidir, alAbrir }: {
-    c: Caso; via: Via | null; modo: Modo; setModo: (m: Modo) => void; cliente: ClienteBandeja | null; ocupado: boolean; ahora: number;
+function Escenario({ c, eventos, via, modo, setModo, cliente, ocupado, ahora, nota, setNota, aviso, alCerrarAviso, alDecidir, alAbrir }: {
+    c: Caso; /** Todos los eventos de la ventana: de ahí salen los anteriores de esta cámara. */ eventos: Evento[]; via: Via | null; modo: Modo; setModo: (m: Modo) => void; cliente: ClienteBandeja | null; ocupado: boolean; ahora: number;
     nota: string; setNota: (s: string) => void; aviso: { texto: string; mal?: boolean } | null; alCerrarAviso: () => void;
     alDecidir: (r: "real" | "falsa") => void; alAbrir: (e: Evento) => void;
 }) {
     const [i, setI] = useState(() => Math.max(0, c.senales.findIndex((s) => s.foto)));
     const e = c.senales[i] || c.senales[0];
+    /* Los anteriores de esta misma cámara (con foto), del más nuevo al más viejo: «¿es lo mismo de siempre?» se contesta mirando. */
+    const anteriores = useMemo(() => {
+        const mios = new Set(c.senales.map((x) => x.id));
+        return !e.deviceId ? [] : eventos.filter((x) => x.deviceId === e.deviceId && !mios.has(x.id) && x.foto && new Date(x.ts).getTime() < new Date(e.ts).getTime())
+            .sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime()).slice(0, 8);
+    }, [eventos, c.senales, e.deviceId, e.ts]);
+    /** Un anterior abierto en grande sobre el escenario, para comparar. */
+    const [comparar, setComparar] = useState<Evento | null>(null);
+    useEffect(() => { setComparar(null); }, [e.id]);
     /* El entorno del evento: las vecinas de visual track de su cámara, con la foto de ese instante. */
     const [vecinas, setVecinas] = useState<VecinaEntorno[]>([]);
     /** La vecina que se está mirando en vivo en el escenario, si se eligió alguna. */
@@ -462,6 +471,8 @@ function Escenario({ c, via, modo, setModo, cliente, ocupado, ahora, nota, setNo
     const pendiente = c.estado === "pendiente";
     const pendientes = c.senales.filter((s) => s.estado === "pendiente").length;
     const conCamara = !!e.deviceId && !esCentral;
+    /** Hay algo que poner debajo de la imagen: vecinas, la cámara ahora o eventos anteriores. */
+    const conContexto = conCamara || vecinas.length > 0 || anteriores.length > 0;
     const modos: { v: Modo; rotulo: string; icono: typeof Video; tecla: string; si: boolean }[] = [
         { v: "evento", rotulo: "Evento", icono: ImageIcon, tecla: "1", si: true },
         { v: "vivo", rotulo: "En vivo", icono: Video, tecla: "2", si: conCamara },
@@ -478,9 +489,15 @@ function Escenario({ c, via, modo, setModo, cliente, ocupado, ahora, nota, setNo
               */}
             <div className="flex-1 min-h-0 px-5 pt-3 flex flex-col items-center gap-2.5" style={{ containerType: "size" }}>
                 <div className="sombra-captura relative shrink-0 rounded-[14px] overflow-hidden bg-black"
-                    style={{ width: `min(100cqw, calc((100cqh - ${vecinas.length ? 148 : 12}px) * 16 / 9))`, aspectRatio: "16 / 9" }}>
+                    style={{ width: `min(100cqw, calc((100cqh - ${conContexto ? 150 : 12}px) * 16 / 9))`, aspectRatio: "16 / 9" }}>
                     {mirando ? <VistaVivo key={mirando.id} deviceId={mirando.id} via={via} />
-                        : <>
+                        : comparar ? (
+                            <button type="button" onClick={() => setComparar(null)} className="absolute inset-0 block w-full" aria-label="Volver al evento">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img src={fotoDe(comparar.foto, 1280) || ""} alt="" className="absolute inset-0 h-full w-full object-contain" />
+                                <span className="absolute left-3 top-[62px] inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold"><History size={12} /> Anterior de esta cámara · {hora(comparar.ts)} · {comparar.resultado === "real" ? "fue real" : comparar.resultado === "falsa" ? "fue falsa alarma" : comparar.estado === "pendiente" ? "sin atender" : "atendido"} · tocá para volver</span>
+                            </button>
+                        ) : <>
                             {modo === "evento" && <VistaEvento e={e} alAbrir={() => alAbrir(e)} conTira={c.senales.length > 1} />}
                             {modo === "vivo" && e.deviceId && <VistaVivo deviceId={e.deviceId} via={via} />}
                             {modo === "grabacion" && e.deviceId && <div className="absolute inset-x-0 bottom-0 top-[58px]"><GrabacionVisor deviceId={e.deviceId} camara={e.camara} instanteMs={new Date(e.ts).getTime()} poster={fotoDe(e.foto, 960)} entrada="simple" /></div>}
@@ -520,16 +537,31 @@ function Escenario({ c, via, modo, setModo, cliente, ocupado, ahora, nota, setNo
                     )}
                 </div>
 
-                {/* El entorno: las cámaras vecinas (visual track) en el instante del evento. */}
-                {vecinas.length > 0 && (
-                    <div className="w-full min-h-0 flex-1 flex items-stretch gap-2.5">
-                        <div className="shrink-0 w-[92px] flex flex-col justify-center">
-                            <span className="text-[9.5px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Entorno</span>
-                            <span className="mt-0.5 text-[11px] leading-snug text-muted-foreground">Cámaras vecinas en ese instante</span>
-                        </div>
-                        <div className="min-w-0 flex-1 flex gap-2.5 overflow-x-auto">
-                            {vecinas.map((v) => <Vecina key={v.id} v={v} activa={mirando?.id === v.id} alElegir={() => setMirando((m) => (m?.id === v.id ? null : { id: v.id, nombre: v.nombre }))} />)}
-                        </div>
+                {/*
+                  * El contexto, debajo de la imagen y ocupando lo que queda (3/12, Mauricio: «dejaste un
+                  * espacio feo debajo del video»): el entorno de visual track en ese instante, cómo está
+                  * la cámara AHORA, y sus eventos anteriores para comparar de un vistazo.
+                  */}
+                {conContexto && (
+                    <div className="w-full min-h-0 flex-1 flex gap-2.5 overflow-x-auto pb-0.5">
+                        {vecinas.map((v) => <Vecina key={v.id} v={v} activa={mirando?.id === v.id} alElegir={() => { setComparar(null); setMirando((m) => (m?.id === v.id ? null : { id: v.id, nombre: v.nombre })); }} />)}
+                        {e.deviceId && !esCentral && modo !== "vivo" && !mirando && (
+                            <button type="button" onClick={() => { setComparar(null); setModo("vivo"); }} title="Cómo está la cámara ahora · tocá para verla en grande (2)"
+                                className="group relative h-full min-h-[96px] aspect-video shrink-0 rounded-[10px] overflow-hidden bg-black hover:ring-2 hover:ring-border">
+                                <MiniVivo deviceId={e.deviceId} />
+                                <span className="absolute left-2 top-2 inline-flex items-center gap-1.5 h-6 px-2 rounded-md bg-black/60 text-white text-[10.5px] font-bold"><Circle size={6} className="fill-current tono-mal animate-pulse" /> AHORA</span>
+                            </button>
+                        )}
+                        {anteriores.map((a) => (
+                            <button key={a.id} type="button" onClick={() => { setMirando(null); setModo("evento"); setComparar((x) => (x?.id === a.id ? null : a)); }} aria-pressed={comparar?.id === a.id} title="Un evento anterior de esta cámara: tocá para verlo en grande y comparar"
+                                className={cn("relative h-full min-h-[96px] aspect-video shrink-0 rounded-[10px] overflow-hidden bg-muted dark:bg-black", comparar?.id === a.id ? "ring-2 ring-[var(--accion)]" : "hover:ring-2 hover:ring-border")}>
+                                <Captura src={fotoDe(a.foto, 480)} className="absolute inset-0 h-full w-full" />
+                                <span className="absolute inset-x-0 bottom-0 flex items-center gap-1.5 px-2 pt-5 pb-1.5 bg-gradient-to-t from-black/80 to-transparent text-white text-[11px] font-semibold">
+                                    <span className="tabular-nums">{hora(a.ts, false)}</span>
+                                    <span className={cn("ml-auto shrink-0 text-[10px] font-bold", a.resultado === "real" && "tono-mal")}>{a.resultado === "real" ? "REAL" : a.resultado === "falsa" ? "Falsa" : a.estado === "pendiente" ? "Sin atender" : "Atendido"}</span>
+                                </span>
+                            </button>
+                        ))}
                     </div>
                 )}
             </div>
@@ -558,6 +590,26 @@ function Escenario({ c, via, modo, setModo, cliente, ocupado, ahora, nota, setNo
             </div>
         </div>
     );
+}
+
+/** La cámara ahora, en chico y sin controles: el subflujo, que abre en menos de un segundo. */
+function MiniVivo({ deviceId }: { deviceId: string }) {
+    const video = useRef<HTMLVideoElement>(null);
+    const [listo, setListo] = useState(false);
+    useEffect(() => {
+        const v = video.current; if (!v) return;
+        setListo(false);
+        const anda = () => setListo(true);
+        v.addEventListener("playing", anda);
+        // Espera un instante: quien pasa de un caso a otro con las flechas no abre un vivo por cada uno.
+        let cortar: (() => void) | null = null;
+        const t = setTimeout(() => { cortar = montarVivo(v, deviceId, 4, "sd"); }, 700);
+        return () => { clearTimeout(t); v.removeEventListener("playing", anda); if (cortar) cortar(); };
+    }, [deviceId]);
+    return (<>
+        <video ref={video} muted playsInline autoPlay className={cn("absolute inset-0 h-full w-full object-fill transition-opacity", listo ? "opacity-100" : "opacity-0")} />
+        {!listo && <span className="absolute inset-0 grid place-items-center text-white/50"><Loader2 size={16} className="animate-spin" /></span>}
+    </>);
 }
 
 type VecinaEntorno = { id: string; nombre: string; foto: string; respaldo: string };
