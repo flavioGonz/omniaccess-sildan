@@ -6,6 +6,11 @@
  *   POST { ids: string[], forzar?: boolean }
  *        → les pregunta AHORA a esos equipos (hasta 8 por pedido: la pantalla manda tandas y va
  *          mostrando el avance). Sólo lecturas, y un solo intento con clave por equipo.
+ *   POST { accion: "probar-claves", ids: string[], claves?: string[] }
+ *        → en esos equipos (hasta 3 por pedido) prueba las claves que ya usa el parque, más las de
+ *          `claves`, de a una y mirando el contador del equipo para no bloquearlo; si una entra, la
+ *          deja guardada en la ficha (lib/censo-equipo-servidor). `claves` no se registra ni se
+ *          devuelve: sólo se usa para probar.
  *   PUT  { accion: "numero", ids: string[] }
  *        → escribe el número de inventario en esos equipos, como su «N.º de dispositivo».
  *   PUT  { accion: "catalogar", cambios: { id, modo }[] }
@@ -20,7 +25,7 @@ import { getSession } from "@/app/actions/auth";
 import { permisosDeSesion } from "@/lib/permisos";
 import { prisma } from "@/lib/prisma";
 import { asegurarNumeros } from "@/lib/numero-equipo-db";
-import { censarVarios, escribirNumero, type EscrituraNumero } from "@/lib/censo-equipo-servidor";
+import { censarVarios, escribirNumero, probarClavesVarios, clavesDelParque, type EscrituraNumero } from "@/lib/censo-equipo-servidor";
 import { propuestaDeModo, type Leido } from "@/lib/censo-equipo";
 import { esModoIntrusion } from "@/lib/modo-camara";
 import { vistaDe } from "@/lib/vista-equipo";
@@ -31,6 +36,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const POR_TANDA = 8;
+/** Probar claves habla varias veces con cada equipo: menos por tanda que una lectura simple. */
+const POR_TANDA_CLAVES = 3;
 
 async function quien(): Promise<{ nombre: string } | NextResponse> {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- la sesión es el JWT crudo
@@ -64,13 +71,33 @@ async function filas() {
 export async function GET() {
     const q = await quien();
     if (q instanceof NextResponse) return q;
-    return NextResponse.json({ ok: true, equipos: await filas(), porTanda: POR_TANDA });
+    // Cuántas claves distintas hay para probar en el parque (sólo el total, nunca las claves).
+    const clavesParque = (await clavesDelParque().catch(() => [])).length;
+    return NextResponse.json({ ok: true, equipos: await filas(), porTanda: POR_TANDA, porTandaClaves: POR_TANDA_CLAVES, clavesParque });
 }
 
 export async function POST(req: NextRequest) {
     const q = await quien();
     if (q instanceof NextResponse) return q;
     const b = await req.json().catch(() => ({}));
+
+    if (b?.accion === "probar-claves") {
+        const ids: string[] = Array.isArray(b?.ids) ? b.ids.map(String).slice(0, POR_TANDA_CLAVES) : [];
+        if (!ids.length) return NextResponse.json({ ok: false, error: "Faltan los equipos." }, { status: 400 });
+        // Las del parque (las más usadas primero) y, delante, las que cargó quien administra.
+        const extra: string[] = Array.isArray(b?.claves) ? b.claves.map((x: unknown) => String(x)).filter(Boolean).slice(0, 50) : [];
+        const candidatas = [...extra, ...(await clavesDelParque())];
+        if (!candidatas.length) return NextResponse.json({ ok: false, error: "No hay ninguna clave para probar: el parque no tiene claves confirmadas y no cargaste ninguna." }, { status: 400 });
+        const res = await probarClavesVarios(ids, candidatas, { de: POR_TANDA_CLAVES });
+        const nombres = new Map((await prisma.device.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((d) => [d.id, d.name]));
+        for (const f of res) {
+            if (f.claveRecuperada) await prisma.accionSistema.create({ data: { quien: q.nombre, accion: "equipos.clave-recuperada", objetivo: nombres.get(f.id) || f.id, ok: true, detalle: `se encontró y guardó la clave entre las del parque (probó ${f.probadas})` } }).catch(() => { });
+        }
+        const recuperadas = res.filter((f) => f.claveRecuperada).length;
+        const todas = await filas();
+        return NextResponse.json({ ok: true, recuperadas, hechas: res.map((f) => ({ id: f.id, estado: f.estado, claveRecuperada: !!f.claveRecuperada, probadas: f.probadas ?? 0 })), equipos: todas.filter((f) => ids.includes(f.id)) });
+    }
+
     const ids: string[] = Array.isArray(b?.ids) ? b.ids.map(String).slice(0, POR_TANDA) : [];
     if (!ids.length) return NextResponse.json({ ok: false, error: "Faltan los equipos." }, { status: 400 });
     const hechas = await censarVarios(ids, { forzar: b?.forzar === true });

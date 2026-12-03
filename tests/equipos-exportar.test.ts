@@ -34,7 +34,8 @@ import type { EquipoInv } from "@/lib/informes/equipos-datos";
 const eq = (nombre: string, rotuloTipo: string, areaId: string | null, x: Partial<EquipoInv> = {}): EquipoInv => ({
     numero: null, id: nombre, nombre, tipo: "CAMERA", rotuloTipo, marca: "Hikvision", modelo: null, firmware: null, ip: "10.0.0.1", puertoHttp: 80, mac: null, ubicacion: null, sentido: null,
     areaId, area: areaId || "Sin área", nvr: null, canal: null, retencion: null, usuario: null, clave: null, tieneClave: false,
-    enLinea: null, latenciaMs: null, ultimaMuestra: null, alertas: [], comprobado: null, alta: "2026-01-01T00:00:00.000Z", ...x,
+    enLinea: null, latenciaMs: null, ultimaMuestra: null, alertas: [], comprobado: null, alta: "2026-01-01T00:00:00.000Z",
+    claveEstado: null, claveVista: null, numeroEquipo: null, analiticas: null, ...x,
 });
 const invDePrueba = () => {
     const areas = aplanarAreas([

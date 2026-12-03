@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { FileText, Sheet, PackageOpen, KeyRound, HardDrive, Download, ShieldAlert, Check, Lock, Info, Hash, ListOrdered, FolderTree, Shapes, LayoutList, Activity } from "lucide-react";
+import { FileText, Sheet, PackageOpen, KeyRound, HardDrive, Download, ShieldAlert, Check, Lock, Info, Hash, ListOrdered, FolderTree, Shapes, LayoutList, Activity, ClipboardCheck } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { Cajon, CajonContenido, CajonSeccion } from "@/components/ui/cajon";
 import { Button } from "@/components/ui/button";
@@ -44,6 +44,7 @@ const PARTES: Record<Seccion, { I: typeof FileText; d: string; xlsx?: string }> 
     lista: { I: ListOrdered, d: "Todos los equipos de corrido en una sola tabla, numerados y por nombre. El área va como una columna más.", xlsx: "La hoja «Equipos»: todos de corrido, numerados, con filtro en cada columna." },
     area: { I: FolderTree, d: "Los equipos partidos por área, en el orden del árbol de áreas.", xlsx: "Una hoja con una banda por área; las filas de cada una se pliegan." },
     tipo: { I: Shapes, d: "Los equipos partidos por tipo (cámaras, lectoras, grabadores…), del que más hay al que menos.", xlsx: "Una hoja con una banda por tipo; las filas de cada uno se pliegan." },
+    censo: { I: ClipboardCheck, d: "El censo del parque: por cada equipo, si acepta la clave guardada, qué N.º tiene cargado y qué analíticas tiene prendidas. Sin claves. Primero los que piden atención.", xlsx: "Una hoja con el estado de clave, el número y las analíticas de cada equipo." },
 };
 
 export function ExportarEquipos({ abierto, alCerrar, puedeClaves }: { abierto: boolean; alCerrar: () => void; puedeClaves: boolean }) {

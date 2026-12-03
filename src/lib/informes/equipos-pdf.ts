@@ -17,7 +17,8 @@ import { COLOR, rgb, suave, fuentesOutfit, isotipoPng, type Marca } from "@/lib/
 import { EN_TAPA } from "@/lib/informes/paleta";
 import { dibujarTapa } from "@/lib/informes/tapa";
 import { discoBien, estadoDiscoTxt, retencionTxt, tiempoPrendido, type Inventario, type EquipoInv } from "@/lib/informes/equipos-datos";
-import { areaCorta, cantidades, gruposPorArea, gruposPorTipo, listaCompleta, SECCIONES_POR_DEFECTO, SIN_MODELO, type Grupo, type Seccion } from "@/lib/informes/equipos-vistas";
+import { areaCorta, cantidades, filasCenso, gruposPorArea, gruposPorTipo, listaCompleta, SECCIONES_POR_DEFECTO, SIN_MODELO, type Grupo, type Seccion } from "@/lib/informes/equipos-vistas";
+import { analiticasTxt as analiticasInforme } from "@/lib/censo-equipo";
 
 const W = 297, H = 210, M = 12;
 const ZONA = "America/Montevideo";
@@ -294,6 +295,32 @@ export async function inventarioPdf(inv: Inventario, marca: Marca, generadoPor: 
         seccion("Equipos por tipo", `Del tipo que más hay al que menos; dentro de cada uno, por nombre. ${NOTA_RETENCION}`);
         sinEquipos();
         enGrupos("tipo", gruposPorTipo(inv));
+    }
+
+    /* ══ EL CENSO DEL PARQUE ══ */
+    if (secciones.includes("censo")) {
+        seccion("Censo del parque", "Por cada equipo: si acepta la clave que OmniAccess tiene guardada, qué «N.º de dispositivo» tiene cargado (contra el de inventario) y qué analíticas tiene prendidas. Primero los que piden atención. No lleva ninguna clave.");
+        sinEquipos();
+        const filas = filasCenso(inv, analiticasInforme);
+        const rot: Record<string, string> = { ok: "Acepta la clave", rechaza: "Rechaza la clave", bloqueado: "Usuario bloqueado", "sin-respuesta": "No contesta", "sin-clave": "Sin clave", "no-aplica": "No se le pregunta", error: "Error" };
+        if (inv.equipos.length) autoTable(doc, {
+            startY: y, margin: { left: M, right: M, top: 20, bottom: 16 },
+            head: [["N.º", "Equipo", "Tipo", "Área", "Clave guardada", "N.º en el equipo", "Analíticas prendidas"]],
+            body: filas.map((f) => [f.numero != null ? String(f.numero) : "—", f.nombre, f.tipo, f.area, f.estado ? rot[f.estado] || f.estado : "sin revisar", f.numeroEquipo != null ? (f.numeroEquipo === f.numero ? `${f.numeroEquipo} ✓` : String(f.numeroEquipo)) : "—", f.analiticasTxt]),
+            styles: { font: "Outfit", fontSize: 7.4, cellPadding: { top: 1.6, bottom: 1.6, left: 1.8, right: 1.8 }, textColor: rgb(COLOR.texto), lineWidth: 0, overflow: "linebreak" },
+            headStyles: { font: "Outfit", fontStyle: "bold", fillColor: rgb(COLOR.tinta), textColor: [255, 255, 255], fontSize: 7 },
+            alternateRowStyles: { fillColor: rgb("#f7f8fa") },
+            columnStyles: { 0: { cellWidth: 12, halign: "right" }, 1: { cellWidth: 52 }, 2: { cellWidth: 34 }, 3: { cellWidth: 44 }, 4: { cellWidth: 38 }, 5: { cellWidth: 26, halign: "right" } },
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            didParseCell: (d: any) => {
+                if (d.section !== "body") return;
+                const f = filas[d.row.index]; const col = d.column.index;
+                if (col === 0) d.cell.styles.textColor = rgb(COLOR.gris);
+                if (col === 1) d.cell.styles.fontStyle = "bold";
+                if (col === 4) { d.cell.styles.fontStyle = "bold"; d.cell.styles.textColor = rgb(f.estado === "ok" ? COLOR.bien : f.estado === "rechaza" || f.estado === "bloqueado" ? COLOR.mal : f.estado === "sin-respuesta" || f.estado === "sin-clave" || f.estado === "error" ? COLOR.avisoTexto : COLOR.gris); }
+                if (col === 5 && f.numeroEquipo != null && f.numeroEquipo !== f.numero) { d.cell.styles.textColor = rgb(COLOR.avisoTexto); d.cell.styles.fontStyle = "bold"; }
+            },
+        });
     }
 
     /* ── La cabecera y el pie de cada hoja de adentro ── */

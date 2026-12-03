@@ -19,7 +19,7 @@
  */
 import type { AreaPlana, EquipoInv } from "@/lib/informes/equipos-datos";
 
-export const SECCIONES = ["grabadores", "cantidades", "lista", "area", "tipo"] as const;
+export const SECCIONES = ["grabadores", "cantidades", "lista", "area", "tipo", "censo"] as const;
 export type Seccion = (typeof SECCIONES)[number];
 
 /** Lo que trae cada formato si no se pide nada: el informe de siempre. El Excel ya traía la lista de corrido. */
@@ -122,7 +122,25 @@ export function cantidades(inv: Inv): Cantidades {
     return { total: inv.equipos.length, porTipo, porModelo, porArea, sinArea: inv.equipos.filter((e) => !e.areaId).length };
 }
 
+/**
+ * El informe del censo del parque (3/12): una fila por equipo con lo que dejó el censo —si acepta
+ * la clave guardada, qué N.º tiene cargado el equipo contra el de inventario, y qué analíticas tiene
+ * prendidas—. Primero lo que pide atención (rechaza, no contesta, sin clave), después lo demás; sin
+ * censar, al final. No lleva ninguna clave: es un reporte para leer y repartir.
+ */
+export type FilaCenso = {
+    numero: number | null; nombre: string; tipo: string; marca: string; ip: string; area: string;
+    estado: string | null; numeroEquipo: number | null; analiticasTxt: string;
+};
+const ORDEN_CENSO: Record<string, number> = { rechaza: 0, bloqueado: 1, "sin-respuesta": 2, "sin-clave": 3, error: 4, ok: 5, "no-aplica": 6 };
+export function filasCenso(inv: Inv, texto: (a: EquipoInv["analiticas"]) => string): FilaCenso[] {
+    const orden = (e: EquipoInv) => (e.claveEstado ? ORDEN_CENSO[e.claveEstado] ?? 7 : 99);
+    return [...inv.equipos]
+        .sort((a, b) => orden(a) - orden(b) || (a.numero ?? Infinity) - (b.numero ?? Infinity) || porNombre(a, b))
+        .map((e) => ({ numero: e.numero, nombre: e.nombre, tipo: e.rotuloTipo, marca: e.marca, ip: e.ip, area: e.area, estado: e.claveEstado, numeroEquipo: e.numeroEquipo, analiticasTxt: texto(e.analiticas) }));
+}
+
 /** Cómo se llama cada parte: lo usan el cajón, la Auditoría y los títulos del informe. */
 export const ROTULO_SECCION: Record<Seccion, string> = {
-    grabadores: "Grabadores", cantidades: "Cantidades", lista: "Lista completa", area: "Por área", tipo: "Por tipo",
+    grabadores: "Grabadores", cantidades: "Cantidades", lista: "Lista completa", area: "Por área", tipo: "Por tipo", censo: "Censo del parque",
 };

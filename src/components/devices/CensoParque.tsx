@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { KeyRound, Hash, Shapes, ClipboardCheck, RefreshCw, ArrowRight, TriangleAlert, PenLine, Check, Info } from "lucide-react";
+import { KeyRound, Hash, Shapes, ClipboardCheck, RefreshCw, ArrowRight, TriangleAlert, PenLine, Check, Info, KeySquare, Download, FileText, Sheet } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { Cajon, CajonContenido, CajonSeccion } from "@/components/ui/cajon";
 import { Button } from "@/components/ui/button";
@@ -47,10 +47,15 @@ export function CensoParque({ abierto, alCerrar, alCambiar }: { abierto: boolean
     const [filas, setFilas] = useState<Fila[] | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [porTanda, setPorTanda] = useState(8);
-    const [avance, setAvance] = useState<{ hechos: number; total: number; que: "revisar" | "numero" } | null>(null);
+    const [porTandaClaves, setPorTandaClaves] = useState(3);
+    const [clavesParque, setClavesParque] = useState(0);
+    const [clavesExtra, setClavesExtra] = useState("");
+    const [verExtra, setVerExtra] = useState(false);
+    const [avance, setAvance] = useState<{ hechos: number; total: number; que: "revisar" | "numero" | "claves" } | null>(null);
     const [probando, setProbando] = useState<string | null>(null);
-    const [confirma, setConfirma] = useState<null | "numero" | "catalogar">(null);
+    const [confirma, setConfirma] = useState<null | "numero" | "catalogar" | "claves">(null);
     const [guardando, setGuardando] = useState(false);
+    const [bajando, setBajando] = useState(false);
     const [fallos, setFallos] = useState<{ nombre: string; error: string }[]>([]);
     const cortar = useRef(false);
 
@@ -60,13 +65,14 @@ export function CensoParque({ abierto, alCerrar, alCambiar }: { abierto: boolean
             const r = await fetch("/api/devices/censo", { cache: "no-store" });
             const j = await r.json().catch(() => null);
             if (!r.ok || !j?.ok) { setError(j?.error || `El servidor contestó ${r.status}.`); return; }
-            setFilas(j.equipos); setPorTanda(j.porTanda || 8);
+            setFilas(j.equipos); setPorTanda(j.porTanda || 8); setPorTandaClaves(j.porTandaClaves || 3); setClavesParque(j.clavesParque || 0);
         } catch { setError("Sin conexión con el servidor."); }
     }, []);
     useEffect(() => { if (!abierto) return; const t = setTimeout(traer, 0); return () => clearTimeout(t); }, [abierto, traer]);
 
     const mezclar = (nuevas: Fila[]) => setFilas((f) => (f ? f.map((x) => nuevas.find((n) => n.id === x.id) || x) : f));
-    const ocupado = !!avance || guardando || !!probando;
+    const ocupado = !!avance || guardando || !!probando || bajando;
+    const clavesCargadas = clavesExtra.split("\n").map((x) => x.replace(/\s+$/, "")).filter(Boolean);
 
     /** Les pregunta a todos, de a tandas, mostrando el avance. Se puede cortar: lo ya revisado queda. */
     const revisarTodo = async () => {
@@ -100,8 +106,48 @@ export function CensoParque({ abierto, alCerrar, alCambiar }: { abierto: boolean
         finally { setProbando(null); }
     };
 
+    /**
+     * Prueba, en los equipos que rechazan la clave, las que ya usa el parque (más las cargadas acá).
+     * De a tandas chicas: cada equipo recibe varios intentos y el servidor para antes de bloquearlo.
+     */
+    const probarClaves = async () => {
+        setConfirma(null); cortar.current = false; setFallos([]);
+        const ids = rechazan.map((f) => f.id);
+        setAvance({ hechos: 0, total: ids.length, que: "claves" });
+        let recuperadas = 0;
+        try {
+            for (let i = 0; i < ids.length && !cortar.current; i += porTandaClaves) {
+                const r = await fetch("/api/devices/censo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accion: "probar-claves", ids: ids.slice(i, i + porTandaClaves), claves: clavesCargadas }) });
+                const j = await r.json().catch(() => null);
+                if (!r.ok || !j?.ok) { toast.error({ title: "Se cortó", description: j?.error || `El servidor contestó ${r.status}.` }); break; }
+                mezclar(j.equipos); recuperadas += j.recuperadas || 0;
+                setAvance({ hechos: Math.min(i + porTandaClaves, ids.length), total: ids.length, que: "claves" });
+            }
+            if (recuperadas) toast.success({ title: `Se recuperó la clave de ${plural(recuperadas, "equipo", "equipos")}`, description: "Quedó guardada en su ficha." });
+            else if (!cortar.current) toast.info({ title: "Ninguna clave entró", description: "En los que rechazan no sirvió ninguna de las claves probadas." });
+        } catch { toast.error({ title: "Se cortó", description: "Sin conexión con el servidor." }); }
+        finally { setAvance(null); alCambiar(); }
+    };
+
+    /** Baja el reporte del censo (PDF o Excel): sólo el estado de clave, el número y las analíticas. Sin claves. */
+    const bajarCenso = async (formato: "pdf" | "xlsx") => {
+        setBajando(true);
+        try {
+            const r = await fetch("/api/devices/exportar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ formato, salud: false, secciones: ["censo"] }) });
+            if (!r.ok) { const j = await r.json().catch(() => null); toast.error({ title: "No se pudo exportar", description: j?.error || `El servidor contestó ${r.status}` }); return; }
+            const blob = await r.blob();
+            const nombre = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "")?.[1] || `censo.${formato}`;
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a"); a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 4000);
+            toast.success({ title: "Listo", description: nombre });
+        } catch { toast.error({ title: "No se pudo exportar", description: "Sin conexión con el servidor." }); }
+        finally { setBajando(false); }
+    };
+
     const cuenta = useMemo(() => resumenDeClaves((filas || []).map((f) => f.estado)), [filas]);
     const paraAtender = useMemo(() => (filas || []).filter((f) => pideAtencion(f.estado)), [filas]);
+    const rechazan = useMemo(() => (filas || []).filter((f) => f.estado === "rechaza" || f.estado === "bloqueado"), [filas]);
     const revisados = (filas || []).length - cuenta["sin-revisar"];
 
     const columnasAtender: ColumnaTabla<Fila>[] = [
@@ -173,7 +219,7 @@ export function CensoParque({ abierto, alCerrar, alCambiar }: { abierto: boolean
                 pie={
                     <div className="flex items-center gap-3 w-full">
                         <span className="flex-1 text-[11.5px] text-muted-foreground">
-                            {avance ? `${avance.que === "revisar" ? "Preguntando" : "Escribiendo"}: ${avance.hechos} de ${avance.total}…` : filas ? `${revisados} de ${filas.length} equipos revisados alguna vez.` : ""}
+                            {avance ? `${avance.que === "revisar" ? "Preguntando" : avance.que === "numero" ? "Escribiendo" : "Probando claves"}: ${avance.hechos} de ${avance.total}…` : filas ? `${revisados} de ${filas.length} equipos revisados alguna vez.` : ""}
                         </span>
                         {avance && <Button variant="outline" onClick={() => { cortar.current = true; }}>Cortar acá</Button>}
                         <Button variant="outline" onClick={alCerrar} disabled={ocupado}>Cerrar</Button>
@@ -215,6 +261,47 @@ export function CensoParque({ abierto, alCerrar, alCambiar }: { abierto: boolean
                             <p className="flex items-center gap-2 text-[12.5px]"><Check size={15} className="tono-bien" /> Todos los equipos revisados aceptan su clave.</p>
                         ) : (
                             <Tabla filas={paraAtender} clave={(f) => f.id} columnas={columnasAtender} id="censo-claves" nombreArchivo="censo-claves" alto="420px" />
+                        )}
+
+                        {/* ── Probar otras claves en los que rechazan ── */}
+                        {rechazan.length > 0 && (
+                            <div className="rounded-[10px] border border-border p-3.5 space-y-3">
+                                <div className="flex items-start gap-2.5">
+                                    <KeySquare size={16} className="mt-0.5 shrink-0 text-[var(--accion)]" />
+                                    <div className="min-w-0 flex-1">
+                                        <p className="text-[12.5px] font-semibold">Probar otras claves en los que rechazan</p>
+                                        <p className="text-[12px] text-muted-foreground mt-0.5">
+                                            Prueba, en {plural(rechazan.length, "el equipo que rechaza", "los equipos que rechazan")} su clave, las <b>{clavesParque}</b> que ya usa el parque{clavesCargadas.length ? <> y las <b>{clavesCargadas.length}</b> que cargaste</> : null}. De a una, mirando el contador del equipo: para antes de arriesgar un bloqueo. Si una entra, queda guardada en la ficha.
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <button type="button" onClick={() => setVerExtra((v) => !v)} className="text-[11.5px] font-semibold text-[var(--accion)]">
+                                    {verExtra ? "Ocultar" : "Agregar claves para probar"}
+                                </button>
+                                {verExtra && (
+                                    <label className="block">
+                                        <span className="block text-[11.5px] text-muted-foreground mb-1.5">Una clave por línea. No se guardan ni se muestran: sólo se usan para esta prueba.</span>
+                                        <textarea value={clavesExtra} onChange={(e) => setClavesExtra(e.target.value)} rows={3} autoComplete="off" spellCheck={false}
+                                            placeholder={"clave-1\nclave-2"}
+                                            className="w-full rounded-[6px] border border-border bg-background px-3 py-2 text-[13px] font-mono outline-none focus:border-[var(--accion)]" />
+                                    </label>
+                                )}
+
+                                {clavesParque + clavesCargadas.length === 0 ? (
+                                    <p className="text-[11.5px] tono-aviso">Todavía no hay ninguna clave para probar: ningún equipo del parque tiene una clave confirmada. Cargá alguna arriba.</p>
+                                ) : confirma === "claves" ? (
+                                    <div className="flex flex-wrap items-center gap-3">
+                                        <span className="flex-1 min-w-[260px] text-[12.5px]">Se van a probar claves en <b>{plural(rechazan.length, "equipo", "equipos")}</b>, parando antes de bloquear a cada uno. Puede tardar.</span>
+                                        <Button variant="outline" size="sm" onClick={() => setConfirma(null)}>No</Button>
+                                        <Button size="sm" onClick={probarClaves} className="bg-[var(--accion)] text-white">Sí, probar</Button>
+                                    </div>
+                                ) : (
+                                    <Button variant="outline" size="sm" className="gap-1.5" disabled={ocupado} onClick={() => setConfirma("claves")}>
+                                        {avance?.que === "claves" ? <Loader2 size={13} className="animate-spin" /> : <KeySquare size={13} />} Probar claves en {plural(rechazan.length, "equipo", "equipos")}
+                                    </Button>
+                                )}
+                            </div>
                         )}
                     </CajonSeccion>
 
@@ -292,6 +379,19 @@ export function CensoParque({ abierto, alCerrar, alCambiar }: { abierto: boolean
                                 </div>
                             )}
                         </>)}
+                    </CajonSeccion>
+
+                    {/* ── Exportar el censo ── */}
+                    <CajonSeccion titulo="Exportar el censo" icono={Download}
+                        ayuda="Un reporte con el estado de clave, el número y las analíticas de cada equipo, para leer y repartir. No lleva ninguna clave. Está también en «Exportar equipos», como una parte más.">
+                        <div className="flex flex-wrap gap-2">
+                            <Button variant="outline" size="sm" className="gap-1.5" disabled={ocupado} onClick={() => bajarCenso("pdf")}>
+                                {bajando ? <Loader2 size={13} className="animate-spin" /> : <FileText size={13} className="text-red-500" />} Informe PDF
+                            </Button>
+                            <Button variant="outline" size="sm" className="gap-1.5" disabled={ocupado} onClick={() => bajarCenso("xlsx")}>
+                                {bajando ? <Loader2 size={13} className="animate-spin" /> : <Sheet size={13} className="text-emerald-600" />} Planilla Excel
+                            </Button>
+                        </div>
                     </CajonSeccion>
                 </>)}
             </CajonContenido>

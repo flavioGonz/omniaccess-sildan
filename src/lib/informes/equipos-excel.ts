@@ -19,7 +19,8 @@
 import ExcelJS from "exceljs";
 import { COLOR, suave, isotipoPng, type Marca } from "@/lib/informes/marca";
 import { discoBien, estadoDiscoTxt, tiempoPrendido, type Inventario, type EquipoInv } from "@/lib/informes/equipos-datos";
-import { cantidades, gruposPorArea, gruposPorTipo, listaCompleta, SECCIONES_POR_DEFECTO, SIN_MODELO, type Grupo, type Seccion } from "@/lib/informes/equipos-vistas";
+import { cantidades, filasCenso, gruposPorArea, gruposPorTipo, listaCompleta, SECCIONES_POR_DEFECTO, SIN_MODELO, type Grupo, type Seccion } from "@/lib/informes/equipos-vistas";
+import { analiticasTxt as analiticasInforme } from "@/lib/censo-equipo";
 
 const argb = (hex: string) => "FF" + hex.replace("#", "").toUpperCase();
 const FUENTE = "Outfit";
@@ -239,6 +240,26 @@ export async function inventarioExcel(inv: Inventario, marca: Marca, generadoPor
         }
         if (ws.rowCount < i0) ws.addRow([inv.conSalud ? "Ningún grabador informó discos." : "El informe se pidió sin preguntar a los grabadores."]).getCell(1).font = { name: FUENTE, italic: true, color: { argb: argb(COLOR.gris) } };
         cuerpo(ws, i0);
+    }
+
+    // ══ Censo del parque ══
+    if (secciones.includes("censo")) {
+        const ws = wb.addWorksheet("Censo", { views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
+        const cols = ["N.º", "Equipo", "Tipo", "Área", "IP", "Clave guardada", "N.º en el equipo", "Coincide", "Analíticas prendidas"];
+        ws.columns = [{ width: 6 }, { width: 30 }, { width: 22 }, { width: 28 }, { width: 15 }, { width: 18 }, { width: 14 }, { width: 10 }, { width: 30 }];
+        banda(ws, "Censo del parque", `Si cada equipo acepta la clave guardada, qué número tiene cargado y qué analíticas tiene prendidas · al ${fechaTxt(inv.generado)}`, cols.length);
+        const cab = ws.addRow(cols); cabecera(ws, cab.number, [1, 7]);
+        const i0 = ws.rowCount + 1;
+        const rot: Record<string, { t: string; tono?: string }> = { ok: { t: "Acepta la clave", tono: COLOR.bien }, rechaza: { t: "Rechaza la clave", tono: COLOR.mal }, bloqueado: { t: "Usuario bloqueado", tono: COLOR.mal }, "sin-respuesta": { t: "No contesta", tono: COLOR.avisoTexto }, "sin-clave": { t: "Sin clave", tono: COLOR.avisoTexto }, "no-aplica": { t: "No se le pregunta" }, error: { t: "Error", tono: COLOR.avisoTexto } };
+        for (const f of filasCenso(inv, analiticasInforme)) {
+            const coincide = f.numeroEquipo != null && f.numero != null ? (f.numeroEquipo === f.numero ? "Sí" : "No") : "";
+            const r = ws.addRow([f.numero, f.nombre, f.tipo, f.area, f.ip, f.estado ? (rot[f.estado]?.t || f.estado) : "sin revisar", f.numeroEquipo, coincide, f.analiticasTxt]);
+            r.getCell(2).font = { name: FUENTE, bold: true, size: 10 };
+            const e = rot[f.estado || ""]; if (e?.tono) tono(r.getCell(6), e.tono);
+            if (coincide === "No") tono(r.getCell(8), COLOR.avisoTexto);
+        }
+        cuerpo(ws, i0);
+        ws.pageSetup = { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 };
     }
 
     // ══ Áreas ══

@@ -3,6 +3,7 @@ import { leerRetenciones, type Retencion } from "@/lib/grabaciones";
 import { getChannelMap } from "@/lib/nvr-resolve";
 import { saludNvr, type SaludNvr } from "@/lib/salud-nvr";
 import { esSoloVideo } from "@/lib/vista-equipo";
+import type { Analiticas, Leido } from "@/lib/censo-equipo";
 
 /**
  * El inventario de equipos, una sola vez para el PDF, el Excel y el paquete (26/11).
@@ -39,6 +40,9 @@ export type EquipoInv = {
     usuario: string | null; clave: string | null; tieneClave: boolean;
     enLinea: boolean | null; latenciaMs: number | null; ultimaMuestra: string | null; alertas: string[];
     comprobado: string | null; alta: string;
+    /** Lo que dejó el censo del parque (lib/censo-equipo): si acepta la clave, el N.º que tiene
+     *  cargado el equipo y qué analíticas tiene prendidas. Null = nunca se censó. */
+    claveEstado: string | null; claveVista: string | null; numeroEquipo: number | null; analiticas: Analiticas | null;
 };
 export type NvrInv = EquipoInv & { salud: SaludNvr | null; camaras: number };
 export type Inventario = {
@@ -68,7 +72,7 @@ export async function armarInventario(o: { conClaves: boolean; conSalud: boolean
     // Quien exporta sin haber abierto nunca la lista también tiene que ver los números.
     await import("@/lib/numero-equipo-db").then((m) => m.asegurarNumeros()).catch(() => 0);
     const devs = await prisma.device.findMany({
-        select: { id: true, numero: true, intrusionModo: true, name: true, deviceType: true, brand: true, deviceModel: true, firmware: true, ip: true, httpPort: true, mac: true, location: true, direction: true, username: true, password: true, authType: true, trackAcceso: true, comprobadoAt: true, createdAt: true },
+        select: { id: true, numero: true, intrusionModo: true, name: true, deviceType: true, brand: true, deviceModel: true, firmware: true, ip: true, httpPort: true, mac: true, location: true, direction: true, username: true, password: true, authType: true, trackAcceso: true, comprobadoAt: true, createdAt: true, claveEstado: true, claveVista: true, censo: true },
         orderBy: { name: "asc" },
     });
     let estadoAreas: { areas?: { id: string; nombre: string; padre: string | null; orden?: number; color?: string }[]; equipos?: Record<string, string> } = {};
@@ -106,6 +110,8 @@ export async function armarInventario(o: { conClaves: boolean; conSalud: boolean
             enLinea: s ? s.reachable : null, latenciaMs: s?.latencyMs ?? null, ultimaMuestra: s ? s.ts.toISOString() : null,
             alertas: alertasDe.get(d.id) || [],
             comprobado: d.comprobadoAt ? d.comprobadoAt.toISOString() : null, alta: d.createdAt.toISOString(),
+            claveEstado: d.claveEstado || null, claveVista: d.claveVista ? d.claveVista.toISOString() : null,
+            numeroEquipo: (d.censo as Leido | null)?.numeroEquipo ?? null, analiticas: (d.censo as Leido | null)?.analiticas ?? null,
         };
     });
 

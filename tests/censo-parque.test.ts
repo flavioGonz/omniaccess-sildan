@@ -129,3 +129,26 @@ test("claves: con clave guardada el ingreso por Digest sigue igual (el primer pe
         assert.deepEqual(e.vistos, ["sin credenciales", "con credenciales"]);
     } finally { await e.cerrar(); }
 });
+
+/* ── Probar varias claves sin bloquear (lib/censo-equipo) ── */
+import { clavesAProbar, seguirProbando, MARGEN_INTENTOS, CLAVES_A_CIEGAS, MAX_CLAVES } from "@/lib/censo-equipo";
+
+test("claves: la lista a probar saca vacías, repetidas y la que ya está guardada (la que falla)", () => {
+    assert.deepEqual(clavesAProbar(["a", "b", "a", "", "  ", "c"], "b"), ["a", "c"]);
+    assert.deepEqual(clavesAProbar(["x\r", "x", "y "], null), ["x", "y"], "se limpia el fin de línea y el espacio final, y no se repite");
+    assert.deepEqual(clavesAProbar(["actual"], "actual"), [], "sólo estaba la que ya falla");
+    assert.equal(clavesAProbar(Array.from({ length: 50 }, (_, i) => `c${i}`), null).length, MAX_CLAVES, "se corta en el tope");
+});
+test("claves: seguir o parar según el contador del equipo, con margen antes del bloqueo", () => {
+    // Entró o bloqueado o sin red → parar.
+    assert.equal(seguirProbando({ ok: true }, 1), false);
+    assert.equal(seguirProbando({ ok: false, quedan: 4, bloqueado: true }, 1), false);
+    assert.equal(seguirProbando({ ok: false, quedan: null, bloqueado: false, sinRed: true }, 1), false);
+    // El equipo dice cuántos quedan: se sigue sólo con más que el margen.
+    assert.equal(seguirProbando({ ok: false, quedan: MARGEN_INTENTOS + 1, bloqueado: false }, 5), true);
+    assert.equal(seguirProbando({ ok: false, quedan: MARGEN_INTENTOS, bloqueado: false }, 1), false, "al margen justo se para");
+    assert.equal(seguirProbando({ ok: false, quedan: 1, bloqueado: false }, 1), false);
+    // No dice nada: a ciegas, muy pocas.
+    assert.equal(seguirProbando({ ok: false, quedan: null, bloqueado: false }, CLAVES_A_CIEGAS - 1), true);
+    assert.equal(seguirProbando({ ok: false, quedan: null, bloqueado: false }, CLAVES_A_CIEGAS), false);
+});

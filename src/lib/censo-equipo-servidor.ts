@@ -6,14 +6,15 @@
  * es `escribirNumero`, que alguien tiene que pedir aparte y que no sale hacia las redes de sólo
  * lectura (lib/solo-lectura, por `authenticatedRequest`).
  */
+import axios from "axios";
 import { prisma } from "@/lib/prisma";
-import { authenticatedRequest } from "@/lib/digest-auth";
+import { authenticatedRequest, buildDigestHeader, parseWWWAuthenticate, getBasicAuthHeader, httpsAgent } from "@/lib/digest-auth";
 import { hostHttp } from "@/lib/host-http";
-import { frenado, limpiarRechazo } from "@/lib/equipo-rechazo";
+import { frenado, limpiarRechazo, leerUserCheck } from "@/lib/equipo-rechazo";
 import { respondeWeb, olvidarRespuesta } from "@/lib/equipo-responde";
 import { esSoloLectura } from "@/lib/solo-lectura";
 import { cabeEnElEquipo } from "@/lib/numero-equipo";
-import { leerDeviceInfo, ponerNumero, reglaPrendida, seVuelveAProbar, REGLAS, type Analiticas, type EstadoClave, type Leido } from "@/lib/censo-equipo";
+import { leerDeviceInfo, ponerNumero, reglaPrendida, seVuelveAProbar, clavesAProbar, seguirProbando, REGLAS, type Analiticas, type EstadoClave, type IntentoClave, type Leido } from "@/lib/censo-equipo";
 
 const FICHA = "/ISAPI/System/deviceInfo";
 const TIEMPO_FICHA_MS = 6000;
@@ -130,6 +131,128 @@ export async function censarEquipo(id: string, o: { forzar?: boolean } = {}): Pr
         ...(base.firmware ? { firmware: base.firmware.slice(0, 120) } : {}),
         ...(base.mac ? { mac: base.mac.slice(0, 120) } : {}),
     });
+}
+
+/* ───────────────────────── Probar varias claves conocidas ─────────────────────────
+ *
+ * Para un equipo que rechaza la clave guardada: probar, una por una y mirando el contador de
+ * intentos de la cámara, las claves que IES ya usa en el resto del parque (más las que cargue quien
+ * administra), y si alguna entra, dejarla guardada en la ficha. La política que evita el bloqueo
+ * está en lib/censo-equipo (seguirProbando, MARGEN_INTENTOS). Acá sólo se habla con el equipo.
+ */
+
+/**
+ * Las claves que ya se usan en el parque, para probar en los que rechazan. Son las de los equipos
+ * Hikvision que SÍ aceptan su clave (las confirmadas), ordenadas de la más repetida a la menos: la
+ * más común es la más probable. Nunca salen de acá: la pantalla ve el total, no las claves.
+ */
+export async function clavesDelParque(): Promise<string[]> {
+    const ds = await prisma.device.findMany({ where: { brand: "HIKVISION", NOT: { password: null } }, select: { password: true, claveEstado: true } });
+    const peso = new Map<string, number>();
+    for (const d of ds) {
+        const c = d.password; if (!c) continue;
+        // La de un equipo que acepta su clave cuenta como confirmada (peso alto); la de uno que no se
+        // probó, como posible (peso bajo). La de uno que rechaza no se cuenta: ya se sabe que falla en él.
+        const p = d.claveEstado === "ok" ? 1000 : d.claveEstado === "rechaza" || d.claveEstado === "bloqueado" ? 0 : 1;
+        if (p) peso.set(c, (peso.get(c) || 0) + p);
+    }
+    return [...peso.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
+}
+
+const FICHA_URL = (host: string) => `http://${host}${FICHA}`;
+
+/** Un intento con UNA clave: un GET sin credenciales para el desafío (no cuenta) y otro con la clave. */
+async function unIntento(host: string, username: string, password: string): Promise<IntentoClave & { xml?: string; entrada?: Entrada }> {
+    const comun = { httpsAgent, timeout: TIEMPO_FICHA_MS, responseType: "text" as const, headers: { Accept: "application/xml" }, validateStatus: () => true };
+    let reto;
+    try { reto = await axios.get(FICHA_URL(host), comun); }
+    catch { return { ok: false, quedan: null, bloqueado: false, sinRed: true }; }
+    if (reto.status >= 200 && reto.status < 300) return { ok: true, xml: String(reto.data ?? ""), entrada: "DIGEST" };
+    const www = String(reto.headers?.["www-authenticate"] || "");
+    let headers: Record<string, string>, entrada: Entrada;
+    if (/digest/i.test(www)) {
+        const challenge = parseWWWAuthenticate(www);
+        if (!challenge) return { ok: false, quedan: null, bloqueado: false };
+        headers = { Accept: "application/xml", Authorization: buildDigestHeader("GET", FICHA, username, password, challenge) };
+        entrada = "DIGEST";
+    } else if (/basic/i.test(www)) {
+        headers = { Accept: "application/xml", ...getBasicAuthHeader(username, password) };
+        entrada = "BASIC";
+    } else return { ok: false, quedan: null, bloqueado: false };
+    let res;
+    try { res = await axios.get(FICHA_URL(host), { ...comun, headers }); }
+    catch { return { ok: false, quedan: null, bloqueado: false, sinRed: true }; }
+    if (res.status >= 200 && res.status < 300) return { ok: true, xml: String(res.data ?? ""), entrada };
+    const aviso = leerUserCheck(String(res.data || ""));
+    return { ok: false, quedan: aviso?.quedan ?? null, bloqueado: !!aviso?.bloqueado };
+}
+
+export type PruebaClaves = FilaCenso & { claveRecuperada?: boolean; probadas?: number };
+
+/**
+ * Prueba en UN equipo las claves candidatas, en orden, parando antes de arriesgar un bloqueo. Si
+ * una entra, la guarda en la ficha (la base la cifra sola) y lo deja en «ok». Devuelve cómo quedó.
+ */
+export async function probarClaves(id: string, candidatas: string[]): Promise<PruebaClaves | null> {
+    const d = await prisma.device.findUnique({ where: { id }, select: { id: true, ip: true, httpPort: true, username: true, password: true, brand: true, deviceType: true, censo: true } });
+    if (!d) return null;
+    const ahora = new Date();
+    const previo = (d.censo as Leido | null) ?? null;
+    const guardar = async (estado: EstadoClave, extra: Record<string, unknown>, detalle: string | null): Promise<PruebaClaves> => {
+        const censo = previo || detalle ? { ...(previo || { serie: null, nombre: null, modelo: null, firmware: null, mac: null, numeroEquipo: null, analiticas: null }), detalle } : null;
+        await prisma.device.update({ where: { id }, data: { claveEstado: estado, claveVista: ahora, censo: (censo ?? undefined) as never, ...extra } });
+        return { id, estado, vista: ahora.toISOString(), leido: censo };
+    };
+    if (String(d.brand) !== "HIKVISION" || !d.ip) return guardar("no-aplica", {}, null);
+
+    const claves = clavesAProbar(candidatas, d.password);
+    if (!claves.length) return { id, estado: (await prisma.device.findUnique({ where: { id }, select: { claveEstado: true } }))?.claveEstado as EstadoClave ?? "rechaza", vista: ahora.toISOString(), leido: previo, probadas: 0 };
+
+    // El freno de este servidor es nuestro; acá lo manejamos con el contador del equipo, así que se suelta.
+    const host = await hostHttp(d.ip, d.httpPort);
+    limpiarRechazo(host); olvidarRespuesta(d.ip);
+    const r = await respondeWeb(d.ip, d.httpPort);
+    if (!r.ok) return guardar("sin-respuesta", {}, r.motivo);
+
+    const usuario = d.username || "admin";
+    let probadas = 0, ultimo: IntentoClave = { ok: false, quedan: null, bloqueado: false };
+    for (const clave of claves) {
+        const res = await unIntento(host, usuario, clave);
+        if (res.ok) {
+            // Entró: se guarda esta clave en la ficha y se lee lo que haga falta, ya con la clave buena.
+            const base = leerDeviceInfo(res.xml || "");
+            const analiticas = ES_CAMARA.has(String(d.deviceType)) ? await leerAnaliticas({ ...d, password: clave, authType: res.entrada } as Equipo, res.entrada || "DIGEST") : null;
+            const censo: Leido = { ...base, analiticas };
+            await prisma.device.update({ where: { id }, data: {
+                password: clave, authType: res.entrada || "DIGEST", claveEstado: "ok", claveVista: ahora, comprobadoAt: ahora, censo: censo as never,
+                ...(base.modelo ? { deviceModel: base.modelo.slice(0, 120) } : {}),
+                ...(base.firmware ? { firmware: base.firmware.slice(0, 120) } : {}),
+                ...(base.mac ? { mac: base.mac.slice(0, 120) } : {}),
+            } });
+            return { id, estado: "ok", vista: ahora.toISOString(), leido: censo, claveRecuperada: true, probadas: probadas + 1 };
+        }
+        probadas++;
+        ultimo = res;
+        if (!seguirProbando(res, probadas)) break;
+    }
+    // No entró ninguna. Se cuenta por qué se paró, sin decir ni una clave.
+    const detalle = ultimo.bloqueado ? "El equipo bloqueó al usuario: se esperará a que se destrabe."
+        : ultimo.sinRed ? "El equipo dejó de contestar a mitad de la prueba."
+        : ultimo.quedan != null && ultimo.quedan <= 2 ? `Ninguna de las ${probadas} claves probadas entró; se paró para no bloquear el equipo (le quedaban ${ultimo.quedan} intentos).`
+        : `Ninguna de las ${probadas} claves probadas entró.`;
+    return guardar(ultimo.bloqueado ? "bloqueado" : "rechaza", {}, detalle).then((f) => ({ ...f, probadas }));
+}
+
+/** Prueba las claves en varios equipos, de a `de` a la vez (cada uno contra un equipo distinto). */
+export async function probarClavesVarios(ids: string[], candidatas: string[], o: { de?: number } = {}): Promise<PruebaClaves[]> {
+    const cola = [...new Set(ids)], out: PruebaClaves[] = [];
+    await Promise.all(Array.from({ length: Math.min(o.de || 3, cola.length) }, async () => {
+        for (let id = cola.shift(); id; id = cola.shift()) {
+            const f = await probarClaves(id, candidatas).catch(() => null);
+            if (f) out.push(f);
+        }
+    }));
+    return out;
 }
 
 /** Varios equipos, de a `de` a la vez. Cada uno contra un equipo distinto: ninguno recibe más de un intento. */

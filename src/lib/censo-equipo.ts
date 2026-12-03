@@ -53,6 +53,60 @@ export function seVuelveAProbar(estado: string | null | undefined, vista: Date |
     return ahora - new Date(vista).getTime() >= ESPERA_TRAS_RECHAZO_MS;
 }
 
+/**
+ * Probar VARIAS claves conocidas en un equipo que rechaza la guardada, sin bloquearlo (3/12).
+ *
+ * Nico: «¿podés hacerlo más inteligente, si tenemos varias claves para probar? evitando bloqueos
+ * etc. Si logra entrar, modificar la clave del dispositivo al obtenerla de claves posibles».
+ *
+ * El parque es de IES y las claves son de IES: un parque heredado reusa un puñado de claves, y al
+ * importar los canales de un NVR varias cámaras quedaron con la clave del grabador en vez de la
+ * suya. Esto NO es adivinar una clave: es probar, contra un equipo propio, las pocas claves que la
+ * empresa ya usa en el resto del parque (más las que cargue quien administra), para encontrar cuál
+ * de ellas es la de esta cámara y dejarla guardada.
+ *
+ * El único riesgo real es bloquear al usuario `admin` del equipo, y es el que manda sobre todo lo
+ * demás. Un Hikvision cuenta los ingresos fallidos y, cuando dice que no, avisa cuántos le quedan
+ * (`retryLoginTime`, lib/equipo-rechazo). Entonces la regla es: **se prueba de a una clave, mirando
+ * ese contador después de cada fallo, y se para dejando SIEMPRE un margen** (`MARGEN_INTENTOS`)
+ * antes del bloqueo. Si el equipo no dice cuántos quedan, se prueban muy pocas a ciegas
+ * (`CLAVES_A_CIEGAS`) y se para. Nunca se hace el intento que podría bloquear.
+ */
+export const MARGEN_INTENTOS = 2;
+export const CLAVES_A_CIEGAS = 2;
+/** Tope de claves distintas que se prueban por equipo, aunque el contador diera para más. */
+export const MAX_CLAVES = 20;
+
+export type IntentoClave = { ok: true } | { ok: false; quedan: number | null; bloqueado: boolean; sinRed?: boolean };
+
+/**
+ * ¿Probar otra clave después de este resultado? El margen es lo que evita el bloqueo:
+ *  · entró o el equipo ya está bloqueado → se para;
+ *  · el equipo dijo cuántos intentos quedan → se sigue sólo si quedan MÁS que el margen;
+ *  · no dijo nada (contador desconocido) → se sigue sólo hasta CLAVES_A_CIEGAS probadas.
+ */
+export function seguirProbando(ultimo: IntentoClave, yaProbadas: number): boolean {
+    if (ultimo.ok || ultimo.bloqueado || ultimo.sinRed) return false;
+    if (ultimo.quedan != null) return ultimo.quedan > MARGEN_INTENTOS;
+    return yaProbadas < CLAVES_A_CIEGAS;
+}
+
+/**
+ * Las claves a probar en un equipo: las candidatas, sin vacías, sin repetir y SIN la que ya tiene
+ * guardada (que es la que acaba de fallar: gastar un intento en ella sería tirar margen). Se respeta
+ * el orden recibido (las más probables primero) y se corta en MAX_CLAVES.
+ */
+export function clavesAProbar(candidatas: (string | null | undefined)[], claveActual: string | null | undefined): string[] {
+    const vistas = new Set<string>(), out: string[] = [];
+    for (const c of candidatas) {
+        const v = typeof c === "string" ? c.replace(/\s+$/, "") : "";
+        if (!v || v === (claveActual ?? "") || vistas.has(v)) continue;
+        vistas.add(v); out.push(v);
+        if (out.length >= MAX_CLAVES) break;
+    }
+    return out;
+}
+
 /** Las cuatro reglas que se miran. `true` prendida · `false` apagada · `null` no la tiene o no contestó. */
 export type Analiticas = { linea: boolean | null; zona: boolean | null; entrada: boolean | null; salida: boolean | null };
 export const REGLAS: { k: keyof Analiticas; ruta: string; rotulo: string }[] = [
