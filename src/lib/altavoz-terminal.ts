@@ -6,7 +6,7 @@
  *   POST /prod-api/uer/login        { username, password }  → { code: 200, data: { token } }
  *   (todo lo demás lleva el encabezado  x-token: <token>)
  *   GET  /prod-api/device/info                               → modelo, versión, volúmenes
- *   GET  /prod-api/program/info                              → { data: { program: [{ id, name, playStatus }] } }
+ *   GET  /prod-api/program/info                              → { data: { files: [{ id, name, duration, playStatus }] } }
  *   POST /prod-api/program/upload   multipart «file» (MP3, hasta 5 MB)
  *   POST /prod-api/program/start    { id }      POST /prod-api/program/stop { id }
  *
@@ -63,7 +63,7 @@ export async function probarTerminal(a: Terminal): Promise<{ ok: boolean; error?
 
 async function programas(a: Terminal): Promise<{ id: string | number; name: string; playStatus?: string }[] | null> {
     const j = await pedir(a, "/program/info", { method: "GET" });
-    return j && j.code === 200 ? (j.data?.program || []) : null;
+    return j && j.code === 200 ? (j.data?.files || j.data?.program || []) : null;   // medido el 3/12: la lista viene en `files`
 }
 
 const cortes = new Map<string, ReturnType<typeof setTimeout>>();
