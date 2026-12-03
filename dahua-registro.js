@@ -585,6 +585,21 @@ function partidorDhav(alCuadro) {
     };
 }
 
+/*
+ * Algunas cámaras (3/12, SST, canal 37) empiezan cada cuadro clave H.265 con un aviso (SEI, tipo 39)
+ * ANTES de los parámetros del video (VPS, tipo 32). go2rtc reconoce el video por lo primero que lee, y
+ * con ese aviso adelante no lo reconoce nunca: «unsupported header», el canal sin vivo y sin foto, y
+ * cada pedido de foto colgado para siempre adentro de go2rtc. Se le saca lo que venga antes del VPS.
+ */
+const INICIO = Buffer.from([0, 0, 0, 1]);
+function sinSeiInicial(b) {
+    if (b.length < 8 || b.readUInt32BE(0) !== 1) return b;
+    const tipo = (b[4] >> 1) & 0x3f;
+    if (tipo !== 39 && tipo !== 40) return b;
+    for (let i = b.indexOf(INICIO, 4); i >= 0 && i < 2048; i = b.indexOf(INICIO, i + 4)) if (((b[i + 4] >> 1) & 0x3f) === 32) return b.subarray(i);
+    return b;
+}
+
 const vivos = new Set();
 /**
  * El VIVO de un canal por el canal que abrió el grabador (1/12). El equipo, además de la conexión
@@ -737,8 +752,9 @@ http.createServer((q, r) => {
         if (!c || !c.desde || c.s.destroyed) return fin(503, { error: "Ese grabador no tiene el canal abierto." });
         const entero = /dhav=1/.test(mv[4] || ""); let arranco = false, cabeza = false, v = null, cerrado = false;
         const mandar = (b) => { if (!cabeza) { cabeza = true; r.writeHead(200, { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" }); } if (r.writableLength < 2e6) r.write(b); };
-        const partir = partidorDhav((tipo, carga, cuadro) => {
+        const partir = partidorDhav((tipo, carga0, cuadro) => {
             if (tipo !== 0xfd && tipo !== 0xfc && tipo !== 0xfe) { if (entero && arranco) mandar(cuadro); return; }
+            const carga = tipo === 0xfd ? sinSeiInicial(carga0) : carga0;
             if (!arranco) {
                 if (tipo !== 0xfd) return; arranco = true;
                 // El primer cuadro clave va dos veces: go2rtc gasta el primero en reconocer el video y
