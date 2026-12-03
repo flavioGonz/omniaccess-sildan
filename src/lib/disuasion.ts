@@ -143,6 +143,47 @@ export async function disuadir(p: { camaraId?: string | null; altavozId?: string
     return { ok: sonaron.length > 0, sonaron, fallaron, mensaje: m.nombre, error: sonaron.length ? undefined : fallaron[0]?.error };
 }
 
+/*
+ * VOCEO (3/12, Mauricio: «tengo que poder hacer voceo en estos parlantes, en vivo, desde OmniAccess»).
+ * El operador mantiene apretado «Hablar», y al soltar lo dicho sale por el altavoz: el navegador graba
+ * el micrófono, lo manda acá, se pasa a G.711 y se entrega por el canal de audio de retorno ONVIF del
+ * equipo (su RTSP en el 554, pista «sendonly»: medido contra el DH-VCS-SH30). El que habla con el
+ * equipo es go2rtc, que ya sabe ese canal de retorno; acá sólo se le da el archivo.
+ */
+const GO2RTC = (process.env.GO2RTC_API || "http://127.0.0.1:1984").replace(/\/$/, "");
+export async function vocear(p: { camaraId?: string | null; altavozId?: string | null; audio: Buffer; extension: string; clave?: string | null; por: string | null }): Promise<Resultado> {
+    if (p.audio.length < 800) return { ok: false, sonaron: [], fallaron: [], error: "No llegó audio del micrófono." };
+    if (p.audio.length > 3 * 1024 * 1024) return { ok: false, sonaron: [], fallaron: [], error: "El mensaje es demasiado largo (máximo 30 segundos)." };
+    const lista = p.altavozId ? (await altavoces()).filter((a) => a.id === p.altavozId) : await altavocesDeCamara(p.camaraId);
+    if (!lista.length) return { ok: false, sonaron: [], fallaron: [], error: p.altavozId ? "Ese altavoz no existe." : "Ningún altavoz cubre esa cámara." };
+    fs.mkdirSync(DIR, { recursive: true });
+    const id = `voz-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const ext = (p.extension || "webm").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 5) || "webm";
+    const fuente = path.join(DIR, `${id}.${ext}`), wav = path.join(DIR, `${id}.wav`);
+    fs.writeFileSync(fuente, p.audio);
+    const borrar = () => { for (const f of [fuente, wav]) try { fs.unlinkSync(f); } catch { } };
+    // Voz: se recorta el silencio del arranque, se empareja el volumen y se limita a 30 s.
+    const ok = await ffmpeg(["-y", "-i", fuente, "-t", "30", "-af", "highpass=f=120,loudnorm=I=-14:TP=-1.5:LRA=7", "-ar", "8000", "-ac", "1", "-c:a", "pcm_mulaw", wav], 20000);
+    if (!ok || !fs.existsSync(wav) || fs.statSync(wav).size < 1600) { borrar(); return { ok: false, sonaron: [], fallaron: [], error: "No se pudo leer lo grabado por el micrófono." }; }
+    const seg = Math.round(((fs.statSync(wav).size - 44) / 8000) * 10) / 10;
+    const res = await Promise.all(lista.map(async (a) => {
+        try {
+            const nombre = `altavoz_${a.id}`;
+            // El flujo del altavoz en go2rtc: su RTSP de audio, con el canal de retorno. Darlo de alta dos veces no hace nada.
+            await fetch(`${GO2RTC}/api/streams?name=${encodeURIComponent(nombre)}&src=${encodeURIComponent(`rtsp://${a.ip}:554/audio`)}`, { method: "PUT", signal: AbortSignal.timeout(5000) });
+            const r = await fetch(`${GO2RTC}/api/streams?dst=${encodeURIComponent(nombre)}&src=${encodeURIComponent(`ffmpeg:${wav}#audio=pcmu#input=file`)}`, { method: "POST", signal: AbortSignal.timeout(15000) });
+            const j: any = await r.json().catch(() => null);
+            if (!r.ok || !j || !(j.consumers || []).length) return { a, error: "el altavoz no abrió su canal de audio" };
+            return { a, error: null as string | null };
+        } catch (e: any) { return { a, error: /timeout|abort/i.test(String(e?.message)) ? "el altavoz no contestó" : "no se pudo hablar con el servicio de video" }; }
+    }));
+    setTimeout(borrar, Math.ceil(seg + 20) * 1000).unref?.();
+    const sonaron = res.filter((x) => !x.error).map((x) => x.a.name), fallaron = res.filter((x) => x.error).map((x) => ({ altavoz: x.a.name, error: x.error as string }));
+    if (p.clave) await registrarGestion(p.clave, "DISUADIO", p.por, { deviceId: p.camaraId || null, detalle: `voceo de ${seg} s${sonaron.length ? ` en ${sonaron.join(", ")}` : ""}${fallaron.length ? ` · no salió en ${fallaron.map((f) => `${f.altavoz} (${f.error})`).join(", ")}` : ""}` });
+    console.log(`[disuasion] voceo de ${seg} s por ${p.por || "?"}: salió en ${sonaron.join(", ") || "ninguno"}${fallaron.length ? ` · falló ${fallaron.map((f) => `${f.altavoz}: ${f.error}`).join("; ")}` : ""}`);
+    return { ok: sonaron.length > 0, sonaron, fallaron, mensaje: `voceo de ${seg} s`, error: sonaron.length ? undefined : fallaron[0]?.error };
+}
+
 /** ¿Contesta el altavoz? (sin hacer ruido). */
 export async function probar(altavozId: string): Promise<{ ok: boolean; error?: string }> {
     const a = (await altavoces()).find((x) => x.id === altavozId); if (!a) return { ok: false, error: "Ese altavoz no existe." };

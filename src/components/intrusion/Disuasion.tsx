@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Megaphone, Play, Square, Star, Trash2, Upload, Check, AlertTriangle, Volume2 } from "lucide-react";
+import { Megaphone, Play, Square, Star, Trash2, Upload, Check, AlertTriangle, Volume2, Mic } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { cn } from "@/lib/utils";
@@ -16,6 +16,54 @@ const dura = (s: number) => `${Math.round(s)} s`;
  * esa cámara. No se dibuja si ninguna la cubre, si no hay mensajes, o si el rol no lo permite: un
  * botón que no puede hacer nada sobra.
  */
+/**
+ * Hablar por el altavoz (3/12): se mantiene apretado, se habla, y al soltar sale por el parlante.
+ * No es una llamada: va de a un mensaje, como un handy. Así pasa por cualquier red y queda anotado.
+ */
+export function Hablar({ camaraId, altavozId, clave }: { camaraId?: string | null; altavozId?: string | null; clave?: string | null }) {
+    const [estado, setEstado] = useState<"quieto" | "grabando" | "enviando">("quieto");
+    const [seg, setSeg] = useState(0);
+    const rec = useRef<MediaRecorder | null>(null), trozos = useRef<Blob[]>([]), desde = useRef(0), reloj = useRef<ReturnType<typeof setInterval> | null>(null), cancelar = useRef(false);
+    const soltar = () => { if (reloj.current) { clearInterval(reloj.current); reloj.current = null; } const r = rec.current; if (r && r.state !== "inactive") r.stop(); };
+    useEffect(() => () => { cancelar.current = true; soltar(); }, []);
+    const apretar = async () => {
+        if (estado !== "quieto") return;
+        if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") { toast.error("Este navegador no deja usar el micrófono"); return; }
+        let flujo: MediaStream;
+        try { flujo = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+        catch { toast.error("No hay permiso para usar el micrófono"); return; }
+        cancelar.current = false; trozos.current = [];
+        const r = new MediaRecorder(flujo); rec.current = r;
+        r.ondataavailable = (e) => { if (e.data.size) trozos.current.push(e.data); };
+        r.onstop = async () => {
+            flujo.getTracks().forEach((t) => t.stop());
+            const dur = (Date.now() - desde.current) / 1000;
+            if (cancelar.current) { setEstado("quieto"); return; }
+            if (dur < 0.6) { setEstado("quieto"); toast.error("Mantené apretado mientras hablás"); return; }
+            setEstado("enviando");
+            try {
+                const cuerpo = new FormData();
+                cuerpo.append("voz", new File(trozos.current, "voz", { type: r.mimeType || "audio/webm" }));
+                if (camaraId) cuerpo.append("camara", camaraId); if (altavozId) cuerpo.append("altavoz", altavozId); if (clave) cuerpo.append("clave", clave);
+                const j = await fetch("/api/intrusion/disuasion", { method: "POST", body: cuerpo }).then((x) => x.json());
+                if (j?.ok) toast.success(`Salió por ${j.sonaron.join(", ")}`); else toast.error(j?.error ? `No salió: ${j.error}` : "No salió por el altavoz");
+            } catch { toast.error("Sin conexión con el servidor"); }
+            setEstado("quieto");
+        };
+        desde.current = Date.now(); setSeg(0); setEstado("grabando"); r.start();
+        reloj.current = setInterval(() => { const s = (Date.now() - desde.current) / 1000; setSeg(s); if (s >= 30) soltar(); }, 200);
+    };
+    return (
+        <button type="button" disabled={estado === "enviando"} onPointerDown={(e) => { e.preventDefault(); void apretar(); }} onPointerUp={soltar} onPointerLeave={() => { if (estado === "grabando") soltar(); }}
+            onKeyDown={(e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); void apretar(); } }} onKeyUp={(e) => { if (e.key === " " || e.key === "Enter") soltar(); }}
+            className={cn("flex w-full select-none touch-none items-center gap-2.5 rounded-lg px-2.5 py-2 text-left disabled:opacity-60", estado === "grabando" ? "bg-red-500/15" : "hover:bg-muted")}>
+            <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-full", estado === "grabando" ? "bg-red-500 text-white animate-pulse" : "bg-orange-500/15 text-orange-600 dark:text-orange-400")}>{estado === "enviando" ? <Loader2 size={14} className="animate-spin" /> : <Mic size={14} />}</span>
+            <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-semibold">{estado === "grabando" ? `Hablando… ${seg.toFixed(0)} s` : estado === "enviando" ? "Saliendo por el altavoz…" : "Hablar por el altavoz"}</span>
+                <span className="block text-[11px] text-muted-foreground">{estado === "grabando" ? "Soltá para que salga" : "Mantené apretado, hablá y soltá (hasta 30 s)"}</span></span>
+        </button>
+    );
+}
+
 export function BotonDisuadir({ camaraId, clave, className }: { camaraId: string | null | undefined; clave?: string | null; className?: string }) {
     const [d, setD] = useState<{ altavoces: { id: string; nombre: string }[]; mensajes: Mensaje[]; puede: Puede } | null>(null);
     const [sonando, setSonando] = useState<string | null>(null);
@@ -26,7 +74,7 @@ export function BotonDisuadir({ camaraId, clave, className }: { camaraId: string
         fetch(`/api/intrusion/disuasion?camara=${encodeURIComponent(camaraId)}`, { cache: "no-store" }).then((r) => r.json()).then((j) => { if (vivo && j?.ok) setD(j); }).catch(() => { });
         return () => { vivo = false; };
     }, [camaraId]);
-    if (!d || !d.puede.disuadir || !d.altavoces.length || !d.mensajes.length) return null;
+    if (!d || !d.puede.disuadir || !d.altavoces.length) return null;
 
     const sonar = async (m: Mensaje) => {
         setSonando(m.id);
@@ -48,6 +96,8 @@ export function BotonDisuadir({ camaraId, clave, className }: { camaraId: string
             </PopoverTrigger>
             <PopoverContent align="end" side="top" className="w-[300px] p-1.5">
                 <p className="px-2.5 pb-1.5 pt-1 text-[11px] font-bold uppercase tracking-[0.09em] text-muted-foreground">Suena en {d.altavoces.map((a) => a.nombre).join(", ")}</p>
+                <Hablar camaraId={camaraId || null} clave={clave || null} />
+                {!d.mensajes.length && <p className="px-2.5 py-1.5 text-[11.5px] text-muted-foreground">Todavía no hay mensajes grabados: se suben en la ficha del altavoz.</p>}
                 {d.mensajes.map((m) => (
                     <button key={m.id} type="button" disabled={!!sonando} onClick={() => sonar(m)}
                         className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-muted disabled:opacity-60">
@@ -106,6 +156,12 @@ export function AjusteAltavoz({ altavozId, sinPruebaDeConexion }: { altavozId: s
 
     return (
         <div className="space-y-5">
+            {d.puede.disuadir && (
+                <section>
+                    <h4 className={titulo}>Voceo</h4>
+                    <div className="rounded-lg border border-border"><Hablar altavozId={altavozId} /></div>
+                </section>
+            )}
             <section>
                 <div className="flex items-center justify-between gap-2"><h4 className={titulo}>Mensajes</h4>
                     {cfg && <><input ref={archivo} type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void subir(f); }} />

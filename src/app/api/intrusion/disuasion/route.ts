@@ -4,7 +4,7 @@ import { rechazoPorPermiso } from "@/lib/permiso-servidor";
 import { getSession } from "@/app/actions/auth";
 import { permisosDeSesion, tieneAlguno } from "@/lib/permisos";
 import { prisma } from "@/lib/prisma";
-import { leerConfig, altavoces, altavocesDeCamara, disuadir, agregarMensaje, quitarMensaje, elegirPorDefecto, guardarCobertura, probar } from "@/lib/disuasion";
+import { leerConfig, altavoces, altavocesDeCamara, disuadir, vocear, agregarMensaje, quitarMensaje, elegirPorDefecto, guardarCobertura, probar } from "@/lib/disuasion";
 
 export const dynamic = "force-dynamic";
 
@@ -39,8 +39,19 @@ export async function POST(req: NextRequest) {
 
     // Subir un mensaje viaja como formulario (trae el archivo).
     if ((req.headers.get("content-type") || "").includes("multipart/form-data")) {
+        const f = await req.formData();
+        // El voceo: lo grabado por el micrófono, que sale por el altavoz. Pide el mismo permiso que disuadir.
+        const voz = f.get("voz");
+        if (voz instanceof File) {
+            const no = await rechazoPorPermiso("intrusion.disuadir", "hablar por el altavoz"); if (no) return no;
+            const camara = String(f.get("camara") || "") || null, altavoz = String(f.get("altavoz") || "") || null, clave = String(f.get("clave") || "");
+            if (!camara && !altavoz) return NextResponse.json({ ok: false, error: "Falta la cámara o el altavoz." }, { status: 400 });
+            const tipo = voz.type || "";
+            return NextResponse.json(await vocear({ camaraId: camara, altavozId: altavoz, audio: Buffer.from(await voz.arrayBuffer()), extension: /ogg/.test(tipo) ? "ogg" : /mp4|aac|m4a/.test(tipo) ? "m4a" : /wav/.test(tipo) ? "wav" : "webm",
+                clave: /^[a-z]+:[A-Za-z0-9_-]{6,60}$/.test(clave) ? clave : null, por }));
+        }
         const no = await rechazoPorPermiso("intrusion.reglas", "mensajes de disuasión"); if (no) return no;
-        const f = await req.formData(); const archivo = f.get("archivo");
+        const archivo = f.get("archivo");
         if (!(archivo instanceof File)) return NextResponse.json({ ok: false, error: "Falta el archivo de audio." }, { status: 400 });
         const r = await agregarMensaje(String(f.get("nombre") || archivo.name.replace(/\.[^.]+$/, "")), Buffer.from(await archivo.arrayBuffer()), (archivo.name.split(".").pop() || "bin"));
         return NextResponse.json(r, { status: r.ok ? 200 : 400 });
