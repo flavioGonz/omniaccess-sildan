@@ -7,6 +7,7 @@ import axios, { AxiosRequestConfig, Method } from "axios";
 import * as https from "https";
 import { hostHttp } from "@/lib/host-http";
 import { exigirEscritura } from "@/lib/solo-lectura";
+import { anotarSinRespuesta, esSinRespuesta, sigueSinContestar } from "@/lib/equipo-responde";
 import { anotarRechazo, frenado, leerUserCheck, limpiarRechazo } from "@/lib/equipo-rechazo";
 
 const httpsAgent = new https.Agent({ rejectUnauthorized: false });
@@ -144,6 +145,10 @@ export async function authenticatedRequest(
        que alguien abra una pantalla para gastar uno. */
     const freno = frenado(host);
     if (freno) throw new Error(freno);
+    /* Y si viene sin contestar, antes de esperarlo otra vez el tiempo entero se le hace una pregunta
+       corta (lib/equipo-responde). A un equipo sano no se le pregunta nada. */
+    const mudo = await sigueSinContestar(host);
+    if (mudo) throw new Error(mudo);
 
     try {
         const response = await axios.request(config);
@@ -178,12 +183,14 @@ export async function authenticatedRequest(
             } catch (e2: any) {
                 /* El segundo 401 sí es un intento fallido para el equipo, y Hikvision avisa en el
                    cuerpo cuántos le quedan. Eso se lee y se frena, en vez de tirarlo. */
+                if (esSinRespuesta(e2)) anotarSinRespuesta(host);
                 const aviso = leerUserCheck(cuerpoDe(e2));
                 if (aviso) { anotarRechazo(host, aviso, `El equipo ${device.ip}`, Date.now()); throw new Error(frenado(host) || "el equipo rechazó la clave"); }
                 throw e2;
             }
         }
 
+        if (esSinRespuesta(error)) anotarSinRespuesta(host);
         const aviso = leerUserCheck(cuerpoDe(error));
         if (aviso) { anotarRechazo(host, aviso, `El equipo ${device.ip}`, Date.now()); throw new Error(frenado(host) || "el equipo rechazó la clave"); }
         throw error;

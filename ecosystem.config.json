@@ -12,7 +12,9 @@
             "max_memory_restart": "1G",
             "env": {
                 "NODE_ENV": "production",
-                "PORT": "10001"
+                "PORT": "10001",
+                "OMNI_DB_CONEXIONES": "20",
+                "NODE_OPTIONS": "--require ./lib-db-limite.js"
             },
             "error_file": "./logs/web-error.log",
             "out_file": "./logs/web-out.log",
@@ -27,16 +29,18 @@
             "exec_mode": "fork",
             "autorestart": true,
             "watch": false,
-            "max_memory_restart": "512M",
+            "max_memory_restart": "768M",
             "env": {
                 "NODE_ENV": "production",
                 "WEBHOOK_PORT": "10000",
-                "HOST": "0.0.0.0"
+                "HOST": "0.0.0.0",
+                "OMNI_DB_CONEXIONES": "6"
             },
             "error_file": "./logs/webhooks-error.log",
             "out_file": "./logs/webhooks-out.log",
             "log_date_format": "YYYY-MM-DD HH:mm:ss Z",
-            "merge_logs": true
+            "merge_logs": true,
+            "node_args": "-r ./lib-db-limite.js"
         },
         {
             "name": "tracking-worker",
@@ -46,14 +50,16 @@
             "exec_mode": "fork",
             "autorestart": true,
             "watch": false,
-            "max_memory_restart": "768M",
+            "max_memory_restart": "1G",
             "env": {
-                "NODE_ENV": "production"
+                "NODE_ENV": "production",
+                "OMNI_DB_CONEXIONES": "4"
             },
             "error_file": "./logs/tracking-error.log",
             "out_file": "./logs/tracking-out.log",
             "log_date_format": "YYYY-MM-DD HH:mm:ss Z",
-            "merge_logs": true
+            "merge_logs": true,
+            "node_args": "-r ./lib-db-limite.js"
         },
         {
             "name": "dispatch-worker",
@@ -65,12 +71,14 @@
             "watch": false,
             "max_memory_restart": "512M",
             "env": {
-                "NODE_ENV": "production"
+                "NODE_ENV": "production",
+                "OMNI_DB_CONEXIONES": "3"
             },
             "error_file": "./logs/dispatch-worker-error.log",
             "out_file": "./logs/dispatch-worker-out.log",
             "log_date_format": "YYYY-MM-DD HH:mm:ss Z",
-            "merge_logs": true
+            "merge_logs": true,
+            "node_args": "-r ./lib-db-limite.js"
         },
         {
             "name": "omniaccess-vigia",
@@ -82,12 +90,14 @@
             "watch": false,
             "max_memory_restart": "256M",
             "env": {
-                "NODE_ENV": "production"
+                "NODE_ENV": "production",
+                "OMNI_DB_CONEXIONES": "3"
             },
             "error_file": "./logs/vigia-error.log",
             "out_file": "./logs/vigia-out.log",
             "log_date_format": "YYYY-MM-DD HH:mm:ss Z",
-            "merge_logs": true
+            "merge_logs": true,
+            "node_args": "-r ./lib-db-limite.js"
         },
         {
             "name": "vision-worker",
@@ -97,14 +107,16 @@
             "exec_mode": "fork",
             "autorestart": true,
             "watch": false,
-            "max_memory_restart": "384M",
+            "max_memory_restart": "768M",
             "env": {
-                "NODE_ENV": "production"
+                "NODE_ENV": "production",
+                "OMNI_DB_CONEXIONES": "5"
             },
             "error_file": "./logs/vision-error.log",
             "out_file": "./logs/vision-out.log",
             "log_date_format": "YYYY-MM-DD HH:mm:ss Z",
-            "merge_logs": true
+            "merge_logs": true,
+            "node_args": "-r ./lib-db-limite.js"
         },
         {
             "name": "omniaccess-entrenador",
@@ -116,12 +128,14 @@
             "watch": false,
             "max_memory_restart": "256M",
             "env": {
-                "NODE_ENV": "production"
+                "NODE_ENV": "production",
+                "OMNI_DB_CONEXIONES": "3"
             },
             "error_file": "./logs/entrenador-error.log",
             "out_file": "./logs/entrenador-out.log",
             "log_date_format": "YYYY-MM-DD HH:mm:ss Z",
-            "merge_logs": true
+            "merge_logs": true,
+            "node_args": "-r ./lib-db-limite.js"
         },
         {
             "name": "telegram-bot",
@@ -133,12 +147,14 @@
             "watch": false,
             "max_memory_restart": "300M",
             "env": {
-                "NODE_ENV": "production"
+                "NODE_ENV": "production",
+                "OMNI_DB_CONEXIONES": "3"
             },
             "error_file": "./logs/telegram-error.log",
             "out_file": "./logs/telegram-out.log",
             "log_date_format": "YYYY-MM-DD HH:mm:ss Z",
-            "merge_logs": true
+            "merge_logs": true,
+            "node_args": "-r ./lib-db-limite.js"
         },
         {
             "name": "escucha-eventos",
@@ -151,12 +167,14 @@
             "max_memory_restart": "256M",
             "env": {
                 "NODE_ENV": "production",
-                "WEBHOOK_PORT": "10000"
+                "WEBHOOK_PORT": "10000",
+                "OMNI_DB_CONEXIONES": "3"
             },
             "error_file": "./logs/escucha-error.log",
             "out_file": "./logs/escucha-out.log",
             "log_date_format": "YYYY-MM-DD HH:mm:ss Z",
-            "merge_logs": true
+            "merge_logs": true,
+            "node_args": "-r ./lib-db-limite.js"
         },
         {
             "name": "alarm-receiver",
@@ -170,12 +188,14 @@
             "env": {
                 "NODE_ENV": "production",
                 "WEBHOOK_PORT": "10000",
-                "ALARMAS_PUERTO": "10010"
+                "ALARMAS_PUERTO": "10010",
+                "OMNI_DB_CONEXIONES": "3"
             },
             "error_file": "./logs/alarmas-error.log",
             "out_file": "./logs/alarmas-out.log",
             "log_date_format": "YYYY-MM-DD HH:mm:ss Z",
-            "merge_logs": true
+            "merge_logs": true,
+            "node_args": "-r ./lib-db-limite.js"
         },
         {
             "name": "gps-receiver",
@@ -188,13 +208,15 @@
             "max_memory_restart": "256M",
             "env": {
                 "NODE_ENV": "production",
-                "GPS_PUERTO": "1341"
+                "GPS_PUERTO": "1341",
+                "OMNI_DB_CONEXIONES": "3"
             },
             "error_file": "./logs/gps-error.log",
             "out_file": "./logs/gps-out.log",
             "log_date_format": "YYYY-MM-DD HH:mm:ss Z",
-            "merge_logs": true
-                },
+            "merge_logs": true,
+            "node_args": "-r ./lib-db-limite.js"
+        },
         {
             "name": "dahua-puente",
             "script": "dahua-puente.js",

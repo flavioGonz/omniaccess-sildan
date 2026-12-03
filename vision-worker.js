@@ -66,8 +66,17 @@ const ESTAC_CADA_MS = Number(process.env.VISION_ESTAC_CADA_MS || 15_000);
 /** Entre dos envíos de la misma cámara (si la imagen cambia se analiza cada 2 s; no hace falta mandar todo). */
 const ESTAC_ENVIO_MIN_MS = 5_000;
 const APP = (process.env.APP_INTERNAL_URL || "http://127.0.0.1:10001").replace(/\/$/, "");
-/** Cuántos cuadros se piden a go2rtc a la vez en la ronda (ver el bucle principal). */
-const CUADROS_EN_PARALELO = Math.max(1, Number(process.env.VISION_CUADROS_PARALELO || 4));
+/**
+ * Cuántos cuadros se piden a go2rtc a la vez en la ronda (ver el bucle principal).
+ *
+ * Eran 4. Medido el 3/12 en el lab con 10 cámaras: la ronda tardaba 3,3 a 3,6 s contra los 2 s que
+ * debería. No era una cámara rota (la que no entrega cuadros ya se espacia sola hasta 10 minutos):
+ * un cuadro tarda 130 a 1.400 ms porque go2rtc tiene que esperar el próximo cuadro clave de la
+ * cámara, y eso es esperar, no trabajar. Pedir doce a la vez costó 0,9 s de núcleo en total, sobre
+ * 20 núcleos al 5 %. Con 12 a la vez, 10 cámaras dan la vuelta en un segundo y 30 en unos dos; con 4,
+ * 30 cámaras se miraban una vez cada 10 s. El análisis sigue siendo de a uno: la placa no cambia.
+ */
+const CUADROS_EN_PARALELO = Math.max(1, Number(process.env.VISION_CUADROS_PARALELO || 12));
 /** Hasta cuánto se espacia el pedido a una cámara que no entrega cuadros (ver mirar). */
 const ESPERA_FALLO_MAX_MS = 10 * 60_000;
 /** Confianza mínima para registrar. Un poco más alta que la del laboratorio: esto queda guardado. */

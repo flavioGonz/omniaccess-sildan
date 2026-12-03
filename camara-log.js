@@ -13,6 +13,9 @@
 // Cómo: POST /ISAPI/Traffic/channels/1/vehicleDetect/plates con un <picTime> viejo devuelve las
 // lecturas que la cámara tiene (con un picTime de hoy devuelve 0: el firmware V5.8 no filtra como
 // dice el manual; se pide «desde hace mucho» y se deduplica por picName, el id de la captura).
+// Este proceso no está en ecosystem.config.json (se arranca a mano): carga acá el tope de conexiones
+// a la base que los demás reciben por `-r` (lib-db-limite; sin OMNI_DB_CONEXIONES, 3 por cliente).
+require("./lib-db-limite");
 require("dotenv").config({ path: require("path").join(__dirname, ".env") });
 const http = require("http");
 const crypto = require("crypto");

@@ -42,3 +42,48 @@ test("olvidar deja preguntar de nuevo (la reiniciaron y ya anda)", async () => {
     assert.equal((await respondeWeb(`127.0.0.1:${p}`, null, 300)).ok, true);
     s.close();
 });
+
+// ── Un equipo en duda (3/12): digest-auth no vuelve a esperarlo el tiempo entero ──
+import { anotarSinRespuesta, esSinRespuesta, olvidarDudas, sigueSinContestar } from "@/lib/equipo-responde";
+
+test("a un equipo sano no se le pregunta nada", async () => {
+    olvidarDudas(); olvidarRespuesta();
+    let pedidos = 0;
+    const s = http.createServer((_q, res) => { pedidos++; res.statusCode = 401; res.end(); }); const p = await escuchar(s);
+    assert.equal(await sigueSinContestar(`127.0.0.1:${p}`, 300), null);
+    assert.equal(pedidos, 0, "sin duda previa no hay pregunta");
+    s.close();
+});
+test("en duda y colgado: el pedido falla en lo que dura la pregunta corta, con el motivo", async () => {
+    olvidarDudas(); olvidarRespuesta();
+    const abiertos: net.Socket[] = [];
+    const s = net.createServer((c) => { abiertos.push(c); }); const p = await escuchar(s);
+    anotarSinRespuesta(`127.0.0.1:${p}`);
+    const t0 = Date.now();
+    assert.equal(await sigueSinContestar(`127.0.0.1:${p}`, 300), MOTIVO_COLGADA);
+    assert.ok(Date.now() - t0 < 1500);
+    // El siguiente pedido, dentro del recuerdo, ni espera.
+    const t1 = Date.now(); assert.equal(await sigueSinContestar(`127.0.0.1:${p}`, 300), MOTIVO_COLGADA); assert.ok(Date.now() - t1 < 100);
+    for (const c of abiertos) c.destroy(); s.close();
+});
+test("en duda pero ya contesta (la reiniciaron): sale de la duda y no se le pregunta más", async () => {
+    olvidarDudas(); olvidarRespuesta();
+    let pedidos = 0;
+    const s = http.createServer((_q, res) => { pedidos++; res.statusCode = 401; res.end(); }); const p = await escuchar(s);
+    anotarSinRespuesta(`127.0.0.1:${p}`);
+    assert.equal(await sigueSinContestar(`127.0.0.1:${p}`, 500), null);
+    assert.equal(pedidos, 1);
+    olvidarRespuesta();
+    assert.equal(await sigueSinContestar(`127.0.0.1:${p}`, 500), null);
+    assert.equal(pedidos, 1, "ya no está en duda: no hubo otra pregunta");
+    s.close();
+});
+test("sólo cuenta como «no contestó» el fallo de la red, no una respuesta con error", () => {
+    assert.equal(esSinRespuesta({ code: "ECONNABORTED", message: "timeout of 20000ms exceeded" }), true);
+    assert.equal(esSinRespuesta({ code: "ECONNREFUSED" }), true);
+    assert.equal(esSinRespuesta({ message: "socket hang up" }), true);
+    assert.equal(esSinRespuesta({ response: { status: 401 }, message: "Request failed with status code 401" }), false);
+    assert.equal(esSinRespuesta({ response: { status: 500 } }), false);
+    assert.equal(esSinRespuesta(new Error("el equipo rechazó la clave")), false);
+    assert.equal(esSinRespuesta(null), false);
+});
