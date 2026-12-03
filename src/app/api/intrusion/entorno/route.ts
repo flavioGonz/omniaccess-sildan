@@ -37,7 +37,11 @@ export async function GET(req: NextRequest) {
         const perms = permisosDeSesion((await getSession().catch(() => null)) as any);
         if (!tieneAlguno(perms, ["intrusion", "intrusion.ver", "alarmas", "alarmas.ver"])) return NextResponse.json({ error: "Hace falta el permiso de ver intrusión." }, { status: 403 });
     }
-    const detId = req.nextUrl.searchParams.get("det") || "", cam = req.nextUrl.searchParams.get("cam");
+    // La bandeja nombra sus eventos con el origen adelante («d:<id>» es una detección): acá sólo valen ésas.
+    // Con el prefijo, la ruta contestaba 400 y el entorno no aparecía nunca (3/12).
+    const crudo = req.nextUrl.searchParams.get("det") || "", cam = req.nextUrl.searchParams.get("cam");
+    if (/^[a-z]+:/.test(crudo) && !crudo.startsWith("d:")) return NextResponse.json({ vecinas: [] });
+    const detId = crudo.replace(/^d:/, "");
     if (!ID.test(detId) || (cam && !ID.test(cam))) return NextResponse.json({ error: "Pedido inválido" }, { status: 400 });
     const det = await prisma.detection.findUnique({ where: { id: detId }, select: { id: true, deviceId: true, timestamp: true } }).catch(() => null);
     if (!det?.deviceId) return NextResponse.json({ vecinas: [] });
