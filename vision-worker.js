@@ -78,7 +78,7 @@ const APP = (process.env.APP_INTERNAL_URL || "http://127.0.0.1:10001").replace(/
  */
 const CUADROS_EN_PARALELO = Math.max(1, Number(process.env.VISION_CUADROS_PARALELO || 12));
 /** Hasta cuánto se espacia el pedido a una cámara que no entrega cuadros (ver mirar). */
-const ESPERA_FALLO_MAX_MS = 10 * 60_000;
+const { esperaTrasFallo } = require("./lib-espera-fallo");
 /** Confianza mínima para registrar. Un poco más alta que la del laboratorio: esto queda guardado. */
 const UMBRAL = Number(process.env.VISION_REGISTRO_UMBRAL || 0.45);
 /** Una pista que no se ve durante esto se da por terminada. */
@@ -577,7 +577,8 @@ async function mirar(cam, registra = true, pedido = null) {
         // bloquea la IP del servidor después de unos pocos (lab, 16/10: 14 cámaras con otra clave,
         // pedidas cada 4 s). 8 s, 16 s, 32 s… hasta 10 min; el primer cuadro bueno lo resetea.
         est.fallosSeguidos = (est.fallosSeguidos || 0) + 1;
-        est.esperarHasta = Date.now() + Math.min(ESPERA_FALLO_MAX_MS, 4000 * 2 ** est.fallosSeguidos);
+        // Hasta 10 minutos al principio; con horas sin imagen, cada hora y después cada seis (lib-espera-fallo).
+        est.esperarHasta = Date.now() + esperaTrasFallo(est.fallosSeguidos);
         return;
     }
     est.fallosSeguidos = 0; est.esperarHasta = 0;
