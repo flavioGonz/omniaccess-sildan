@@ -770,7 +770,19 @@ http.createServer((q, r) => {
         // ?crudo=1: los bytes tal como llegan del equipo, sin partir en cuadros (para diagnosticar un canal
         // que «parece una foto»: si acá hay más que cuadros clave, el que pierde es el partidor).
         const crudo = /crudo=1/.test(mv[4] || "");
-        abrirVivo(c, Number(mv[2]), Number(mv[3]), crudo ? (d) => { arranco = true; mandar(d); } : partir, extra ? decodeURIComponent(extra) : null).then((x) => { v = x; if (cerrado) x.cortar(); else x.alCerrarse(cerrar); setTimeout(() => { if (!arranco) { if (!cabeza) fin(504, { error: "el canal no mandó video" }); cerrar(); } }, 12_000).unref(); })
+        /*
+         * Un canal cuyo SUBFLUJO no trae video aunque el principal sí (3/12, SST, canal 36: el grabador
+         * lo da por conectado y por el secundario no manda un solo cuadro). A los 4 s sin video se pide
+         * el principal por la misma respuesta: pesa más, pero el operador ve la cámara en vez de un 500.
+         */
+        let respaldo = false;
+        if (Number(mv[3]) === 1 && !crudo) setTimeout(() => {
+            if (arranco || cerrado || cabeza) return;
+            respaldo = true;
+            const viejo = v; v = null; if (viejo) viejo.cortar();
+            abrirVivo(c, Number(mv[2]), 0, partir, null).then((x) => { v = x; if (cerrado) x.cortar(); else { x.alCerrarse(cerrar); dice(`${c.nombre}: el canal ${mv[2]} no manda video por el subflujo, va el principal`); } }).catch(() => { });
+        }, 4000).unref();
+        abrirVivo(c, Number(mv[2]), Number(mv[3]), crudo ? (d) => { arranco = true; mandar(d); } : partir, extra ? decodeURIComponent(extra) : null).then((x) => { if (respaldo) x.cortar(); else { v = x; if (cerrado) x.cortar(); else x.alCerrarse(cerrar); } setTimeout(() => { if (!arranco) { if (!cabeza) fin(504, { error: "el canal no mandó video" }); cerrar(); } }, 12_000).unref(); })
             .catch((e) => {
                 if (!cabeza) fin(503, { error: e.message }); cerrado = true;
                 /*
