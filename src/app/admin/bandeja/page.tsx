@@ -445,6 +445,18 @@ function Escenario({ c, via, modo, setModo, cliente, ocupado, ahora, nota, setNo
 }) {
     const [i, setI] = useState(() => Math.max(0, c.senales.findIndex((s) => s.foto)));
     const e = c.senales[i] || c.senales[0];
+    /* El entorno del evento: las vecinas de visual track de su cámara, con la foto de ese instante. */
+    const [vecinas, setVecinas] = useState<VecinaEntorno[]>([]);
+    /** La vecina que se está mirando en vivo en el escenario, si se eligió alguna. */
+    const [mirando, setMirando] = useState<{ id: string; nombre: string } | null>(null);
+    useEffect(() => {
+        setVecinas([]); setMirando(null);
+        if (!e.deviceId || e.tipo === "CENTRAL") return;
+        let vivo = true;
+        fetch(`/api/intrusion/entorno?det=${encodeURIComponent(e.id)}`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null))
+            .then((j) => { if (vivo && j && Array.isArray(j.vecinas)) setVecinas(j.vecinas); }).catch(() => { });
+        return () => { vivo = false; };
+    }, [e.id, e.deviceId, e.tipo]);
     const I = ICONO_FUENTE[origenDe(e)];
     const esCentral = e.tipo === "CENTRAL";
     const pendiente = c.estado === "pendiente";
@@ -457,45 +469,70 @@ function Escenario({ c, via, modo, setModo, cliente, ocupado, ahora, nota, setNo
     ];
     return (
         <div className="flex-1 min-h-0 flex flex-col">
-            <div className="shrink-0 px-5 pt-3 pb-2.5 flex items-center gap-3">
-                <span className={cn("grid place-items-center h-9 w-9 rounded-[10px] shrink-0", pendiente ? "pleno-mal" : "bg-muted/60 text-muted-foreground")}><I size={17} /></span>
-                <div className="min-w-0">
-                    <h2 className="truncate text-[16px] font-bold tracking-tight leading-tight">{e.titulo}{e.detalle ? <span className="font-medium text-muted-foreground"> · {e.detalle}</span> : null}</h2>
-                    <p className="truncate text-[12.5px] text-muted-foreground">{e.camara || "Sin cámara"}{cliente ? ` · ${cliente.nombre}` : ""} · <span className="tabular-nums">{hora(e.ts)}</span>{pendiente ? <span className="tabular-nums"> · espera hace {duracion(ahora - new Date(c.senales[0].ts).getTime())}</span> : null}</p>
-                </div>
-                <div className="ml-auto inline-flex h-[34px] items-center rounded-lg bg-muted/60 p-0.5 shrink-0" role="tablist" aria-label="Qué se mira">
-                    {modos.filter((m) => m.si).map((m) => (
-                        <button key={m.v} type="button" role="tab" aria-selected={modo === m.v} onClick={() => setModo(m.v)} title={`${m.rotulo} (${m.tecla})`}
-                            className={cn("h-[30px] px-3 rounded-md text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors", modo === m.v ? "bg-background text-foreground" : "text-muted-foreground hover:text-foreground")}>
-                            <m.icono size={13} /> {m.rotulo}
-                        </button>
-                    ))}
-                </div>
-            </div>
+            {/*
+              * El escenario (3/12, Mauricio: «tiene marcos arriba y abajo, pretendo que no estén; datos
+              * overlay; las mini capturas abajo»). La imagen manda: una sola caja 16:9 —la proporción de las
+              * cámaras— tan grande como entre, sin bandas. Encima de ella van los datos del evento, las
+              * solapas y las señales del caso; debajo, si la cámara tiene vecinas de visual track, su
+              * entorno en ese mismo instante.
+              */}
+            <div className="flex-1 min-h-0 px-5 pt-3 flex flex-col items-center gap-2.5" style={{ containerType: "size" }}>
+                <div className="sombra-captura relative shrink-0 rounded-[14px] overflow-hidden bg-black"
+                    style={{ width: `min(100cqw, calc((100cqh - ${vecinas.length ? 148 : 12}px) * 16 / 9))`, aspectRatio: "16 / 9" }}>
+                    {mirando ? <VistaVivo key={mirando.id} deviceId={mirando.id} via={via} />
+                        : <>
+                            {modo === "evento" && <VistaEvento e={e} alAbrir={() => alAbrir(e)} conTira={c.senales.length > 1} />}
+                            {modo === "vivo" && e.deviceId && <VistaVivo deviceId={e.deviceId} via={via} />}
+                            {modo === "grabacion" && e.deviceId && <div className="absolute inset-x-0 bottom-0 top-[58px]"><GrabacionVisor deviceId={e.deviceId} camara={e.camara} instanteMs={new Date(e.ts).getTime()} poster={fotoDe(e.foto, 960)} entrada="simple" /></div>}
+                        </>}
 
-            {/* La imagen ocupa todo lo que queda: es lo que hay que mirar. */}
-            <div className="flex-1 min-h-0 px-5">
-                <div className="sombra-captura relative h-full w-full rounded-[14px] overflow-hidden bg-muted dark:bg-black">
-                    {modo === "evento" && <VistaEvento e={e} alAbrir={() => alAbrir(e)} />}
-                    {modo === "vivo" && e.deviceId && <VistaVivo deviceId={e.deviceId} via={via} />}
-                    {modo === "grabacion" && e.deviceId && <GrabacionVisor deviceId={e.deviceId} camara={e.camara} instanteMs={new Date(e.ts).getTime()} poster={fotoDe(e.foto, 960)} entrada="simple" />}
-                </div>
-            </div>
-
-            {c.senales.length > 1 && (
-                <div className="shrink-0 px-5 pt-2.5 flex items-center gap-2">
-                    <span className="shrink-0 text-[11px] font-semibold text-muted-foreground tabular-nums">{c.senales.length} señales</span>
-                    <div className="flex gap-1.5 overflow-x-auto py-0.5" aria-label="Las señales del caso">
-                        {c.senales.map((s, n) => (
-                            <button key={s.id} type="button" onClick={() => { setI(n); setModo("evento"); }} aria-current={n === i ? "true" : undefined}
-                                className={cn("relative shrink-0 rounded-md overflow-hidden outline-offset-1 transition-opacity", n === i ? "outline outline-2 outline-[var(--accion)]" : "opacity-60 hover:opacity-100")}>
-                                <Captura src={fotoDe(s.foto, 200)} className="h-[42px] w-[75px]" />
-                                <span className="absolute inset-x-0 bottom-0 bg-black/65 text-white text-[9.5px] font-semibold tabular-nums text-center leading-[14px]">{hora(s.ts)}</span>
-                            </button>
-                        ))}
+                    {/* Los datos del evento, sobre la imagen. */}
+                    <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start gap-2.5 px-3.5 pt-3 pb-8 bg-gradient-to-b from-black/75 via-black/35 to-transparent text-white">
+                        <span className={cn("grid place-items-center h-9 w-9 rounded-[10px] shrink-0", pendiente ? "pleno-mal" : "bg-white/15")}><I size={17} /></span>
+                        <div className="min-w-0 flex-1 visor-sombra-texto">
+                            <h2 className="truncate text-[15.5px] font-bold tracking-tight leading-tight">{mirando ? mirando.nombre : e.titulo}{!mirando && e.detalle ? <span className="font-medium text-white/75"> · {e.detalle}</span> : null}{mirando ? <span className="font-medium text-white/75"> · entorno de {e.camara || "la cámara"}</span> : null}</h2>
+                            <p className="truncate text-[12px] text-white/80">{e.camara || "Sin cámara"}{cliente ? ` · ${cliente.nombre}` : ""} · <span className="tabular-nums">{hora(e.ts)}</span>{pendiente ? <span className="tabular-nums font-semibold"> · espera hace {duracion(ahora - new Date(c.senales[0].ts).getTime())}</span> : null}</p>
+                        </div>
+                        <div className="pointer-events-auto inline-flex h-[34px] items-center rounded-lg bg-black/55 backdrop-blur-sm p-0.5 shrink-0" role="tablist" aria-label="Qué se mira">
+                            {modos.filter((m) => m.si).map((m) => (
+                                <button key={m.v} type="button" role="tab" aria-selected={!mirando && modo === m.v} onClick={() => { setMirando(null); setModo(m.v); }} title={`${m.rotulo} (${m.tecla})`}
+                                    className={cn("h-[30px] px-3 rounded-md text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors", !mirando && modo === m.v ? "bg-white text-black" : "text-white/80 hover:text-white")}>
+                                    <m.icono size={13} /> {m.rotulo}
+                                </button>
+                            ))}
+                        </div>
                     </div>
+
+                    {/* Las señales del caso, abajo, sobre la imagen. */}
+                    {c.senales.length > 1 && !mirando && modo !== "grabacion" && (
+                        <div className="absolute left-3 bottom-3 max-w-[calc(100%-24px)] flex items-center gap-1.5 rounded-[10px] bg-black/55 backdrop-blur-sm p-1.5" aria-label="Las señales del caso">
+                            <span className="shrink-0 px-1 text-[10.5px] font-bold text-white/85 tabular-nums">{c.senales.length} señales</span>
+                            <div className="flex gap-1.5 overflow-x-auto">
+                                {c.senales.map((x, n) => (
+                                    <button key={x.id} type="button" onClick={() => { setI(n); setModo("evento"); }} aria-current={n === i ? "true" : undefined}
+                                        className={cn("relative shrink-0 rounded-md overflow-hidden transition-opacity", n === i ? "ring-2 ring-white" : "opacity-65 hover:opacity-100")}>
+                                        <Captura src={fotoDe(x.foto, 200)} className="h-[40px] w-[71px]" />
+                                        <span className="absolute inset-x-0 bottom-0 bg-black/65 text-white text-[9.5px] font-semibold tabular-nums text-center leading-[13px]">{hora(x.ts)}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
                 </div>
-            )}
+
+                {/* El entorno: las cámaras vecinas (visual track) en el instante del evento. */}
+                {vecinas.length > 0 && (
+                    <div className="w-full min-h-0 flex-1 flex items-stretch gap-2.5">
+                        <div className="shrink-0 w-[92px] flex flex-col justify-center">
+                            <span className="text-[9.5px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Entorno</span>
+                            <span className="mt-0.5 text-[11px] leading-snug text-muted-foreground">Cámaras vecinas en ese instante</span>
+                        </div>
+                        <div className="min-w-0 flex-1 flex gap-2.5 overflow-x-auto">
+                            {vecinas.map((v) => <Vecina key={v.id} v={v} activa={mirando?.id === v.id} alElegir={() => setMirando((m) => (m?.id === v.id ? null : { id: v.id, nombre: v.nombre }))} />)}
+                        </div>
+                    </div>
+                )}
+            </div>
 
             {/* La decisión, siempre en el mismo lugar. */}
             <div className="shrink-0 px-5 py-3 flex items-end gap-3">
@@ -523,12 +560,37 @@ function Escenario({ c, via, modo, setModo, cliente, ocupado, ahora, nota, setNo
     );
 }
 
+type VecinaEntorno = { id: string; nombre: string; foto: string; respaldo: string };
+
+/** Una cámara vecina del evento: su foto de ese instante; al tocarla, su vivo en el escenario. */
+function Vecina({ v, activa, alElegir }: { v: VecinaEntorno; activa: boolean; alElegir: () => void }) {
+    // Primero la foto guardada al llegar el evento; si no está, la de la grabación (tarda unos segundos).
+    const [paso, setPaso] = useState<0 | 1 | 2>(0);
+    const [lista, setLista] = useState(false);
+    useEffect(() => { setPaso(0); setLista(false); }, [v.foto]);
+    return (
+        <button type="button" onClick={alElegir} aria-pressed={activa} title={activa ? "Volver al evento" : `Ver en vivo ${v.nombre}`}
+            className={cn("group relative h-full min-h-[96px] aspect-video shrink-0 rounded-[10px] overflow-hidden bg-muted dark:bg-black transition-shadow", activa ? "ring-2 ring-[var(--accion)]" : "hover:ring-2 hover:ring-border")}>
+            {paso < 2 ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img key={paso} src={paso === 0 ? (conAncho(v.foto, 480) || v.foto) : v.respaldo} alt="" loading="eager" decoding="async" onLoad={() => setLista(true)} onError={() => { setLista(false); setPaso((p) => (p === 0 ? 1 : 2)); }}
+                    className={cn("absolute inset-0 h-full w-full object-fill transition-opacity", lista ? "opacity-100" : "opacity-0")} />
+            ) : <span className="absolute inset-0 grid place-items-center text-muted-foreground"><ImageOff size={18} /></span>}
+            {!lista && paso < 2 && <span className="absolute inset-0 grid place-items-center text-muted-foreground"><Loader2 size={16} className="animate-spin" /></span>}
+            <span className="absolute inset-x-0 bottom-0 flex items-center gap-1.5 px-2 pt-5 pb-1.5 bg-gradient-to-t from-black/80 to-transparent text-white text-[11px] font-semibold">
+                <span className="truncate">{v.nombre}</span>
+                <span className="ml-auto shrink-0 inline-flex items-center gap-1 text-[10px] font-bold opacity-0 group-hover:opacity-100 transition-opacity"><Video size={11} /> {activa ? "Volver" : "Vivo"}</span>
+            </span>
+        </button>
+    );
+}
+
 function Tecla({ children, claro }: { children: React.ReactNode; claro?: boolean }) {
     return <kbd className={cn("ml-1 h-[18px] min-w-[18px] px-1 rounded text-[10px] font-bold grid place-items-center", claro ? "bg-white/20 text-white" : "bg-muted text-muted-foreground")}>{children}</kbd>;
 }
 
 /** La foto del evento y, encima cuando llega, los segundos de antes en loop (lib/clip-evento). */
-function VistaEvento({ e, alAbrir }: { e: Evento; alAbrir: () => void }) {
+function VistaEvento({ e, alAbrir, conTira }: { e: Evento; alAbrir: () => void; /** Hay tira de señales abajo: la barra del video va más arriba. */ conTira?: boolean }) {
     const foto = fotoDe(e.foto, 1280);
     const [ok, setOk] = useState(true);
     useEffect(() => { setOk(true); }, [foto]);
@@ -590,17 +652,17 @@ function VistaEvento({ e, alAbrir }: { e: Evento; alAbrir: () => void }) {
             )}
             {conDibujo && (
                 <span role="switch" aria-checked={capa} tabIndex={0} onClick={(ev) => { ev.stopPropagation(); setCapa((v) => !v); }} onKeyDown={(ev) => { if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); ev.stopPropagation(); setCapa((v) => !v); } }}
-                    className={cn("absolute right-3 top-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-[11.5px] font-semibold cursor-pointer", capa ? "bg-white text-black" : "bg-black/60 text-white/85")} title="Mostrar u ocultar lo que detectó la analítica">
+                    className={cn("absolute right-3 top-[62px] inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-[11.5px] font-semibold cursor-pointer", capa ? "bg-white text-black" : "bg-black/60 text-white/85")} title="Mostrar u ocultar lo que detectó la analítica">
                     <ScanEye size={13} /> Analítica
                 </span>
             )}
             {conClip && (
-                <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold">
+                <span className="absolute left-3 top-[62px] inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold">
                     {enVideo ? <><Circle size={7} className="fill-current tono-mal" /> Video del evento</> : c.clipOn && c.clip.estado === "cargando" ? <><Loader2 size={12} /> Trayendo el video…</> : <><ImageIcon size={12} /> Foto del evento{c.clipOn && c.clip.estado === "sin" ? ` · sin video: ${c.clip.motivo || "no se pudo traer"}` : ""}</>}
                 </span>
             )}
             {enVideo && horaCuadro && pos.dur > 0 && (
-                <span className="pointer-events-none absolute inset-x-3 bottom-3 flex items-center gap-2.5 h-8 pl-2.5 pr-3 rounded-md bg-black/65 text-white">
+                <span className={cn("pointer-events-none absolute inset-x-3 flex items-center gap-2.5 h-8 pl-2.5 pr-3 rounded-md bg-black/65 text-white", conTira ? "bottom-[72px]" : "bottom-3")}>
                     <span className={cn("shrink-0 text-[12.5px] font-bold tabular-nums", enElEvento && "tono-mal")}>{horaCuadro.toLocaleTimeString("es-UY", { hour12: false })}<span className="opacity-70">.{Math.floor(horaCuadro.getMilliseconds() / 100)}</span></span>
                     <span className="relative flex-1 h-1 rounded-full bg-white/25">
                         <span className="absolute inset-y-0 left-0 rounded-full bg-white/85" style={{ width: `${Math.min(100, (pos.t / pos.dur) * 100)}%` }} />
@@ -610,7 +672,7 @@ function VistaEvento({ e, alAbrir }: { e: Evento; alAbrir: () => void }) {
                     <span className={cn("shrink-0 text-[11px] font-semibold", enElEvento ? "tono-mal" : "text-white/70")}>{enElEvento ? "Instante del evento" : pos.t < antes ? `${(antes - pos.t).toFixed(1)} s antes` : `${(pos.t - antes).toFixed(1)} s después`}</span>
                 </span>
             )}
-            <span className={cn("pointer-events-none absolute right-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white text-[11.5px] font-semibold opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity", enVideo ? "bottom-14" : "bottom-3")}><FileText size={13} /> Ver ficha completa</span>
+            <span className={cn("pointer-events-none absolute right-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white text-[11.5px] font-semibold opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity", enVideo ? (conTira ? "bottom-[112px]" : "bottom-14") : "bottom-3")}><FileText size={13} /> Ver ficha completa</span>
         </button>
     );
 }
@@ -647,12 +709,12 @@ function VistaVivo({ deviceId, via }: { deviceId: string; via: Via | null }) {
                 <video ref={video} muted playsInline autoPlay className={cn(apretado ? "object-fill" : "h-full w-full object-contain", estado !== "listo" && "invisible")}
                     style={apretado ? { width: "min(100cqw, calc(100cqh * 16 / 9))", height: "min(100cqh, calc(100cqw * 9 / 16))" } : undefined} />
             </div>
-            {estado === "listo" && <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold"><Circle size={7} className="fill-current tono-mal animate-pulse" /> En vivo</span>}
-            <span className="absolute right-3 top-3 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold" title={soloP2P ? "El video viaja por el canal que el grabador abrió hacia el centro (P2P), sin llegar al sitio." : "OmniAccess va a buscar el video al sitio (RTSP por el grabador)."}>
+            {estado === "listo" && <span className="absolute left-3 top-[62px] inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold"><Circle size={7} className="fill-current tono-mal animate-pulse" /> En vivo</span>}
+            <span className="absolute right-3 top-[62px] inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-black/60 text-white/90 text-[11.5px] font-semibold" title={soloP2P ? "El video viaja por el canal que el grabador abrió hacia el centro (P2P), sin llegar al sitio." : "OmniAccess va a buscar el video al sitio (RTSP por el grabador)."}>
                 <RadioTower size={12} /> {soloP2P ? "Vía P2P" : "Vía directa"}{via?.respaldoP2P ? " · P2P de respaldo para eventos" : ""}
             </span>
             <button type="button" onClick={() => setHd((x) => !x)} aria-pressed={hd} title={hd ? "Volver al subflujo (más fluido)" : "Pasar a la alta calidad"}
-                className={cn("absolute right-3 top-12 h-7 px-2.5 rounded-md text-[11.5px] font-bold tracking-wide transition-colors", hd ? "bg-white text-black" : "bg-black/60 text-white/90 hover:bg-black/75")}>{hd ? "HD" : "SD"}</button>
+                className={cn("absolute right-3 top-[98px] h-7 px-2.5 rounded-md text-[11.5px] font-bold tracking-wide transition-colors", hd ? "bg-white text-black" : "bg-black/60 text-white/90 hover:bg-black/75")}>{hd ? "HD" : "SD"}</button>
             {estado === "cargando" && (
                 <div role="status" className="oa-carga-asoma absolute inset-0 grid place-items-center bg-background"><div className="flex flex-col items-center gap-3 text-foreground"><IsotipoAnimado size={56} className="text-[var(--accion)]" titulo="Conectando el vivo" /><span className="text-[11px] font-bold tracking-[0.32em] pl-[0.32em]">OMNIACCESS</span><span className="text-[12.5px] font-medium text-muted-foreground">Conectando el vivo…</span></div></div>
             )}
