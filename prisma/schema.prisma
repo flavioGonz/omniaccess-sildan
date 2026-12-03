@@ -447,6 +447,18 @@ model Device {
   /// Rotación de la cuenta de servicio (usuarios-de-equipos, fase 4): la clave anterior, cifrada,
   /// mientras la nueva no se confirmó.
   passwordAnterior  String?
+  /// Número de inventario (3/12): fijo, único y nunca reusado. Es el «N.º» del exportado y el que
+  /// se puede escribir como «N.º de dispositivo» en el equipo (lib/numero-equipo.ts). Null hasta
+  /// que se le asigna, la primera vez que alguien lista los equipos.
+  numero            Int?           @unique
+  /// Censo del parque (3/12, lib/censo-equipo.ts): si el equipo aceptó la clave guardada la última
+  /// vez que se le preguntó — ok | rechaza | bloqueado | sin-respuesta | sin-clave | no-aplica | error —
+  /// y cuándo. Null = nunca se revisó.
+  claveEstado       String?
+  claveVista        DateTime?
+  /// Lo que el censo leyó del equipo esa vez: serie, nombre y número que tiene cargados, y qué
+  /// analíticas tiene prendidas. JSON; la forma está en lib/censo-equipo.ts (`Leido`).
+  censo             Json?
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
   accessEvents    AccessEvent[]

@@ -8,8 +8,9 @@ import {
     ChevronRight, Folder, FolderOpen, FolderPlus, Pencil, Trash2, Layers, Inbox, Car, Radar, HardDrive, Cpu,
     KeyRound, Satellite, Siren, DoorOpen, ScanFace, Users,
     Eye, EyeOff, ChevronsDownUp, ChevronsUpDown, GripVertical, Check, X, Palette, MousePointerClick, PanelLeftClose, PanelLeftOpen,
-    Power, PowerOff, ShieldCheck, Plus,
+    Power, PowerOff, ShieldCheck, Plus, Video,
 } from "lucide-react";
+import { vistaDe } from "@/lib/vista-equipo";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Cajon, CajonContenido } from "@/components/ui/cajon";
@@ -49,6 +50,7 @@ export const ICONO_TIPO: Record<string, { I: any; c: string; t: string }> = {
     LPR_CAMERA: { I: Car, c: "text-amber-500", t: "Cámara LPR" },
     LPR_INTERIOR: { I: Car, c: "text-amber-500", t: "LPR interior" },
     CAMERA: { I: Radar, c: "text-red-500", t: "Cámara de intrusión" },
+    VIDEO: { I: Video, c: "text-sky-500", t: "Cámara, sólo video" },
     NVR: { I: HardDrive, c: "text-sky-500", t: "NVR" },
     FACE_TERMINAL: { I: ScanFace, c: "text-teal-500", t: "Acceso facial" },
     QUEUE_COUNTER: { I: Users, c: "text-violet-500", t: "Contador de filas" },
@@ -131,7 +133,7 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
         for (let i = 0; cur && i < 100; i++) { if (apagadas.has(cur)) return estado.areas.find((x) => x.id === cur) || null; cur = estado.areas.find((x) => x.id === cur)?.padre; }
         return null;
     };
-    const esVista = (d: any, t: string) => d.deviceType === t || (t === "LPR_CAMERA" && d.deviceType === "LPR_INTERIOR" && !!d.trackAcceso);
+    const esVista = (d: any, t: string) => vistaDe(d) === t;
     const afectados = (clave: string): any[] => clave.startsWith("tipo:") ? devices.filter((d) => esVista(d, clave.slice(5))) : devices.filter((d) => enArea(estado, d.id, clave === APAGADO_SIN_AREA ? SIN_AREA : clave));
     const confirmar = async () => {
         if (!pidiendo) return;
@@ -150,12 +152,13 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
     const guardarAbiertas = (s: Set<string>) => { setAbiertas(s); try { localStorage.setItem("areas.abiertas", JSON.stringify([...s])); } catch { } };
     const alternar = (id: string) => { const s = new Set(abiertas); s.has(id) ? s.delete(id) : s.add(id); guardarAbiertas(s); };
 
-    const visibles = useMemo(() => devices.filter((d) => tiposVisibles.includes(d.deviceType)), [devices, tiposVisibles]);
+    // Por la vista y no por el tipo guardado (lib/vista-equipo): una «Sólo video» es CAMERA con ese modo.
+    const visibles = useMemo(() => devices.filter((d) => tiposVisibles.includes(vistaDe(d))), [devices, tiposVisibles]);
     const hijas = (padre: string | null) => estado.areas.filter((a) => a.padre === padre).sort((a, b) => a.orden - b.orden || a.nombre.localeCompare(b.nombre));
     const equiposDe = (areaId: string) => visibles.filter((d) => estado.equipos[d.id] === areaId).sort((a, b) => a.name.localeCompare(b.name));
     const sinArea = visibles.filter((d) => enArea(estado, d.id, SIN_AREA));
     /** ¿El equipo entra en el tipo elegido? Sin tipo elegido (TODOS_LOS_TIPOS), todos. */
-    const deTipo = (d: any) => tipoActual === TODOS_LOS_TIPOS || d.deviceType === tipoActual;
+    const deTipo = (d: any) => tipoActual === TODOS_LOS_TIPOS || vistaDe(d) === tipoActual;
     const contar = (areaId: string) => visibles.filter((d) => deTipo(d) && enArea(estado, d.id, areaId)).length;
     /**
      * Cuántos equipos se llevaría borrar esa rama: TODOS los del árbol, no los del tipo que se está
@@ -337,12 +340,12 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
         return (
             <div draggable onDragStart={(ev) => { ev.stopPropagation(); arrastrarEquipos(ev, [d.id], d.name); }}
                 onClick={() => onAbrirEquipo?.(d)}
-                data-tooltip-id="tt-equipo" data-equipo-id={d.id} data-equipo-nombre={d.name} data-equipo-tipo={ICONO_TIPO[d.deviceType]?.t || d.deviceType}
+                data-tooltip-id="tt-equipo" data-equipo-id={d.id} data-equipo-nombre={d.name} data-equipo-tipo={ICONO_TIPO[vistaDe(d) === "VIDEO" ? "VIDEO" : d.deviceType]?.t || d.deviceType}
                 data-equipo-ip={d.ip || ""} data-equipo-foto={SIN_FOTO.has(d.deviceType) ? undefined : "1"}
                 className={cn("group flex items-center gap-1.5 h-7 pr-2 rounded-md cursor-grab active:cursor-grabbing hover:bg-accent/60", (!deTipo(d) || h?.apagado) && "opacity-60")}
                 style={{ paddingLeft: 26 + nivel * 14 }}>
                 <GripVertical size={11} className="text-muted-foreground/40 group-hover:text-muted-foreground shrink-0 -ml-3.5" />
-                <IconoTipo tipo={d.deviceType} size={12.5} className="shrink-0" />
+                <IconoTipo tipo={vistaDe(d) === "VIDEO" ? "VIDEO" : d.deviceType} size={12.5} className="shrink-0" />
                 <span className="flex-1 min-w-0 truncate text-[12px] text-foreground/80">{d.name}</span>
                 {h?.apagado ? <PowerOff size={10} className="text-muted-foreground/70 shrink-0" />
                     : mal(d) ? <Punto titulo={h?.reachable === false ? "Sin respuesta" : "Con alertas"} />

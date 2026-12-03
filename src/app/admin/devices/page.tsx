@@ -119,6 +119,8 @@ import { CajonCentral } from "@/components/centrales/CajonCentral";
 import { VistaCentrales } from "@/components/centrales/VistaCentrales";
 import { ChipModo } from "@/components/devices/ModoCamara";
 import { esLprDeAcceso, modoLprDe } from "@/lib/modo-camara";
+import { vistaDe, esVistaDeCamaras, VISTA_SOLO_VIDEO } from "@/lib/vista-equipo";
+import { NumeroEquipo } from "@/components/devices/NumeroEquipo";
 import { AlertasFila, alertasDeFila, type AlertaEquipo } from "@/components/devices/AlertasFila";
 import { ConfirmarHora } from "@/components/devices/ConfirmarHora";
 import { TablaIntrusion } from "@/components/devices/TablaIntrusion";
@@ -129,7 +131,8 @@ import { CeldaGrabacion } from "@/components/devices/CeldaGrabacion";
 import { SyncToDevicesDialog } from "@/components/SyncToDevicesDialog";
 import { VistaArea } from "@/components/devices/VistaArea";
 import { GrillaEquipos } from "@/components/devices/GrillaEquipos";
-import { LayoutGrid as IcoGrilla, Rows3 as IcoLista } from "lucide-react";
+import { LayoutGrid as IcoGrilla, Rows3 as IcoLista, ClipboardCheck as IcoCenso } from "lucide-react";
+import { CensoParque } from "@/components/devices/CensoParque";
 import { BotonCuentas } from "@/components/devices/usuarios/CuentasEquipos";
 import { ArbolAreas, arrastrarEquipos, enArea, IconoTipo, SIN_AREA, TODAS, TODOS_LOS_TIPOS } from "@/components/devices/ArbolAreas";
 
@@ -142,12 +145,8 @@ import { codecsVivo } from "@/lib/codec-vivo";
 const PLACEHOLDER_DEVICE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none"><rect width="48" height="48" rx="8" fill="%23262626"/><path d="M24 14a4 4 0 100 8 4 4 0 000-8zm-6 14c0-2 4-3.1 6-3.1S30 26 30 28v1H18v-1z" fill="%23525252"/><rect x="14" y="32" width="20" height="3" rx="1.5" fill="%23525252"/></svg>')}`;
 const PLACEHOLDER_BRAND = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="4" fill="%23262626"/><circle cx="16" cy="16" r="8" stroke="%23525252" stroke-width="1.5" fill="none"/><path d="M16 12v4l3 3" stroke="%23525252" stroke-width="1.5" stroke-linecap="round"/></svg>')}`;
 
-/**
- * En qué vista va cada equipo. La lectura de OmniVision se guarda como LPR_INTERIOR que mira un
- * acceso (lib/modo-camara.ts), pero es una cámara LPR de acceso: va con las LPR, no con las de
- * seguimiento interior, que es donde nadie la buscaba.
- */
-const vistaDe = (d: any): string => (esLprDeAcceso(d) ? "LPR_CAMERA" : String(d.deviceType));
+/* En qué vista va cada equipo: `vistaDe`, en lib/vista-equipo (la lectura de OmniVision va con las
+   LPR; una cámara catalogada «Sólo video» va en su propia vista). */
 /** Los tipos que se editan con la ficha de porteros (13/11): antes caían en el modal viejo de cuatro
  *  fases. Los terminales faciales se sumaron el 18/11: comparten bitácora, puertas y rostros. */
 const ES_PORTERO = ["DOOR_INTERCOM", "ACCESS_CONTROL", "FACE_TERMINAL"];
@@ -155,6 +154,8 @@ const ES_PORTERO = ["DOOR_INTERCOM", "ACCESS_CONTROL", "FACE_TERMINAL"];
 const TYPE_META: Record<string, { label: string; color: string; activeClass: string }> = {
     LPR_CAMERA: { label: "Cámaras LPR", color: "text-amber-400", activeClass: "bg-amber-500/15 text-amber-300 border-amber-500/30" },
     CAMERA: { label: "Intrusión", color: "text-red-400", activeClass: "bg-red-500/15 text-red-300 border-red-500/30" },
+    // Cámaras catalogadas «Sólo video» (3/12): se ven y se graban, nadie las analiza. Son CAMERA con ese modo.
+    [VISTA_SOLO_VIDEO]: { label: "Sólo video", color: "text-sky-400", activeClass: "bg-sky-500/15 text-sky-300 border-sky-500/30" },
     FACE_TERMINAL: { label: "Acceso facial", color: "text-teal-400", activeClass: "bg-teal-500/15 text-teal-300 border-teal-500/30" },
     QUEUE_COUNTER: { label: "Filas", color: "text-violet-400", activeClass: "bg-violet-500/15 text-violet-300 border-violet-500/30" },
     NVR: { label: "NVR", color: "text-blue-400", activeClass: "bg-blue-500/15 text-blue-300 border-blue-500/30" },
@@ -376,7 +377,7 @@ export default function DevicesPage() {
 
     // Cada clase de equipo en su vista (como san-nicolas): LPR, intrusión y NVR no se mezclan.
     const allowedTypes: string[] = [];
-    if (modules.MODULE_LPR) { allowedTypes.push("LPR_CAMERA"); allowedTypes.push("CAMERA"); allowedTypes.push("NVR"); }
+    if (modules.MODULE_LPR) { allowedTypes.push("LPR_CAMERA"); allowedTypes.push("CAMERA"); allowedTypes.push(VISTA_SOLO_VIDEO); allowedTypes.push("NVR"); }
     // (SN) Sólo si hay alguna: en una instalación sin LPR interior la vista vacía no suma nada.
     if (modules.MODULE_LPR && devices.some((d) => vistaDe(d) === "LPR_INTERIOR")) allowedTypes.splice(1, 0, "LPR_INTERIOR");
     /* Con el módulo prendido, o si hay alguna dada de alta. 18/11, Nico: «no veo el otro dispositivo
@@ -408,6 +409,8 @@ export default function DevicesPage() {
     const [descubriendo, setDescubriendo] = useState(false);
     /** Exportar el inventario: PDF, Excel o paquete para otra instancia (26/11, components/devices/ExportarEquipos). */
     const [exportando, setExportando] = useState(false);
+    /** El censo del parque: claves, números y catalogación (3/12, components/devices/CensoParque). */
+    const [censando, setCensando] = useState(false);
     const sesion = useSessionRole();
     const [altaInicial, setAltaInicial] = useState<{ ip?: string; brand?: string; deviceType?: string; name?: string } | undefined>(undefined);
     const [editando, setEditando] = useState<any>(null);
@@ -418,7 +421,7 @@ export default function DevicesPage() {
     const [versionCentrales, setVersionCentrales] = useState(0);
     /** La ficha de un portero o un control de acceso (CajonPortero): `null` cerrada, "nuevo" para dar de alta uno. */
     const [portero, setPortero] = useState<any | "nuevo" | null>(null);
-    const abrir = (d: any) => (d.deviceType === "ALARM_HUB" ? setCentral(d.id) : vistaDe(d) === "QUEUE_COUNTER" ? setContador(d) : ES_PORTERO.includes(vistaDe(d)) ? setPortero(d) : ["LPR_CAMERA", "CAMERA", "NVR"].includes(vistaDe(d)) ? setEditando(d) : null);
+    const abrir = (d: any) => (d.deviceType === "ALARM_HUB" ? setCentral(d.id) : vistaDe(d) === "QUEUE_COUNTER" ? setContador(d) : ES_PORTERO.includes(vistaDe(d)) ? setPortero(d) : ["LPR_CAMERA", "CAMERA", VISTA_SOLO_VIDEO, "NVR"].includes(vistaDe(d)) ? setEditando(d) : null);
     const setCalibIntr = (d: any) => setCalibrar(d ? { d, m: "intrusion" } : null);
     const setCalibLect = (d: any) => setCalibrar(d ? { d, m: "lectura" } : null);
     // Sincronizar hora: siempre se pregunta antes (lista de equipos + desfase actual).
@@ -657,7 +660,7 @@ export default function DevicesPage() {
                             data-tooltip-content={grillaDisponible ? "Grilla: la última foto de cada cámara, para reconocerlas de un vistazo. No es el vivo." : "Esta vista no tiene cámaras para mostrar en grilla."}
                             className={cn("h-8 w-8 rounded-lg grid place-items-center transition-colors", enGrilla ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground")}><IcoGrilla size={16} /></button>
                     </div>
-                    {(typeFilter === "LPR_CAMERA" || typeFilter === "CAMERA") && (
+                    {(typeFilter === "LPR_CAMERA" || esVistaDeCamaras(typeFilter)) && (
                         <button onClick={() => detectar(filteredDevices.map((d) => d.id))} disabled={!!detectando}
                             data-tooltip-id="tt-grab" data-tooltip-content={`Detectar grabaciones: busca cada cámara de esta vista (${filteredDevices.length}) en los canales de todos los NVR, por su IP, y vincula dónde graba. No borra vínculos existentes.`}
                             className="h-10 w-10 rounded-xl grid place-items-center border border-border/60 bg-background/70 hover:bg-accent hover:border-border transition-colors">
@@ -685,6 +688,14 @@ export default function DevicesPage() {
                         className="h-10 w-10 rounded-xl grid place-items-center border border-border/60 bg-background/70 hover:bg-accent hover:border-border transition-colors">
                         <DownloadIco size={17} className="text-[var(--accion)]" />
                     </button>
+                    {/* El censo pregunta con las claves guardadas y puede escribir en los equipos: sólo para quien los edita. */}
+                    {sesion.tiene("dispositivos.editar") && (
+                        <button onClick={() => setCensando(true)}
+                            data-tooltip-id="tt-grab" data-tooltip-content="Censo del parque: revisa qué equipos aceptan la clave guardada, qué número de dispositivo tiene cada uno y cuáles cámaras tienen analíticas, para catalogarlas."
+                            className="h-10 w-10 rounded-xl grid place-items-center border border-border/60 bg-background/70 hover:bg-accent hover:border-border transition-colors">
+                            <IcoCenso size={17} className="text-[var(--accion)]" />
+                        </button>
+                    )}
                     <button onClick={() => setPedirHora(devices.filter((d) => ["LPR_CAMERA", "NVR"].includes(d.deviceType) && ["HIKVISION", "DAHUA"].includes(d.brand)))}
                         data-tooltip-id="tt-grab" data-tooltip-content="Sincronizar hora: muestra la hora y el desfase de cada cámara LPR y NVR y pregunta antes de poner la hora del servidor."
                         className="h-10 w-10 rounded-xl grid place-items-center border border-border/60 bg-background/70 hover:bg-accent hover:border-border transition-colors">
@@ -722,7 +733,7 @@ export default function DevicesPage() {
 
             {typeFilter === "ALARM_HUB" && <VistaCentrales alAbrir={(id) => setCentral(id)} version={versionCentrales} busqueda={searchTerm} />}
             {typeFilter === "GPS" && <VistaGps lista={rastreadores} busqueda={searchTerm} alCambiar={() => { traerGps(); loadData(); }} />}
-            {typeFilter !== "NVR" && typeFilter !== "CAMERA" && typeFilter !== "ALARM_HUB" && typeFilter !== "GPS" && (
+            {typeFilter !== "NVR" && !esVistaDeCamaras(typeFilter) && typeFilter !== "ALARM_HUB" && typeFilter !== "GPS" && (
             <div className="border border-border/60 rounded-lg overflow-hidden bg-background/50">
                 <Table>
                     <TableHeader className="bg-card/60">
@@ -773,6 +784,7 @@ export default function DevicesPage() {
                                             <div className="min-w-0 space-y-1">
                                                 <div className="flex items-center gap-1.5 min-w-0">
                                                     <p className={cn("font-semibold text-foreground text-[13px] leading-none truncate max-w-[200px]")} data-tooltip-id="tt-grab" data-tooltip-content={dev.name}>{dev.name}</p>
+                                                    <NumeroEquipo n={dev.numero} />
                                                     {esLprDeAcceso(dev) && dev.direction && (
                                                         <span className={cn("h-[16px] px-1 rounded text-[9px] font-black grid place-items-center", dev.direction === "ENTRY" ? "bg-emerald-500/15 text-emerald-500" : dev.direction === "INTERIOR" ? "bg-violet-500/15 text-violet-500" : "bg-orange-500/15 text-orange-500")}
                                                             data-tooltip-id="tt-grab" data-tooltip-content={dev.direction === "ENTRY" ? "Entrada" : dev.direction === "INTERIOR" ? "Interior: no cuenta entradas ni salidas" : "Salida"}>{dev.direction === "ENTRY" ? <LogInIco size={10} /> : dev.direction === "INTERIOR" ? "INT" : <LogOutIco size={10} />}</span>
@@ -957,7 +969,7 @@ export default function DevicesPage() {
                                                         llamando a un modal viejo»): la lectura de OmniVision es una LPR_INTERIOR y caía en el
                                                         modal viejo. El modal viejo queda sólo para los tipos que la ficha no cubre (lector
                                                         facial, intercomunicador…). */}
-                                                    {["LPR_CAMERA", "CAMERA", "NVR", "QUEUE_COUNTER", ...ES_PORTERO].includes(vistaDe(dev)) || dev.deviceType === "QUEUE_COUNTER" ? (
+                                                    {["LPR_CAMERA", "CAMERA", VISTA_SOLO_VIDEO, "NVR", "QUEUE_COUNTER", ...ES_PORTERO].includes(vistaDe(dev)) || dev.deviceType === "QUEUE_COUNTER" ? (
                                                         <DropdownMenuItem onClick={() => abrir(dev)} className="cursor-pointer gap-2 text-xs font-bold hover:bg-accent hover:text-blue-400 focus:bg-foreground/10 focus:text-blue-400">
                                                             <Settings2 size={14} /> Editar configuración
                                                         </DropdownMenuItem>
@@ -995,7 +1007,7 @@ export default function DevicesPage() {
             )}
 
             {/* ─────────────── Cámaras de intrusión ─────────────── */}
-            {typeFilter === "CAMERA" && (
+            {esVistaDeCamaras(typeFilter) && (
                 <TablaIntrusion devices={filteredDevices} health={health} analyticsIds={analyticsIds} groups={groups} onReload={loadData} onEditar={setEditando} alertasDe={alertasDe} onVerSalud={setHealthHistory}
                     grab={grab} detectando={detectando} calculando={calculando} onDetectar={(ids) => detectar(ids)} onRetencion={retencion} />
             )}
@@ -1043,7 +1055,7 @@ export default function DevicesPage() {
                                                         <Server size={18} className="text-blue-400" />
                                                     </div>
                                                     <div>
-                                                        <p className={cn("font-semibold text-foreground text-sm leading-none")}>{dev.name}</p>
+                                                        <p className={cn("font-semibold text-foreground text-sm leading-none flex items-baseline gap-1.5")}>{dev.name}<NumeroEquipo n={dev.numero} /></p>
                                                         <p className="text-[10px] text-muted-foreground mt-1" data-tooltip-id="tt-grab" data-tooltip-content={[h?.machineName && `Nombre: ${h.machineName}`, h?.firmware && `Firmware: ${h.firmware}`, h?.serial && `Serie: ${h.serial}`].filter(Boolean).join(" · ") || "Modelo"}>{h?.model || dev.deviceModel || brand.label}</p>
                                                         <div className="flex items-center gap-1 mt-1 flex-wrap">
                                                             {h?.channels && (
@@ -1206,6 +1218,7 @@ export default function DevicesPage() {
                 alCambiarAbierto={(v) => { if (!v) { setAlta(null); setAltaInicial(undefined); } }} />
 
             <ExportarEquipos abierto={exportando} alCerrar={() => setExportando(false)} puedeClaves={sesion.tiene("dispositivos.editar")} />
+            {sesion.tiene("dispositivos.editar") && <CensoParque abierto={censando} alCerrar={() => setCensando(false)} alCambiar={loadData} />}
             <DescubrirRed abierto={descubriendo} alCerrar={() => setDescubriendo(false)}
                 alDarDeAlta={(d) => {
                     // El alta general y no la guiada: lo descubierto puede ser cualquier cosa, y la

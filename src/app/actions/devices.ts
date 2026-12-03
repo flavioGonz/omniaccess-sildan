@@ -268,6 +268,8 @@ export async function deleteDevice(id: string): Promise<{ success: boolean; erro
 }
 
 export async function getDevices() {
+    // El número de inventario se reparte acá, al listar: ver lib/numero-equipo-db.
+    await import("@/lib/numero-equipo-db").then((m) => m.asegurarNumeros()).catch(() => 0);
     const equipos = await prisma.device.findMany({
         orderBy: { createdAt: 'desc' },
         // Los grupos vienen con el equipo porque son la respuesta a "quien puede pasar por

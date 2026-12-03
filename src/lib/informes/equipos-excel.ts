@@ -108,9 +108,10 @@ export async function inventarioExcel(inv: Inventario, marca: Marca, generadoPor
      * `grupos` cada uno lleva su banda con el título y la cantidad, y sus filas quedan plegables (el
      * esquema de Excel, a la izquierda): ahí no hay filtro, porque las bandas lo romperían.
      */
-    const hojaEquipos = async (nombre: string, titulo: string, equipos: EquipoInv[], grupos: Grupo[] | null, numerada = false) => {
+    const hojaEquipos = async (nombre: string, titulo: string, equipos: EquipoInv[], grupos: Grupo[] | null) => {
         const cols: { r: string; w: number; der?: boolean; v: (e: EquipoInv, i: number) => ExcelJS.CellValue }[] = [
-            ...(numerada ? [{ r: "N.º", w: 6, der: true, v: (_e: EquipoInv, i: number) => i + 1 }] : []),
+            // El número de inventario del equipo (lib/numero-equipo), no el renglón.
+            { r: "N.º", w: 6, der: true, v: (e: EquipoInv) => e.numero },
             { r: "Nombre", w: 32, v: (e) => e.nombre }, { r: "Tipo", w: 22, v: (e) => e.rotuloTipo }, { r: "Área", w: 30, v: (e) => e.area },
             { r: "Marca", w: 12, v: (e) => e.marca }, { r: "Modelo", w: 22, v: (e) => e.modelo }, { r: "Firmware", w: 16, v: (e) => e.firmware },
             { r: "IP", w: 15, v: (e) => e.ip }, { r: "Puerto HTTP", w: 11, der: true, v: (e) => e.puertoHttp }, { r: "MAC", w: 19, v: (e) => e.mac },
@@ -126,7 +127,7 @@ export async function inventarioExcel(inv: Inventario, marca: Marca, generadoPor
             { r: "Comprobado", w: 17, v: (e) => fechaTxt(e.comprobado) || null }, { r: "Alta", w: 17, v: (e) => fechaTxt(e.alta) },
         ];
         const col = (r: string) => cols.findIndex((c) => c.r === r) + 1;
-        const ws = wb.addWorksheet(nombre, { views: [{ state: "frozen", ySplit: 4, xSplit: numerada ? 2 : 1, showGridLines: false }], properties: { outlineProperties: { summaryBelow: false, summaryRight: false } } });
+        const ws = wb.addWorksheet(nombre, { views: [{ state: "frozen", ySplit: 4, xSplit: 2, showGridLines: false }], properties: { outlineProperties: { summaryBelow: false, summaryRight: false } } });
         ws.columns = cols.map((c) => ({ width: c.w }));
         banda(ws, `${titulo} · ${marca.empresa}`, `${equipos.length} equipos · al ${fechaTxt(inv.generado)}${inv.conClaves ? " · CONFIDENCIAL: incluye claves" : ""}`, cols.length);
         const cab = ws.addRow(cols.map((c) => c.r)); cabecera(ws, cab.number, cols.map((c, i) => (c.der ? i + 1 : 0)).filter(Boolean));
@@ -136,7 +137,7 @@ export async function inventarioExcel(inv: Inventario, marca: Marca, generadoPor
             const r = ws.addRow(cols.map((c) => c.v(e, i)));
             if (plegable) r.outlineLevel = 1;
             r.getCell(col("Nombre")).font = { name: FUENTE, bold: true, size: 10 };
-            if (numerada) r.getCell(1).font = { name: FUENTE, size: 10, color: { argb: argb(COLOR.grisClaro) } };
+            r.getCell(1).font = { name: FUENTE, size: 10, color: { argb: argb(COLOR.gris) } };
             const est = r.getCell(col("Estado"));
             if (e.enLinea === false) tono(est, COLOR.mal); else if (e.enLinea) tono(est, COLOR.bien);
             if (e.alertas.length) tono(r.getCell(col("Alertas abiertas")), COLOR.avisoTexto);
@@ -161,7 +162,7 @@ export async function inventarioExcel(inv: Inventario, marca: Marca, generadoPor
         ws.headerFooter.oddFooter = `&L${marca.pie}${inv.conClaves ? " · CONFIDENCIAL" : ""}&RPágina &P de &N`;
         ws.pageSetup = { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 };
     };
-    if (secciones.includes("lista")) await hojaEquipos("Equipos", "Equipos", listaCompleta(inv), null, true);
+    if (secciones.includes("lista")) await hojaEquipos("Equipos", "Equipos", listaCompleta(inv), null);
     if (secciones.includes("area")) await hojaEquipos("Por área", "Equipos por área", inv.equipos, gruposPorArea(inv));
     if (secciones.includes("tipo")) await hojaEquipos("Por tipo", "Equipos por tipo", inv.equipos, gruposPorTipo(inv));
 

@@ -9,7 +9,8 @@
  * Ahora el informe se arma con las partes que se piden, en este orden:
  *  · grabadores — cada NVR con su hardware y sus discos;
  *  · cantidades — cuántos hay: por tipo, por marca y modelo, y por área. Sin listar uno por uno;
- *  · lista      — todos los equipos de corrido en UNA tabla, numerados, con el área como columna;
+ *  · lista      — todos los equipos de corrido en UNA tabla, por su número de inventario, con el
+ *                 área como columna;
  *  · area       — los equipos partidos por área, en el orden del árbol (lo que había);
  *  · tipo       — los equipos partidos por tipo, del tipo que más hay al que menos.
  *
@@ -39,9 +40,12 @@ export type Grupo = { titulo: string; equipos: EquipoInv[] };
 
 const porNombre = (a: EquipoInv, b: EquipoInv) => a.nombre.localeCompare(b.nombre, "es", { numeric: true, sensitivity: "base" });
 
-/** Todos, de corrido y por nombre («Cámara 2» antes que «Cámara 10»). */
+/** Por número de inventario; el que todavía no tiene va al final, por nombre («Cámara 2» antes que «Cámara 10»). */
+const porNumero = (a: EquipoInv, b: EquipoInv) => (a.numero ?? Infinity) - (b.numero ?? Infinity) || porNombre(a, b);
+
+/** Todos, de corrido, por su número de inventario. */
 export function listaCompleta(inv: Inv): EquipoInv[] {
-    return [...inv.equipos].sort(porNombre);
+    return [...inv.equipos].sort(porNumero);
 }
 
 /** Partidos por área, en el orden del árbol; los que no tienen área, al final. Las áreas vacías no figuran. */

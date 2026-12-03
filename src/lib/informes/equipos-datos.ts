@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { leerRetenciones, type Retencion } from "@/lib/grabaciones";
 import { getChannelMap } from "@/lib/nvr-resolve";
 import { saludNvr, type SaludNvr } from "@/lib/salud-nvr";
+import { esSoloVideo } from "@/lib/vista-equipo";
 
 /**
  * El inventario de equipos, una sola vez para el PDF, el Excel y el paquete (26/11).
@@ -22,11 +23,15 @@ export const ROTULO_TIPO: Record<string, string> = {
     FACE_TERMINAL: "Terminal facial", ACCESS_CONTROL: "Control de acceso", DOOR_INTERCOM: "Portero", QUEUE_COUNTER: "Contador de filas",
     ALARM_HUB: "Central de alarma", GPS: "Rastreador GPS",
 };
+/** Una CAMERA catalogada «Sólo video» (lib/vista-equipo): en el inventario es otro renglón que las de intrusión. */
+export const ROTULO_SOLO_VIDEO = "Cámara, sólo video";
 const MARCA: Record<string, string> = { GENERICA: "Genérica", HIKVISION: "Hikvision", DAHUA: "Dahua", AKUVOX: "Akuvox", INTELBRAS: "Intelbras", ZKTECO: "ZKTeco", AVICAM: "Avicam", MILESIGHT: "Milesight" };
 const SENTIDO: Record<string, string> = { ENTRY: "Entrada", EXIT: "Salida", INTERIOR: "Interior" };
 
 export type AreaPlana = { id: string; nombre: string; camino: string; nivel: number; padre: string | null; color: string };
 export type EquipoInv = {
+    /** Número de inventario (lib/numero-equipo): el «N.º» del exportado y el del equipo. */
+    numero: number | null;
     id: string; nombre: string; tipo: string; rotuloTipo: string; marca: string; modelo: string | null; firmware: string | null;
     ip: string; puertoHttp: number | null; mac: string | null; ubicacion: string | null; sentido: string | null;
     areaId: string | null; area: string;
@@ -60,8 +65,10 @@ export function aplanarAreas(areas: { id: string; nombre: string; padre: string 
  */
 export async function armarInventario(o: { conClaves: boolean; conSalud: boolean; conUsuarios?: boolean }): Promise<Inventario> {
     const conUsuarios = o.conUsuarios !== false;
+    // Quien exporta sin haber abierto nunca la lista también tiene que ver los números.
+    await import("@/lib/numero-equipo-db").then((m) => m.asegurarNumeros()).catch(() => 0);
     const devs = await prisma.device.findMany({
-        select: { id: true, name: true, deviceType: true, brand: true, deviceModel: true, firmware: true, ip: true, httpPort: true, mac: true, location: true, direction: true, username: true, password: true, authType: true, trackAcceso: true, comprobadoAt: true, createdAt: true },
+        select: { id: true, numero: true, intrusionModo: true, name: true, deviceType: true, brand: true, deviceModel: true, firmware: true, ip: true, httpPort: true, mac: true, location: true, direction: true, username: true, password: true, authType: true, trackAcceso: true, comprobadoAt: true, createdAt: true },
         orderBy: { name: "asc" },
     });
     let estadoAreas: { areas?: { id: string; nombre: string; padre: string | null; orden?: number; color?: string }[]; equipos?: Record<string, string> } = {};
@@ -87,7 +94,8 @@ export async function armarInventario(o: { conClaves: boolean; conSalud: boolean
         const s = salud.get(d.id);
         const areaId = asign[d.id] && caminoDe.has(asign[d.id]) ? asign[d.id] : null;
         return {
-            id: d.id, nombre: d.name, tipo, rotuloTipo: tipo === "LPR_INTERIOR" && d.trackAcceso ? "LPR OmniVision (acceso)" : ROTULO_TIPO[tipo] || tipo,
+            numero: d.numero ?? null,
+            id: d.id, nombre: d.name, tipo, rotuloTipo: tipo === "LPR_INTERIOR" && d.trackAcceso ? "LPR OmniVision (acceso)" : esSoloVideo({ deviceType: tipo, intrusionModo: d.intrusionModo }) ? ROTULO_SOLO_VIDEO : ROTULO_TIPO[tipo] || tipo,
             marca: MARCA[String(d.brand)] || String(d.brand), modelo: d.deviceModel || null, firmware: d.firmware || null,
             ip: d.ip, puertoHttp: d.httpPort ?? null, mac: d.mac || null, ubicacion: d.location || null,
             sentido: ["LPR_CAMERA", "LPR_INTERIOR"].includes(tipo) ? SENTIDO[String(d.direction)] || null : null,

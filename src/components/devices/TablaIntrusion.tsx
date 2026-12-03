@@ -4,6 +4,7 @@ import { MiniaturaGuardada, useFotosDeEquipos } from "@/components/devices/fotos
 import { ChipModo } from "@/components/devices/ModoCamara";
 import { BotonWebEquipo } from "@/components/devices/WebEquipo";
 import { modoIntrusionDe } from "@/lib/modo-camara";
+import { NumeroEquipo } from "@/components/devices/NumeroEquipo";
 
 import { useEffect, useMemo, useState } from "react";
 import { Radar, Server, BellRing, BellOff, Crosshair, Settings2, Trash2, Search, Camera, Activity, PowerOff } from "lucide-react";
@@ -95,7 +96,7 @@ export function TablaIntrusion({ devices, health, analyticsIds, groups, onReload
                                                 <span className="absolute -top-1.5 -left-1.5 h-5 w-5 rounded-md bg-red-500 text-white grid place-items-center shadow ring-2 ring-background" data-tooltip-id="tt-intr" data-tooltip-content="Cámara de intrusión"><Radar size={11} /></span>
                                             </span>
                                             <div className="min-w-0">
-                                                <p className={cn("font-semibold text-foreground text-sm leading-tight truncate max-w-[240px]")}>{d.name}</p>
+                                                <p className="flex items-baseline gap-1.5 min-w-0"><span className={cn("font-semibold text-foreground text-sm leading-tight truncate max-w-[240px]")}>{d.name}</span><NumeroEquipo n={d.numero} /></p>
                                                 <p className="text-[10px] text-muted-foreground flex items-center gap-1.5">{d.brand}{d.deviceModel ? ` · ${d.deviceModel}` : ""}
                                                     {/* Quién detecta (lib/modo-camara.ts). Sin modo elegido, se deduce de si avisa. */}
                                                     <ChipModo modo={modoIntrusionDe(d, c ? !!c.alarmOk : null)} tipo="intrusion" /></p>

@@ -16,6 +16,13 @@ import crypto from "crypto";
 /** Qué quedó cargado de una persona en un equipo. Lo que no se pudo, se dice. */
 export type SyncPersona = { legajo: string; persona: boolean; tarjetas: number; rostro: boolean; avisos: string[] };
 
+/*
+ * SIN_CLAVE (3/12). Cuando un equipo no tenía clave guardada, acá se probaba con «12345», la de
+ * fábrica de hace años. En un parque heredado eso es un ingreso fallido por cada foto de la grilla
+ * y por cada consulta, contra equipos a los que todavía nadie les cargó la clave: la manera más
+ * rápida de bloquearles el usuario. Ahora va vacía, y `authenticatedRequest` no manda credenciales
+ * cuando no hay clave: el equipo contesta 401 y queda a la vista, en el censo, que le falta.
+ */
 export class HikvisionDriver implements ILprDriver, IFaceDriver, ILogDriver, IUsuariosDriver {
     /**
      * JSON request with automatic Basic/Digest auth via shared module.
@@ -30,7 +37,7 @@ export class HikvisionDriver implements ILprDriver, IFaceDriver, ILogDriver, IUs
         const authDevice: DigestAuthDevice = {
             ip: device.ip,
             username: device.username || "admin",
-            password: device.password || "12345",
+            password: device.password || "",   // sin clave guardada no se prueba la de fábrica: ver SIN_CLAVE abajo
             authType: device.authType,
         };
 
@@ -100,7 +107,7 @@ export class HikvisionDriver implements ILprDriver, IFaceDriver, ILogDriver, IUs
         const authDevice: DigestAuthDevice = {
             ip: device.ip,
             username: device.username || "admin",
-            password: device.password || "12345",
+            password: device.password || "",   // sin clave guardada no se prueba la de fábrica: ver SIN_CLAVE abajo
             authType: device.authType,
         };
         const candidates = [`${channel}01`, `${channel}`, "101", "1"];
@@ -513,7 +520,7 @@ export class HikvisionDriver implements ILprDriver, IFaceDriver, ILogDriver, IUs
         const authDevice: DigestAuthDevice = {
             ip: device.ip,
             username: device.username || "admin",
-            password: device.password || "12345",
+            password: device.password || "",   // sin clave guardada no se prueba la de fábrica: ver SIN_CLAVE abajo
             authType: device.authType,
         };
 

@@ -32,7 +32,7 @@ import { areaCorta, cantidades, gruposPorArea, gruposPorTipo, leerSecciones, lis
 import type { EquipoInv } from "@/lib/informes/equipos-datos";
 
 const eq = (nombre: string, rotuloTipo: string, areaId: string | null, x: Partial<EquipoInv> = {}): EquipoInv => ({
-    id: nombre, nombre, tipo: "CAMERA", rotuloTipo, marca: "Hikvision", modelo: null, firmware: null, ip: "10.0.0.1", puertoHttp: 80, mac: null, ubicacion: null, sentido: null,
+    numero: null, id: nombre, nombre, tipo: "CAMERA", rotuloTipo, marca: "Hikvision", modelo: null, firmware: null, ip: "10.0.0.1", puertoHttp: 80, mac: null, ubicacion: null, sentido: null,
     areaId, area: areaId || "Sin área", nvr: null, canal: null, retencion: null, usuario: null, clave: null, tieneClave: false,
     enLinea: null, latenciaMs: null, ultimaMuestra: null, alertas: [], comprobado: null, alta: "2026-01-01T00:00:00.000Z", ...x,
 });
@@ -58,8 +58,12 @@ test("exportar: sin pedir partes sale el informe de siempre, y las pedidas van e
     assert.deepEqual(leerSecciones(["cualquiera", 7], "pdf"), ["grabadores", "area"], "lo que no existe no deja el informe vacío");
     assert.deepEqual(leerSecciones(["lista"], "pdf"), ["lista"], "sólo la lista: sin grabadores ni áreas");
 });
-test("exportar: la lista completa va de corrido y por nombre, con los números en su orden", () => {
+test("exportar: la lista completa va por número de inventario; sin número, al final y por nombre", () => {
     assert.deepEqual(listaCompleta(invDePrueba()).map((e) => e.nombre), ["Cámara 1", "Cámara 2", "Cámara 10", "Entrada", "Grabador"]);
+    const inv = invDePrueba();
+    inv.equipos.find((e) => e.nombre === "Grabador")!.numero = 1;
+    inv.equipos.find((e) => e.nombre === "Cámara 10")!.numero = 2;
+    assert.deepEqual(listaCompleta(inv).map((e) => e.nombre), ["Grabador", "Cámara 10", "Cámara 1", "Cámara 2", "Entrada"]);
 });
 test("exportar: por área va en el orden del árbol, sin las vacías y con «Sin área» al final", () => {
     const g = gruposPorArea(invDePrueba());

@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { esLprDeAcceso } from "@/lib/modo-camara";
+import { vistaDe } from "@/lib/vista-equipo";
 
 /**
  * Apagar un área (o «Sin área», o un tipo de equipo) entera: que OmniAccess deje de consumir esas
@@ -20,10 +20,10 @@ export const APAGADO_SIN_AREA = "__sin_area";
 export const apagadoTipo = (vista: string) => `tipo:${vista}`;
 
 type EstadoMin = { areas: { id: string; padre: string | null }[]; equipos: Record<string, string>; apagadas?: string[] };
-type EquipoMin = { id: string; deviceType: string; trackAcceso?: boolean | null };
+type EquipoMin = { id: string; deviceType: string; trackAcceso?: boolean | null; intrusionModo?: string | null };
 
-/** La vista de un equipo en la pantalla de Dispositivos (la lectura OmniVision va con las LPR). */
-export const vistaDeEquipo = (d: EquipoMin) => (esLprDeAcceso(d as any) ? "LPR_CAMERA" : String(d.deviceType));
+/** La vista de un equipo en la pantalla de Dispositivos (lib/vista-equipo): la misma regla que la pantalla. */
+export const vistaDeEquipo = (d: EquipoMin) => vistaDe(d);
 
 export function idsApagados(estado: EstadoMin, equipos: EquipoMin[]): Set<string> {
     const ap = new Set(estado.apagadas || []);
@@ -84,7 +84,7 @@ export async function lectorCanalesApagados(): Promise<{ equipos: Set<string>; i
  * quitan los streams; a los que vuelven se les registran de nuevo. Devuelve cuántos quedaron apagados.
  */
 export async function recalcularApagados(estado: EstadoMin): Promise<{ apagados: number; apagadosAhora: string[]; prendidosAhora: string[] }> {
-    const equipos = await prisma.device.findMany({ select: { id: true, deviceType: true, trackAcceso: true } });
+    const equipos = await prisma.device.findMany({ select: { id: true, deviceType: true, trackAcceso: true, intrusionModo: true } });
     const nuevos = idsApagados(estado, equipos as any);
     let antes = new Set<string>();
     try { const v = (await prisma.setting.findUnique({ where: { key: CLAVE_APAGADOS } }))?.value; antes = new Set(JSON.parse(v || "[]").map(String)); } catch { }

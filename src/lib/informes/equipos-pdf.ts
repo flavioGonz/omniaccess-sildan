@@ -219,7 +219,8 @@ export async function inventarioPdf(inv: Inventario, marca: Marca, generadoPor: 
     /* ══ LOS EQUIPOS: de corrido, por área y por tipo ══ */
     type Col = { r: string; w: number; v: (e: EquipoInv, i: number) => string; der?: boolean };
     const C = {
-        n: { r: "N.º", w: 9, v: (_e, i) => String(i + 1), der: true },
+        // El número de inventario del equipo (lib/numero-equipo), no el renglón: es el mismo en todas las partes.
+        n: { r: "N.º", w: 9, v: (e) => (e.numero != null ? String(e.numero) : "—"), der: true },
         nombre: { r: "Nombre", w: 40, v: (e) => e.nombre },
         tipo: { r: "Tipo", w: 30, v: (e) => e.rotuloTipo + (e.sentido ? ` · ${e.sentido}` : "") },
         sentido: { r: "Sentido", w: 14, v: (e) => e.sentido || "—" },
@@ -234,7 +235,7 @@ export async function inventarioPdf(inv: Inventario, marca: Marca, generadoPor: 
     } satisfies Record<string, Col>;
     /** Las columnas de cada vista: lo que ya dice el título del grupo no se repite en cada fila. */
     const columnasDe = (vista: "lista" | "area" | "tipo", equipos: EquipoInv[]): Col[] => [
-        ...(vista === "lista" ? [C.n] : []), C.nombre,
+        C.n, C.nombre,
         ...(vista === "tipo" ? (equipos.some((e) => e.sentido) ? [C.sentido] : []) : [C.tipo]),
         ...(vista === "area" ? [] : [C.area]),
         C.marca, C.ip, C.grabacion, C.retencion, ...(hayUsuarios ? [C.usuario] : []), ...(inv.conClaves ? [C.clave] : []), C.estado,
@@ -257,7 +258,7 @@ export async function inventarioPdf(inv: Inventario, marca: Marca, generadoPor: 
                 if (d.section !== "body") return;
                 const e = equipos[d.row.index];
                 if (col === C.nombre) d.cell.styles.fontStyle = "bold";
-                if (col === C.n) d.cell.styles.textColor = rgb(COLOR.grisClaro);
+                if (col === C.n) d.cell.styles.textColor = rgb(COLOR.gris);
                 if (col === C.area && !e.areaId) d.cell.styles.textColor = rgb(COLOR.grisClaro);
                 if (col === C.estado) { d.cell.styles.textColor = rgb(e.enLinea === false ? COLOR.mal : e.alertas.length ? COLOR.avisoTexto : e.enLinea ? COLOR.bien : COLOR.gris); d.cell.styles.fontStyle = "bold"; }
                 if (col === C.retencion && e.retencion?.grabando === false) { d.cell.styles.textColor = rgb(COLOR.mal); d.cell.styles.fontStyle = "bold"; }
@@ -280,7 +281,7 @@ export async function inventarioPdf(inv: Inventario, marca: Marca, generadoPor: 
     const sinEquipos = () => { if (!inv.equipos.length) { texto("No hay equipos dados de alta.", M, y + 3, { tam: 9, col: COLOR.gris }); y += 12; } };
 
     if (secciones.includes("lista")) {
-        seccion("Lista completa", `Los ${t.equipos} equipos de corrido, por nombre, con su área, su grabación, su retención y su estado. ${NOTA_RETENCION}`);
+        seccion("Lista completa", `Los ${t.equipos} equipos de corrido, por su número de inventario, con su área, su grabación, su retención y su estado. ${NOTA_RETENCION}`);
         sinEquipos();
         if (inv.equipos.length) { const todos = listaCompleta(inv); tablaEquipos(todos, columnasDe("lista", todos)); }
     }

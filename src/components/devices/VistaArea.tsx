@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { BotonWebEquipo } from "@/components/devices/WebEquipo";
 import { ChevronRight, Folder, FolderOpen, Eye, Settings2, Crosshair, Wand2, Inbox, Layers, GripVertical, Activity, PowerOff, BellRing } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { NumeroEquipo } from "@/components/devices/NumeroEquipo";
 import { esLprDeAcceso } from "@/lib/modo-camara";
 import { IconoTipo, ICONO_TIPO, arrastrarEquipos, SIN_AREA } from "@/components/devices/ArbolAreas";
 import { AlertasFila, type AlertaEquipo } from "@/components/devices/AlertasFila";
@@ -88,6 +89,7 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
                     <div className="min-w-0">
                         <p className={cn("text-[12.5px] font-semibold truncate")} data-tooltip-id="tt-grab" data-tooltip-content={`${d.name} · ${ICONO_TIPO[d.deviceType]?.t || d.deviceType}`}>{d.name}</p>
                         <div className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                            <NumeroEquipo n={d.numero} className="text-[10px]" />
                             <span className="uppercase font-bold">{String(d.brand || "").slice(0, 3)}</span>
                             {d.deviceType === "LPR_CAMERA" && d.direction && <span className={cn("px-1 rounded font-bold", d.direction === "EXIT" ? "bg-orange-500/15 text-orange-500" : d.direction === "INTERIOR" ? "bg-violet-500/15 text-violet-500" : "bg-emerald-500/15 text-emerald-500")}>{d.direction === "EXIT" ? "SAL" : d.direction === "INTERIOR" ? "INT" : "ENT"}</span>}
                         </div>

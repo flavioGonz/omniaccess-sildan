@@ -15,7 +15,7 @@
 /** Todos los campos del equipo menos `username`, `password` y `rtspUrl`. Si se agrega un campo al modelo, va acá. */
 export const EQUIPO_PUBLICO = {
     id: true, name: true, deviceType: true, brand: true, deviceModel: true, modelPhoto: true, brandLogo: true,
-    ip: true, mac: true, firmware: true, comprobadoAt: true, port: true, location: true, direction: true, doorStatus: true, authType: true,
+    ip: true, mac: true, numero: true, firmware: true, comprobadoAt: true, port: true, location: true, direction: true, doorStatus: true, authType: true,
     lastOnlinePull: true, lastOnlinePush: true, floorPlanId: true, mapX: true, mapY: true,
     trackScene: true, trackEnabled: true, trackRoi: true, trackTrigger: true, trackLine: true, lprGeometria: true, trackMinConf: true, trackFps: true,
     trackAcceso: true, lprVerifica: true, lprAbre: true, intrusionModo: true, intrusionEnabled: true, intrusionGeometry: true,
@@ -27,6 +27,8 @@ export const EQUIPO_PUBLICO = {
  * que es lo único que la pantalla necesita saber de ellas.
  */
 export function sinClaves<T extends Record<string, any>>(d: T): Omit<T, "username" | "password" | "rtspUrl"> & { tieneRtsp: boolean; tieneClave: boolean } {
-    const { username: _u, password, rtspUrl, ...resto } = d as any;
+    // Tampoco lo que dejó el censo del parque (si acepta la clave, su serie): eso lo muestra sólo
+    // el cajón del censo, a quien puede editar dispositivos (/api/devices/censo).
+    const { username: _u, password, rtspUrl, passwordAnterior: _pa, claveEstado: _ce, claveVista: _cv, censo: _c, ...resto } = d as any;
     return { ...resto, tieneRtsp: !!rtspUrl, tieneClave: !!password };
 }

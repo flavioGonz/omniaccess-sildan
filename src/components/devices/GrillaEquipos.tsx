@@ -31,7 +31,7 @@ import { cn } from "@/lib/utils";
  */
 const CLAVE_TAMANOS = "devices.grilla.tamanos";
 type Tamanos = Record<string, "g" | "n">;
-type Equipo = { id: string; name: string; ip?: string | null; deviceType: string; brand?: string | null; trackAcceso?: boolean | null; location?: string | null };
+type Equipo = { numero?: number | null; id: string; name: string; ip?: string | null; deviceType: string; brand?: string | null; trackAcceso?: boolean | null; location?: string | null };
 const Baldosa = memo(function Baldosa({ d, foto, sinFoto, sacando, ahora, grande, enLinea, alertas, area, alAbrir, alTamano }: {
     d: Equipo; foto: number | null | undefined; sinFoto: boolean; sacando: boolean; ahora: number; grande: boolean;
     alTamano: (id: string, grande: boolean) => void;
@@ -72,7 +72,7 @@ const Baldosa = memo(function Baldosa({ d, foto, sinFoto, sacando, ahora, grande
             <span className="absolute inset-x-0 bottom-0 flex items-end gap-2 bg-gradient-to-t from-black/80 via-black/45 to-transparent px-2.5 pb-2 pt-7">
                 <span className="min-w-0 flex-1">
                     <span className={cn("block truncate font-semibold leading-tight text-white", grande ? "text-[14px]" : "text-[12.5px]")}>{d.name}</span>
-                    <span className="mt-0.5 block truncate text-[11px] leading-tight text-white/70 tabular-nums">{[d.ip, area].filter(Boolean).join(" · ")}</span>
+                    <span className="mt-0.5 block truncate text-[11px] leading-tight text-white/70 tabular-nums">{[d.numero != null ? `N.º ${d.numero}` : null, d.ip, area].filter(Boolean).join(" · ")}</span>
                 </span>
                 {edad && <span className={cn("shrink-0 text-[10.5px] leading-tight tabular-nums", edad.vieja ? "font-semibold text-[color-mix(in_oklab,var(--aviso)_75%,#fff)]" : "text-white/60")} title={edad.vieja ? "La foto es vieja: la cámara no dio una nueva" : "De cuándo es la foto"}>{edad.texto}</span>}
             </span>

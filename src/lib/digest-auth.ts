@@ -123,8 +123,14 @@ export async function authenticatedRequest(
         "Accept": accept,
     };
 
+    /* Sin clave guardada no se manda ninguna (3/12). Mandar el usuario con la clave vacía es un
+       ingreso fallido para el equipo, y lo hacía cada consulta de salud contra un equipo al que
+       todavía no se le había cargado la clave: así se bloquea un usuario sin que nadie haga nada.
+       El pedido sale igual, sin credenciales: si el equipo no las pide, contesta. */
+    const sinClave = !password;
+
     // Basic auth: add header upfront
-    if (device.authType === "BASIC") {
+    if (device.authType === "BASIC" && !sinClave) {
         const token = Buffer.from(`${username}:${password}`).toString("base64");
         headers["Authorization"] = `Basic ${token}`;
     }
@@ -164,6 +170,7 @@ export async function authenticatedRequest(
         ) {
             const challenge = parseWWWAuthenticate(authHeader);
             if (!challenge) throw error;
+            if (sinClave) throw error;   // el equipo pide clave y no la tenemos: no se le contesta con una vacía
 
             const digestHeader = buildDigestHeader(method, url, username, password, challenge);
 
