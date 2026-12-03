@@ -139,9 +139,10 @@ export const SOPORTE: Soporte[] = [
     },
     {
         marca: "DAHUA", rotulo: "Dahua", estado: "parcial",
-        hace: ["video", "analiticas"],
+        // «altavoz» desde el 3/12: el DH-VCS-SH30 por su API web (lib/altavoz-terminal), medido en SST.
+        hace: ["video", "analiticas", "altavoz"],
         hook: null,
-        documento: { titulo: "Driver Dahua y registro P2P", archivo: "/drivers/docs/dahua.pdf", fecha: "1/12/2026", paginas: 6 },
+        documento: { titulo: "Driver Dahua, registro P2P y altavoces", archivo: "/drivers/docs/dahua.pdf", fecha: "3/12/2026", paginas: 8 },
         porVia: [
             { que: "Eventos de cruce de línea e intrusión", directa: "si", p2p: "si", nota: "Si llegan por las dos vías queda una sola detección." },
             { que: "Persona o vehículo, y qué regla disparó", directa: "si", p2p: "si" },
@@ -154,11 +155,13 @@ export const SOPORTE: Soporte[] = [
             { que: "Cambiar líneas y zonas desde el calibrador", directa: "parcial", p2p: "sin probar", nota: "Escrito el 1/12 contra las reglas de la cámara; falta probar un guardado." },
             { que: "Leer y escribir la configuración del equipo", directa: "si", p2p: "si" },
             { que: "Audio del video", directa: "no", p2p: "no", nota: "Llega pero se descarta." },
+            { que: "Altavoz IP: mensaje grabado y voceo (DH-VCS-SH30)", directa: "si", p2p: "no", nota: "Por la API web del altavoz, que tiene que estar en una red a la que llegue el servidor. No pasa por el grabador." },
+            { que: "Altavoz IP: volumen y grabar mensajes desde el panel", directa: "sin probar", p2p: "no", nota: "Escrito el 3/12; falta confirmarlo en uso." },
             { que: "Horarios por analítica, salidas de alarma, sirenas", directa: "no", p2p: "no" },
             { que: "Cargar usuarios o abrir puertas", directa: "no", p2p: "no", nota: "El driver no lo hace: avisa en vez de simular." },
             { que: "Lectura de matrículas con cámara Dahua", directa: "no", p2p: "no" },
         ],
-        nota: "Los eventos de intrusión de un grabador Dahua llegan por dos vías. La de siempre: OmniAccess le deja una conexión HTTP abierta y él manda por ahí (dahua-events.js), que necesita llegar al grabador. Y la nueva (1/12): el registro automático, donde es el grabador el que llama al centro y por esa conexión llegan los eventos y se le lee y escribe la configuración, sin abrir puertos en el sitio (dahua-registro.js; se prende y se le cambia el puerto acá abajo). Si las dos están activas queda una sola detección. Con «Video por P2P» prendido, el vivo y la grabación viajan por ahí también (1/12): el vivo por las conexiones de más que el grabador abre al entrar, y la grabación leída de su disco, más rápido que en tiempo real. Lo que NO hace el driver: cargarle credenciales ni abrirle la puerta; esas funciones siguen vacías y avisan en vez de simular.",
+        nota: "Los eventos de intrusión de un grabador Dahua llegan por dos vías. La de siempre: OmniAccess le deja una conexión HTTP abierta y él manda por ahí (dahua-events.js), que necesita llegar al grabador. Y la nueva (1/12): el registro automático, donde es el grabador el que llama al centro y por esa conexión llegan los eventos y se le lee y escribe la configuración, sin abrir puertos en el sitio (dahua-registro.js; se prende y se le cambia el puerto acá abajo). Si las dos están activas queda una sola detección. Con «Video por P2P» prendido, el vivo y la grabación viajan por ahí también (1/12): el vivo por las conexiones de más que el grabador abre al entrar, y la grabación leída de su disco, más rápido que en tiempo real. Lo que NO hace el driver: cargarle credenciales ni abrirle la puerta; esas funciones siguen vacías y avisan en vez de simular. Altavoces (3/12): el altavoz IP DH-VCS-SH30 se da de alta como «Altavoz IP» y se maneja por su propia API web —no por el CGI de Dahua, que no tiene—: mensajes grabados, voceo y volumen.",
     },
     {
         marca: "INTELBRAS", rotulo: "Intelbras", estado: "sin hacer", hace: [], hook: null,

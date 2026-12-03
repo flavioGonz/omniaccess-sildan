@@ -1,7 +1,8 @@
 /**
  * Un documento por driver (1/12, Mauricio), generado del catálogo (src/lib/drivers/catalogo.ts) y del
  * código de cada driver, para que no diga nada que el catálogo no diga. Dahua tiene el suyo, escrito
- * a mano, y no se toca.
+ * a mano, y no se toca: es dahua-base.pdf más el anexo de altavoces (dahua-altavoces.html), que se
+ * unen con dahua-anexo.sh.
  *
  * Uso, desde una carpeta de trabajo con las fuentes Outfit-Regular/600/800.ttf al lado:
  *   node <repo>/scripts/docs-drivers/gen.js <repo>

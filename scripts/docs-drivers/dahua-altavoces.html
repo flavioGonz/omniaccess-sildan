@@ -1,0 +1,63 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><title>OmniAccess · Driver Dahua · Altavoces IP</title>
+<link rel="stylesheet" href="estilo.css">
+<style>
+@page :first{margin:15mm 17mm 14mm 17mm}
+.cej2{font-size:8pt;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--accion);margin:0 0 3mm}
+</style></head><body>
+
+<section>
+<p class="cej2">Anexo · 3 de diciembre de 2026</p>
+<h2><span class="n">07</span>Altavoces IP: disuasión y voceo</h2>
+<p>OmniAccess maneja el altavoz IP <b>Dahua DH-VCS-SH30</b> como un tipo de equipo propio (<b>Altavoz IP</b>). Sirve para tres cosas: hacer sonar un <b>mensaje grabado</b> cuando hay un evento, <b>hablar</b> por el micrófono de la computadora y que salga por el parlante, y <b>grabar mensajes</b> nuevos sin salir del panel.</p>
+<div class="nota av"><b>No habla el CGI de Dahua.</b> Aunque lleva la marca, el VCS-SH30 (firmware V1.43) es una «terminal de difusión en red»: <code>/cgi-bin/audio.cgi</code>, <code>magicBox.cgi</code> y <code>RPC2</code> contestan 404. No se le manda audio en vivo por HTTP como a una cámara: se le <b>sube un MP3 y se le ordena reproducirlo</b>. El driver lo reconoce solo, porque su API contesta JSON aun sin credencial.</div>
+<div class="kpis"><div class="kpi"><b>MP3</b><span>mensajes guardados en el equipo, hasta 5 MB cada uno</span></div><div class="kpi"><b>0–10</b><span>volumen de salida, manejable desde la ficha</span></div><div class="kpi"><b>30 s</b><span>tope de cada voceo; 60 s para un mensaje grabado</span></div><div class="kpi"><b>~1 s</b><span>demora entre soltar «Hablar» y que suene</span></div></div>
+</section>
+
+<section><h2><span class="n">08</span>Qué se puede y qué no</h2>
+<p>«Sí» es lo que se usó contra el equipo de SST el 3/12. «Sin confirmar» es lo que está escrito y desplegado pero todavía no se vio funcionar.</p>
+<table><tr><th>Función</th><th style="width:28mm">Estado</th><th>Detalle</th></tr>
+<tr><td>Hacer sonar un mensaje grabado</td><td><span class="chip si">Sí</span></td><td style="font-weight:400">La primera vez se sube el MP3 al equipo; después sólo se le ordena reproducirlo. Si algo estaba sonando, se corta.</td></tr>
+<tr><td>Hablar por el altavoz (voceo)</td><td><span class="chip si">Sí</span></td><td style="font-weight:400">Modo handy: se mantiene apretado, se habla y al soltar sale. Lo dicho viaja como MP3 y se borra del equipo al terminar.</td></tr>
+<tr><td>Probar la conexión sin hacer ruido</td><td><span class="chip si">Sí</span></td><td style="font-weight:400">Entra con el usuario y la clave de la ficha y lee modelo y versión.</td></tr>
+<tr><td>Grabar un mensaje con el micrófono</td><td><span class="chip pa">Sin confirmar</span></td><td style="font-weight:400">Se graba en el navegador, se escucha, se le pone nombre y queda en la lista.</td></tr>
+<tr><td>Volumen del altavoz</td><td><span class="chip pa">Sin confirmar</span></td><td style="font-weight:400">Perilla de 0 a 10 en la ficha. Usa la misma orden que la página del equipo.</td></tr>
+<tr><td>Disuadir desde la pared de cámaras</td><td><span class="chip pa">Sin confirmar</span></td><td style="font-weight:400">Megáfono en la baldosa y en el vivo de cada cámara cubierta por un altavoz.</td></tr>
+<tr><td>Voz continua, como una llamada</td><td><span class="chip no">No</span></td><td style="font-weight:400">El canal de retorno ONVIF funciona, pero a 8 kHz se oyó entrecortado. Queda como camino a afinar, o SIP.</td></tr>
+<tr><td>Disuasión automática al llegar un evento</td><td><span class="chip no">No</span></td><td style="font-weight:400">Hoy la dispara una persona. No hay regla que la haga sonar sola.</td></tr>
+<tr><td>Escuchar el micrófono del altavoz</td><td><span class="chip no">No</span></td><td style="font-weight:400">El equipo lo ofrece por RTSP; OmniAccess no lo usa.</td></tr>
+</table>
+</section>
+
+<section class="salto"><h2><span class="n">09</span>Cómo habla OmniAccess con el equipo</h2>
+<p>Por la <b>misma API que usa la página web del altavoz</b>, en el puerto 80. Las rutas salieron de su propio código (<code>src/lib/altavoz-terminal.ts</code>). Todas cuelgan de <code>/prod-api</code> y, salvo el ingreso, llevan el encabezado <code>x-token</code>.</p>
+<table><tr><th style="width:62mm">Pedido</th><th>Para qué</th></tr>
+<tr><td><code>POST /uer/login</code></td><td style="font-weight:400">Entrar con <code>{ username, password }</code>. Devuelve la ficha (<code>data.token</code>), que se guarda 8 minutos.</td></tr>
+<tr><td><code>GET /device/info</code></td><td style="font-weight:400">Modelo, versión, red y los dos volúmenes (<code>aoVol</code> salida, <code>aiVol</code> micrófono). Sin ficha contesta 401 en JSON: así se lo reconoce.</td></tr>
+<tr><td><code>GET /program/info</code></td><td style="font-weight:400">Los mensajes guardados: <code>data.files[]</code> con <code>id</code>, <code>name</code>, <code>duration</code>, <code>playStatus</code>.</td></tr>
+<tr><td><code>POST /program/upload</code></td><td style="font-weight:400">Subir un MP3 (formulario, campo <code>file</code>, hasta 5 MB).</td></tr>
+<tr><td><code>POST /program/start</code> · <code>/stop</code></td><td style="font-weight:400">Reproducir o parar el mensaje <code>{ id }</code>.</td></tr>
+<tr><td><code>POST /program/delete</code></td><td style="font-weight:400">Borrar <code>{ ids: [id] }</code>. Se usa para el voceo, que no es un mensaje para guardar.</td></tr>
+<tr><td><code>POST /device/edit</code></td><td style="font-weight:400">Volumen: <code>{ aoVol, aiVol }</code>, de 0 a 10.</td></tr>
+</table>
+<h3>El otro camino: canal de retorno ONVIF</h3>
+<p>El equipo también ofrece ONVIF (puerto 1000 por defecto) y un RTSP de audio en <code>rtsp://&lt;ip&gt;:554/audio</code> con una pista <code>sendonly</code> en G.711 µ-law a 8 kHz: el canal de retorno estándar. go2rtc sabe usarlo, y OmniAccess lo conserva como respaldo para un altavoz que no tenga la API de arriba. Con el VCS-SH30 el audio llegó, pero entrecortado; por eso el voceo va como MP3.</p>
+<div class="nota"><b>Lo que el equipo trae de fábrica y conviene cambiar:</b> la clave ONVIF (<code>123456</code>), el volumen de salida (viene en 2) y la hora (no tiene servidor de hora: arranca en enero de 2020).</div>
+</section>
+
+<section><h2><span class="n">10</span>Cómo darlo de alta y usarlo</h2>
+<ol class="pasos">
+<li>En <b>Dispositivos → Agregar → Altavoz IP</b>: marca Dahua, la IP del parlante, puerto 80, y el usuario y la clave <b>de su página web</b>. Usar <b>Probar</b>.</li>
+<li>En su ficha, <b>subir o grabar</b> al menos un mensaje. Los mensajes son de toda la instalación, no de un altavoz.</li>
+<li>Marcar <b>qué cámaras cubre</b> (o «todas»). Eso decide dónde aparece el botón de disuadir.</li>
+<li>Ajustar el <b>volumen</b>. Al aire libre suele hacer falta de 7 para arriba.</li>
+<li>Desde un evento (bandeja o ficha) o desde <b>Monitor CCTV</b>, tocar <b>Disuadir</b>: hablar, o elegir un mensaje.</li>
+</ol>
+<table><tr><th style="width:62mm">Permiso</th><th>Qué deja hacer</th></tr>
+<tr><td><code>intrusion.disuadir</code></td><td style="font-weight:400">Hacer sonar un mensaje, hablar por el altavoz y mover el volumen.</td></tr>
+<tr><td><code>intrusion.reglas</code></td><td style="font-weight:400">Subir, grabar y borrar mensajes, y definir qué cámaras cubre cada altavoz.</td></tr>
+<tr><td><code>dispositivos.editar</code></td><td style="font-weight:400">Dar de alta el altavoz y cambiar su dirección o credencial.</td></tr>
+</table>
+<p>Cada disuasión hecha desde un evento queda en su bitácora, con quién la hizo, qué sonó y en qué altavoz.</p>
+<div class="cierre"><span>OmniAccess · Drivers &amp; protocolos · Dahua · Anexo de altavoces</span><span>Medido contra un DH-VCS-SH30 V1.43 · 3 de diciembre de 2026</span></div>
+</section>
+</body></html>
