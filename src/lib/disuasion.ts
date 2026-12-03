@@ -4,6 +4,7 @@ import { spawn } from "child_process";
 import { prisma } from "@/lib/prisma";
 import { registrarGestion } from "@/lib/gestion-alarma";
 import { sonarEnDahua, probarAltavoz, type Altavoz } from "@/lib/altavoz-dahua";
+import { esTerminal, probarTerminal, sonarEnTerminal } from "@/lib/altavoz-terminal";
 
 /**
  * DISUASIÓN de intrusión (2/12, SST): ante un evento, hacer sonar un mensaje por un altavoz del sitio.
@@ -93,8 +94,28 @@ export async function altavocesDeCamara(camaraId: string | null | undefined) {
 
 // Un mensaje por vez en cada altavoz: el segundo corta al primero (lo que suena es lo último que se pidió).
 const sonando = new Map<string, { cortar: boolean }>();
-async function sonar(a: { id: string; name: string; ip: string; port: number | null; username: string | null; password: string | null; brand: any }, audio: Buffer): Promise<{ ok: boolean; error?: string }> {
+/**
+ * El MP3 de buena calidad de un mensaje, para los altavoces que guardan el archivo y lo reproducen
+ * ellos (la terminal VCS-SH30): sale del original que se subió, no del audio de 8 kHz. Se hace una vez.
+ */
+async function mp3DeCalidad(m: Mensaje): Promise<Buffer | null> {
+    const id = m.id.replace(/[^a-z0-9]/gi, ""), hq = path.join(DIR, `${id}.hq.mp3`);
+    if (!fs.existsSync(hq)) {
+        const orig = fs.readdirSync(DIR).find((f) => f.startsWith(`${id}.orig.`));
+        const ok = orig && await ffmpeg(["-y", "-i", path.join(DIR, orig), "-t", "60", "-af", "loudnorm=I=-14:TP=-1.5:LRA=7", "-ar", "44100", "-ac", "1", "-b:a", "128k", hq]);
+        if (!ok || !fs.existsSync(hq)) { const comun = path.join(DIR, `${id}.mp3`); return fs.existsSync(comun) ? fs.readFileSync(comun) : null; }
+    }
+    return fs.readFileSync(hq);
+}
+
+async function sonar(a: { id: string; name: string; ip: string; port: number | null; username: string | null; password: string | null; brand: any }, audio: Buffer, m: Mensaje): Promise<{ ok: boolean; error?: string }> {
     if (String(a.brand).toUpperCase() !== "DAHUA") return { ok: false, error: `todavía no se sabe hablarle a un altavoz ${String(a.brand).toLowerCase()}` };
+    // La terminal de difusión (DH-VCS-SH30) tiene su propia API: se le sube el mensaje y se le ordena reproducirlo.
+    const t = { ip: a.ip, puerto: a.port && a.port !== 554 ? a.port : 80, usuario: a.username, clave: a.password };
+    if (await esTerminal(t)) {
+        const mp3 = await mp3DeCalidad(m); if (!mp3) return { ok: false, error: "no se pudo preparar el MP3 de ese mensaje" };
+        return sonarEnTerminal(t, { nombre: `oa-${m.id.replace(/[^a-z0-9]/gi, "")}.mp3`, mp3, seg: m.seg });
+    }
     const previo = sonando.get(a.id); if (previo) previo.cortar = true;
     const mio = { cortar: false }; sonando.set(a.id, mio);
     const destino: Altavoz = { ip: a.ip, puerto: a.port && a.port !== 554 ? a.port : 80, usuario: a.username, clave: a.password };
@@ -115,7 +136,7 @@ export async function disuadir(p: { camaraId?: string | null; altavozId?: string
     let audio: Buffer; try { audio = fs.readFileSync(path.join(DIR, m.archivo)); } catch { return { ok: false, sonaron: [], fallaron: [], error: "El audio de ese mensaje ya no está en el servidor." }; }
     const lista = p.altavozId ? (await altavoces()).filter((a) => a.id === p.altavozId) : await altavocesDeCamara(p.camaraId);
     if (!lista.length) return { ok: false, sonaron: [], fallaron: [], error: p.altavozId ? "Ese altavoz no existe." : "Ningún altavoz cubre esa cámara." };
-    const res = await Promise.all(lista.map(async (a) => ({ a, r: await sonar(a as any, audio) })));
+    const res = await Promise.all(lista.map(async (a) => ({ a, r: await sonar(a as any, audio, m) })));
     const sonaron = res.filter((x) => x.r.ok).map((x) => x.a.name), fallaron = res.filter((x) => !x.r.ok).map((x) => ({ altavoz: x.a.name, error: x.r.error || "no sonó" }));
     if (p.clave) await registrarGestion(p.clave, "DISUADIO", p.por, { deviceId: p.camaraId || null, detalle: `«${m.nombre}»${sonaron.length ? ` en ${sonaron.join(", ")}` : ""}${fallaron.length ? ` · no sonó en ${fallaron.map((f) => `${f.altavoz} (${f.error})`).join(", ")}` : ""}` });
     console.log(`[disuasion] «${m.nombre}» por ${p.por || "?"}: sonó en ${sonaron.join(", ") || "ninguno"}${fallaron.length ? ` · falló ${fallaron.map((f) => `${f.altavoz}: ${f.error}`).join("; ")}` : ""}`);
@@ -126,5 +147,7 @@ export async function disuadir(p: { camaraId?: string | null; altavozId?: string
 export async function probar(altavozId: string): Promise<{ ok: boolean; error?: string }> {
     const a = (await altavoces()).find((x) => x.id === altavozId); if (!a) return { ok: false, error: "Ese altavoz no existe." };
     if (String(a.brand).toUpperCase() !== "DAHUA") return { ok: false, error: "Por ahora sólo altavoces Dahua." };
-    return probarAltavoz({ ip: a.ip, puerto: a.port && a.port !== 554 ? a.port : 80, usuario: a.username, clave: a.password });
+    const t = { ip: a.ip, puerto: a.port && a.port !== 554 ? a.port : 80, usuario: a.username, clave: a.password };
+    if (await esTerminal(t)) return probarTerminal(t);
+    return probarAltavoz(t);
 }

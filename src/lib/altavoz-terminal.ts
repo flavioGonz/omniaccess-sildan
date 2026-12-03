@@ -1,0 +1,96 @@
+/**
+ * El altavoz IP Dahua DH-VCS-SH30 (firmware V1.43) NO habla el CGI de Dahua: es una «terminal de
+ * difusión en red» con su propia API web (3/12, medido contra el equipo de SST: /cgi-bin/audio.cgi
+ * y el resto contestan 404). La API es la que usa su propia página:
+ *
+ *   POST /prod-api/uer/login        { username, password }  → { code: 200, data: { token } }
+ *   (todo lo demás lleva el encabezado  x-token: <token>)
+ *   GET  /prod-api/device/info                               → modelo, versión, volúmenes
+ *   GET  /prod-api/program/info                              → { data: { program: [{ id, name, playStatus }] } }
+ *   POST /prod-api/program/upload   multipart «file» (MP3, hasta 5 MB)
+ *   POST /prod-api/program/start    { id }      POST /prod-api/program/stop { id }
+ *
+ * O sea: no se le manda audio en vivo; se le SUBE el mensaje una vez y después se le ordena
+ * reproducirlo. Para la disuasión es mejor: suena en el acto y con la calidad del MP3, no a 8 kHz.
+ */
+export type Terminal = { ip: string; puerto?: number | null; usuario?: string | null; clave?: string | null };
+
+const base = (a: Terminal) => `http://${a.ip}${a.puerto && a.puerto !== 80 ? `:${a.puerto}` : ""}/prod-api`;
+const fichas = new Map<string, { token: string; t: number }>();
+const FICHA_MS = 8 * 60_000;
+
+async function json(url: string, init: RequestInit, tope = 8000): Promise<any | null> {
+    try {
+        const r = await fetch(url, { ...init, cache: "no-store", signal: AbortSignal.timeout(tope) });
+        return await r.json().catch(() => null);
+    } catch { return null; }
+}
+
+/** ¿Es una terminal de éstas? Su API contesta JSON aun sin credencial; un Dahua de CGI, no. */
+export async function esTerminal(a: Terminal): Promise<boolean> {
+    const j = await json(`${base(a)}/device/info`, { method: "GET" }, 4000);
+    return !!j && typeof j.code === "number";
+}
+
+async function entrar(a: Terminal, forzar = false): Promise<{ token?: string; error?: string }> {
+    const k = base(a), ya = fichas.get(k);
+    if (!forzar && ya && Date.now() - ya.t < FICHA_MS) return { token: ya.token };
+    const j = await json(`${k}/uer/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: String(a.usuario || "admin").trim(), password: a.clave || "" }) });
+    if (!j) return { error: "no contesta en esa dirección" };
+    const token = j?.data?.token;
+    if (j.code !== 200 || !token) return { error: "no acepta el usuario o la clave" };
+    fichas.set(k, { token: String(token), t: Date.now() });
+    return { token: String(token) };
+}
+
+/** Un pedido con la ficha; si venció, entra de nuevo una vez. */
+async function pedir(a: Terminal, ruta: string, init: RequestInit, tope?: number): Promise<any | null> {
+    for (const forzar of [false, true]) {
+        const e = await entrar(a, forzar); if (!e.token) return { code: 0, message: e.error };
+        const j = await json(`${base(a)}${ruta}`, { ...init, headers: { ...(init.headers || {}), "x-token": e.token } }, tope);
+        if (j && j.code === 401 && !forzar) continue;
+        return j;
+    }
+    return null;
+}
+
+/** ¿Contesta y acepta la credencial? Sin hacer ruido. */
+export async function probarTerminal(a: Terminal): Promise<{ ok: boolean; error?: string; modelo?: string }> {
+    const e = await entrar(a, true); if (!e.token) return { ok: false, error: e.error };
+    const j = await pedir(a, "/device/info", { method: "GET" });
+    return j && j.code === 200 ? { ok: true, modelo: [j.data?.model, j.data?.version].filter(Boolean).join(" · ") || undefined } : { ok: false, error: (j && j.message) || "no devolvió su información" };
+}
+
+async function programas(a: Terminal): Promise<{ id: string | number; name: string; playStatus?: string }[] | null> {
+    const j = await pedir(a, "/program/info", { method: "GET" });
+    return j && j.code === 200 ? (j.data?.program || []) : null;
+}
+
+const cortes = new Map<string, ReturnType<typeof setTimeout>>();
+/**
+ * Hace sonar un mensaje: si el altavoz todavía no lo tiene, se lo sube (una sola vez); después le
+ * ordena reproducirlo y, pasada su duración, pararlo (por si el equipo lo repite).
+ */
+export async function sonarEnTerminal(a: Terminal, m: { nombre: string; mp3: Buffer; seg: number }): Promise<{ ok: boolean; error?: string }> {
+    if (m.mp3.length > 5 * 1024 * 1024) return { ok: false, error: "el mensaje pesa más de los 5 MB que acepta el altavoz" };
+    let lista = await programas(a);
+    if (!lista) return { ok: false, error: "no se pudo leer la lista de mensajes del altavoz (¿usuario o clave?)" };
+    let p = lista.find((x) => x.name === m.nombre);
+    if (!p) {
+        const f = new FormData(); f.append("file", new Blob([new Uint8Array(m.mp3)], { type: "audio/mpeg" }), m.nombre);
+        const s = await pedir(a, "/program/upload", { method: "POST", body: f }, 40_000);
+        if (!s || s.code !== 200) return { ok: false, error: `el altavoz no aceptó el mensaje${s?.message ? `: ${s.message}` : ""}` };
+        lista = await programas(a); p = (lista || []).find((x) => x.name === m.nombre);
+        if (!p) return { ok: false, error: "el mensaje se subió pero el altavoz no lo lista" };
+    }
+    const k = base(a);
+    const previo = cortes.get(k); if (previo) { clearTimeout(previo); cortes.delete(k); }
+    // Si estaba sonando otra cosa, se la para: lo que suena es lo último que se pidió.
+    for (const x of lista || []) if (x.playStatus && x.playStatus !== "0") await pedir(a, "/program/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: x.id }) });
+    const r = await pedir(a, "/program/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: p.id }) });
+    if (!r || r.code !== 200) return { ok: false, error: `el altavoz no lo reprodujo${r?.message ? `: ${r.message}` : ""}` };
+    const id = p.id;
+    const t = setTimeout(() => { cortes.delete(k); void pedir(a, "/program/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) }); }, Math.max(3, m.seg + 1.5) * 1000);
+    (t as any).unref?.(); cortes.set(k, t);
+    return { ok: true };
+}
