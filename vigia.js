@@ -434,6 +434,7 @@ async function leerOmitidos() {
 }
 
 /** El lector de matrículas en contenedor está prendido en Ajustes (OMNI_LPR_ENABLED). */
+async function hayMatriculas() { return (await ajuste("MODULE_LPR", "true")) === "true"; }
 async function hayLector() { return (await ajuste("OMNI_LPR_ENABLED", "false")) === "true"; }
 function noSeUsa(id) { const m = memoria(id); m.fallas = 0; m.caido = false; m.desde = null; m.avisadoAl = 0; m.detalle = "no se usa en esta instalación"; }
 
@@ -484,6 +485,10 @@ async function vuelta() {
     const lector = await hayLector();
     for (const app of PM2_APPS) {
         if (app === "vision-worker" && !lector && !(await hayVision())) { noSeUsa("pm2:vision-worker"); continue; }
+        // El seguimiento de matrículas sólo corre con la característica Matrículas prendida (3/12, SST:
+        // instalación sólo de intrusión). Apagada, el proceso queda detenido y no se lo levanta; al
+        // prenderla en Ajustes → Características, la próxima vuelta lo ve caído y lo arranca sola.
+        if (app === "tracking-worker" && !(await hayMatriculas())) { noSeUsa("pm2:tracking-worker"); continue; }
         await atender(`pm2:${app}`, app, () => porPm2(app), levantarPm2(app));
     }
 
