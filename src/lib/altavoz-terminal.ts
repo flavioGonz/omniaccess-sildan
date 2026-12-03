@@ -71,7 +71,7 @@ const cortes = new Map<string, ReturnType<typeof setTimeout>>();
  * Hace sonar un mensaje: si el altavoz todavía no lo tiene, se lo sube (una sola vez); después le
  * ordena reproducirlo y, pasada su duración, pararlo (por si el equipo lo repite).
  */
-export async function sonarEnTerminal(a: Terminal, m: { nombre: string; mp3: Buffer; seg: number }): Promise<{ ok: boolean; error?: string }> {
+export async function sonarEnTerminal(a: Terminal, m: { nombre: string; mp3: Buffer; seg: number; /** Se borra del altavoz al terminar (el voceo: no es un mensaje para guardar). */ efimero?: boolean }): Promise<{ ok: boolean; error?: string }> {
     if (m.mp3.length > 5 * 1024 * 1024) return { ok: false, error: "el mensaje pesa más de los 5 MB que acepta el altavoz" };
     let lista = await programas(a);
     if (!lista) return { ok: false, error: "no se pudo leer la lista de mensajes del altavoz (¿usuario o clave?)" };
@@ -92,5 +92,22 @@ export async function sonarEnTerminal(a: Terminal, m: { nombre: string; mp3: Buf
     const id = p.id;
     const t = setTimeout(() => { cortes.delete(k); void pedir(a, "/program/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) }); }, Math.max(3, m.seg + 1.5) * 1000);
     (t as any).unref?.(); cortes.set(k, t);
+    if (m.efimero) {
+        const b = setTimeout(() => { void pedir(a, "/program/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: [id] }) }); }, Math.max(5, m.seg + 4) * 1000);
+        (b as any).unref?.();
+    }
     return { ok: true };
+}
+
+/** El volumen de salida del altavoz, de 0 a 10 (así lo maneja el equipo). */
+export async function volumenTerminal(a: Terminal): Promise<{ salida: number; entrada: number } | null> {
+    const j = await pedir(a, "/device/info", { method: "GET" });
+    if (!j || j.code !== 200) return null;
+    return { salida: Number(j.data?.aoVol) || 0, entrada: Number(j.data?.aiVol) || 0 };
+}
+export async function fijarVolumenTerminal(a: Terminal, salida: number): Promise<{ ok: boolean; error?: string }> {
+    const v = await volumenTerminal(a); if (!v) return { ok: false, error: "no se pudo leer el volumen del altavoz" };
+    // Lo mismo que manda su propia página al mover la perilla: los dos volúmenes, y nada más.
+    const j = await pedir(a, "/device/edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ aoVol: Math.max(0, Math.min(10, Math.round(salida))), aiVol: v.entrada }) });
+    return j && j.code === 200 ? { ok: true } : { ok: false, error: (j && j.message) || "el altavoz no aceptó el volumen" };
 }

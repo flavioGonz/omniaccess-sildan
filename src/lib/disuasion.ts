@@ -4,7 +4,7 @@ import { spawn } from "child_process";
 import { prisma } from "@/lib/prisma";
 import { registrarGestion } from "@/lib/gestion-alarma";
 import { sonarEnDahua, probarAltavoz, type Altavoz } from "@/lib/altavoz-dahua";
-import { esTerminal, probarTerminal, sonarEnTerminal } from "@/lib/altavoz-terminal";
+import { esTerminal, probarTerminal, sonarEnTerminal, volumenTerminal, fijarVolumenTerminal } from "@/lib/altavoz-terminal";
 
 /**
  * DISUASIÓN de intrusión (2/12, SST): ante un evento, hacer sonar un mensaje por un altavoz del sitio.
@@ -161,13 +161,22 @@ export async function vocear(p: { camaraId?: string | null; altavozId?: string |
     const ext = (p.extension || "webm").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 5) || "webm";
     const fuente = path.join(DIR, `${id}.${ext}`), wav = path.join(DIR, `${id}.wav`);
     fs.writeFileSync(fuente, p.audio);
-    const borrar = () => { for (const f of [fuente, wav]) try { fs.unlinkSync(f); } catch { } };
+    const borrar = () => { for (const f of [fuente, wav, path.join(DIR, `${id}.mp3`)]) try { fs.unlinkSync(f); } catch { } };
     // Voz: se recorta el silencio del arranque, se empareja el volumen y se limita a 30 s.
     const ok = await ffmpeg(["-y", "-i", fuente, "-t", "30", "-af", "highpass=f=120,loudnorm=I=-14:TP=-1.5:LRA=7", "-ar", "8000", "-ac", "1", "-c:a", "pcm_mulaw", wav], 20000);
     if (!ok || !fs.existsSync(wav) || fs.statSync(wav).size < 1600) { borrar(); return { ok: false, sonaron: [], fallaron: [], error: "No se pudo leer lo grabado por el micrófono." }; }
     const seg = Math.round(((fs.statSync(wav).size - 44) / 8000) * 10) / 10;
+    // Para la terminal de difusión, lo dicho se le sube como un MP3 y lo reproduce ella: por el canal
+    // de retorno ONVIF (8 kHz, paquetes sueltos) se oía entrecortado (3/12, Mauricio). Se borra al terminar.
+    const mp3 = path.join(DIR, `${id}.mp3`);
+    const hayMp3 = await ffmpeg(["-y", "-i", fuente, "-t", "30", "-af", "highpass=f=120,loudnorm=I=-14:TP=-1.5:LRA=7", "-ar", "44100", "-ac", "1", "-b:a", "96k", mp3], 20000) && fs.existsSync(mp3);
     const res = await Promise.all(lista.map(async (a) => {
         try {
+            const t = { ip: a.ip, puerto: a.port && a.port !== 554 ? a.port : 80, usuario: a.username, clave: a.password };
+            if (hayMp3 && String(a.brand).toUpperCase() === "DAHUA" && await esTerminal(t)) {
+                const r = await sonarEnTerminal(t, { nombre: `${id}.mp3`, mp3: fs.readFileSync(mp3), seg, efimero: true });
+                return { a, error: r.ok ? null : (r.error || "no salió") };
+            }
             const nombre = `altavoz_${a.id}`;
             // El flujo del altavoz en go2rtc: su RTSP de audio, con el canal de retorno. Darlo de alta dos veces no hace nada.
             await fetch(`${GO2RTC}/api/streams?name=${encodeURIComponent(nombre)}&src=${encodeURIComponent(`rtsp://${a.ip}:554/audio`)}`, { method: "PUT", signal: AbortSignal.timeout(5000) });
@@ -182,6 +191,18 @@ export async function vocear(p: { camaraId?: string | null; altavozId?: string |
     if (p.clave) await registrarGestion(p.clave, "DISUADIO", p.por, { deviceId: p.camaraId || null, detalle: `voceo de ${seg} s${sonaron.length ? ` en ${sonaron.join(", ")}` : ""}${fallaron.length ? ` · no salió en ${fallaron.map((f) => `${f.altavoz} (${f.error})`).join(", ")}` : ""}` });
     console.log(`[disuasion] voceo de ${seg} s por ${p.por || "?"}: salió en ${sonaron.join(", ") || "ninguno"}${fallaron.length ? ` · falló ${fallaron.map((f) => `${f.altavoz}: ${f.error}`).join("; ")}` : ""}`);
     return { ok: sonaron.length > 0, sonaron, fallaron, mensaje: `voceo de ${seg} s`, error: sonaron.length ? undefined : fallaron[0]?.error };
+}
+
+/** El volumen de un altavoz (0 a 10), si el equipo lo deja manejar. */
+async function terminalDe(altavozId: string) {
+    const a = (await altavoces()).find((x) => x.id === altavozId); if (!a) return null;
+    const t = { ip: a.ip, puerto: a.port && a.port !== 554 ? a.port : 80, usuario: a.username, clave: a.password };
+    return (await esTerminal(t)) ? t : null;
+}
+export async function volumenDe(altavozId: string): Promise<number | null> { const t = await terminalDe(altavozId); const v = t ? await volumenTerminal(t) : null; return v ? v.salida : null; }
+export async function fijarVolumenDe(altavozId: string, n: number): Promise<{ ok: boolean; error?: string }> {
+    const t = await terminalDe(altavozId); if (!t) return { ok: false, error: "Este altavoz no deja manejar el volumen desde acá." };
+    return fijarVolumenTerminal(t, n);
 }
 
 /** ¿Contesta el altavoz? (sin hacer ruido). */

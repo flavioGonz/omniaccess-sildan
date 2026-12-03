@@ -4,7 +4,7 @@ import { rechazoPorPermiso } from "@/lib/permiso-servidor";
 import { getSession } from "@/app/actions/auth";
 import { permisosDeSesion, tieneAlguno } from "@/lib/permisos";
 import { prisma } from "@/lib/prisma";
-import { leerConfig, altavoces, altavocesDeCamara, disuadir, vocear, agregarMensaje, quitarMensaje, elegirPorDefecto, guardarCobertura, probar } from "@/lib/disuasion";
+import { leerConfig, altavoces, altavocesDeCamara, disuadir, vocear, volumenDe, fijarVolumenDe, agregarMensaje, quitarMensaje, elegirPorDefecto, guardarCobertura, probar } from "@/lib/disuasion";
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
     const altavozId = req.nextUrl.searchParams.get("altavoz");
     if (altavozId) {
         const camaras = await prisma.device.findMany({ where: { deviceType: { in: ["CAMERA", "LPR_CAMERA", "LPR_INTERIOR"] as any } }, select: { id: true, name: true }, orderBy: { name: "asc" } });
-        return NextResponse.json({ ok: true, puede, mensajes, cobertura: c.altavoces[altavozId] || { camaras: [], todas: false }, camaras });
+        return NextResponse.json({ ok: true, puede, mensajes, cobertura: c.altavoces[altavozId] || { camaras: [], todas: false }, camaras, volumen: await volumenDe(altavozId).catch(() => null) });
     }
     const camara = req.nextUrl.searchParams.get("camara");
     const lista = camara ? await altavocesDeCamara(camara) : await altavoces();
@@ -69,6 +69,14 @@ export async function POST(req: NextRequest) {
         const no = await rechazoPorPermiso("intrusion.disuadir", "disuadir por altavoz"); if (no) return no;
         if (!b.camara && !b.altavoz) return NextResponse.json({ ok: false, error: "Falta la cámara o el altavoz." }, { status: 400 });
         return NextResponse.json(await disuadir({ camaraId: b.camara || null, altavozId: b.altavoz || null, mensajeId: b.mensaje || null, clave: typeof b.clave === "string" && /^[a-z]+:[A-Za-z0-9_-]{6,60}$/.test(b.clave) ? b.clave : null, por }));
+    }
+    // El volumen lo puede mover quien puede disuadir: en medio de un evento no hay tiempo de pedirlo.
+    if (b?.accion === "volumen" && b.altavoz) {
+        const no = await rechazoPorPermiso("intrusion.disuadir", "cambiar el volumen del altavoz"); if (no) return no;
+        const n = Number(b.volumen); if (!Number.isFinite(n) || n < 0 || n > 10) return NextResponse.json({ ok: false, error: "El volumen va de 0 a 10." }, { status: 400 });
+        const r = await fijarVolumenDe(String(b.altavoz), n);
+        if (r.ok) console.log(`[disuasion] volumen del altavoz ${b.altavoz} a ${n} por ${por || "?"}`);
+        return NextResponse.json(r, { status: r.ok ? 200 : 400 });
     }
     const no = await rechazoPorPermiso("intrusion.reglas", "configurar la disuasión"); if (no) return no;
     if (b?.accion === "cobertura" && b.altavoz) { await guardarCobertura(String(b.altavoz), { camaras: Array.isArray(b.camaras) ? b.camaras : [], todas: !!b.todas }); return NextResponse.json({ ok: true }); }

@@ -218,7 +218,9 @@ function GrabarMensaje({ alGuardar, ocupado }: { alGuardar: (f: File) => void | 
  * instancia, no de un altavoz) y la prueba. Sin el permiso de configurar queda en sólo lectura.
  */
 export function AjusteAltavoz({ altavozId, sinPruebaDeConexion }: { altavozId: string; /** La ficha del altavoz ya tiene su propio «Probar la conexión». */ sinPruebaDeConexion?: boolean }) {
-    const [d, setD] = useState<{ mensajes: Mensaje[]; cobertura: { camaras: string[]; todas: boolean }; camaras: { id: string; name: string }[]; puede: Puede } | null>(null);
+    const [d, setD] = useState<{ mensajes: Mensaje[]; cobertura: { camaras: string[]; todas: boolean }; camaras: { id: string; name: string }[]; puede: Puede; volumen?: number | null } | null>(null);
+    const [vol, setVol] = useState<number | null>(null);
+    useEffect(() => { if (d && typeof d.volumen === "number") setVol(d.volumen); }, [d?.volumen]); // eslint-disable-line react-hooks/exhaustive-deps
     const [ocupado, setOcupado] = useState<string | null>(null);
     const [prueba, setPrueba] = useState<{ bien: boolean; texto: string } | null>(null);
     const [busca, setBusca] = useState("");
@@ -232,6 +234,13 @@ export function AjusteAltavoz({ altavozId, sinPruebaDeConexion }: { altavozId: s
 
     if (!d) return <div className="flex items-center gap-2 py-6 text-[12.5px] text-muted-foreground"><Loader2 size={14} /> Leyendo la disuasión…</div>;
     const cfg = d.puede.configurar;
+    const guardarVolumen = async (n: number | null) => {
+        if (n == null || n === d.volumen) return;
+        setOcupado("volumen");
+        const j = await pedir({ accion: "volumen", altavoz: altavozId, volumen: n });
+        if (j?.ok) { setD({ ...d, volumen: n }); toast.success(`Volumen del altavoz en ${n}`); } else { toast.error(j?.error || "No se pudo cambiar el volumen"); setVol(typeof d.volumen === "number" ? d.volumen : null); }
+        setOcupado(null);
+    };
     const cubrir = async (camaras: string[], todas: boolean) => { setD({ ...d, cobertura: { camaras, todas } }); const j = await pedir({ accion: "cobertura", altavoz: altavozId, camaras, todas }); window.dispatchEvent(new Event("oa-disuasion")); if (!j?.ok) { toast.error(j?.error || "No se pudo guardar"); void traer(); } };
     const subir = async (f: File) => {
         setOcupado("subir");
@@ -262,6 +271,20 @@ export function AjusteAltavoz({ altavozId, sinPruebaDeConexion }: { altavozId: s
                 <section>
                     <h4 className={titulo}>Voceo</h4>
                     <div className="rounded-lg border border-border"><Hablar altavozId={altavozId} /></div>
+                </section>
+            )}
+            {vol != null && (
+                <section>
+                    <h4 className={titulo}>Volumen del altavoz</h4>
+                    <div className="flex items-center gap-3 rounded-lg border border-border px-3 py-2.5">
+                        <Volume2 size={15} className="shrink-0 text-muted-foreground" />
+                        <input type="range" min={0} max={10} step={1} value={vol} disabled={!d.puede.disuadir || ocupado === "volumen"} aria-label="Volumen del altavoz"
+                            onChange={(e) => setVol(Number(e.target.value))}
+                            onPointerUp={() => void guardarVolumen(vol)} onKeyUp={() => void guardarVolumen(vol)}
+                            className="h-1.5 flex-1 cursor-pointer accent-[var(--accion)]" />
+                        <span className="w-10 shrink-0 text-right text-[13px] font-bold tabular-nums">{vol} / 10</span>
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-muted-foreground">Se cambia en el equipo al soltar. Para disuadir al aire libre suele hacer falta de 7 para arriba.</p>
                 </section>
             )}
             <section>
