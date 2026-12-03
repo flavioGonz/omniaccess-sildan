@@ -43,6 +43,9 @@ async function logToHistory(fromNumber: string, messageBody: string, status: str
     }
 }
 
+/** Ids de mensajes ya atendidos (15 min), para los reintentos de entrega de OpenWA. */
+const vistos = new Map<string, number>();
+
 export async function POST(req: Request) {
     let from = "unknown";
     let messageBody = "";
@@ -61,6 +64,16 @@ export async function POST(req: Request) {
         // Only react to inbound messages; ignore ack/qr/status/sent events.
         if (evtName && !/message\.received|message\.any|onmessage|message$/i.test(evtName)) {
             return NextResponse.json({ status: 'ignored', reason: 'event:' + evtName });
+        }
+
+        // OpenWA reintenta la entrega si no recibe 200 a tiempo (3/12: un 502 en pleno despliegue y el
+        // «disuadir» sonó y se contestó dos veces). El mismo mensaje no se atiende dos veces.
+        const idMsg = String(msg.id?._serialized || msg.id?.id || msg.id || msg.messageId || "");
+        if (idMsg) {
+            const ahora = Date.now();
+            for (const [k, t] of vistos) if (ahora - t > 15 * 60_000) vistos.delete(k);
+            if (vistos.has(idMsg)) return NextResponse.json({ status: 'ignored', reason: 'repetido' });
+            vistos.set(idMsg, ahora);
         }
 
         if (!from || from === "unknown" || !messageBody) {
