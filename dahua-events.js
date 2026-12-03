@@ -209,7 +209,9 @@ async function onEvent(nvr, code, gtype, idx, data) {
         if (dibujo.zona || dibujo.linea || dibujo.caja) detalles.dibujo = dibujo;
     } catch { /* sin dibujo el evento vale igual */ }
     // Sitio desarmado (lib-armado): el evento se guarda con su foto, pero no salta ni avisa ni queda pendiente.
-    const arm = await require("./lib-armado").estado(prisma).catch(() => ({ armado: true }));
+    // El horario es el del CLIENTE de ese equipo si tiene uno propio; si no, el general.
+    const cliente = await require("./lib-clientes").clienteDe(prisma, nvr.id, camId).catch(() => null);
+    const arm = await require("./lib-armado").estado(prisma, cliente && cliente.id).catch(() => ({ armado: true }));
     if (!arm.armado) detalles.desarmado = arm.motivo || "desarmado";
     try {
         const det = await prisma.detection.create({ data: { deviceId, type: gtype, eventType: code, label: camId ? clase : (clase || `canal ${ch} sin mapear`), details: JSON.stringify(detalles), timestamp: new Date(),
@@ -218,7 +220,7 @@ async function onEvent(nvr, code, gtype, idx, data) {
         if (global.io && arm.armado) global.io.emit("general_detection", { id: det.id, deviceId: det.deviceId, deviceName: camName || nvr.name, type: gtype, eventType: code, label: clase, timestamp: det.timestamp, source: "dahua", nvr: nvr.name, channel: ch });
         console.log(`[dahua-events] ${gtype} ${code} nvr=${nvr.name} ch=${ch} cam=${camName || "?"}${clase ? " " + clase : ""}${detalles.regla ? " regla=" + detalles.regla : ""}${arm.armado ? "" : " (desarmado: no avisa)"}`);
         const avisar = (foto) => !arm.armado ? Promise.resolve() : deps.notificarPorReglas({
-            modulo: "INTRUSION", evento: gtype, deviceId, deviceName: camName || nvr.name,
+            modulo: "INTRUSION", evento: gtype, deviceId, deviceName: camName || nvr.name, nvrId: nvr.id,
             clase, snapshotPath: foto || null, extra: { detectionId: det.id, eventType: code },
         }).catch(() => { });
         // La foto: del vivo que go2rtc ya tiene (1-2 s); si no, del grabador por canal; la cámara

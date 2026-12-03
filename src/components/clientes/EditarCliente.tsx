@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
     Building2, Phone, ScrollText, Plus, Trash2, HardDrive, Check, MapPin, Search, Navigation, UserRound, BadgeCheck,
-    ArrowUp, ArrowDown, FolderTree, Cctv, Palette, ExternalLink, LocateFixed, X, Siren, Clock, PhoneCall, ShieldAlert,
+    ArrowUp, ArrowDown, FolderTree, Cctv, Palette, ExternalLink, LocateFixed, X, Siren, Clock, PhoneCall, ShieldAlert, MessageCircle,
 } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Chip } from "@/components/ui/estados";
 import { Cajon, CajonContenido, CajonSeccion } from "@/components/ui/cajon";
+import { EstadoArmado } from "@/components/intrusion/EstadoArmado";
 import { COLORES_CLIENTE, type ClienteGuardado, type ContactoCliente, type Asignables } from "@/lib/bandeja";
 
 const MapaPunto = dynamic(() => import("@/components/mapa/MapaPunto"), { ssr: false, loading: () => <div className="h-[240px] w-full animate-pulse rounded-[10px] bg-muted" /> });
@@ -62,7 +63,20 @@ export function EditarCliente({ inicial, asignables, nombres, alCerrar, alGuarda
         nombre: inicial.nombre || "", color: inicial.color || COLORES_CLIENTE[0], direccion: inicial.direccion || "", telefono: inicial.telefono || "", directivas: inicial.directivas || "",
         contactos: (inicial.contactos || []).map((k) => ({ ...k })), grabadores: [...(inicial.grabadores || [])], areas: [...(inicial.areas || [])],
         geo: inicial.geo ? { ...inicial.geo } : null as { lat: number; lng: number } | null,
+        avisos: (inicial.avisos || []).join("\n"),
     }));
+    // Horario de armado: sólo de un cliente ya guardado. null = todavía no se sabe.
+    const [horarioPropio, setHorarioPropio] = useState<boolean | null>(null);
+    const [puedeHorario, setPuedeHorario] = useState(false);
+    useEffect(() => {
+        if (!inicial.id) return;
+        fetch(`/api/intrusion/armado?cliente=${encodeURIComponent(inicial.id)}`, { cache: "no-store" }).then((r) => r.json()).then((j) => { if (j?.ok) { setHorarioPropio(!!j.propio); setPuedeHorario(!!j.puede?.horario); } }).catch(() => { });
+    }, [inicial.id]);
+    const cambiarHorarioPropio = async (propio: boolean) => {
+        if (!inicial.id) return;
+        const j = await fetch(`/api/intrusion/armado?cliente=${encodeURIComponent(inicial.id)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ propio }) }).then((r) => r.json()).catch(() => null);
+        if (j?.ok) setHorarioPropio(propio); else setError(j?.error || "No se pudo cambiar el horario de este cliente.");
+    };
     const [guardando, setGuardando] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const poner = (cambio: Partial<typeof f>) => setF((x) => ({ ...x, ...cambio }));
@@ -113,7 +127,7 @@ export function EditarCliente({ inicial, asignables, nombres, alCerrar, alGuarda
         if (!f.nombre.trim()) { setError("El cliente necesita un nombre."); return; }
         setGuardando(true); setError(null);
         try {
-            const r = await fetch("/api/clientes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...f, id: inicial.id }) });
+            const r = await fetch("/api/clientes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...f, avisos: f.avisos.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean), id: inicial.id }) });
             const j = await r.json().catch(() => null);
             if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
             alGuardado(j.cliente);
@@ -277,6 +291,25 @@ export function EditarCliente({ inicial, asignables, nombres, alCerrar, alGuarda
                         ))}
                     </div>
                     <p className="mt-1.5 text-right text-[11px] tabular-nums text-muted-foreground">{f.directivas.length} / 2000</p>
+                </CajonSeccion>
+
+                <CajonSeccion titulo="Avisos de este cliente" icono={MessageCircle} ayuda="A quién de WhatsApp le llegan los eventos de ESTE cliente, además de los destinatarios generales. Un destino por renglón: un número con código de país (598…) o el identificador de un grupo (…@g.us).">
+                    <Textarea value={f.avisos} rows={3} placeholder={"59899123456\n120363000000000000@g.us"} onChange={(e) => poner({ avisos: e.target.value })} />
+                    <p className="mt-1.5 text-[11.5px] text-muted-foreground">Vacío: los eventos de este cliente van sólo a los destinatarios generales.</p>
+                </CajonSeccion>
+
+                <CajonSeccion titulo="Horario de armado" icono={Clock} ayuda="Con horario propio, este cliente se arma y desarma por su cuenta: el horario general y el armado a mano del sitio no lo tocan.">
+                    {!inicial.id ? <p className="text-[12.5px] text-muted-foreground">Guardá el cliente para darle un horario propio.</p>
+                        : horarioPropio === null ? <p className="text-[12.5px] text-muted-foreground">Leyendo el horario…</p>
+                        : (
+                            <div className="space-y-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <Chip tono={horarioPropio ? "info" : "neutro"} icono={Clock}>{horarioPropio ? "Horario propio" : "Sigue el horario general"}</Chip>
+                                    {puedeHorario && <Button type="button" variant="outline" size="sm" onClick={() => cambiarHorarioPropio(!horarioPropio)}>{horarioPropio ? "Volver al general" : "Darle horario propio"}</Button>}
+                                </div>
+                                {horarioPropio && <EstadoArmado cliente={inicial.id} />}
+                            </div>
+                        )}
                 </CajonSeccion>
             </CajonContenido>
         </Cajon>

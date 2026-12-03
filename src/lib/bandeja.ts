@@ -25,7 +25,18 @@ import { getChannelMap } from "@/lib/nvr-resolve";
  */
 export type ContactoCliente = { nombre: string; telefono: string; rol: string };
 export type FichaCliente = { nombre: string; direccion: string; telefono: string; directivas: string; contactos: ContactoCliente[]; /** Dónde queda, para verlo en el mapa y mandar a alguien. */ geo?: { lat: number; lng: number } | null };
-export type ClienteGuardado = FichaCliente & { id: string; color: string; grabadores: string[]; areas: string[]; creado: string };
+/** `avisos`: a quién de WhatsApp (número o grupo) le llegan los eventos de ESTE cliente, además de a los destinatarios generales. */
+export type ClienteGuardado = FichaCliente & { id: string; color: string; grabadores: string[]; areas: string[]; creado: string; avisos: string[] };
+/** Un destino de WhatsApp tal como se escribe: un número con código de país, o el identificador de un grupo. */
+export function limpiarAvisos(v: any): string[] {
+    const out: string[] = [];
+    for (const x of Array.isArray(v) ? v : []) {
+        const t = String(x || "").trim();
+        const d = /@g\.us$/.test(t) ? (/^[\w-]{5,60}@g\.us$/.test(t) ? t : "") : t.replace(/\D/g, "");
+        if (d && (d.endsWith("@g.us") || (d.length >= 8 && d.length <= 15)) && !out.includes(d)) out.push(d);
+    }
+    return out.slice(0, 12);
+}
 export type ClienteBandeja = {
     id: string; nombre: string; color: string | null;
     /** cargado: un cliente de verdad. sugerido: un grupo de equipos sin cliente (área o grabador). */
@@ -54,7 +65,7 @@ export function limpiarFicha(f: any): FichaCliente {
 }
 export function limpiarCliente(c: any, id: string, creado: string): ClienteGuardado {
     const color = (COLORES_CLIENTE as readonly string[]).includes(c?.color) ? c.color : COLORES_CLIENTE[0];
-    return { ...limpiarFicha(c), id, color, grabadores: ids(c?.grabadores), areas: ids(c?.areas), creado };
+    return { ...limpiarFicha(c), id, color, grabadores: ids(c?.grabadores), areas: ids(c?.areas), creado, avisos: limpiarAvisos(c?.avisos) };
 }
 
 export async function leerClientes(): Promise<ClienteGuardado[]> {

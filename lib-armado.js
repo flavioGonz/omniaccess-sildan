@@ -56,29 +56,50 @@ function estadoDe(cfg, ms = Date.now()) {
     return { armado, motivo: armado ? "por horario" : "horario de trabajo", hasta: proximoCambio(c, ms), manual: false, horario: true };
 }
 
-let cache = { t: 0, cfg: VACIO };
-async function leer(prisma, fresco = false) {
-    if (!fresco && Date.now() - cache.t < 5000) return cache.cfg;
-    try { const f = await prisma.setting.findUnique({ where: { key: CLAVE } }); cache = { t: Date.now(), cfg: limpiar(f && f.value ? JSON.parse(f.value) : VACIO) }; }
-    catch { cache = { t: Date.now(), cfg: cache.cfg || VACIO }; }
-    return cache.cfg;
+/**
+ * Por CLIENTE (3/12): un cliente cargado puede tener su horario propio, en el ajuste
+ * INTRUSION_ARMADO:<id del cliente>. Sin ese ajuste sigue al general. Así dos sitios con horarios
+ * de trabajo distintos no comparten un solo interruptor.
+ */
+const claveDe = (cliente) => (cliente && /^cl_[\w-]{4,40}$/.test(String(cliente)) ? `${CLAVE}:${cliente}` : CLAVE);
+const caches = new Map();
+/** → la configuración, o null si ese cliente no tiene una propia. */
+async function leerClave(prisma, clave, fresco) {
+    const c = caches.get(clave);
+    if (!fresco && c && Date.now() - c.t < 5000) return c.cfg;
+    let cfg = c ? c.cfg : null;
+    try { const f = await prisma.setting.findUnique({ where: { key: clave } }); cfg = f && f.value ? limpiar(JSON.parse(f.value)) : null; } catch { }
+    caches.set(clave, { t: Date.now(), cfg });
+    return cfg;
 }
-async function guardar(prisma, cfg) {
-    const c = limpiar(cfg); const value = JSON.stringify(c);
-    await prisma.setting.upsert({ where: { key: CLAVE }, update: { value }, create: { key: CLAVE, value } });
-    cache = { t: Date.now(), cfg: c };
+async function leer(prisma, fresco = false, cliente = null) {
+    if (cliente) { const suya = await leerClave(prisma, claveDe(cliente), fresco); if (suya) return suya; }
+    return (await leerClave(prisma, CLAVE, fresco)) || VACIO;
+}
+/** ¿Ese cliente tiene horario propio? */
+async function esPropio(prisma, cliente) { return claveDe(cliente) !== CLAVE && !!(await leerClave(prisma, claveDe(cliente), true)); }
+async function guardar(prisma, cfg, cliente = null) {
+    const c = limpiar(cfg); const value = JSON.stringify(c); const key = claveDe(cliente);
+    await prisma.setting.upsert({ where: { key }, update: { value }, create: { key, value } });
+    caches.set(key, { t: Date.now(), cfg: c });
     return c;
 }
-async function estado(prisma) { return estadoDe(await leer(prisma)); }
+/** El cliente vuelve a seguir al horario general. */
+async function quitarPropio(prisma, cliente) {
+    const key = claveDe(cliente); if (key === CLAVE) return;
+    await prisma.setting.deleteMany({ where: { key } }); caches.delete(key);
+}
+async function estado(prisma, cliente = null) { return estadoDe(await leer(prisma, false, cliente)); }
 
 /** Armar o desarmar a mano: vale hasta el próximo cambio del horario (o hasta que alguien lo cambie). */
-async function aMano(prisma, quiere, por) {
-    const c = await leer(prisma, true);
+async function aMano(prisma, quiere, por, cliente = null) {
+    const propio = cliente && (await esPropio(prisma, cliente)) ? cliente : null;
+    const c = await leer(prisma, true, propio);
     const sinManual = { ...c, manual: null };
     // Si lo pedido es lo que el horario ya dice, se quita lo manual: no hay nada que forzar.
-    if (c.activo && estadoDe(sinManual).armado === (quiere === "armado")) return { cfg: await guardar(prisma, sinManual), estado: estadoDe(sinManual) };
+    if (c.activo && estadoDe(sinManual).armado === (quiere === "armado")) return { cfg: await guardar(prisma, sinManual, propio), estado: estadoDe(sinManual) };
     const nuevo = { ...c, manual: { estado: quiere, desde: Date.now(), hasta: proximoCambio(c, Date.now()), por: por || null } };
-    return { cfg: await guardar(prisma, nuevo), estado: estadoDe(nuevo) };
+    return { cfg: await guardar(prisma, nuevo, propio), estado: estadoDe(nuevo) };
 }
 
-module.exports = { CLAVE, ZONA, limpiar, estadoDe, proximoCambio, leer, guardar, estado, aMano };
+module.exports = { CLAVE, ZONA, limpiar, estadoDe, proximoCambio, leer, guardar, estado, aMano, esPropio, quitarPropio };

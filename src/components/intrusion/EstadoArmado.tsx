@@ -24,7 +24,9 @@ const cuando = (ms: number | null) => {
  * pero no saltan ni avisan: es el horario en que hay gente trabajando. Se arma y desarma a mano
  * (vale hasta el próximo cambio del horario) y acá mismo se carga el horario de trabajo.
  */
-export function EstadoArmado() {
+/** `cliente`: el horario propio de ese cliente (Intrusión → Clientes) en vez del general. */
+export function EstadoArmado({ cliente }: { cliente?: string } = {}) {
+    const ruta = cliente ? `/api/intrusion/armado?cliente=${encodeURIComponent(cliente)}` : "/api/intrusion/armado";
     const [cfg, setCfg] = useState<Cfg | null>(null);
     const [estado, setEstado] = useState<Estado | null>(null);
     const [borrador, setBorrador] = useState<Cfg | null>(null);
@@ -33,7 +35,7 @@ export function EstadoArmado() {
     const [puede, setPuede] = useState<{ armar: boolean; horario: boolean }>({ armar: false, horario: false });
 
     const traer = useCallback(() => {
-        fetch("/api/intrusion/armado", { cache: "no-store" }).then((r) => r.json()).then((j) => { if (j?.ok) { setCfg(j.cfg); setEstado(j.estado); setBorrador((b) => b || j.cfg); if (j.puede) setPuede(j.puede); } }).catch(() => { });
+        fetch(ruta, { cache: "no-store" }).then((r) => r.json()).then((j) => { if (j?.ok) { setCfg(j.cfg); setEstado(j.estado); setBorrador((b) => b || j.cfg); if (j.puede) setPuede(j.puede); } }).catch(() => { });
     }, []);
     useEffect(() => { traer(); const iv = setInterval(traer, 60_000); return () => clearInterval(iv); }, [traer]);
     useTiempoReal("intrusion_armado", traer);
@@ -41,7 +43,7 @@ export function EstadoArmado() {
     const mandar = async (cuerpo: any, hecho: string) => {
         setOcupado(true);
         try {
-            const j = await fetch("/api/intrusion/armado", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(cuerpo) }).then((r) => r.json());
+            const j = await fetch(ruta, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(cuerpo) }).then((r) => r.json());
             if (j?.ok) { setCfg(j.cfg); setEstado(j.estado); setBorrador(j.cfg); toast.success(hecho); }
             else toast.error(j?.error || "No se pudo guardar");
         } catch { toast.error("No se pudo guardar"); }

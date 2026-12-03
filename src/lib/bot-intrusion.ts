@@ -253,7 +253,18 @@ async function telefonoDe(autor: string): Promise<string> {
     return tel;
 }
 type Quien = { rotulo: string; permisos: string[]; conocido: boolean };
-async function quienEs(autor: string, nombreWa: string): Promise<Quien> {
+/**
+ * Grupos de WhatsApp cuyos integrantes OPERAN (3/12, Mauricio: «el grupo al que ya pertenece debés
+ * agregarlo a los permitidos»). Ajuste WHATSAPP_GRUPOS_OPERADORES: la lista de grupos. Quien escribe
+ * desde uno de esos grupos puede atender, armar/desarmar y disuadir aunque su número no esté en
+ * ningún usuario; lo que haga queda anotado con su nombre de WhatsApp. No da nada de configuración.
+ */
+const PERMISOS_DE_GRUPO = ["intrusion.atender", "alarmas.atender", "intrusion.armar", "intrusion.disuadir"];
+async function grupoOpera(chat: string): Promise<boolean> {
+    if (!chat || !chat.endsWith("@g.us")) return false;
+    try { const l = JSON.parse((await leerAjuste("WHATSAPP_GRUPOS_OPERADORES").catch(() => null))?.value || "[]"); return Array.isArray(l) && l.includes(chat); } catch { return false; }
+}
+async function quienEs(autor: string, nombreWa: string, chat = ""): Promise<Quien> {
     const d = await telefonoDe(autor);
     let nombre = ""; let permisos: string[] = [];
     if (d.length >= 8) {
@@ -266,6 +277,8 @@ async function quienEs(autor: string, nombreWa: string): Promise<Quien> {
             permisos = (u as any).appRole ? normalizarPermisos((u as any).appRole.permisos, { deAntes: version !== String(VERSION_PERMISOS) }) : u.role === "ADMIN" ? CLAVES_PERMISOS : PERMISOS_OPERADOR;
         }
     }
+    // Sin usuario del panel con ese número: valen los permisos del grupo, si el grupo opera.
+    if (!nombre && (await grupoOpera(chat))) permisos = PERMISOS_DE_GRUPO;
     return { rotulo: `WhatsApp · ${(nombre || nombreWa || (d ? "+" + d : "alguien del grupo")).slice(0, 60)}`, permisos, conocido: !!nombre };
 }
 const sinPermiso = (q: Quien, clave: string) => q.conocido
@@ -303,7 +316,7 @@ export async function atenderIntrusion(chat: string, texto: string, ctx: Context
             return "estado";
         }
         const quiere = /^(armar|armado|activar)/.test(arma[1]) ? "armado" : "desarmado";
-        const q = await quienEs(ctx.autor || "", ctx.nombre || "");
+        const q = await quienEs(ctx.autor || "", ctx.nombre || "", chat);
         if (!tieneAlguno(q.permisos, "intrusion.armar")) { await sendWahaText(chat, sinPermiso(q, "intrusion.armar")); return `sitio ${quiere}: sin permiso`; }
         const por = q.rotulo;
         const r = await armarAMano(quiere, por);
@@ -335,7 +348,7 @@ export async function atenderIntrusion(chat: string, texto: string, ctx: Context
      */
     const cierra = /^(falsas?( alarmas?)?|es falsa|era falsa|real(es)?|es real|confirmad[oa]|atendid[oa]s?|atender|visto|ok)\b(.*)$/.exec(t);
     if (cierra) {
-        const q = await quienEs(ctx.autor || "", ctx.nombre || "");
+        const q = await quienEs(ctx.autor || "", ctx.nombre || "", chat);
         if (!tieneAlguno(q.permisos, ["intrusion.atender", "alarmas.atender"])) { await sendWahaText(chat, sinPermiso(q, "intrusion.atender")); return "cierre: sin permiso"; }
         const resultado: "real" | "falsa" | null = /^(falsa|es falsa|era falsa)/.test(cierra[1]) ? "falsa" : /^(real|es real|confirmad)/.test(cierra[1]) ? "real" : null;
         const resto = (cierra[cierra.length - 1] || "").trim();
@@ -368,7 +381,7 @@ export async function atenderIntrusion(chat: string, texto: string, ctx: Context
     // Disuadir: hacer sonar el mensaje de siempre por el altavoz que cubre la cámara del evento.
     const disuade = /^(disuadir|disuasion|altavoz|sirena|sonar|hablar)\b(.*)$/.exec(t);
     if (disuade) {
-        const q = await quienEs(ctx.autor || "", ctx.nombre || "");
+        const q = await quienEs(ctx.autor || "", ctx.nombre || "", chat);
         if (!tieneAlguno(q.permisos, "intrusion.disuadir")) { await sendWahaText(chat, sinPermiso(q, "intrusion.disuadir")); return "disuadir: sin permiso"; }
         const { eps: todos } = await episodios();
         const citado = ctx.citado ? episodioCitado(ctx.citado, todos) : null;

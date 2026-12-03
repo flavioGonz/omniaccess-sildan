@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { limpiarAvisos } from "@/lib/bandeja";
 import { esperarVeredicto, anotarAviso, AVISAN } from "@/lib/doble-verificacion";
 import { VEREDICTOS, type Veredicto } from "@/lib/vision-capa";
 import { enqueueDispatch } from "@/lib/dispatch-queue";
@@ -182,6 +183,14 @@ export async function notificarEvento(ev: EventoNotificable): Promise<number> {
         ]);
 
         let encolados = 0;
+        let delCliente: string[] = [];
+        if (ev.modulo === "INTRUSION" && ev.deviceId) {
+            try {
+                // eslint-disable-next-line @typescript-eslint/no-require-imports
+                const c = await require("../../lib-clientes.js").clienteDe(prisma, ev.deviceId, (ev as any).nvrId || null);
+                delCliente = limpiarAvisos(c?.avisos).map((x) => (x.endsWith("@g.us") ? x : `${x}@c.us`));
+            } catch { /* sin cliente: sólo los generales */ }
+        }
 
         // Con el clip en alertas prendido, WhatsApp y Telegram esperan a que exista el tramo
         // posterior del video (segundos "después" + lo que tarda el NVR en exponerlo). Apagado,
@@ -204,7 +213,9 @@ export async function notificarEvento(ev: EventoNotificable): Promise<number> {
                 // Un despacho por destinatario de ese canal; si no hay ninguno,
                 // uno solo y que el worker use el destino por defecto.
                 const suyos = destinatarios.filter((d) => d.enabled !== false && d.channel === canal && d.address);
-                const objetivos: (string | null)[] = suyos.length ? suyos.map((d) => d.address) : [null];
+                const generales: (string | null)[] = suyos.length ? suyos.map((d) => d.address) : [null];
+                // Los del CLIENTE de ese equipo (Intrusión → Clientes → Avisos): reciben sólo lo suyo, además de los generales.
+                const objetivos: (string | null)[] = canal === "whatsapp" ? [...generales, ...delCliente.filter((x) => !generales.includes(x))] : generales;
 
                 for (const destino of objetivos) {
                     await enqueueDispatch({
