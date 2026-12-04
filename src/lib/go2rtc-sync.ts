@@ -7,7 +7,8 @@ import { prisma } from "@/lib/prisma";
 import { getChannelMap, resolveNvrById } from "@/lib/nvr-resolve";
 import { usaPrincipal } from "@/lib/nvr-flujos";
 import { flujosDelNvr } from "@/lib/nvr-flujos-servidor";
-import { olvidarMotivo } from "@/lib/vivo-motivo-servidor";
+import { olvidarMotivo } from "@/lib/vivo-motivo-memoria";
+import { probarRtsp } from "@/lib/rtsp-prueba";
 
 /** ¿Responde el puerto RTSP de este host? (para decidir directo-a-cámara vs NVR). */
 function tcpReachable(ip: string, port = 554, ms = 1500): Promise<boolean> {
@@ -346,17 +347,67 @@ export async function registrarCanalNvr(nvrId: string, ch: number): Promise<stri
     if (!nvr || !ch) return null;
     const id = `nvrch-${nvrId}-${ch}`;
     const name = `lpr_${id}`;
-    const put = async (n: string, src: string) => {
-        try {
-            const c = new AbortController(); const t = setTimeout(() => c.abort(), 5000);
-            await fetch(`${GO2RTC}/api/streams?name=${enc(n)}&src=${enc(src)}&src=${enc(transcode(n))}`, { method: "PUT", signal: c.signal });
-            clearTimeout(t);
-        } catch { }
-    };
     // Un canal sin subflujo en el grabador (lib/nvr-flujos) sale del principal: pedirle el 102 da 404
     // y el vivo quedaba en negro. Se sabe por la lista de flujos del grabador, no probando.
     const sinSub = String(nvr.brand || "").toUpperCase() !== "DAHUA" && usaPrincipal(await flujosDelNvr(nvrId).catch(() => null), ch);
-    await put(name, rtspViaNvr(nvr as any, ch, sinSub));
-    await put(`${name}_hd`, rtspViaNvr(nvr as any, ch, true));
+    await ponerEnMemoria(name, rtspViaNvr(nvr, ch, sinSub));
+    await ponerEnMemoria(`${name}_hd`, rtspViaNvr(nvr, ch, true));
     return id;
+}
+
+/** Registra un stream en go2rtc sólo en memoria (no en el yaml), con su conversión a H.264 de respaldo. */
+async function ponerEnMemoria(n: string, src: string): Promise<boolean> {
+    try {
+        const c = new AbortController(); const t = setTimeout(() => c.abort(), 5000);
+        const r = await fetch(`${GO2RTC}/api/streams?name=${enc(n)}&src=${enc(src)}&src=${enc(transcode(n))}`, { method: "PUT", signal: c.signal });
+        clearTimeout(t);
+        return r.ok;
+    } catch { return false; }
+}
+
+/**
+ * EL VIVO DE UNA CÁMARA, POR SU GRABADOR, CUANDO EL DIRECTO NO ABRE (4/12).
+ *
+ * Nico: «si la cámara no entrega flujo directo porque sus credenciales individuales no andan, ¿el
+ * video no debería irse a buscar al NVR?». Sí, y ya se hacía (rtspDeCamara), pero con dos huecos:
+ *  · sólo se decidía AL GUARDAR la cámara: una que dejaba de contestar después se quedaba en negro;
+ *  · una cámara con un RTSP propio cargado se saltaba la decisión entera. Medido en el lab: de 74
+ *    cámaras, 22 ya salían por su NVR por tener la clave rechazada; Perimetral 36, con RTSP propio,
+ *    seguía con el directo y la clave mala, y su grabador (NVR .123) entregaba el canal sin problema.
+ *
+ * Esto lo decide EN EL MOMENTO: lo llama quien acaba de comprobar que el RTSP registrado no abre
+ * (vivo-motivo-servidor). Si la cámara está en el mapa de canales y su grabador entrega ese canal,
+ * el stream se registra de nuevo con el del grabador.
+ *
+ * QUEDA EN LA MEMORIA de go2rtc, no en el yaml: es un reemplazo mientras el directo no ande, no un
+ * cambio de la cámara. Guardarla (con la clave corregida) vuelve a decidir desde cero.
+ *
+ * CUIDADO CON EL GRABADOR: si es el grabador el que rechaza la clave, no se le prueba una vez por
+ * cada una de sus dieciséis cámaras. Se recuerda media hora.
+ */
+const NVR_RECHAZA_MS = 30 * 60_000;
+const nvrRechaza = new Map<string, number>();
+export type PorNvr = "ok" | "ya" | "sin-nvr" | "no-entrega";
+export async function vivoPorNvr(deviceId: string, origenActual: string | null): Promise<PorNvr> {
+    const dev = await prisma.device.findUnique({ where: { id: deviceId }, select: { ip: true, name: true, deviceType: true } });
+    if (!dev?.ip || String(dev.deviceType) === "NVR") return "sin-nvr";
+    const e = (await getChannelMap())[dev.ip];
+    const nvr = e?.ch ? await resolveNvrById(e.nvrId) : null;
+    if (!nvr || !e) return "sin-nvr";
+    const sinSub = String(nvr.brand || "").toUpperCase() !== "DAHUA" && !!e.nvrId && usaPrincipal(await flujosDelNvr(e.nvrId).catch(() => null), e.ch);
+    const sd = rtspViaNvr(nvr, e.ch, sinSub), hd = rtspViaNvr(nvr, e.ch, true);
+    // Ya salía del grabador y es eso lo que no abre: no hay a dónde más ir.
+    const actual = String(origenActual || "").replace(/\/+$/, "");
+    if (actual && (actual === sd || actual === hd)) return "ya";
+    const clave = e.nvrId || nvr.ip;
+    const rechazo = nvrRechaza.get(clave);
+    if (rechazo && Date.now() - rechazo < NVR_RECHAZA_MS) return "no-entrega";
+    const m = await probarRtsp(sd);
+    if (m === "clave") nvrRechaza.set(clave, Date.now());
+    if (m !== null) return "no-entrega";
+    const name = `lpr_${deviceId}`;
+    if (!(await ponerEnMemoria(name, sd))) return "no-entrega";
+    await ponerEnMemoria(`${name}_hd`, hd);
+    console.log(`[go2rtc-sync] ${dev.name}: el directo no abre; el vivo pasa a salir de su grabador, canal ${e.ch}`);
+    return "ok";
 }

@@ -302,6 +302,10 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: 
                 if (!vivo || !averiguando) return;
                 if (reintento) { clearTimeout(reintento); reintento = null; }
                 if (m === "clave") { averiguando = false; parar(); return; }
+                // El servidor dice que ahora abre: o fue un tropiezo, o acaba de pasar el vivo a su grabador
+                // (vivo-motivo-servidor). Se abre de nuevo enseguida y sin avisarle al padre, que con un
+                // «falló» cambiaría de modo sin necesidad. Si vuelve a fallar, ya sigue el camino de siempre.
+                if (m === null) { averiguando = false; reintento = setTimeout(conectar, REINTENTO_PRIMERO_MS); return; }
                 seguir();
             });
         };
