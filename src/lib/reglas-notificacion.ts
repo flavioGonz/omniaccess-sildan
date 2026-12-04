@@ -3,6 +3,7 @@ import { limpiarAvisos } from "@/lib/bandeja";
 import { esperarVeredicto, anotarAviso, AVISAN } from "@/lib/doble-verificacion";
 import { VEREDICTOS, type Veredicto } from "@/lib/vision-capa";
 import { enqueueDispatch } from "@/lib/dispatch-queue";
+import { pasaElFreno, esperaPorCamaraSeg } from "@/lib/freno-avisos";
 import { fecha, hora, ZONA } from "@/lib/fechas";
 import { ventanaAlerta } from "@/lib/clip-instante";
 import { MARGEN_GRABACION_SEG } from "@/lib/clips";
@@ -282,11 +283,15 @@ export async function notificarEvento(ev: EventoNotificable): Promise<number> {
              */
             if (ev.modulo === "INTRUSION") {
                 const clave = `${regla.id}|${ev.deviceId || ""}`;
-                const espera = Math.max(EPISODIO_SEG, regla.cooldownSec || 0) * 1000;
+                const espera = Math.max(EPISODIO_SEG, regla.cooldownSec || 0, await esperaPorCamaraSeg()) * 1000;
                 const ultimo = ultimoPorCamara.get(clave) || 0;
                 if (ahora.getTime() - ultimo < espera) { ultimoPorCamara.set(clave, ultimo); continue; }
                 ultimoPorCamara.set(clave, ahora.getTime());
                 if (ultimoPorCamara.size > 5000) for (const [k, t] of ultimoPorCamara) if (ahora.getTime() - t > 6 * 3_600_000) ultimoPorCamara.delete(k);
+                // El freno (src/lib/freno-avisos.ts): cámara ruidosa o tope general → va al resumen.
+                const canalesR = String(regla.channels || "").split(",").map((c) => c.trim().toLowerCase()).filter(Boolean);
+                const destinos = canalesR.flatMap((canal): { canal: string; destino: string | null }[] => { const suyos = destinatarios.filter((d) => d.enabled !== false && d.channel === canal && d.address); return suyos.length ? suyos.map((d) => ({ canal, destino: d.address })) : [{ canal, destino: null }]; });
+                if (!(await pasaElFreno({ reglaId: regla.id, reglaNombre: regla.name, camara: ev.deviceId || ev.deviceName || "?", nombre: ev.deviceName || "Cámara", destinos, ahora }))) continue;
             } else
             // Antirrebote: no repetir la misma regla dentro de su enfriamiento.
             if (regla.cooldownSec > 0 && regla.lastFiredAt) {
