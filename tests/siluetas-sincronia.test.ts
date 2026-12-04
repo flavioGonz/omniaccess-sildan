@@ -194,3 +194,42 @@ test("un corte largo no es ritmo, hay tope, y lo viejo se olvida", () => {
     for (let t = 10_100; t < 40_000; t += 100) b.llego(t);
     assert.equal(b.cuantoMs(), SOSTEN_MIN_MS);
 });
+
+/* ───────── El primer cuadro que ya era viejo al llegar (4/12) ───────── */
+
+test("si el primer cuadro ya era viejo cuando llegó, el atraso total lo suma (y una conexión nueva lo olvida)", () => {
+    const r = relojDeAtraso();
+    r.abrio(1000);
+    for (let i = 0; i < 20; i++) r.cuadro(1300 + i * 40, i * 0.04);       // arranca con 300 ms de colchón
+    assert.equal(r.atrasoMs(2080), 300);
+    r.eraViejo(1150); r.eraViejo(900);                                    // vale el mayor: la red sólo puede achicar la cuenta
+    assert.equal(r.atrasoMs(2080), 1450);
+    assert.equal(r.sobraMs(2080), 0, "no es atraso que sobre: no se recupera acelerando");
+    r.reiniciar(); r.abrio(5000); r.cuadro(5200, 0);
+    assert.equal(r.atrasoMs(5200), 200);
+});
+
+test("la sonda del arranque avisa cuánto de viejo tenía el primer cuadro: 1,2 s de video llegados de un saque", async () => {
+    const caja = (n: string, ...partes: Uint8Array[]) => { const tam = 8 + partes.reduce((s, p) => s + p.length, 0); const b = new Uint8Array(tam); new DataView(b.buffer).setUint32(0, tam); for (let i = 0; i < 4; i++) b[4 + i] = n.charCodeAt(i); let o = 8; for (const p of partes) { b.set(p, o); o += p.length; } return b; };
+    const u32 = (...v: number[]) => { const b = new Uint8Array(v.length * 4); v.forEach((x, i) => new DataView(b.buffer).setUint32(i * 4, x)); return b; };
+    const junta = (...p: Uint8Array[]) => { const b = new Uint8Array(p.reduce((s, x) => s + x.length, 0)); let o = 0; for (const x of p) { b.set(x, o); o += x.length; } return b; };
+    const frag = (seg: number) => junta(caja("moof", caja("traf", caja("tfdt", u32(0x01000000, 0, Math.round(seg * 90000))))), caja("mdat", new Uint8Array(300)));
+    // 30 cuadros (1,16 s de video) en 30 ms; después, uno cada 40 ms como corresponde.
+    const pedazos: { t: number; b: Uint8Array }[] = [{ t: 990, b: junta(caja("ftyp", u32(0)), caja("moov", caja("trak", caja("mdia", caja("mdhd", u32(0, 0, 0, 90000, 0)))))) }];
+    for (let i = 0; i < 30; i++) pedazos.push({ t: 1000 + i, b: frag(i * 0.04) });
+    for (let i = 0; i < 60; i++) pedazos.push({ t: 1070 + i * 40, b: frag(1.2 + i * 0.04) });
+    let reloj = 0, k = 0;
+    const cuerpo = new ReadableStream<Uint8Array>({ pull(c) { if (k >= pedazos.length) { c.close(); return; } reloj = pedazos[k].t; c.enqueue(pedazos[k++].b); } }, { highWaterMark: 0 });
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(cuerpo)) as typeof fetch;
+    try {
+        const avisos: number[] = [];
+        const t = await primerDatoDeVideo("x", new AbortController().signal, () => reloj, (ms) => avisos.push(ms), 1500);
+        assert.equal(t, 1000, "la hora del primer cuadro se sigue dando apenas aparece");
+        await new Promise((r) => setTimeout(r, 30));                      // el resto se escucha por detrás
+        const ultimo = avisos[avisos.length - 1];
+        assert.ok(ultimo >= 1131 - 40 && ultimo <= 1131, `avisó ${avisos.join(", ")}`);
+        assert.ok(avisos.every((x, i) => i === 0 || x > avisos[i - 1]), "sólo avisa cuando la cuenta sube");
+        assert.ok(k < pedazos.length, "y deja de escuchar al segundo y medio: no se queda leyendo el canal");
+    } finally { globalThis.fetch = original; }
+});

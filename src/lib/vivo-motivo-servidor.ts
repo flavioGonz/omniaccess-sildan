@@ -19,6 +19,7 @@ import { probarRtsp } from "@/lib/rtsp-prueba";
 import { vivoPorNvr } from "@/lib/go2rtc-sync";
 import { anotarMotivo, motivoGuardado, olvidarMotivo, ultimaPrueba } from "@/lib/vivo-motivo-memoria";
 import type { MotivoVivo } from "@/lib/vivo-motivo";
+import { prisma } from "@/lib/prisma";
 
 const GO2RTC = process.env.GO2RTC_API || "http://127.0.0.1:1984";
 const FORZAR_CADA_MS = 60_000;
@@ -67,4 +68,17 @@ export async function motivoDeStream(stream: string, modo: "sabido" | "probar" |
     })();
     enCurso.set(stream, p);
     return p;
+}
+
+/**
+ * La dirección del equipo de un stream —la cámara, o el grabador si es un canal de NVR—, para poder
+ * decir «no se llega por la red a tal IP» (4/12). Sale de la ficha del equipo, no de la dirección del
+ * video, que lleva la clave.
+ */
+export async function ipDeStream(stream: string): Promise<string | null> {
+    const canal = stream.match(/^lpr_nvrch-(.+)-\d+(?:_hd)?$/);
+    const id = canal ? canal[1] : equipoDe(stream);
+    if (!id) return null;
+    const d = await prisma.device.findUnique({ where: { id }, select: { ip: true } }).catch(() => null);
+    return d?.ip || null;
 }

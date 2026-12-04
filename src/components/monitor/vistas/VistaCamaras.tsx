@@ -22,7 +22,8 @@ import { geomDeIntrusion } from "@/lib/vision-capa";
 import { getImagePath } from "@/lib/image-path";
 import { conAncho } from "@/lib/ancho-foto";
 import { DISPOSICIONES, disposicionDe, disposicionDeGrilla, DISPOSICION_POR_DEFECTO, CLAVE_CANAL, type Casilla, type VistaCamaras as VistaGuardada } from "@/lib/monitor/disposiciones";
-import { Vivo, Foto, EsperaVideo, type DiagVivo, Geometria, Glifo, Flotante, estiloCasilla, fotoDe, vivoDe, ubicacion, grupoDe, idCanal, reproduceH265, usaHls, FOTO_MS, type Canal, type Alerta, type Lectura, type Modo } from "@/components/monitor/camaras/piezas";
+import { decodificadoTxt, caudalTxt, retrasoTxt } from "@/lib/vivo-diag";
+import { Vivo, Foto, EsperaVideo, SinRed, pedirMotivo, type DiagVivo, Geometria, Glifo, Flotante, estiloCasilla, fotoDe, vivoDe, ubicacion, grupoDe, idCanal, reproduceH265, usaHls, FOTO_MS, type Canal, type Alerta, type Lectura, type Modo } from "@/components/monitor/camaras/piezas";
 import { Recursos, useMedida, resumenDeRecursos } from "@/components/monitor/camaras/Recursos";
 import { FichaCanal } from "@/components/monitor/camaras/Ficha";
 import { PasoVisionCanal, type PasoVision } from "@/components/monitor/camaras/PasoVision";
@@ -182,10 +183,11 @@ const MODO_ROTULO: Record<Modo, { t: string; Ic: any; titulo: string; tono: stri
     foto: { t: `Foto c/${FOTO_MS / 1000} s`, Ic: ImageIcon, titulo: "Foto que se renueva: este equipo no reproduce H.265 y el servidor ya convierte el máximo de canales", tono: "text-white/70" },
 };
 
-function ChapaMini({ l, nueva }: { l: Lectura; nueva?: boolean }) {
+function ChapaMini({ l, nueva, sobre, encima }: { l: Lectura; nueva?: boolean; sobre?: SobreEvento; encima?: boolean }) {
     const ok = l.decision === "GRANT" && !l.listaNegra;
     return (
-        <span className={cn("inline-flex items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 bg-black/65 text-white text-[12px]", nueva && (ok ? "ring-2 ring-[var(--bien)]" : "ring-2 ring-[var(--mal)]"))}>
+        <span {...sobre}
+            className={cn("inline-flex items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 bg-black/65 text-white text-[12px]", nueva && (ok ? "ring-2 ring-[var(--bien)]" : "ring-2 ring-[var(--mal)]"), encima && "ring-2 ring-white")}>
             <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", ok ? "bg-[var(--bien)]" : "bg-[var(--mal)]")} />
             {l.sentido === "EXIT" ? <LogOut size={11} className="text-white/55" /> : <LogIn size={11} className="text-white/55" />}
             <span className="font-bold tabular-nums tracking-wide">{l.plate || "SIN LEER"}</span>
@@ -193,6 +195,9 @@ function ChapaMini({ l, nueva }: { l: Lectura; nueva?: boolean }) {
         </span>
     );
 }
+
+/** Lo que se le pone a un elemento de la pila para que, con el mouse encima, la baldosa muestre su evento. */
+type SobreEvento = { onMouseOver?: (e: React.MouseEvent) => void; onMouseOut?: (e: React.MouseEvent) => void };
 
 /**
  * Botón chico sobre la baldosa (aparecen al pasar el mouse). Corta el clic para que no abra
@@ -280,6 +285,28 @@ function Baldosa({ celda, modo, codec, senal, via, diag, alerta, lecturas, deste
     const [fotoEstado, setFotoEstado] = useState<"espera" | "lista" | "falla">("espera");
     const [sinClave, setSinClave] = useState(false);
     const [diagVivo, setDiagVivo] = useState<DiagVivo | null>(null);
+    /** No se llega por la red a la cámara (con su dirección, si se sabe). Es de la cámara, no del modo: cambiar de modo no lo borra. */
+    const [sinRedDe, setSinRedDe] = useState<{ clave: string; ip: string | null } | null>(null);
+    /**
+     * El evento que se está mirando en la baldosa (4/12, Nico: «al pasarle el mouse encima de la matrícula,
+     * el cruce o el evento, el mini canal debe cambiar y mostrar ese evento»). Mientras el mouse está sobre
+     * una lectura o una detección de la pila, la baldosa muestra su captura en vez del vivo; al salir, vuelve.
+     * El video sigue corriendo debajo: no se corta ni se vuelve a abrir.
+     */
+    const [eventoDe, setEventoDe] = useState<{ clave: string; id: string; foto: string; rotulo: string } | null>(null);
+    // Los dos valen sólo para la cámara que los anotó: si la casilla cambia de cámara, dejan de contar solos.
+    const claveCelda = celda.canal?.clave || "";
+    const sinRed = sinRedDe?.clave === claveCelda ? sinRedDe : null;
+    const evento = eventoDe?.clave === claveCelda ? eventoDe : null;
+    const setSinRed = (v: { ip: string | null } | null) => setSinRedDe(v ? { clave: claveCelda, ip: v.ip } : null);
+    // En modo foto nadie abre el video: si la foto tampoco llega, se pregunta lo que el servidor ya sabe de esta cámara.
+    const streamDeLaCelda = celda.canal?.stream, esperaSoloFoto = modo === "foto" || (modo === "directo" && senal?.estado === "sin");
+    useEffect(() => {
+        if (!streamDeLaCelda || !esperaSoloFoto || fotoEstado !== "falla" || sinRed) return;
+        let vivo = true;
+        void pedirMotivo(streamDeLaCelda, "sabido").then((m) => { if (vivo && m?.motivo === "sin-conexion") setSinRed({ ip: m.ip }); });
+        return () => { vivo = false; };
+    }, [streamDeLaCelda, esperaSoloFoto, fotoEstado, sinRed]);
     useEffect(() => { setVivoListo(false); setFotoEstado("espera"); setSinClave(false); setDiagVivo(null); }, [celda.canal?.clave, modo]);
     const ocupadoVision = pasoVision?.fase === "enviando" || pasoVision?.fase === "retirando";
     const c = celda.canal;
@@ -319,13 +346,28 @@ function Baldosa({ celda, modo, codec, senal, via, diag, alerta, lecturas, deste
     const enEspera = !caido && !dormida && !sinClave && (soloFoto ? !!foto && fotoEstado === "espera" : !vivoListo && !(modo === "directo" && !!foto && fotoEstado === "lista"));
     // Sin imagen debajo, la baldosa es una superficie del tema: el nombre va con el color del texto y
     // sin la franja oscura que lo hace leer sobre un video.
-    const clara = enEspera || sinClave;
+    // «No se llega por la red» se muestra cuando no hay ninguna imagen que mostrar: ni video, ni la foto de mientras tanto.
+    const hayFoto = !!foto && fotoEstado === "lista" && (soloFoto || modo === "directo");
+    const redALaVista = !caido && !dormida && !!sinRed && !vivoListo && !hayFoto && !sinClave;
+    // Con un evento a la vista manda su captura, que es una foto: el nombre y las chapas van como sobre video.
+    const clara = !evento && ((enEspera && !redALaVista) || sinClave || redALaVista || caido);
     /*
      * Cuando la cámara manda poco o nada, decirlo con todas las letras (4/12, Nico: «cuando dice señal
      * débil, no dice qué es débil; y "débil en origen" tampoco se entiende»). Dice QUIÉN entrega poco
      * (la cámara, o el grabador si el vivo sale por ahí), CUÁNTO llega, y en la ayuda, qué significa y
      * dónde está el problema. Va en la pila de abajo a la izquierda, con lo demás, y no suelto encima.
      */
+    /** Lo que hace que una lectura o una detección de la pila muestre su captura en la baldosa mientras tiene el mouse encima. Sin foto, nada. */
+    const sobreEvento = (id: string, fotoEvento: string | null | undefined, rotulo: string) => {
+        const src = conAncho(getImagePath(fotoEvento || null), grande ? 960 : 640);
+        if (!src) return {} as SobreEvento;
+        // Con over/out (que burbujean) y no enter/leave: pasar de la matrícula a la hora, dentro del mismo
+        // chip, no es salir. Salir es cuando el mouse va a algo que está fuera del chip.
+        return {
+            onMouseOver: () => setEventoDe((e) => (e?.id === id ? e : { clave: claveCelda, id, foto: src, rotulo })),
+            onMouseOut: (ev: React.MouseEvent) => { const a = ev.relatedTarget; if (a instanceof Node && ev.currentTarget.contains(a)) return; setEventoDe((e) => (e?.id === id ? null : e)); },
+        } as SobreEvento;
+    };
     const origen = via === "nvr" ? "El grabador" : "La cámara";
     const avisoSenal = modo !== "directo" || caido || !senal ? null
         : senal.estado === "sin" ? { texto: `${origen} no entrega video: se ve una foto`, ayuda: `Al servidor no le llega video de esta cámara${via === "nvr" ? " por su grabador" : ""}, así que la baldosa muestra una foto que se renueva cada ${FOTO_MS / 1000} segundos. El problema está en la cámara o en su conexión, no en este equipo.` }
@@ -337,26 +379,34 @@ function Baldosa({ celda, modo, codec, senal, via, diag, alerta, lecturas, deste
             className={cn("group relative rounded-[10px] overflow-hidden bg-neutral-950 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accion-en-oscuro)]", libre ? "aspect-video w-full" : "min-h-0", tocable,
                 alerta ? "ring-4 ring-[var(--mal)]" : destello ? (okDestello ? "ring-4 ring-[var(--bien)]" : "ring-4 ring-[var(--mal)]") : clara ? "ring-1 ring-border" : "ring-1 ring-white/10")}>
             {caido ? (
-                <span className="absolute inset-0 grid place-items-center text-white/45">
-                    <span className="flex flex-col items-center gap-2"><VideoOff size={grande ? 36 : 26} /><span className="text-[13px] font-semibold">Sin señal en el NVR</span></span>
-                </span>
+                <SinRed titulo="El grabador no recibe esta cámara" detalle="Figura sin señal en el NVR: está apagada o perdió la red." />
             ) : dormida ? null : (modo === "foto" || (modo === "directo" && senal?.estado === "sin")) ? (<>
                 {foto ? <Foto src={foto} ms={FOTO_MS} alEstado={setFotoEstado} sinEspera className="absolute inset-0 w-full h-full object-cover" /> : null}
             </>) : (<>
                 {modo === "directo" && !vivoListo && foto && <Foto src={foto} ms={FOTO_MS} alEstado={setFotoEstado} sinEspera className="absolute inset-0 w-full h-full object-cover" />}
                 <Vivo src={vivoDe(c.stream, modo === "convertido", hls)}
-                    alResultado={(ok) => { setVivoListo(ok); alResultado(c, modo, ok); }} alMedir={(w, h) => { if (w && h) setAspecto(w / h); }} alSinClave={setSinClave} alDiag={diag ? setDiagVivo : undefined}
+                    alResultado={(ok) => { setVivoListo(ok); alResultado(c, modo, ok); }} alMedir={(w, h) => { if (w && h) setAspecto(w / h); }} alSinClave={setSinClave} alSinRed={setSinRed} alDiag={diag ? setDiagVivo : undefined}
                     className={cn("absolute inset-0 w-full h-full object-cover", modo === "directo" && !vivoListo && "opacity-0")} />
             </>)}
             {/* La espera, encima de la imagen que está por llegar: cuando llega, se va fundiendo y se desmonta
                 (no queda nada animándose debajo del video). */}
+            {redALaVista && <SinRed detalle={<>No se llega por la red{sinRed?.ip ? <> a <b className="font-semibold tabular-nums text-foreground/80">{sinRed.ip}</b></> : " a esta cámara"}. Se sigue intentando.</>} />}
             <AnimatePresence initial={false}>
-                {enEspera && (
+                {enEspera && !redALaVista && (
                     <motion.div key="espera" className="pointer-events-none absolute inset-0" exit={{ opacity: 0 }} transition={{ duration: 0.28, ease: "easeOut" }}>
                         <EsperaVideo />
                     </motion.div>
                 )}
             </AnimatePresence>
+            {/* El evento que se está mirando (el mouse sobre una lectura o una detección): su captura, encima del vivo
+                y de la espera (va después de las dos: si la cámara todavía está cargando, el evento se ve igual). */}
+            {evento && (
+                <div className="absolute inset-0 bg-black" data-evento-en-baldosa>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={evento.foto} alt="" draggable={false} className="h-full w-full object-cover" />
+                    <span className="absolute left-1/2 top-12 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/75 px-2.5 py-1 text-[11.5px] font-semibold text-white">{evento.rotulo}</span>
+                </div>
+            )}
             {c.geom && !caido && <Geometria geom={c.geom} alerta={!!alerta} ajuste="cover" />}
             {lista && !caido && !dormida && <CapaAlertaLista stream={c.stream} a={lista} grande={grande} />}
             {captura && <CapturaConSiluetas key={captura.id} a={captura} geom={c.geom} ancho={grande ? 960 : 640} />}
@@ -421,22 +471,23 @@ function Baldosa({ celda, modo, codec, senal, via, diag, alerta, lecturas, deste
 
             <div className="absolute bottom-2 left-2 right-2 flex items-end gap-2">
                 <div className="min-w-0 flex-1 flex flex-col items-start gap-1">
-                    {/* El diagnóstico de la conexión («Más» → Diagnóstico): lo que manda el origen y cómo lo recibe este equipo. */}
+                    {/* El diagnóstico («Más» → Diagnóstico): arriba lo que se está DECODIFICANDO acá (lib/vivo-diag), abajo la conexión. */}
                     {diag && !caido && (
-                        <span className="max-w-full rounded-[6px] bg-black/70 px-1.5 py-1 text-[10.5px] font-medium leading-[1.35] tabular-nums text-white/85"
-                            title="Origen: lo que le llega al servidor desde la cámara o el grabador. Acá: lo que recibe y muestra este navegador. Retraso: lo que el reproductor tiene guardado sin mostrar.">
-                            <span className="block truncate">Origen {senal ? `${senal.kbps.toLocaleString("es-UY")} kbps` : "—"}{diagVivo?.kbps != null && <> · acá {diagVivo.kbps.toLocaleString("es-UY")} kbps</>}</span>
-                            <span className="block truncate">{diagVivo ? <>{diagVivo.fps != null ? `${diagVivo.fps} fps` : "— fps"} · retraso {diagVivo.retrasoMs != null ? `${diagVivo.retrasoMs.toLocaleString("es-UY")} ms` : "—"}{diagVivo.ancho ? ` · ${diagVivo.ancho}×${diagVivo.alto}` : ""}{diagVivo.reconexiones > 0 ? ` · ${diagVivo.reconexiones} reconex.` : ""}</> : modo === "foto" ? "Foto que se renueva: sin video" : "Esperando el video…"}</span>
+                        <span className="max-w-full rounded-[6px] bg-black/70 px-1.5 py-1 text-[10.5px] font-medium leading-[1.35] tabular-nums text-white/85" data-diag-baldosa
+                            title="Arriba: lo que este navegador está decodificando (códec, tamaño de los cuadros y cuántos muestra por segundo). Origen: lo que le llega al servidor desde la cámara o el grabador. Acá: lo que recibe este navegador. Retraso: lo que el reproductor tiene guardado sin mostrar.">
+                            <span className="block truncate font-semibold text-white">{diagVivo ? decodificadoTxt({ codec: modo === "convertido" ? "H.264 (convertido)" : codec, ancho: diagVivo.ancho, alto: diagVivo.alto, fps: diagVivo.fps }) || "Esperando el video…" : modo === "foto" ? "Foto que se renueva: sin video" : "Esperando el video…"}</span>
+                            <span className="block truncate">Origen {senal ? caudalTxt(senal.kbps) : "—"}{diagVivo?.kbps != null && <> · acá {caudalTxt(diagVivo.kbps)}</>}{diagVivo?.retrasoMs != null && <> · retraso {retrasoTxt(diagVivo.retrasoMs)}</>}{diagVivo && diagVivo.reconexiones > 0 ? ` · ${diagVivo.reconexiones} reconex.` : ""}</span>
                         </span>
                     )}
                     {avisoSenal && <span title={avisoSenal.ayuda} className="max-w-full truncate rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-semibold text-amber-300">{avisoSenal.texto}</span>}
                     {alerta && m && (
-                        <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-bold pleno-mal max-w-full truncate"><m.Icon size={13} /> {m.label} · <span className="tabular-nums">{horaCorta(alerta.ts)}</span></span>
+                        <span {...sobreEvento(alerta.id, alerta.foto, `${m.label} · ${horaCorta(alerta.ts)}`)} className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-bold pleno-mal max-w-full truncate", evento?.id === alerta.id && "ring-2 ring-white")}><m.Icon size={13} /> {m.label} · <span className="tabular-nums">{horaCorta(alerta.ts)}</span></span>
                     )}
                     {ult && c.ultima && (
-                        <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11.5px] font-semibold bg-black/60 text-white/75 max-w-full truncate"><ult.Icon size={12} /> {ult.label} · {hace(c.ultima.ts)}</span>
+                        <span {...sobreEvento(c.ultima.id, c.ultima.foto, `${ult.label} · ${horaCorta(c.ultima.ts)}`)} className={cn("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11.5px] font-semibold bg-black/60 text-white/75 max-w-full truncate", evento?.id === c.ultima.id && "ring-2 ring-white")}><ult.Icon size={12} /> {ult.label} · {hace(c.ultima.ts)}</span>
                     )}
-                    {lecturas.slice(0, grande ? CHAPAS_GRANDE : CHAPAS_CHICA).map((l) => <ChapaMini key={l.id} l={l} nueva={destello?.id === l.id} />)}
+                    {lecturas.slice(0, grande ? CHAPAS_GRANDE : CHAPAS_CHICA).map((l) => <ChapaMini key={l.id} l={l} nueva={destello?.id === l.id} encima={evento?.id === l.id}
+                        sobre={sobreEvento(l.id, l.foto, `${l.plate || "Sin leer"} · ${l.sentido === "EXIT" ? "salida" : "entrada"} · ${horaCorta(l.ts)}`)} />)}
                 </div>
                 {!caido && (
                     <span title={`${via ? (via === "nvr" ? "El video llega por el grabador (NVR). " : "El video llega directo de la cámara. ") : ""}${codec ? `Códec de origen: ${codec}. ` : ""}${r.titulo}`} className="inline-flex items-center gap-1.5 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-semibold shrink-0 backdrop-blur-sm">
@@ -1287,7 +1338,7 @@ export function VistaCamaras() {
                     }} />
             )}
             {!pantalla && <BandejaDeClips clips={grabados.clips} alQuitar={grabados.quitar} alReintentar={grabados.reintentar} elevada={!!abierta} />}
-            <FichaCanal alSeguirChapa={seguirChapa} alGrabado={pantalla ? undefined : grabados.encolar} tecladoAjeno={!!retirando} c={abierta && senales[abierta.stream]?.estado === "sin" ? { ...abierta, sinVideo: true } as any : abierta}
+            <FichaCanal codec={abierta ? codecs[abierta.stream] ?? null : null} codecHd={abierta ? codecs[`${abierta.stream}_hd`] ?? null : null} alSeguirChapa={seguirChapa} alGrabado={pantalla ? undefined : grabados.encolar} tecladoAjeno={!!retirando} c={abierta && senales[abierta.stream]?.estado === "sin" ? { ...abierta, sinVideo: true } as any : abierta}
                 lista={abierta?.equipoId ? listas[abierta.equipoId] || null : null}
                 alAlertaLista={abierta ? async (accion: AccionAlertaLista, plate: string) => {
                     const l = abierta.equipoId ? listas[abierta.equipoId] || null : null;

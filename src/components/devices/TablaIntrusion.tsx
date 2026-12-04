@@ -7,7 +7,7 @@ import { modoIntrusionDe } from "@/lib/modo-camara";
 import { NumeroEquipo } from "@/components/devices/NumeroEquipo";
 
 import { useEffect, useMemo, useState } from "react";
-import { Radar, Server, BellRing, BellOff, Crosshair, Settings2, Trash2, Search, Camera, Activity, PowerOff } from "lucide-react";
+import { Radar, Server, BellRing, BellOff, Crosshair, Settings2, Trash2, Search, Camera, Activity, PowerOff, KeyRound } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { Tooltip } from "react-tooltip";
 import { cn } from "@/lib/utils";
@@ -19,6 +19,7 @@ import { AlertasFila, type AlertaEquipo } from "@/components/devices/AlertasFila
 import { CeldaGrabacion } from "@/components/devices/CeldaGrabacion";
 import { arrastrarEquipos } from "@/components/devices/ArbolAreas";
 import type { FilaGrabacion } from "@/app/actions/grabaciones";
+import { motivoConocido, ROTULO_MOTIVO, DETALLE_MOTIVO } from "@/lib/salud-motivo";
 
 /**
  * Las cámaras de INTRUSIÓN, en su propia vista (no mezcladas con las LPR ni con los NVR).
@@ -119,6 +120,8 @@ export function TablaIntrusion({ devices, health, analyticsIds, groups, onReload
                                     <td className="text-center">
                                         <span className="inline-flex items-center gap-2">
                                         {h?.apagado ? <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase text-muted-foreground"><PowerOff size={11} /> Apagado</span>
+                                            /* La que rechaza la clave no está «sin respuesta»: contesta, y su video puede estar llegando por el grabador (lib/salud-motivo). */
+                                            : h && !h.reachable && motivoConocido(h.motivo) ? <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[10px] font-bold uppercase tono-aviso" data-estado-motivo={h.motivo} data-tooltip-id="tt-intr" data-tooltip-content={DETALLE_MOTIVO[motivoConocido(h.motivo)!]}><KeyRound size={11} /> {ROTULO_MOTIVO[motivoConocido(h.motivo)!]}</span>
                                             : h ? <span className={cn("inline-flex items-center gap-1.5 text-[10px] font-bold uppercase", h.reachable ? "text-emerald-500" : "text-red-500")}><span className={cn("w-1.5 h-1.5 rounded-full", h.reachable ? "bg-emerald-500" : "bg-red-500")} />{h.reachable ? "En línea" : "Sin respuesta"}</span>
                                             : <span className="text-[10px] text-muted-foreground">—</span>}
                                         {!h?.apagado && <AlertasFila alertas={alertasDe[d.id]} onVer={() => onVerSalud?.(d)} />}

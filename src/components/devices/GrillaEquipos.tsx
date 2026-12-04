@@ -11,6 +11,7 @@ import type { AlertaEquipo } from "@/components/devices/AlertasFila";
 import type { EstadoAreas } from "@/app/actions/areas";
 import { edadDeFoto, esBaldosaGrande, SIN_FOTO, VIGENCIA_MS } from "@/lib/fotos-equipos-reglas";
 import { cn } from "@/lib/utils";
+import { motivoConocido, ROTULO_MOTIVO, DETALLE_MOTIVO, type MotivoSalud } from "@/lib/salud-motivo";
 
 /**
  * Dispositivos en grilla, con la última foto de cada cámara (1/12). Nico: «¿podés darle un tipo de
@@ -32,11 +33,11 @@ import { cn } from "@/lib/utils";
 const CLAVE_TAMANOS = "devices.grilla.tamanos";
 type Tamanos = Record<string, "g" | "n">;
 type Equipo = { numero?: number | null; id: string; name: string; ip?: string | null; deviceType: string; brand?: string | null; trackAcceso?: boolean | null; location?: string | null };
-const Baldosa = memo(function Baldosa({ d, foto, sinFoto, sacando, ahora, grande, enLinea, alertas, area, alAbrir, alTamano }: {
+const Baldosa = memo(function Baldosa({ d, foto, sinFoto, sacando, ahora, grande, enLinea, motivo, alertas, area, alAbrir, alTamano }: {
     d: Equipo; foto: number | null | undefined; sinFoto: boolean; sacando: boolean; ahora: number; grande: boolean;
     alTamano: (id: string, grande: boolean) => void;
     /** null = no se sabe todavía. */
-    enLinea: boolean | null; alertas: number; area: string | null; alAbrir: (d: Equipo) => void;
+    enLinea: boolean | null; /** Si no responde por la clave, cuál (lib/salud-motivo). */ motivo: MotivoSalud | null; alertas: number; area: string | null; alAbrir: (d: Equipo) => void;
 }) {
     const tieneCamara = !SIN_FOTO.has(d.deviceType);
     const edad = foto ? edadDeFoto(foto, ahora || foto) : null;
@@ -59,8 +60,8 @@ const Baldosa = memo(function Baldosa({ d, foto, sinFoto, sacando, ahora, grande
                 )}
             {/* Arriba: cómo está el equipo y si tiene algo abierto. */}
             <span className="absolute left-2 top-2 flex items-center gap-1.5">
-                <span title={enLinea == null ? "Todavía no se sabe si responde" : enLinea ? "Responde" : "No responde"}
-                    className={cn("h-2 w-2 rounded-full ring-2 ring-black/30", enLinea == null ? "bg-white/60" : enLinea ? "bg-[var(--bien)]" : "bg-[var(--mal)]")} />
+                <span title={enLinea == null ? "Todavía no se sabe si responde" : enLinea ? "Responde" : motivo ? `${ROTULO_MOTIVO[motivo]}. ${DETALLE_MOTIVO[motivo]}` : "No responde"}
+                    className={cn("h-2 w-2 rounded-full ring-2 ring-black/30", enLinea == null ? "bg-white/60" : enLinea ? "bg-[var(--bien)]" : motivo ? "bg-[var(--aviso)]" : "bg-[var(--mal)]")} />
                 {alertas > 0 && <span className="pleno-mal inline-flex h-[18px] items-center gap-1 rounded-full px-1.5 text-[10.5px] font-bold tabular-nums"><AlertTriangle size={10} /> {alertas}</span>}
             </span>
             <span className="absolute right-1.5 top-1.5 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
@@ -81,7 +82,7 @@ const Baldosa = memo(function Baldosa({ d, foto, sinFoto, sacando, ahora, grande
 });
 
 export function GrillaEquipos({ devices, areas, health = {}, alertasDe = {}, agrupar = true, alAbrir }: {
-    devices: Equipo[]; areas: EstadoAreas; health?: Record<string, { reachable?: boolean } | undefined>; alertasDe?: Record<string, AlertaEquipo[]>;
+    devices: Equipo[]; areas: EstadoAreas; health?: Record<string, { reachable?: boolean; motivo?: string | null } | undefined>; alertasDe?: Record<string, AlertaEquipo[]>;
     /** Separar por área, con su nombre arriba (cuando se ven varias). */
     agrupar?: boolean;
     alAbrir: (d: Equipo) => void;
@@ -128,7 +129,7 @@ export function GrillaEquipos({ devices, areas, health = {}, alertasDe = {}, agr
                         {g.equipos.map((d) => {
                             const n = alertasDe[d.id]?.length || 0, h = health[d.id];
                             return <Baldosa key={d.id} d={d} foto={SIN_FOTO.has(d.deviceType) ? null : fotos[d.id]} sinFoto={sinFoto.has(d.id)} sacando={sacando > 0} ahora={ahora}
-                                grande={esGrande(d)} alTamano={alTamano} enLinea={h ? !!h.reachable : null} alertas={n} area={agrupar ? null : (areaDe(d.id) === SIN_AREA ? null : nombreArea.get(areaDe(d.id)) || null)} alAbrir={alAbrir} />;
+                                grande={esGrande(d)} alTamano={alTamano} enLinea={h ? !!h.reachable : null} motivo={h && !h.reachable ? motivoConocido(h.motivo) : null} alertas={n} area={agrupar ? null : (areaDe(d.id) === SIN_AREA ? null : nombreArea.get(areaDe(d.id)) || null)} alAbrir={alAbrir} />;
                         })}
                     </div>
                 </section>

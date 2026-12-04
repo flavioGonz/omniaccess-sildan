@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/compone
 import { Cajon, CajonContenido } from "@/components/ui/cajon";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { motivoConocido, ROTULO_MOTIVO } from "@/lib/salud-motivo";
 /** Igual que en lib/apagado (no se importa de ahí: ese archivo usa la base y esto corre en el navegador). */
 const APAGADO_SIN_AREA = "__sin_area";
 import { sileo as toast } from "sileo";
@@ -348,7 +349,7 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
                 <IconoTipo tipo={vistaDe(d) === "VIDEO" ? "VIDEO" : d.deviceType} size={12.5} className="shrink-0" />
                 <span className="flex-1 min-w-0 truncate text-[12px] text-foreground/80">{d.name}</span>
                 {h?.apagado ? <PowerOff size={10} className="text-muted-foreground/70 shrink-0" />
-                    : mal(d) ? <Punto titulo={h?.reachable === false ? "Sin respuesta" : "Con alertas"} />
+                    : mal(d) ? <Punto titulo={h?.reachable === false ? (motivoConocido(h.motivo) ? ROTULO_MOTIVO[motivoConocido(h.motivo)!] : "Sin respuesta") : "Con alertas"} />
                         : <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", h?.reachable ? "bg-[color-mix(in_oklab,var(--bien)_70%,transparent)]" : "bg-muted-foreground/25")} />}
             </div>
         );

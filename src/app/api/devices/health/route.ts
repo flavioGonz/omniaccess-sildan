@@ -11,6 +11,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { authenticatedRequest } from "@/lib/digest-auth";
 import { xmlField } from "@/lib/isapi-camera";
+import { motivoDeFalla } from "@/lib/salud-motivo";
 
 export const dynamic = "force-dynamic";
 
@@ -47,8 +48,10 @@ async function probe(d: any, streams: Record<string, { consumers: number; produc
         statusXml = await authenticatedRequest("GET", "/ISAPI/System/status", auth(d), { responseType: "text", accept: "application/xml", timeout: 5000 });
         res.reachable = true;
         res.latencyMs = Date.now() - t0;
-    } catch {
+    } catch (e) {
         res.reachable = false;
+        // Si fue por la clave, se dice (lib/salud-motivo): no es lo mismo que no estar en la red.
+        res.motivo = motivoDeFalla(e, !!d.password);
         return res;
     }
     // uptime + memoria

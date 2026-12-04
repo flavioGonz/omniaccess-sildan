@@ -15,7 +15,8 @@ import { SUAVE } from "@/components/monitor/tactil";
 import { PasoVisionCanal, type PasoVision } from "./PasoVision";
 import { TipVisor, tip } from "./TipVisor";
 import { getImagePath } from "@/lib/image-path";
-import { Vivo, Foto, Geometria, fotoDe, vivoDe, ubicacion, idCanal, FOTO_MS, useSiluetasEnVivo, type Canal, type Alerta, type Lectura } from "./piezas";
+import { Vivo, Foto, Geometria, fotoDe, vivoDe, ubicacion, idCanal, FOTO_MS, useSiluetasEnVivo, type Canal, type Alerta, type Lectura, type DiagVivo } from "./piezas";
+import { decodificadoTxt, caudalTxt, retrasoTxt } from "@/lib/vivo-diag";
 import { CapaAnalisis, type ChapaEnFoto, type OpcionObjeto } from "@/components/vision/CapaAnalisis";
 import { WatchlistDialog } from "@/components/WatchlistDialog";
 import { useFuncion } from "@/lib/funciones-cliente";
@@ -272,7 +273,7 @@ function PildoraRec({ desde, acumulado, graba, camaras, alDetener }: {
     );
 }
 
-export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, alGrabado, c, h265, hls = false, alerta, lecturas, alCerrar, alMover, alVentana, grabacionInicial = null, canales = [], seguimiento = {}, puedeEditar = false, alertaDe, alSeguir, origen, alVolverOrigen, alSoltarOrigen, alVision, pasoVision = null, alCerrarPaso, alGuardarSeguimiento, alBuscar, alSeguirChapa }: {
+export function FichaCanal({ codec = null, codecHd = null, lista = null, alAlertaLista, tecladoAjeno = false, alGrabado, c, h265, hls = false, alerta, lecturas, alCerrar, alMover, alVentana, grabacionInicial = null, canales = [], seguimiento = {}, puedeEditar = false, alertaDe, alSeguir, origen, alVolverOrigen, alSoltarOrigen, alVision, pasoVision = null, alCerrarPaso, alGuardarSeguimiento, alBuscar, alSeguirChapa }: {
     /** «Seguirlo»: abrir el seguimiento de la matrícula de un vehículo tocado (dónde está, cuándo llegó, por dónde pasó). */
     alSeguirChapa?: (plate: string) => void;
     /**
@@ -296,6 +297,8 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
      */
     tecladoAjeno?: boolean;
     c: Canal | null; h265: boolean; hls?: boolean; alerta: Alerta | null; lecturas: Lectura[];
+    /** El códec de origen del subflujo y el de la alta calidad (de go2rtc; el de la alta se sabe recién cuando está abierta). */
+    codec?: string | null; codecHd?: string | null;
     /** Todas las cámaras de la pared y los enlaces del seguimiento visual (por idCanal). */
     canales?: Canal[]; seguimiento?: Record<string, TrackLink[]>; puedeEditar?: boolean;
     /** Se guardaron enlaces desde la ficha: la pared los muestra sin esperar la próxima recarga. */
@@ -607,6 +610,12 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
         // Todavía sin video (se ve la foto del canal): no hay con qué sincronizar.
         return medir ? medir() : null;
     }, []);
+    // Lo que se está decodificando (lib/vivo-diag): cada Vivo cuenta lo suyo cada dos segundos, y vale el que se ve.
+    // Guardado con su canal: al pasar a otra cámara, lo de la anterior deja de valer sin tener que borrarlo.
+    const [diagDe, setDiagDe] = useState<{ clave: string; d: DiagVivo } | null>(null);
+    const claveC = c?.clave ?? "";
+    const diagVivo = diagDe && diagDe.clave === claveC ? diagDe.d : null;
+    const setDiagVivo = useCallback((d: DiagVivo) => setDiagDe({ clave: claveC, d }), [claveC]);
     // El análisis en vivo se dibuja en SiluetasDelVivo; acá sólo llega su estado (cambia casi nunca).
     const [estadoSil, setEstadoSil] = useState<EstadoSiluetas>("apagado");
     /*
@@ -639,6 +648,8 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
     const foto = c ? fotoDe(c, 1280) : null;
     const calidad = c?.online === false ? "sin señal en el NVR" : unSoloFlujo && h265 ? "alta calidad, directo (flujo único)" : enHd ? (hdListo ? "alta calidad, directo" : "subflujo · abriendo la alta calidad…")
         : h265 ? (fallo && hd ? "subflujo, directo (la alta calidad no abrió)" : "subflujo, directo") : "subflujo convertido (este equipo no reproduce H.265 en alta)";
+    const decodificado = diagVivo ? [decodificadoTxt({ codec: enHd && hdListo ? codecHd || codec : h265 ? codec : "H.264 (convertido)", ancho: diagVivo.ancho, alto: diagVivo.alto, fps: diagVivo.fps }),
+        diagVivo.kbps != null ? caudalTxt(diagVivo.kbps) : null, diagVivo.retrasoMs != null ? `retraso ${retrasoTxt(diagVivo.retrasoMs)}` : null].filter(Boolean).join(" · ") : "";
     const alternarLleno = () => { if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); else document.documentElement.requestFullscreen?.().then(() => { entreYo.current = true; }).catch(() => { }); };
 
     return (
@@ -652,7 +663,8 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
                             deviceIdEnvio={!pantalla && c.equipoId ? c.equipoId : undefined} />
                     ) : (c.online === false || (c as any).sinVideo) ? (
                         <>
-                            {foto && <Foto src={foto} ms={FOTO_MS} className="absolute inset-0 w-full h-full object-contain opacity-60" />}
+                            {/* Sin la espera clara de la baldosa: acá el aviso va en blanco sobre el visor oscuro, y con el fondo claro detrás no se leía. */}
+                            {foto && <Foto src={foto} ms={FOTO_MS} sinEspera className="absolute inset-0 w-full h-full object-contain opacity-60" />}
                             <span className="absolute inset-0 grid place-items-center text-white/60"><span className="flex flex-col items-center gap-2"><VideoOff size={40} /><span className="text-[18px] font-semibold">{c.online === false ? "El NVR no ve este canal" : "La cámara no envía video al NVR"}</span></span></span>
                         </>
                     ) : (
@@ -667,13 +679,13 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
                             {!(enHd && hdListo) && (
                                 <Vivo key={`${c.clave}-sd`} src={vivoDe(c.stream, !h265, hls)}
                                     alResultado={(ok) => { if (ok) setSdListo(true); }} alMedir={(w, h) => { if (!hdListoRef.current) setTamVideo({ w, h }); }}
-                                    alAtraso={(m) => { atrasoSd.current = m; }}
+                                    alAtraso={(m) => { atrasoSd.current = m; }} alDiag={(d) => { if (!hdListoRef.current) setDiagVivo(d); }}
                                     className={cn("absolute inset-0 w-full h-full object-contain", !sdListo && "opacity-0")} />
                             )}
                             {enHd && (
                                 <Vivo key={`${c.clave}-hd`} src={vivoDe(`${c.stream}_hd`, false, hls)}
                                     alResultado={(ok) => { if (ok) setHdListo(true); else { HD_CAIDOS.set(c.clave, Date.now()); setFallo(true); } }}
-                                    alMedir={(w, h) => setTamVideo({ w, h })} alAtraso={(m) => { atrasoHd.current = m; }}
+                                    alMedir={(w, h) => setTamVideo({ w, h })} alAtraso={(m) => { atrasoHd.current = m; }} alDiag={(d) => { if (hdListoRef.current) setDiagVivo(d); }}
                                     className={cn("absolute inset-0 w-full h-full object-contain", !hdListo && "opacity-0")} />
                             )}
                         </>
@@ -701,6 +713,8 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
                                 {grabacion != null ? <History size={14} className="text-[var(--accion-en-oscuro)] shrink-0" /> : <Radio size={14} className="text-[var(--mal)] animate-pulse shrink-0" />}
                                 <span className="font-semibold text-white/90">{ubicacion(c)}</span>
                                 <span className="text-white/30">·</span><span>{grabacion != null ? "grabación" : calidad}</span>
+                                {/* Lo que se está decodificando: códec, tamaño, cuadros, caudal y cuánto atrasa. */}
+                                {grabacion == null && decodificado && (<><span className="text-white/30">·</span><span className="whitespace-nowrap text-white/90" data-decodificado title="Lo que este equipo está decodificando: códec, tamaño de los cuadros, cuadros por segundo, lo que recibe y cuánto atrasa contra el presente.">{decodificado}</span></>)}
                                 {grabacion == null && verSiluetas && estadoSil !== "apagado" && (<>
                                     <span className="text-white/30">·</span>
                                     <span className={cn(estadoSil === "ocupado" || estadoSil === "error" ? "text-[var(--aviso-texto)]" : "")}>

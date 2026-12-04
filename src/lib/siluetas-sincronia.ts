@@ -26,6 +26,8 @@
  * mostrar más tarde lo mismo que ya llegaba.
  */
 
+import { lectorDeRitmoMp4, adelantoDeArranque, type MuestraMp4 } from "@/lib/mp4-ritmo";
+
 /** Cuánto se guarda: más que el mayor atraso que se le tolera al video. */
 export const COLA_MS = 12_000;
 /**
@@ -125,7 +127,11 @@ const CUADROS_DE_ARRANQUE = 12;
 export function relojDeAtraso() {
     let base: number | null = null, primerDato: number | null = null, atraso: number | null = null, cuadroAl = 0;
     let arranque: number | null = null, vistos = 0, ritmo = 1;
+    /** Cuánto de viejo tenía el primer cuadro al llegar (ver primerDatoDeVideo): el video va todo eso más atrás. */
+    let viejo = 0;
     return {
+        /** El primer cuadro ya era viejo cuando llegó: se suma al atraso total. No se recupera acelerando (es del camino). */
+        eraViejo(ms: number) { if (ms > viejo) viejo = Math.min(ms, COLA_MS - 2000); },
         /** A qué ritmo se está reproduciendo (lo avisa quien lo cambia). */
         ritmo(r: number) { ritmo = r; },
         /** A qué hora de pared llegó el primer cuadro del video (ver primerDatoDeVideo). */
@@ -154,7 +160,7 @@ export function relojDeAtraso() {
         atrasoMs(ahoraMs: number): number | null {
             if (atraso == null) return null;
             if (ahoraMs - cuadroAl > VIDEO_DETENIDO_MS) return Infinity;
-            return primerDato == null ? null : atraso;
+            return primerDato == null ? null : atraso + viejo;
         },
         /** Lo que atrasa de más contra su colchón de arranque, en ms. null = no se sabe todavía (o está detenido). */
         sobraMs(ahoraMs: number): number | null {
@@ -164,7 +170,7 @@ export function relojDeAtraso() {
         /** Se aceleró un buen rato y no bajó: ese atraso no era recuperable (cambió el camino). Pasa a ser el de arranque. */
         aceptar() { if (atraso != null) { arranque = atraso; vistos = CUADROS_DE_ARRANQUE; } },
         /** Conexión nueva: lo anterior no vale. */
-        reiniciar() { base = null; primerDato = null; atraso = null; cuadroAl = 0; arranque = null; vistos = 0; ritmo = 1; },
+        reiniciar() { base = null; primerDato = null; atraso = null; cuadroAl = 0; arranque = null; vistos = 0; ritmo = 1; viejo = 0; },
     };
 }
 
@@ -187,36 +193,62 @@ export const RITMO_APURADO = 1.5;
 /**
  * Cuándo llega el primer cuadro de un canal en vivo: se lee el mismo canal por separado (go2rtc le
  * manda a cada pedido desde el próximo cuadro completo, así que dos pedidos hechos juntos reciben
- * el mismo) y se mira cuándo aparece la primera caja `moof` del MP4, que es el primer cuadro. Ahí
- * se corta: son unos KB. Devuelve la hora de `ahora()` en ese momento, o null si no se pudo.
+ * el mismo) y se mira cuándo aparece la primera caja `moof` del MP4, que es el primer cuadro.
+ * Devuelve la hora de `ahora()` en ese momento, o null si no se pudo.
+ *
+ * Con `alViejo`, además se sigue escuchando un momento más (ESCUCHA_ARRANQUE_MS) para saber si ese
+ * primer cuadro ya era viejo cuando llegó (lib/mp4-ritmo), y se avisa cuánto cada vez que la cuenta
+ * sube. Por qué (4/12, Nico, con dos ciclistas y sus siluetas varios metros delante: «las siluetas
+ * van adelantadas»): el reloj de atraso da por hecho que el primer cuadro es del presente. Medido
+ * ese día en el lab, sobre un subflujo: en el primer cuarto de segundo llegaron 1,35 s de video; el
+ * primer cuadro tenía 1,15 s de viejo. El video queda ese tanto atrás para siempre, y las siluetas
+ * —que se analizan sobre el último cuadro que llega— iban ese tanto adelante. Sin `alViejo` se
+ * corta en el primer cuadro, como siempre: unos KB.
  */
-export async function primerDatoDeVideo(url: string, signal: AbortSignal, ahora: () => number = () => performance.now()): Promise<number | null> {
-    const corte = new AbortController();
-    const cortar = () => corte.abort();
-    signal.addEventListener("abort", cortar);
-    try {
-        const r = await fetch(url, { signal: corte.signal, cache: "no-store" });
-        if (!r.ok || !r.body) return null;
-        const lector = r.body.getReader();
-        // Las cajas del MP4 van una tras otra: 4 bytes de tamaño y 4 de nombre. Se saltan hasta dar con `moof`.
-        let falta = 0, cabeza: number[] = [];
-        for (;;) {
-            const { done, value } = await lector.read();
-            if (done || !value) return null;
-            let i = 0;
-            while (i < value.length) {
-                if (falta > 0) { const n = Math.min(falta, value.length - i); falta -= n; i += n; continue; }
-                cabeza.push(value[i++]);
-                if (cabeza.length < 8) continue;
-                const tam = ((cabeza[0] << 24) | (cabeza[1] << 16) | (cabeza[2] << 8) | cabeza[3]) >>> 0;
-                const nombre = String.fromCharCode(cabeza[4], cabeza[5], cabeza[6], cabeza[7]);
-                if (nombre === "moof") return ahora();
-                // Un tamaño que no puede ser (0 o 1 = «hasta el final» o de 64 bits): no es lo que se esperaba.
-                if (tam < 8) return null;
-                falta = tam - 8; cabeza = [];
-            }
-        }
-    } catch { return null; } finally { signal.removeEventListener("abort", cortar); cortar(); }
+export const ESCUCHA_ARRANQUE_MS = 1500;
+/** Un aviso de «era viejo» por menos que esto de diferencia con el anterior no vale la pena. */
+const VIEJO_PASO_MS = 40;
+
+export function primerDatoDeVideo(url: string, signal: AbortSignal, ahora: () => number = () => performance.now(),
+    alViejo?: (ms: number) => void, escucharMs = ESCUCHA_ARRANQUE_MS): Promise<number | null> {
+    return new Promise((resolver) => {
+        const corte = new AbortController();
+        const cortar = () => corte.abort();
+        signal.addEventListener("abort", cortar);
+        void (async () => {
+            try {
+                const r = await fetch(url, { signal: corte.signal, cache: "no-store" });
+                if (!r.ok || !r.body) return;
+                const lector = r.body.getReader();
+                const ritmo = alViejo ? lectorDeRitmoMp4() : null, muestras: MuestraMp4[] = [];
+                let primero: number | null = null, dicho = 0;
+                // Las cajas del MP4 van una tras otra: 4 bytes de tamaño y 4 de nombre. Se saltan hasta dar con `moof`.
+                let falta = 0, cabeza: number[] = [];
+                for (;;) {
+                    const { done, value } = await lector.read();
+                    if (done || !value) return;
+                    if (ritmo) {
+                        muestras.push(...ritmo.llego(value, ahora()));
+                        const d = adelantoDeArranque(muestras);
+                        if (d != null && d >= dicho + VIEJO_PASO_MS) { dicho = d; alViejo!(d); }
+                    }
+                    if (primero != null) { if (ahora() - primero > escucharMs) return; continue; }
+                    let i = 0;
+                    while (i < value.length && primero == null) {
+                        if (falta > 0) { const n = Math.min(falta, value.length - i); falta -= n; i += n; continue; }
+                        cabeza.push(value[i++]);
+                        if (cabeza.length < 8) continue;
+                        const tam = ((cabeza[0] << 24) | (cabeza[1] << 16) | (cabeza[2] << 8) | cabeza[3]) >>> 0;
+                        const nombre = String.fromCharCode(cabeza[4], cabeza[5], cabeza[6], cabeza[7]);
+                        if (nombre === "moof") { primero = ahora(); resolver(primero); if (!ritmo) return; break; }
+                        // Un tamaño que no puede ser (0 o 1 = «hasta el final» o de 64 bits): no es lo que se esperaba.
+                        if (tam < 8) return;
+                        falta = tam - 8; cabeza = [];
+                    }
+                }
+            } catch { /* cortado, o sin red: no se sabe */ } finally { resolver(null); signal.removeEventListener("abort", cortar); cortar(); }
+        })();
+    });
 }
 
 /** El ritmo que toca, dado lo que atrasa de más y el ritmo que lleva. null = abrir de nuevo. */

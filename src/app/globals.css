@@ -936,6 +936,12 @@ video::-webkit-media-controls { display: none !important; }
 @keyframes vid-espera-brillo { to { transform: translateX(170%); } }
 @media (prefers-reduced-motion: reduce) { .vid-espera::before { animation: none; opacity: 0; } }
 
+/* «No se llega por la red» (monitor/camaras/piezas: SinRed, 4/12): los tres puntos que salen del servidor
+   a buscar la cámara y no llegan. Sólo opacidad y escala, uno detrás del otro. */
+.oa-red-punto { animation: oa-red-punto 1.3s ease-in-out infinite; }
+@keyframes oa-red-punto { 0%, 100% { opacity: 0.2; transform: scale(0.8); } 35% { opacity: 1; transform: scale(1.2); } 70% { opacity: 0.2; transform: scale(0.8); } }
+@media (prefers-reduced-motion: reduce) { .oa-red-punto { animation: none; opacity: 0.6; } }
+
 /* ===== Obturador de cámara — animación de captura (tiles de video) =====
    Nico: «que se parezca más a una captura de cámara de foto, que se cierra el obturador».
    El iris se cierra RÁPIDO del borde al centro (ease-in, como el resorte del obturador),

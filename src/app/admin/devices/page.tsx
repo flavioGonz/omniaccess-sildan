@@ -140,6 +140,7 @@ import { ArbolAreas, arrastrarEquipos, enArea, IconoTipo, SIN_AREA, TODAS, TODOS
 const CAMARAS_VIDEO = ["LPR_CAMERA", "LPR_INTERIOR", "CAMERA"];
 import { leerAreas, type EstadoAreas } from "@/app/actions/areas";
 import { codecsVivo } from "@/lib/codec-vivo";
+import { motivoConocido, ROTULO_MOTIVO, DETALLE_MOTIVO } from "@/lib/salud-motivo";
 
 // Inline SVG data URIs for fallback images (avoid 404s for missing placeholder files)
 const PLACEHOLDER_DEVICE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none"><rect width="48" height="48" rx="8" fill="%23262626"/><path d="M24 14a4 4 0 100 8 4 4 0 000-8zm-6 14c0-2 4-3.1 6-3.1S30 26 30 28v1H18v-1z" fill="%23525252"/><rect x="14" y="32" width="20" height="3" rx="1.5" fill="%23525252"/></svg>')}`;
@@ -849,7 +850,7 @@ export default function DevicesPage() {
                                             const lastPush = dev.lastOnlinePush ? new Date(dev.lastOnlinePush).getTime() : 0;
                                             const probed = h && typeof h.reachable === "boolean";
                                             const on = probed ? h.reachable : ((lastPull > 0 && now - lastPull < 600000) || (lastPush > 0 && now - lastPush < 600000));
-                                            const msg = probed ? (h.reachable ? `Responde · ${h.latencyMs ?? "?"} ms` : "Sin respuesta") : "Sin sondeo todavía";
+                                            const msg = probed ? (h.reachable ? `Responde · ${h.latencyMs ?? "?"} ms` : motivoConocido(h.motivo) ? `${ROTULO_MOTIVO[motivoConocido(h.motivo)!]}. ${DETALLE_MOTIVO[motivoConocido(h.motivo)!]}` : "Sin respuesta") : "Sin sondeo todavía";
                                             if (h?.apagado) return <span className="h-6 px-2 rounded-md text-[9.5px] font-bold uppercase inline-flex items-center gap-1 border w-fit text-muted-foreground border-border bg-muted/40" data-tooltip-id="tt-grab" data-tooltip-content="Su área está apagada: OmniAccess no la consume (sin vivo, análisis ni consultas). Se reactiva desde el árbol de áreas."><PowerOff size={10} /> Apagado</span>;
                                             return (
                                                 <div className="inline-flex items-center gap-1">
@@ -1075,12 +1076,12 @@ export default function DevicesPage() {
                                                 {h ? (
                                                     <span className={cn(
                                                         "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-wide",
-                                                        !h.reachable ? "bg-red-500/10 text-red-400 border-red-500/25"
+                                                        !h.reachable ? (motivoConocido(h.motivo) ? "chip-aviso" : "bg-red-500/10 text-red-400 border-red-500/25")
                                                             : healthy ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/25"
                                                                 : "bg-amber-500/10 text-amber-400 border-amber-500/25"
                                                     )}>
-                                                        <span className={cn("w-1.5 h-1.5 rounded-full", !h.reachable ? "bg-red-500" : healthy ? "bg-emerald-500 animate-pulse" : "bg-amber-500")} />
-                                                        {!h.reachable ? "Offline" : healthy ? "Saludable" : "Atención"}
+                                                        <span className={cn("w-1.5 h-1.5 rounded-full", !h.reachable ? (motivoConocido(h.motivo) ? "bg-[var(--aviso)]" : "bg-red-500") : healthy ? "bg-emerald-500 animate-pulse" : "bg-amber-500")} />
+                                                        {!h.reachable ? (motivoConocido(h.motivo) ? ROTULO_MOTIVO[motivoConocido(h.motivo)!] : "Offline") : healthy ? "Saludable" : "Atención"}
                                                     </span>
                                                 ) : <span className="text-muted-foreground text-xs">Sondeando…</span>}
                                                 <AlertasFila alertas={alertasDe[dev.id]} onVer={() => setHealthHistory(dev)} />

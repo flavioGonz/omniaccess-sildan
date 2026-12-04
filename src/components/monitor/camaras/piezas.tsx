@@ -8,7 +8,7 @@ import { colaDeSiluetas, ritmoParaAtraso, primerDatoDeVideo, relojDeAtraso, sost
 import { cn } from "@/lib/utils";
 import { codecsVivo } from "@/lib/codec-vivo";
 import { streamDeDireccion } from "@/lib/vivo-motivo";
-import { KeyRound, RefreshCw } from "lucide-react";
+import { KeyRound, RefreshCw, Server, Unplug, Cctv } from "lucide-react";
 
 /** Lo que trae /api/monitor/camaras de cada canal (ver la ruta para el porqué de cada campo). */
 export type Alerta = { id: string; tipo: string; ts: string;
@@ -137,16 +137,42 @@ const REINTENTO_PRIMERO_MS = 400;
 const SABIDO_ESPERA_MS = 400;
 const MOTIVO_ESPERA_MS = 10_000;
 
-/** Por qué no abre este stream, según el servidor. `undefined`: no se sabe (o no contestó a tiempo). */
-async function pedirMotivo(stream: string, modo: "sabido" | "probar" | "forzar", ms: number): Promise<string | null | undefined> {
+/** Por qué no abre este stream, según el servidor, y —si es que no se llega— a qué dirección. `undefined`: no se sabe (o no contestó a tiempo). */
+export async function pedirMotivo(stream: string, modo: "sabido" | "probar" | "forzar", ms = 5000): Promise<{ motivo: string | null; ip: string | null } | undefined> {
     try {
         const c = new AbortController(); const t = setTimeout(() => c.abort(), ms);
         const r = await fetch(`/api/monitor/camaras/motivo?stream=${encodeURIComponent(stream)}${modo === "sabido" ? "&sabido=1" : modo === "forzar" ? "&forzar=1" : ""}`, { cache: "no-store", signal: c.signal });
         clearTimeout(t);
         if (!r.ok) return undefined;
         const j = await r.json();
-        return j?.sabido === false ? undefined : (j?.motivo ?? null);
+        return j?.sabido === false ? undefined : { motivo: j?.motivo ?? null, ip: typeof j?.ip === "string" ? j.ip : null };
     } catch { return undefined; }
+}
+
+/**
+ * «NO SE LLEGA POR LA RED» (4/12, Nico: «cuando una cámara deja de responder por IP, animá un ícono
+ * de red avisando que no se llega a esa IP de esa cámara, de una manera más premium»).
+ *
+ * Antes era la baldosa negra con un ícono quieto, o «Sin foto del canal». Ahora dice lo que pasa con
+ * un dibujo: el servidor, tres puntos que salen a buscarla y no llegan, el cable suelto y la cámara
+ * apagada; debajo, a qué dirección no se llega. Va sobre la superficie del tema, como la espera.
+ * La animación es sólo opacidad y escala de tres puntos (globals.css, `oa-red-punto`).
+ */
+export function SinRed({ titulo = "La cámara no responde", detalle }: { titulo?: string; detalle?: React.ReactNode }) {
+    return (
+        <div className="absolute inset-0 grid place-items-center bg-muted text-center" data-sin-red>
+            <div className="oa-carga-asoma flex max-w-[94%] flex-col items-center gap-2 px-2">
+                <span className="flex items-center gap-2 text-foreground/45" aria-hidden>
+                    <Server size={17} />
+                    <span className="flex items-center gap-1">{[0, 1, 2].map((i) => <span key={i} className="oa-red-punto h-1.5 w-1.5 rounded-full bg-[var(--aviso)]" style={{ animationDelay: `${i * 0.2}s` }} />)}</span>
+                    <span className="grid h-9 w-9 place-items-center rounded-full bg-[var(--aviso-suave)] text-[var(--aviso-texto)]"><Unplug size={18} /></span>
+                    <Cctv size={17} className="opacity-60" />
+                </span>
+                <span className="text-[12.5px] font-semibold leading-tight text-foreground">{titulo}</span>
+                {detalle && <span className="text-[11px] leading-snug text-muted-foreground">{detalle}</span>}
+            </div>
+        </div>
+    );
 }
 /** Cuánto se muestra el cuadro guardado sin decir nada: un corte más corto que esto no se nota. */
 const AVISO_CONGELADO_MS = 1500;
@@ -183,11 +209,13 @@ function anotarCorte(src: string, motivo: string) {
  */
 export type DiagVivo = { kbps: number | null; fps: number | null; retrasoMs: number | null; ancho: number | null; alto: number | null; perdidos: number | null; reconexiones: number };
 
-export function Vivo({ src, alResultado, className, alMedir, alAtraso, alSinClave, alDiag }: { src: string; alResultado?: (ok: boolean) => void; className?: string;
+export function Vivo({ src, alResultado, className, alMedir, alAtraso, alSinClave, alSinRed, alDiag }: { src: string; alResultado?: (ok: boolean) => void; className?: string;
     /** Con esto puesto, cada dos segundos cuenta cómo le va (DiagVivo). Sin esto no se calcula nada. */
     alDiag?: (d: DiagVivo) => void;
     /** La cámara rechaza la clave guardada y el visor dejó de insistir (o dejó de ser así): la baldosa deja de esperar. */
     alSinClave?: (si: boolean) => void;
+    /** No se llega por la red al equipo (con su dirección, si se sabe), o volvió (null). El visor sigue intentando. */
+    alSinRed?: (v: { ip: string | null } | null) => void;
     /** El tamaño real del video, cuando se sabe: lo usan las siluetas para caer donde van. */
     alMedir?: (ancho: number, alto: number) => void;
     /**
@@ -205,6 +233,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, alSinClav
     const darAtraso = useRef(alAtraso); darAtraso.current = alAtraso;
     const avisarClave = useRef(alSinClave); avisarClave.current = alSinClave;
     const diagnosticar = useRef(alDiag); diagnosticar.current = alDiag;
+    const avisarRed = useRef(alSinRed); avisarRed.current = alSinRed;
     /** La cámara rechaza la clave guardada: no se insiste. `vuelta` cambia cuando alguien aprieta «Probar de nuevo». */
     const [sinClave, setSinClave] = useState(false);
     const [probando, setProbando] = useState(false);
@@ -215,7 +244,9 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, alSinClav
         const v = ref.current; if (!v) return;
         const id = ++serieVivo;
         const stream = streamDeDireccion(src);
-        let parado = false, preguntado = false, averiguando = false;
+        let parado = false, preguntado = false, averiguando = false, sinRed = false;
+        /** No se llega al equipo: se le cuenta a quien lo muestra, y se sigue intentando (la red puede volver). */
+        const anotarSinRed = (ip: string | null) => { sinRed = true; avisarRed.current?.({ ip }); };
         // HLS (Safari) se mantiene al día solo y carga por segmentos: no se le corrige el atraso a mano.
         const hls = src.includes(".m3u8");
         let avisado = false, vivo = true, intento = 0, espera = REINTENTO_MIN_MS, conImagen = false;
@@ -264,10 +295,11 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, alSinClav
             ultimoT = -1; ultimoFin = -1; ultimoAvance = Date.now();
             const direccion = `${src}${src.includes("?") ? "&" : "?"}_=${id}.${intento++}`;
             // Sólo si alguien va a usar el atraso total (la ficha, para las siluetas): cuándo llega el
-            // primer cuadro, leído aparte y en el mismo instante (ver primerDatoDeVideo). Unos KB por apertura.
+            // primer cuadro, y si ya era viejo al llegar, leído aparte y en el mismo instante (ver primerDatoDeVideo):
+            // un segundo y medio del mismo canal por apertura.
             if (mide && darAtraso.current) {
                 sonda?.abort(); const s = sonda = new AbortController();
-                void primerDatoDeVideo(`${direccion}&sonda=1`, s.signal).then((t) => { if (t != null && vivo && sonda === s) reloj.abrio(t); });
+                void primerDatoDeVideo(`${direccion}&sonda=1`, s.signal, undefined, (ms) => { if (vivo && sonda === s) reloj.eraViejo(ms); }).then((t) => { if (t != null && vivo && sonda === s) reloj.abrio(t); });
             }
             v.src = direccion;
             v.play().catch(() => { });
@@ -288,6 +320,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, alSinClav
             espera = REINTENTO_MIN_MS; ultimoAvance = Date.now(); conImagen = true;
             descongelar();
             if (!avisado) { avisado = true; avisar.current?.(true); }
+            if (sinRed) { sinRed = false; avisarRed.current?.(null); }
         };
         // Al padre se le avisa UNA vez (decide el modo de la baldosa con eso); reconectar, se sigue siempre.
         const mal = () => { if (!avisado && !parado) { avisado = true; avisar.current?.(false); } };
@@ -316,11 +349,12 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, alSinClav
             void pedirMotivo(nombre, "probar", MOTIVO_ESPERA_MS).then((m) => {
                 if (!vivo || !averiguando) return;
                 if (reintento) { clearTimeout(reintento); reintento = null; }
-                if (m === "clave") { averiguando = false; parar(); return; }
+                if (m?.motivo === "clave") { averiguando = false; parar(); return; }
+                if (m?.motivo === "sin-conexion") anotarSinRed(m.ip);
                 // El servidor dice que ahora abre: o fue un tropiezo, o acaba de pasar el vivo a su grabador
                 // (vivo-motivo-servidor). Se abre de nuevo enseguida y sin avisarle al padre, que con un
                 // «falló» cambiaría de modo sin necesidad. Si vuelve a fallar, ya sigue el camino de siempre.
-                if (m === null) { averiguando = false; reintento = setTimeout(conectar, REINTENTO_PRIMERO_MS); return; }
+                if (m && m.motivo === null) { averiguando = false; reintento = setTimeout(conectar, REINTENTO_PRIMERO_MS); return; }
                 seguir();
             });
         };
@@ -344,7 +378,8 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, alSinClav
                     diagnosticar.current({
                         kbps: bytes != null && diagAntes.bytes != null && bytes >= diagAntes.bytes ? Math.round(((bytes - diagAntes.bytes) * 8) / dt / 1000) : null,
                         fps: q && diagAntes.cuadros != null && q.totalVideoFrames >= diagAntes.cuadros ? Math.round((q.totalVideoFrames - diagAntes.cuadros) / dt) : null,
-                        retrasoMs: finD >= 0 && v.readyState >= 2 ? Math.max(0, Math.round((finD - v.currentTime) * 1000)) : null,
+                        // El atraso de verdad lo sabe el reloj (sólo se mide cuando alguien lo pidió: la ficha). Si no, el colchón.
+                        retrasoMs: (() => { const tot = mide && darAtraso.current ? reloj.atrasoMs(ahoraD) : null; return tot != null && Number.isFinite(tot) ? Math.round(tot) : finD >= 0 && v.readyState >= 2 ? Math.max(0, Math.round((finD - v.currentTime) * 1000)) : null; })(),
                         ancho: v.videoWidth || null, alto: v.videoHeight || null, perdidos: q ? q.droppedVideoFrames : null, reconexiones: Math.max(0, intento - 1),
                     });
                 }
@@ -399,7 +434,9 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, alSinClav
                 const m = pedido ? await pedirMotivo(stream, "forzar", MOTIVO_ESPERA_MS) : await pedirMotivo(stream, "sabido", SABIDO_ESPERA_MS);
                 if (!vivo) return;
                 setProbando(false);
-                if (m === "clave") { preguntado = true; parar(); return; }
+                if (m?.motivo === "clave") { preguntado = true; parar(); return; }
+                // Ya se sabe que no se llega: se dice desde el arranque, y se intenta igual.
+                if (m?.motivo === "sin-conexion") anotarSinRed(m.ip);
             }
             setSinClave(false); avisarClave.current?.(false);
             conectar();
