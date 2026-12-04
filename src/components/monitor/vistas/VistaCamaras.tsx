@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { FolderTree, Server, VideoOff, ChevronLeft, ChevronRight, ChevronDown, Cpu, Zap, Image as ImageIcon, ShieldAlert, Car, Check, Plus, Pencil, AppWindow, Monitor, Timer, LogIn, LogOut, LayoutGrid, Rows3, Columns2, Gauge, X, Maximize2, History, Camera, ScanEye, Crosshair, ScanSearch } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
-import { useMarco, BarraDelMarco } from "@/components/monitor/MarcoMonitor";
+import { useMarco, BarraDelMarco, CAPSULA_BARRA, CORTE_BARRA } from "@/components/monitor/MarcoMonitor";
 import { fondoDe, type TonoFondo } from "@/lib/monitor/fondos";
 import type { ClaseBusqueda } from "@/lib/vivo-menu";
 import { BuscarEnPared, canalesParaBuscar } from "@/components/monitor/camaras/BuscarEnPared";
@@ -149,12 +149,18 @@ function leerPrefs(): { prefs: Prefs; canalSolo: string | null } {
     return { prefs: p, canalSolo };
 }
 
-/** Botón de la barra de arriba: misma altura y superficie que los medidores de recursos. */
+/**
+ * Botón de la barra de arriba, como los del calibrador (4/12): una píldora dentro de la cápsula de
+ * vidrio (MarcoMonitor: CAPSULA_BARRA). Lo abierto o prendido es la píldora del color del texto
+ * —negra en el tema claro, blanca en el oscuro—; el resto no tiene fondo hasta que se le pasa por
+ * encima. Los íconos de adentro van con el color del botón (atenuados con opacidad), para que se
+ * lean en los dos estados.
+ */
 function BotonBarra({ children, onClick, activo, titulo, className }: { children: React.ReactNode; onClick: () => void; activo?: boolean; titulo?: string; className?: string }) {
     return (
         <button type="button" onClick={onClick} title={titulo} aria-expanded={activo}
-            className={cn("h-10 px-3 rounded-[10px] inline-flex items-center gap-2 text-[13px] font-semibold whitespace-nowrap transition-colors", tocable,
-                activo ? "bg-muted text-foreground" : "bg-muted/60 hover:bg-muted text-foreground", className)}>
+            className={cn("h-9 px-3 rounded-full inline-flex shrink-0 items-center gap-1.5 text-[12.5px] font-semibold whitespace-nowrap transition-colors", tocable,
+                activo ? "bg-foreground text-background" : "text-foreground/75 hover:bg-foreground/[0.07] hover:text-foreground", className)}>
             {children}
         </button>
     );
@@ -1004,18 +1010,18 @@ export function VistaCamaras() {
             {/* Escritorio: los controles van en el encabezado del marco, en la misma fila que el título y la hora. */}
             {!movil && (
                 <BarraDelMarco>
-                    <div className="flex items-center gap-1.5 min-w-0 w-full">
-                        {modoVista !== "solo" && (<>
+                    <div className="flex items-center gap-2 min-w-0 w-full">
+                        {modoVista !== "solo" && (<div className={cn(CAPSULA_BARRA, "shrink-0")}>
                             <div className="relative shrink-0">
                                 <BotonBarra onClick={() => alternar("vista")} activo={menu === "vista"} titulo="Elegir o diseñar una vista">
-                                    <LayoutGrid size={15} className="text-muted-foreground" /> <span className="max-w-[180px] truncate">{nombreVista}</span> <ChevronDown size={14} className="text-muted-foreground" />
+                                    <LayoutGrid size={15} className="opacity-60" /> <span className="max-w-[180px] truncate">{nombreVista}</span> <ChevronDown size={14} className="opacity-60" />
                                 </BotonBarra>
                                 <Flotante abierto={menu === "vista"} alCerrar={cerrarMenu} className="w-[300px]">{opcionesVista}</Flotante>
                             </div>
                             {modoVista === "auto" && (<>
                                 <div className="relative shrink-0">
                                     <BotonBarra onClick={() => alternar("disposicion")} activo={menu === "disposicion"} titulo="Cómo se divide la pantalla">
-                                        <Glifo d={disp} tam={22} /> <ChevronDown size={14} className="text-muted-foreground" />
+                                        <Glifo d={disp} tam={22} /> <ChevronDown size={14} className="opacity-60" />
                                     </BotonBarra>
                                     <Flotante abierto={menu === "disposicion"} alCerrar={cerrarMenu} className="w-[264px]">
                                         <div className="grid grid-cols-3 gap-1">
@@ -1033,9 +1039,9 @@ export function VistaCamaras() {
                                 {modoVista === "auto" && (
                                     <div className="relative shrink-0">
                                         <BotonBarra onClick={() => alternar("area")} activo={menu === "area"} titulo="Mostrar las cámaras de un tipo (LPR, intrusión) o de un área de Dispositivos">
-                                            <FolderTree size={15} className={areaSel === "todas" && tipoSel === "todos" ? "text-muted-foreground" : "text-[var(--accion-en-oscuro)]"} />
+                                            <FolderTree size={15} className={areaSel === "todas" && tipoSel === "todos" ? "opacity-60" : "text-[var(--accion)]"} />
                                             <span className="max-w-[160px] truncate">{nombreArea || "Todas las cámaras"}</span>
-                                            <ChevronDown size={14} className="text-muted-foreground" />
+                                            <ChevronDown size={14} className="opacity-60" />
                                         </BotonBarra>
                                         <Flotante abierto={menu === "area"} alCerrar={cerrarMenu} className="w-[280px] max-h-[60vh] overflow-y-auto">{opcionesArea}</Flotante>
                                     </div>
@@ -1043,19 +1049,20 @@ export function VistaCamaras() {
                                 {hayNvrs && (
                                     <div className="relative shrink-0">
                                         <BotonBarra onClick={() => alternar("nvr")} activo={menu === "nvr"} titulo="Mostrar los canales de un solo grabador">
-                                            <Server size={15} className="text-muted-foreground" /> <span className="hidden 2xl:inline">{filtro === "todos" ? "Todos los NVR" : filtro}</span>
+                                            <Server size={15} className="opacity-60" /> <span className="hidden 2xl:inline">{filtro === "todos" ? "Todos los NVR" : filtro}</span>
                                             {nvrsCaidos.length > 0 && <span className="h-2 w-2 rounded-full bg-[var(--mal)]" title={`${nvrsCaidos.length} sin respuesta`} />}
-                                            <ChevronDown size={14} className="text-muted-foreground" />
+                                            <ChevronDown size={14} className="opacity-60" />
                                         </BotonBarra>
                                         <Flotante abierto={menu === "nvr"} alCerrar={cerrarMenu} className="w-[260px]">{opcionesNvr}</Flotante>
                                     </div>
                                 )}
                                 {paginas > 1 && (
-                                    <div className="relative flex items-center gap-1 shrink-0">
+                                    <div className="relative flex items-center gap-0.5 shrink-0">
+                                        <span className={CORTE_BARRA} />
                                         <BotonBarra onClick={() => setPagina((p) => (p - 1 + paginas) % paginas)} titulo="Página anterior" className="px-2"><ChevronLeft size={16} /></BotonBarra>
                                         <BotonBarra onClick={() => alternar("paginas")} activo={menu === "paginas"} titulo="Cada cuánto pasa de página">
                                             <span className="tabular-nums">{pag + 1}/{paginas}</span>
-                                            <span className="inline-flex items-center gap-1 text-muted-foreground font-normal"><Timer size={13} /> {pausada ? "fija" : hayAlerta ? "fija" : `${prefs?.pagSeg || 20} s`}</span>
+                                            <span className="inline-flex items-center gap-1 font-normal opacity-60"><Timer size={13} /> {pausada ? "fija" : hayAlerta ? "fija" : `${prefs?.pagSeg || 20} s`}</span>
                                         </BotonBarra>
                                         <BotonBarra onClick={() => setPagina((p) => (p + 1) % paginas)} titulo="Página siguiente" className="px-2"><ChevronRight size={16} /></BotonBarra>
                                         <Flotante abierto={menu === "paginas"} alCerrar={cerrarMenu} className="w-[200px] left-9">
@@ -1065,12 +1072,14 @@ export function VistaCamaras() {
                                     </div>
                                 )}
                             </>)}
-                        </>)}
-                        <div className="ml-auto flex items-center gap-1.5 min-w-0">
+                        </div>)}
+                        <div className={cn(CAPSULA_BARRA, "ml-auto min-w-0")}>
                             <BotonBarra onClick={() => setBuscar({ canal: null })} activo={!!buscar} titulo="Buscar parecidos: una persona, un vehículo, un objeto o un animal, desde un canal o una foto del celular">
-                                <ScanSearch size={15} className="text-[var(--accion-en-oscuro)]" /> <span className="hidden xl:inline">Buscar parecidos</span>
+                                <ScanSearch size={15} className="text-[var(--accion)]" /> <span className="hidden xl:inline">Buscar parecidos</span>
                             </BotonBarra>
-                            <Recursos h265={h265} directosOk={directosOk} directosMal={directosMal} />
+                            <span className={CORTE_BARRA} />
+                            <Recursos h265={h265} directosOk={directosOk} directosMal={directosMal} enCapsula />
+                            <span className={CORTE_BARRA} />
                             {datos?.puedeEditar && modoVista !== "solo" && (
                                 <BotonBarra onClick={() => setEditandoSeg((x) => !x)} activo={editandoSeg} className="px-2.5"
                                     titulo={editandoSeg ? "Terminar de editar el seguimiento visual" : "Seguimiento visual: enlazar cámaras arrastrando una sobre otra"}>
