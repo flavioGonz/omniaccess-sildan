@@ -2,7 +2,7 @@
 
 import { lineasDe, zonasDe } from "@/lib/geom-intrusion";
 import { useEffect, useRef, useState } from "react";
-import { Girando as Loader2 } from "@/components/brand/CargaOmni";
+import { Girando as Loader2, IsotipoAnimado } from "@/components/brand/CargaOmni";
 import type { Disposicion } from "@/lib/monitor/disposiciones";
 import { colaDeSiluetas, ritmoParaAtraso, primerDatoDeVideo, relojDeAtraso, sostenDeHuecos } from "@/lib/siluetas-sincronia";
 import { cn } from "@/lib/utils";
@@ -174,7 +174,9 @@ function anotarCorte(src: string, motivo: string) {
  * (Se probó si dos <video> con la misma dirección —la baldosa y la ficha del mismo canal—
  * compartían la descarga y se pisaban al cerrar una: no, cada uno abre la suya.)
  */
-export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: string; alResultado?: (ok: boolean) => void; className?: string;
+export function Vivo({ src, alResultado, className, alMedir, alAtraso, alSinClave }: { src: string; alResultado?: (ok: boolean) => void; className?: string;
+    /** La cámara rechaza la clave guardada y el visor dejó de insistir (o dejó de ser así): la baldosa deja de esperar. */
+    alSinClave?: (si: boolean) => void;
     /** El tamaño real del video, cuando se sabe: lo usan las siluetas para caer donde van. */
     alMedir?: (ancho: number, alto: number) => void;
     /**
@@ -190,6 +192,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: 
     const avisar = useRef(alResultado); avisar.current = alResultado;
     const medir = useRef(alMedir); medir.current = alMedir;
     const darAtraso = useRef(alAtraso); darAtraso.current = alAtraso;
+    const avisarClave = useRef(alSinClave); avisarClave.current = alSinClave;
     /** La cámara rechaza la clave guardada: no se insiste. `vuelta` cambia cuando alguien aprieta «Probar de nuevo». */
     const [sinClave, setSinClave] = useState(false);
     const [probando, setProbando] = useState(false);
@@ -284,7 +287,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: 
             clearTimeout(to);
             try { v.pause(); v.removeAttribute("src"); v.load(); } catch { }
             descongelar();
-            setSinClave(true);
+            setSinClave(true); avisarClave.current?.(true);
         };
         /**
          * El primer fallo sin haber tenido imagen: antes de insistir (y antes de avisarle al padre, que
@@ -368,7 +371,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: 
                 setProbando(false);
                 if (m === "clave") { preguntado = true; parar(); return; }
             }
-            setSinClave(false);
+            setSinClave(false); avisarClave.current?.(false);
             conectar();
         })();
         return () => {
@@ -388,13 +391,14 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: 
         <>
             <video ref={ref} muted playsInline autoPlay disablePictureInPicture className={className} />
             {sinClave && (
-                <div className="absolute inset-0 grid place-items-center bg-neutral-950/90 text-center" data-vivo-sin-clave>
+                /* Con los colores del tema, como la espera (EsperaVideo): no hay imagen que oscurecer. */
+                <div className="absolute inset-0 grid place-items-center bg-muted text-center" data-vivo-sin-clave>
                     <div className="flex max-w-[94%] flex-col items-center gap-1 px-2">
                         <KeyRound size={20} className="text-[var(--aviso)]" />
-                        <span className="text-[12.5px] font-semibold text-white/90">La clave guardada no entra</span>
-                        <span className="text-[11px] leading-snug text-white/55">Se dejó de insistir para no bloquear la cámara. Corregila en la ficha del equipo.</span>
+                        <span className="text-[12.5px] font-semibold text-foreground">La clave guardada no entra</span>
+                        <span className="text-[11px] leading-snug text-muted-foreground">Se dejó de insistir para no bloquear la cámara. Corregila en la ficha del equipo.</span>
                         <button type="button" disabled={probando} onClick={(e) => { e.stopPropagation(); forzar.current = true; setProbando(true); setVuelta((n) => n + 1); }}
-                            className="mt-1.5 inline-flex h-7 items-center gap-1.5 rounded-[6px] bg-white/10 px-2.5 text-[11.5px] font-semibold text-white hover:bg-white/20 disabled:opacity-60">
+                            className="mt-1.5 inline-flex h-7 items-center gap-1.5 rounded-[6px] bg-foreground/[0.08] px-2.5 text-[11.5px] font-semibold text-foreground hover:bg-foreground/[0.14] disabled:opacity-60">
                             {probando ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} {probando ? "Probando…" : "Probar de nuevo"}
                         </button>
                     </div>
@@ -409,13 +413,47 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: 
     );
 }
 
-/** Foto que se renueva sola. La nueva sólo reemplaza a la vieja cuando terminó de bajar. */
-export function Foto({ src, ms, className }: { src: string; ms: number; className?: string }) {
+/**
+ * LA ESPERA DE UN CANAL DE VIDEO (4/12, Nico: «mientras carga el canal de video, que tenga el logo
+ * completo de loader animado de OmniAccess; en vez de ser negro, debe adaptarse al tema claro y ser
+ * tipo skeleton loader; premium, cuidando el rendimiento»).
+ *
+ * Antes era la baldosa negra con una rueda chica en el medio, igual en el tema claro que en el
+ * oscuro. Ahora es una superficie del tema (`--muted`) con un brillo que la recorre y el isotipo
+ * entero animado; en las baldosas con lugar, la marca debajo.
+ *
+ * EL RENDIMIENTO, que acá importa porque una pared tiene dieciséis a la vez:
+ *  · el brillo es una franja que se MUEVE (transform), no un fondo que se redibuja: lo resuelve la
+ *    placa de video sin repintar la baldosa (globals.css, `.vid-espera`);
+ *  · la espera se desmonta cuando llega la imagen: no queda nada animándose debajo del video;
+ *  · el isotipo aparece con una demora corta: un canal que abre enseguida no lo llega a dibujar;
+ *  · con «reducir movimiento», el brillo se apaga y del isotipo sólo late el punto.
+ */
+export function EsperaVideo({ className }: { className?: string }) {
+    return (
+        <div aria-hidden className={cn("vid-espera @container pointer-events-none absolute inset-0 grid place-items-center", className)}>
+            <div className="oa-carga-asoma relative flex flex-col items-center gap-2.5 text-foreground/55">
+                <IsotipoAnimado size={40} titulo="Cargando el video" className="@max-[200px]:h-7 @max-[200px]:w-7" />
+                <span className="hidden @[280px]:block pl-[0.32em] text-[9.5px] font-bold tracking-[0.32em] text-foreground/45">OMNIACCESS</span>
+            </div>
+        </div>
+    );
+}
+
+/**
+ * Foto que se renueva sola. La nueva sólo reemplaza a la vieja cuando terminó de bajar.
+ * `alEstado` le cuenta a quien la pone si todavía espera, si ya hay foto o si no llegó; con
+ * `sinEspera` no dibuja su propia espera (la baldosa de la pared pone la suya, una sola).
+ */
+export function Foto({ src, ms, className, alEstado, sinEspera }: { src: string; ms: number; className?: string; alEstado?: (e: "espera" | "lista" | "falla") => void; sinEspera?: boolean }) {
     const [k, setK] = useState(() => Date.now());
     const [mostrada, setMostrada] = useState<string | null>(null);
     const [falla, setFalla] = useState(false);
     useEffect(() => { const iv = setInterval(() => setK(Date.now()), ms); return () => clearInterval(iv); }, [ms]);
     useEffect(() => { setMostrada(null); setFalla(false); }, [src]);
+    const contar = useRef(alEstado); contar.current = alEstado;
+    const estado = mostrada ? "lista" : falla ? "falla" : "espera";
+    useEffect(() => { contar.current?.(estado); }, [estado]);
     const pedida = `${src}${src.includes("?") ? "&" : "?"}t=${k}`;
     return (
         <>
@@ -423,7 +461,7 @@ export function Foto({ src, ms, className }: { src: string; ms: number; classNam
             {mostrada && <img src={mostrada} alt="" draggable={false} className={className} />}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img key={pedida} src={pedida} alt="" className="hidden" onLoad={() => { setMostrada(pedida); setFalla(false); }} onError={() => setFalla(true)} />
-            {!mostrada && !falla && <span className="absolute inset-0 grid place-items-center text-white/30"><Loader2 size={22} className="animate-spin" /></span>}
+            {!mostrada && !falla && !sinEspera && <EsperaVideo />}
             {!mostrada && falla && <span className="absolute inset-0 grid place-items-center text-white/40 text-[13px]">Sin foto del canal</span>}
         </>
     );

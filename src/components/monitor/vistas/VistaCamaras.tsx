@@ -22,7 +22,7 @@ import { geomDeIntrusion } from "@/lib/vision-capa";
 import { getImagePath } from "@/lib/image-path";
 import { conAncho } from "@/lib/ancho-foto";
 import { DISPOSICIONES, disposicionDe, disposicionDeGrilla, DISPOSICION_POR_DEFECTO, CLAVE_CANAL, type Casilla, type VistaCamaras as VistaGuardada } from "@/lib/monitor/disposiciones";
-import { Vivo, Foto, Geometria, Glifo, Flotante, estiloCasilla, fotoDe, vivoDe, ubicacion, grupoDe, idCanal, reproduceH265, usaHls, FOTO_MS, type Canal, type Alerta, type Lectura, type Modo } from "@/components/monitor/camaras/piezas";
+import { Vivo, Foto, EsperaVideo, Geometria, Glifo, Flotante, estiloCasilla, fotoDe, vivoDe, ubicacion, grupoDe, idCanal, reproduceH265, usaHls, FOTO_MS, type Canal, type Alerta, type Lectura, type Modo } from "@/components/monitor/camaras/piezas";
 import { Recursos } from "@/components/monitor/camaras/Recursos";
 import { FichaCanal } from "@/components/monitor/camaras/Ficha";
 import { PasoVisionCanal, type PasoVision } from "@/components/monitor/camaras/PasoVision";
@@ -266,7 +266,10 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
     const [encima, setEncima] = useState(false);
     // Directo: hasta que el video da su primer cuadro (o mientras se reconecta) se ve la foto del canal.
     const [vivoListo, setVivoListo] = useState(false);
-    useEffect(() => { setVivoListo(false); }, [celda.canal?.clave, modo]);
+    /** Cómo va la foto de la baldosa y si el visor paró porque la cámara rechaza la clave: con eso se sabe si todavía se espera imagen. */
+    const [fotoEstado, setFotoEstado] = useState<"espera" | "lista" | "falla">("espera");
+    const [sinClave, setSinClave] = useState(false);
+    useEffect(() => { setVivoListo(false); setFotoEstado("espera"); setSinClave(false); }, [celda.canal?.clave, modo]);
     const ocupadoVision = pasoVision?.fase === "enviando" || pasoVision?.fase === "retirando";
     const c = celda.canal;
     const grande = celda.casilla.w > 1;
@@ -299,25 +302,41 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
     const foto = fotoDe(c, grande ? 960 : 640);
     const r = MODO_ROTULO[modo];
     const okDestello = destello ? destello.decision === "GRANT" && !destello.listaNegra : null;
+    const soloFoto = modo === "foto" || (modo === "directo" && senal?.estado === "sin");
+    // Todavía no hay imagen —ni la foto de mientras tanto ni el video— y se la está esperando: se ve la
+    // espera (EsperaVideo) en vez de la baldosa negra. En directo, la foto que llegó ya es imagen.
+    const enEspera = !caido && !dormida && !sinClave && (soloFoto ? !!foto && fotoEstado === "espera" : !vivoListo && !(modo === "directo" && !!foto && fotoEstado === "lista"));
+    // Sin imagen debajo, la baldosa es una superficie del tema: el nombre va con el color del texto y
+    // sin la franja oscura que lo hace leer sobre un video.
+    const clara = enEspera || sinClave;
     return (
         <motion.div role="button" tabIndex={0} layout="position" onClick={alTocar} onKeyDown={(e) => { if (e.key === "Enter") alTocar(); }} transition={SUAVE}
             onContextMenu={alMenu ? (e) => { e.preventDefault(); alMenu(e.clientX, e.clientY); } : undefined} aria-label={`Abrir ${c.nombre}`} style={libre ? undefined : estiloCasilla(celda.casilla)}
             className={cn("group relative rounded-[10px] overflow-hidden bg-neutral-950 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accion-en-oscuro)]", libre ? "aspect-video w-full" : "min-h-0", tocable,
-                alerta ? "ring-4 ring-[var(--mal)]" : destello ? (okDestello ? "ring-4 ring-[var(--bien)]" : "ring-4 ring-[var(--mal)]") : "ring-1 ring-white/10")}>
+                alerta ? "ring-4 ring-[var(--mal)]" : destello ? (okDestello ? "ring-4 ring-[var(--bien)]" : "ring-4 ring-[var(--mal)]") : clara ? "ring-1 ring-border" : "ring-1 ring-white/10")}>
             {caido ? (
                 <span className="absolute inset-0 grid place-items-center text-white/45">
                     <span className="flex flex-col items-center gap-2"><VideoOff size={grande ? 36 : 26} /><span className="text-[13px] font-semibold">Sin señal en el NVR</span></span>
                 </span>
             ) : dormida ? null : (modo === "foto" || (modo === "directo" && senal?.estado === "sin")) ? (<>
-                {foto ? <Foto src={foto} ms={FOTO_MS} className="absolute inset-0 w-full h-full object-cover" /> : null}
+                {foto ? <Foto src={foto} ms={FOTO_MS} alEstado={setFotoEstado} sinEspera className="absolute inset-0 w-full h-full object-cover" /> : null}
                 {modo === "directo" && <span className="absolute left-2 bottom-2 z-[5] rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-semibold text-amber-300">La cámara no envía video</span>}
             </>) : (<>
-                {modo === "directo" && !vivoListo && foto && <Foto src={foto} ms={FOTO_MS} className="absolute inset-0 w-full h-full object-cover" />}
+                {modo === "directo" && !vivoListo && foto && <Foto src={foto} ms={FOTO_MS} alEstado={setFotoEstado} sinEspera className="absolute inset-0 w-full h-full object-cover" />}
                 {modo === "directo" && senal?.estado === "debil" && <span title={`Llegan ${senal.kbps} kbps desde la cámara: pocos cuadros por segundo. Es la cámara o su enlace al NVR.`} className="absolute left-2 bottom-2 z-[5] rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-semibold text-amber-300">Señal débil en origen</span>}
                 <Vivo src={vivoDe(c.stream, modo === "convertido", hls)}
-                    alResultado={(ok) => { setVivoListo(ok); alResultado(c, modo, ok); }} alMedir={(w, h) => { if (w && h) setAspecto(w / h); }}
+                    alResultado={(ok) => { setVivoListo(ok); alResultado(c, modo, ok); }} alMedir={(w, h) => { if (w && h) setAspecto(w / h); }} alSinClave={setSinClave}
                     className={cn("absolute inset-0 w-full h-full object-cover", modo === "directo" && !vivoListo && "opacity-0")} />
             </>)}
+            {/* La espera, encima de la imagen que está por llegar: cuando llega, se va fundiendo y se desmonta
+                (no queda nada animándose debajo del video). */}
+            <AnimatePresence initial={false}>
+                {enEspera && (
+                    <motion.div key="espera" className="pointer-events-none absolute inset-0" exit={{ opacity: 0 }} transition={{ duration: 0.28, ease: "easeOut" }}>
+                        <EsperaVideo />
+                    </motion.div>
+                )}
+            </AnimatePresence>
             {c.geom && !caido && <Geometria geom={c.geom} alerta={!!alerta} ajuste="cover" />}
             {lista && !caido && !dormida && <CapaAlertaLista stream={c.stream} a={lista} grande={grande} />}
             {captura && <CapturaConSiluetas key={captura.id} a={captura} geom={c.geom} ancho={grande ? 960 : 640} />}
@@ -346,10 +365,10 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
             )}
             <PasoVisionCanal paso={pasoVision} nombre={c.nombre} foto={foto} alCerrar={alCerrarPaso} />
 
-            <div className="absolute top-0 inset-x-0 px-3 pt-2 pb-6 bg-gradient-to-b from-black/75 to-transparent flex items-start gap-2">
+            <div className={cn("absolute top-0 inset-x-0 px-3 pt-2 pb-6 flex items-start gap-2", !clara && "bg-gradient-to-b from-black/75 to-transparent")}>
                 <div className="min-w-0 flex-1">
-                    <div className={cn("font-bold text-white leading-tight truncate", grande ? "text-[18px]" : "text-[14px]")}>{c.nombre}</div>
-                    <div className="text-[11.5px] text-white/65 inline-flex items-center gap-1 truncate max-w-full">{c.nvr && <Server size={10} />} {ubicacion(c)}</div>
+                    <div className={cn("font-bold leading-tight truncate transition-colors duration-300", clara ? "text-foreground" : "text-white", grande ? "text-[18px]" : "text-[14px]")}>{c.nombre}</div>
+                    <div className={cn("text-[11.5px] inline-flex items-center gap-1 truncate max-w-full transition-colors duration-300", clara ? "text-muted-foreground" : "text-white/65")}>{c.nvr && <Server size={10} />} {ubicacion(c)}</div>
                 </div>
                 {/* OmniVision la analiza: queda a la vista siempre, no sólo al pasar el mouse. */}
                 {c.vision?.analiza && (

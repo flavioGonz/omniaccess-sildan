@@ -920,6 +920,22 @@ video::-webkit-media-controls { display: none !important; }
 /* Hide the skeleton shimmer once a media element inside has loaded (data-ready=1). */
 .vid-surface:has([data-ready="1"])::before { opacity: 0; animation: none; }
 
+/* La espera de un canal de video (monitor/camaras/piezas: EsperaVideo, 4/12): una superficie del tema
+   con un brillo que la recorre, mientras el canal todavía no dio imagen. A diferencia de `.vid-surface`
+   de arriba, el brillo es una franja que se mueve con `transform` y no un fondo que cambia de posición:
+   eso lo compone la placa de video sin repintar la baldosa, y en una pared hay dieciséis a la vez.
+   `contain` deja el repintado adentro de cada baldosa. */
+.vid-espera { background-color: var(--muted); overflow: hidden; contain: layout paint style; }
+.vid-espera::before {
+    content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 60%; pointer-events: none;
+    background: linear-gradient(100deg, transparent 0%, color-mix(in oklab, var(--foreground) 6%, transparent) 50%, transparent 100%);
+    transform: translateX(-100%); will-change: transform;
+    animation: vid-espera-brillo 1.7s cubic-bezier(.4,0,.2,1) infinite;
+}
+/* La franja mide el 60 % de la baldosa: de -100 % a 170 % de su propio ancho la cruza de lado a lado. */
+@keyframes vid-espera-brillo { to { transform: translateX(170%); } }
+@media (prefers-reduced-motion: reduce) { .vid-espera::before { animation: none; opacity: 0; } }
+
 /* ===== Obturador de cámara — animación de captura (tiles de video) =====
    Nico: «que se parezca más a una captura de cámara de foto, que se cierra el obturador».
    El iris se cierra RÁPIDO del borde al centro (ease-in, como el resorte del obturador),
