@@ -320,6 +320,17 @@ function Baldosa({ celda, modo, codec, senal, via, diag, alerta, lecturas, deste
     // Sin imagen debajo, la baldosa es una superficie del tema: el nombre va con el color del texto y
     // sin la franja oscura que lo hace leer sobre un video.
     const clara = enEspera || sinClave;
+    /*
+     * Cuando la cámara manda poco o nada, decirlo con todas las letras (4/12, Nico: «cuando dice señal
+     * débil, no dice qué es débil; y "débil en origen" tampoco se entiende»). Dice QUIÉN entrega poco
+     * (la cámara, o el grabador si el vivo sale por ahí), CUÁNTO llega, y en la ayuda, qué significa y
+     * dónde está el problema. Va en la pila de abajo a la izquierda, con lo demás, y no suelto encima.
+     */
+    const origen = via === "nvr" ? "El grabador" : "La cámara";
+    const avisoSenal = modo !== "directo" || caido || !senal ? null
+        : senal.estado === "sin" ? { texto: `${origen} no entrega video: se ve una foto`, ayuda: `Al servidor no le llega video de esta cámara${via === "nvr" ? " por su grabador" : ""}, así que la baldosa muestra una foto que se renueva cada ${FOTO_MS / 1000} segundos. El problema está en la cámara o en su conexión, no en este equipo.` }
+            : senal.estado === "debil" ? { texto: `${origen} entrega poco video · ${senal.kbps.toLocaleString("es-UY")} kbps`, ayuda: `Al servidor le llegan ${senal.kbps.toLocaleString("es-UY")} kbps de esta cámara${via === "nvr" ? " por su grabador" : ""}; lo normal es más de 400. Se ve entrecortado o con pocos cuadros por segundo. El problema está en la cámara o en su enlace${via === "nvr" ? " con el grabador" : ""}, no en este equipo.` }
+                : null;
     return (
         <motion.div role="button" tabIndex={0} layout="position" onClick={alTocar} onKeyDown={(e) => { if (e.key === "Enter") alTocar(); }} transition={SUAVE}
             onContextMenu={alMenu ? (e) => { e.preventDefault(); alMenu(e.clientX, e.clientY); } : undefined} aria-label={`Abrir ${c.nombre}`} style={libre ? undefined : estiloCasilla(celda.casilla)}
@@ -331,10 +342,8 @@ function Baldosa({ celda, modo, codec, senal, via, diag, alerta, lecturas, deste
                 </span>
             ) : dormida ? null : (modo === "foto" || (modo === "directo" && senal?.estado === "sin")) ? (<>
                 {foto ? <Foto src={foto} ms={FOTO_MS} alEstado={setFotoEstado} sinEspera className="absolute inset-0 w-full h-full object-cover" /> : null}
-                {modo === "directo" && <span className="absolute left-2 bottom-2 z-[5] rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-semibold text-amber-300">La cámara no envía video</span>}
             </>) : (<>
                 {modo === "directo" && !vivoListo && foto && <Foto src={foto} ms={FOTO_MS} alEstado={setFotoEstado} sinEspera className="absolute inset-0 w-full h-full object-cover" />}
-                {modo === "directo" && senal?.estado === "debil" && <span title={`Llegan ${senal.kbps} kbps desde la cámara: pocos cuadros por segundo. Es la cámara o su enlace al NVR.`} className="absolute left-2 bottom-2 z-[5] rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-semibold text-amber-300">Señal débil en origen</span>}
                 <Vivo src={vivoDe(c.stream, modo === "convertido", hls)}
                     alResultado={(ok) => { setVivoListo(ok); alResultado(c, modo, ok); }} alMedir={(w, h) => { if (w && h) setAspecto(w / h); }} alSinClave={setSinClave} alDiag={diag ? setDiagVivo : undefined}
                     className={cn("absolute inset-0 w-full h-full object-cover", modo === "directo" && !vivoListo && "opacity-0")} />
@@ -420,6 +429,7 @@ function Baldosa({ celda, modo, codec, senal, via, diag, alerta, lecturas, deste
                             <span className="block truncate">{diagVivo ? <>{diagVivo.fps != null ? `${diagVivo.fps} fps` : "— fps"} · retraso {diagVivo.retrasoMs != null ? `${diagVivo.retrasoMs.toLocaleString("es-UY")} ms` : "—"}{diagVivo.ancho ? ` · ${diagVivo.ancho}×${diagVivo.alto}` : ""}{diagVivo.reconexiones > 0 ? ` · ${diagVivo.reconexiones} reconex.` : ""}</> : modo === "foto" ? "Foto que se renueva: sin video" : "Esperando el video…"}</span>
                         </span>
                     )}
+                    {avisoSenal && <span title={avisoSenal.ayuda} className="max-w-full truncate rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-semibold text-amber-300">{avisoSenal.texto}</span>}
                     {alerta && m && (
                         <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-bold pleno-mal max-w-full truncate"><m.Icon size={13} /> {m.label} · <span className="tabular-nums">{horaCorta(alerta.ts)}</span></span>
                     )}

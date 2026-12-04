@@ -234,7 +234,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, alSinClav
                 c.width = v.videoWidth; c.height = v.videoHeight;
                 c.getContext("2d")?.drawImage(v, 0, 0, c.width, c.height);
                 c.style.display = "block";
-                avisoT = setTimeout(() => { if (aviso.current) aviso.current.style.display = "inline-flex"; }, AVISO_CONGELADO_MS);
+                avisoT = setTimeout(() => { if (aviso.current) aviso.current.style.display = "grid"; }, AVISO_CONGELADO_MS);
             } catch { /* sin cuadro guardado se ve el negro de antes */ }
         };
 
@@ -436,8 +436,16 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, alSinClav
             )}
             {/* El último cuadro mientras se reconecta: mismo lugar y mismo ajuste que el video. */}
             <canvas ref={lienzo} className={className} style={{ display: "none" }} aria-hidden />
-            <span ref={aviso} style={{ display: "none" }} className="absolute left-1/2 -translate-x-1/2 bottom-[14%] z-[1] items-center gap-1.5 h-7 px-2.5 rounded-full bg-black/65 text-white/90 text-[11.5px] font-semibold whitespace-nowrap pointer-events-none">
-                <Loader2 size={12} className="animate-spin" /> Reconectando el video…
+{/* El aviso de que lo que se ve no es el vivo (4/12, Nico: «debe ser el logo completo, en el centro,
+                avisando de esa reconexión; más premium»). Antes era una pastilla chica abajo, fácil de no ver sobre
+                un cuadro quieto que parece vivo. Ahora ocupa el centro: un velo sobre el último cuadro, el
+                isotipo entero animado y qué está pasando. */}
+            <span ref={aviso} style={{ display: "none" }} role="status" className="pointer-events-none absolute inset-0 place-items-center bg-black/45">
+                <span className="oa-carga-asoma flex flex-col items-center gap-2 px-3 text-center text-white">
+                    <IsotipoAnimado size={38} titulo="Reconectando el video" />
+                    <span className="text-[12.5px] font-semibold leading-tight">Reconectando el video</span>
+                    <span className="text-[10.5px] leading-tight text-white/65">Se ve el último cuadro</span>
+                </span>
             </span>
         </>
     );
