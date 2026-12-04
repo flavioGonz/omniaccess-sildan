@@ -1,7 +1,9 @@
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-import { conMismaFuente } from "@/lib/go2rtc-fuentes";
+import { conMismaFuente, origenDe } from "@/lib/go2rtc-fuentes";
+import { esSubflujoDeCanal, usaPrincipal } from "@/lib/nvr-flujos";
+import { flujosConocidos, flujosDelNvr } from "@/lib/nvr-flujos-servidor";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { esRequerida } from "@/lib/min-interior";
@@ -84,7 +86,7 @@ async function canalesDe(nvr: { id: string; ip: string; username: string | null;
 }
 
 /** Los nombres de los streams, y cuáles tienen la alta calidad en el mismo flujo que el subflujo (lib/go2rtc-fuentes). */
-type Streams = Set<string> & { mismaFuente?: Set<string> };
+type Streams = Set<string> & { mismaFuente?: Set<string>; /** El RTSP con que quedó registrado un stream. */ origen?: (nombre: string) => string | null };
 async function streamsEnGo2rtc(): Promise<Streams | null> {
     try {
         const c = new AbortController(); const t = setTimeout(() => c.abort(), 4000);
@@ -94,6 +96,7 @@ async function streamsEnGo2rtc(): Promise<Streams | null> {
         const j = await r.json();
         const nombres: Streams = new Set(Object.keys(j));
         nombres.mismaFuente = conMismaFuente(j);
+        nombres.origen = (n: string) => origenDe(j[n]);
         return nombres;
     } catch { return null; }
 }
@@ -296,6 +299,14 @@ export async function GET() {
             }
             const stream = `lpr_nvrch-${n.id}-${ch}`;
             if (!streams?.has(stream) || !streams?.has(`${stream}_hd`)) porRegistrar.push({ nvrId: n.id, ch });
+            // Registrado de antes con un subflujo que el grabador no ofrece (lib/nvr-flujos): se registra de
+            // nuevo, y esta vez sale del principal. La lista se mira sólo si ya está leída; si no, se pide de
+            // fondo y entra en la vuelta siguiente: la pared no espera a un grabador por esto.
+            else if (esSubflujoDeCanal(streams?.origen?.(stream), ch)) {
+                const flujos = flujosConocidos(n.id);
+                if (flujos === undefined) void flujosDelNvr(n.id).catch(() => null);
+                else if (usaPrincipal(flujos, ch)) porRegistrar.push({ nvrId: n.id, ch });
+            }
             canales.push({ clave: `nvr:${n.id}:${ch}`, nombre: c.name || `Canal ${ch}`, nvrId: n.id, nvr: n.name, ch, online: c.online ?? null, stream, equipoId: null, alerta: alertaPorCanal.get(`${n.id}:${ch}`) || null,
                 funcion: ultimaPorCanal.has(`${n.id}:${ch}`) ? "intrusion" : null, geom: null, ultima: ultimaPorCanal.get(`${n.id}:${ch}`) || null, lecturas: [] });
         }

@@ -7,6 +7,8 @@ import type { Disposicion } from "@/lib/monitor/disposiciones";
 import { colaDeSiluetas, ritmoParaAtraso, primerDatoDeVideo, relojDeAtraso, sostenDeHuecos } from "@/lib/siluetas-sincronia";
 import { cn } from "@/lib/utils";
 import { codecsVivo } from "@/lib/codec-vivo";
+import { streamDeDireccion } from "@/lib/vivo-motivo";
+import { KeyRound, RefreshCw } from "lucide-react";
 
 /** Lo que trae /api/monitor/camaras de cada canal (ver la ruta para el porqué de cada campo). */
 export type Alerta = { id: string; tipo: string; ts: string;
@@ -123,6 +125,29 @@ const SIN_PROGRESO_VUELTAS = 5;
 const REINTENTO_MIN_MS = 1500;
 const REINTENTO_MAX_MS = 30_000;
 const REINTENTO_PRIMERO_MS = 400;
+/**
+ * LA CLAVE RECHAZADA NO SE REINTENTA (4/12, lib/vivo-motivo). Con una clave mal guardada, cada
+ * reconexión es un ingreso fallido desde el servidor y la cámara termina bloqueándolo. Por eso:
+ *  · SABIDO_ESPERA_MS: antes de abrir se pregunta si YA se sabe que esta cámara rechaza la clave
+ *    (una consulta a la memoria del servidor, no a la cámara). Se espera poco: demorar el video de
+ *    todas las cámaras sanas por esto no vale; si no contestó a tiempo, se abre igual.
+ *  · MOTIVO_ESPERA_MS: en el primer fallo sin imagen, antes de insistir se averigua por qué. Si es
+ *    la clave, se para y se dice; si es otra cosa, sigue reintentando como siempre.
+ */
+const SABIDO_ESPERA_MS = 400;
+const MOTIVO_ESPERA_MS = 10_000;
+
+/** Por qué no abre este stream, según el servidor. `undefined`: no se sabe (o no contestó a tiempo). */
+async function pedirMotivo(stream: string, modo: "sabido" | "probar" | "forzar", ms: number): Promise<string | null | undefined> {
+    try {
+        const c = new AbortController(); const t = setTimeout(() => c.abort(), ms);
+        const r = await fetch(`/api/monitor/camaras/motivo?stream=${encodeURIComponent(stream)}${modo === "sabido" ? "&sabido=1" : modo === "forzar" ? "&forzar=1" : ""}`, { cache: "no-store", signal: c.signal });
+        clearTimeout(t);
+        if (!r.ok) return undefined;
+        const j = await r.json();
+        return j?.sabido === false ? undefined : (j?.motivo ?? null);
+    } catch { return undefined; }
+}
 /** Cuánto se muestra el cuadro guardado sin decir nada: un corte más corto que esto no se nota. */
 const AVISO_CONGELADO_MS = 1500;
 let serieVivo = 0;
@@ -165,9 +190,17 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: 
     const avisar = useRef(alResultado); avisar.current = alResultado;
     const medir = useRef(alMedir); medir.current = alMedir;
     const darAtraso = useRef(alAtraso); darAtraso.current = alAtraso;
+    /** La cámara rechaza la clave guardada: no se insiste. `vuelta` cambia cuando alguien aprieta «Probar de nuevo». */
+    const [sinClave, setSinClave] = useState(false);
+    const [probando, setProbando] = useState(false);
+    const [vuelta, setVuelta] = useState(0);
+    /** Quedó pedido «Probar de nuevo»: la próxima apertura le pide al servidor una prueba nueva, una sola vez. */
+    const forzar = useRef(false);
     useEffect(() => {
         const v = ref.current; if (!v) return;
         const id = ++serieVivo;
+        const stream = streamDeDireccion(src);
+        let parado = false, preguntado = false, averiguando = false;
         // HLS (Safari) se mantiene al día solo y carga por segmentos: no se le corrige el atraso a mano.
         const hls = src.includes(".m3u8");
         let avisado = false, vivo = true, intento = 0, espera = REINTENTO_MIN_MS, conImagen = false;
@@ -210,7 +243,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: 
         let sobraAntes: number | null = null, sinProgreso = 0;
 
         const conectar = () => {
-            if (!vivo) return;
+            if (!vivo || parado) return;
             reloj.reiniciar();
             reintento = null; conImagen = false;
             ultimoT = -1; ultimoFin = -1; ultimoAvance = Date.now();
@@ -226,7 +259,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: 
         };
         /** Se cortó o no avanza: soltar la conexión vieja y abrir otra, esperando cada vez un poco más. */
         const reconectar = (motivo: string) => {
-            if (!vivo || reintento) return;
+            if (!vivo || reintento || parado) return;
             anotarCorte(src, motivo);
             const teniaImagen = conImagen;
             if (teniaImagen) congelar();
@@ -242,13 +275,46 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: 
             if (!avisado) { avisado = true; avisar.current?.(true); }
         };
         // Al padre se le avisa UNA vez (decide el modo de la baldosa con eso); reconectar, se sigue siempre.
-        const mal = () => { if (!avisado) { avisado = true; avisar.current?.(false); } };
-        const corte = (e: Event) => { mal(); reconectar(e.type === "ended" ? "el stream terminó" : `error del video${v.error?.code ? ` ${v.error.code}` : ""}`); };
+        const mal = () => { if (!avisado && !parado) { avisado = true; avisar.current?.(false); } };
         const to = setTimeout(mal, VIVO_ESPERA_MS);
+        /** La clave no entra: se suelta la conexión y no se vuelve a abrir hasta que alguien lo pida. */
+        const parar = () => {
+            parado = true;
+            if (reintento) { clearTimeout(reintento); reintento = null; }
+            clearTimeout(to);
+            try { v.pause(); v.removeAttribute("src"); v.load(); } catch { }
+            descongelar();
+            setSinClave(true);
+        };
+        /**
+         * El primer fallo sin haber tenido imagen: antes de insistir (y antes de avisarle al padre, que
+         * con eso cambia de modo y abre otra conexión) se averigua por qué. Mientras tanto no se
+         * reintenta: `reintento` ocupado frena al vigía y a reconectar.
+         */
+        const averiguar = (nombre: string, motivo: string) => {
+            averiguando = true;
+            anotarCorte(src, motivo);
+            try { v.pause(); v.removeAttribute("src"); v.load(); } catch { }
+            const seguir = () => { averiguando = false; mal(); reintento = setTimeout(conectar, espera); espera = Math.min(REINTENTO_MAX_MS, espera * 2); };
+            // Red de seguridad: si la respuesta no llega, se sigue como siempre.
+            reintento = setTimeout(() => { reintento = null; if (vivo && averiguando) seguir(); }, MOTIVO_ESPERA_MS + 1000);
+            void pedirMotivo(nombre, "probar", MOTIVO_ESPERA_MS).then((m) => {
+                if (!vivo || !averiguando) return;
+                if (reintento) { clearTimeout(reintento); reintento = null; }
+                if (m === "clave") { averiguando = false; parar(); return; }
+                seguir();
+            });
+        };
+        const corte = (e: Event) => {
+            if (averiguando || parado) return;
+            const motivo = e.type === "ended" ? "el stream terminó" : `error del video${v.error?.code ? ` ${v.error.code}` : ""}`;
+            if (!conImagen && !preguntado && stream) { preguntado = true; averiguar(stream, motivo); return; }
+            mal(); reconectar(motivo);
+        };
 
         const vigia = setInterval(() => {
             // Con la pestaña oculta el navegador frena el video a propósito: eso no es un corte.
-            if (document.hidden || reintento) { ultimoAvance = Date.now(); return; }
+            if (document.hidden || reintento || parado) { ultimoAvance = Date.now(); return; }
             const t = v.currentTime;
             let fin = -1;
             try { const b = v.buffered; if (b.length) fin = b.end(b.length - 1); } catch { }
@@ -288,7 +354,19 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: 
 
         v.addEventListener("loadeddata", ok); v.addEventListener("error", corte); v.addEventListener("ended", corte);
         document.addEventListener("visibilitychange", visible);
-        conectar();
+        // Antes de abrir: ¿ya se sabe que esta cámara rechaza la clave? Después de «Probar de nuevo»
+        // se le pide al servidor que lo pruebe otra vez (una sola vez), y ahí sí se espera la respuesta.
+        void (async () => {
+            if (stream) {
+                const pedido = forzar.current; forzar.current = false;
+                const m = pedido ? await pedirMotivo(stream, "forzar", MOTIVO_ESPERA_MS) : await pedirMotivo(stream, "sabido", SABIDO_ESPERA_MS);
+                if (!vivo) return;
+                setProbando(false);
+                if (m === "clave") { preguntado = true; parar(); return; }
+            }
+            setSinClave(false);
+            conectar();
+        })();
         return () => {
             vivo = false;
             darAtraso.current?.(null);
@@ -301,10 +379,23 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: 
             // Sin esto el navegador mantiene la descarga abierta y go2rtc sigue sirviendo el canal.
             try { v.pause(); v.removeAttribute("src"); v.load(); } catch { }
         };
-    }, [src]);
+    }, [src, vuelta]);
     return (
         <>
             <video ref={ref} muted playsInline autoPlay disablePictureInPicture className={className} />
+            {sinClave && (
+                <div className="absolute inset-0 grid place-items-center bg-neutral-950/90 text-center" data-vivo-sin-clave>
+                    <div className="flex max-w-[94%] flex-col items-center gap-1 px-2">
+                        <KeyRound size={20} className="text-[var(--aviso)]" />
+                        <span className="text-[12.5px] font-semibold text-white/90">La clave guardada no entra</span>
+                        <span className="text-[11px] leading-snug text-white/55">Se dejó de insistir para no bloquear la cámara. Corregila en la ficha del equipo.</span>
+                        <button type="button" disabled={probando} onClick={(e) => { e.stopPropagation(); forzar.current = true; setProbando(true); setVuelta((n) => n + 1); }}
+                            className="mt-1.5 inline-flex h-7 items-center gap-1.5 rounded-[6px] bg-white/10 px-2.5 text-[11.5px] font-semibold text-white hover:bg-white/20 disabled:opacity-60">
+                            {probando ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} {probando ? "Probando…" : "Probar de nuevo"}
+                        </button>
+                    </div>
+                </div>
+            )}
             {/* El último cuadro mientras se reconecta: mismo lugar y mismo ajuste que el video. */}
             <canvas ref={lienzo} className={className} style={{ display: "none" }} aria-hidden />
             <span ref={aviso} style={{ display: "none" }} className="absolute left-1/2 -translate-x-1/2 bottom-[14%] z-[1] items-center gap-1.5 h-7 px-2.5 rounded-full bg-black/65 text-white/90 text-[11.5px] font-semibold whitespace-nowrap pointer-events-none">

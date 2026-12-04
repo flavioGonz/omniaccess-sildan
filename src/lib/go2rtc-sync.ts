@@ -5,6 +5,9 @@ import { spawn } from "child_process";
 import yaml from "js-yaml";
 import { prisma } from "@/lib/prisma";
 import { getChannelMap, resolveNvrById } from "@/lib/nvr-resolve";
+import { usaPrincipal } from "@/lib/nvr-flujos";
+import { flujosDelNvr } from "@/lib/nvr-flujos-servidor";
+import { olvidarMotivo } from "@/lib/vivo-motivo-servidor";
 
 /** ¿Responde el puerto RTSP de este host? (para decidir directo-a-cámara vs NVR). */
 function tcpReachable(ip: string, port = 554, ms = 1500): Promise<boolean> {
@@ -153,6 +156,9 @@ export async function quitarStreams(nombres: string[]): Promise<void> {
 }
 
 async function writeStreams(name: string, nameHd: string, sd: string, hd: string): Promise<void> {
+    // La cámara se volvió a guardar (quizá con la clave corregida): lo averiguado de por qué no abría
+    // su vivo ya no vale (lib/vivo-motivo), y el visor tiene que volver a intentar.
+    olvidarMotivo(name);
     // 1) Persistir en go2rtc.yaml
     try {
         let doc: any = {};
@@ -347,7 +353,10 @@ export async function registrarCanalNvr(nvrId: string, ch: number): Promise<stri
             clearTimeout(t);
         } catch { }
     };
-    await put(name, rtspViaNvr(nvr as any, ch, false));
+    // Un canal sin subflujo en el grabador (lib/nvr-flujos) sale del principal: pedirle el 102 da 404
+    // y el vivo quedaba en negro. Se sabe por la lista de flujos del grabador, no probando.
+    const sinSub = String(nvr.brand || "").toUpperCase() !== "DAHUA" && usaPrincipal(await flujosDelNvr(nvrId).catch(() => null), ch);
+    await put(name, rtspViaNvr(nvr as any, ch, sinSub));
     await put(`${name}_hd`, rtspViaNvr(nvr as any, ch, true));
     return id;
 }

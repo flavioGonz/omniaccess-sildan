@@ -5,6 +5,7 @@ import https from "https";
 import { HikvisionDriver } from "@/lib/drivers/HikvisionDriver";
 import { resolveForCamera } from "@/lib/nvr-resolve";
 import { authenticatedRequest } from "@/lib/digest-auth";
+import { motivoDeStream } from "@/lib/vivo-motivo-servidor";
 
 const httpsAgent = new https.Agent({ rejectUnauthorized: false });
 const GO2RTC = process.env.GO2RTC_API || "http://127.0.0.1:1984";
@@ -107,7 +108,9 @@ export async function GET(
                     p = (async () => {
                         let b = await new HikvisionDriver().captureSnapshot(device as any, 1, ancho);
                         if (!b) b = await nvrSnapshot(deviceId);
-                        if (!b) b = await go2rtcFrameRetry(deviceId);
+                        // El cuadro de go2rtc abre el video de la cámara: con la clave rechazada son más ingresos
+                        // fallidos cada vez que una baldosa pide su foto (lib/vivo-motivo). Si ya se sabe, no se pide.
+                        if (!b && (await motivoDeStream(`lpr_${deviceId}`, "probar").catch(() => undefined)) !== "clave") b = await go2rtcFrameRetry(deviceId);
                         if (b) fotos.set(clave, { buf: b, t: Date.now() });
                         return b;
                     })().finally(() => enCurso.delete(clave));
