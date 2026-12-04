@@ -128,6 +128,8 @@ function armarTexto(plantilla: string | null, ev: EventoNotificable, ahora: Date
         "{detalle}": String(ev.extra?.detalle ?? ""),
         "{lugar}": String(ev.extra?.lugar ?? ""),
         "{mapa}": String(ev.extra?.mapa ?? ""),
+        // Intrusión: «Cliente · Área» del equipo (Intrusión → Clientes, Dispositivos → Áreas).
+        "{cliente}": String((ev as any).donde || ""),
     };
     const base = plantilla || (ev.modulo === "GPS"
         /* Un rastreador no tiene «entrada/salida» ni «clase»: tiene un vehículo, un dato y un
@@ -143,7 +145,7 @@ function armarTexto(plantilla: string | null, ev: EventoNotificable, ahora: Date
             ? "⏰ {evento}\n{device}\n{motivo}\n{date} {time}"
         // La tarjeta del aviso de intrusión (3/12): qué, dónde, quién, cuándo; debajo van los botones.
         : ev.modulo === "INTRUSION"
-            ? `🚨 ${b("{evento}")}\n📍 {device}${CLASE[String(ev.clase || "")] ? "\n🔎 {clase}" : ""}\n🕒 {date} · {time}`
+            ? `🚨 ${b("{evento}")}${(ev as any).donde ? `\n🏢 ${b("{cliente}")}` : ""}\n📍 {device}${CLASE[String(ev.clase || "")] ? "\n🔎 {clase}" : ""}\n🕒 {date} · {time}`
             // Una chapa especial dice qué es al lado («SAM1234 · Ambulancia de Montevideo»).
             : tipoDeChapa(ev.plate) ? "🚗 {evento}\n{plate} · {tipo}\n{device} · {channel}\n{date} {time}"
             : "🚗 {evento}\n{plate}\n{device} · {channel}\n{date} {time}");
@@ -188,11 +190,15 @@ export async function notificarEvento(ev: EventoNotificable): Promise<number> {
 
         let encolados = 0;
         let delCliente: string[] = [];
+        let donde = "";
         if (ev.modulo === "INTRUSION" && ev.deviceId) {
             try {
                 // eslint-disable-next-line @typescript-eslint/no-require-imports
-                const c = await require("../../lib-clientes.js").clienteDe(prisma, ev.deviceId, (ev as any).nvrId || null);
+                const L = require("../../lib-clientes.js");
+                const c = await L.clienteDe(prisma, ev.deviceId, (ev as any).nvrId || null);
                 delCliente = limpiarAvisos(c?.avisos).map((x) => (x.endsWith("@g.us") ? x : `${x}@c.us`));
+                // De quién es y dónde queda, para el texto del aviso y su botonera (3/12).
+                donde = (await L.ubicacion(prisma, { deviceId: ev.deviceId, nvrId: (ev as any).nvrId || null })).texto || "";
             } catch { /* sin cliente: sólo los generales */ }
         }
 
@@ -212,7 +218,7 @@ export async function notificarEvento(ev: EventoNotificable): Promise<number> {
                 const plantilla = plantillas.find((t) => t.channel === canal) || plantillas.find((t) => t.channel === "all");
                 // La hora del texto es la del evento, no la de encolado: con el clip la alerta sale unos segundos después.
                 // Si se esperó a omni-vision, el aviso lo dice: quien lo recibe sabe que no es una sombra.
-                const texto = armarTexto(plantilla?.body || null, ev, instante, canal) + (veredicto && VEREDICTOS[veredicto as Veredicto] ? `\nVerificado por omni-vision: ${VEREDICTOS[veredicto as Veredicto].rotulo.toLowerCase()}` : "");
+                const texto = armarTexto(plantilla?.body || null, { ...ev, donde } as any, instante, canal) + (veredicto && VEREDICTOS[veredicto as Veredicto] ? `\nVerificado por omni-vision: ${VEREDICTOS[veredicto as Veredicto].rotulo.toLowerCase()}` : "");
 
                 // Un despacho por destinatario de ese canal; si no hay ninguno,
                 // uno solo y que el worker use el destino por defecto.
@@ -243,6 +249,7 @@ export async function notificarEvento(ev: EventoNotificable): Promise<number> {
                             snapshotPath: ev.snapshotPath || null,
                             instante: instante.toISOString(),
                             text: texto,
+                            donde: donde || null,
                             ...(destino ? { to: destino, chatId: destino } : {}),
                             ...(ev.extra || {}),
                             ...(veredicto ? { verificacion: veredicto } : {}),
@@ -291,7 +298,7 @@ export async function notificarEvento(ev: EventoNotificable): Promise<number> {
                 // El freno (src/lib/freno-avisos.ts): cámara ruidosa o tope general → va al resumen.
                 const canalesR = String(regla.channels || "").split(",").map((c) => c.trim().toLowerCase()).filter(Boolean);
                 const destinos = canalesR.flatMap((canal): { canal: string; destino: string | null }[] => { const suyos = destinatarios.filter((d) => d.enabled !== false && d.channel === canal && d.address); return suyos.length ? suyos.map((d) => ({ canal, destino: d.address })) : [{ canal, destino: null }]; });
-                if (!(await pasaElFreno({ reglaId: regla.id, reglaNombre: regla.name, camara: ev.deviceId || ev.deviceName || "?", nombre: ev.deviceName || "Cámara", destinos, ahora }))) continue;
+                if (!(await pasaElFreno({ reglaId: regla.id, reglaNombre: regla.name, camara: ev.deviceId || ev.deviceName || "?", nombre: `${donde ? donde.split(" · ")[0] + " · " : ""}${ev.deviceName || "Cámara"}`, destinos, ahora }))) continue;
             } else
             // Antirrebote: no repetir la misma regla dentro de su enfriamiento.
             if (regla.cooldownSec > 0 && regla.lastFiredAt) {

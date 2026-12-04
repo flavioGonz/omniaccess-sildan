@@ -71,7 +71,21 @@ function leyenda(d: Det, n: Map<string, { name: string; tipo: string }>): string
  */
 const CORTE_S = 90;
 const HORAS_ATRAS = 72;
-type Episodio = { clave: string; dets: Det[]; desde: Date; hasta: Date; camara: string; deviceId: string | null; sinAtender: number };
+/** `donde`: «Cliente · Área» del equipo; `cliente`: sólo el nombre del cliente (para los renglones). */
+type Episodio = { clave: string; dets: Det[]; desde: Date; hasta: Date; camara: string; deviceId: string | null; sinAtender: number; donde?: string; cliente?: string | null };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const CL = require("../../lib-clientes.js") as { ubicacion: (p: any, o: { deviceId?: string | null; nvrId?: string | null; nvrNombre?: string | null }) => Promise<{ cliente: { id: string; nombre: string } | null; area: string | null; texto: string }> };
+/** A cada episodio, de qué cliente y área es (una consulta por equipo distinto). */
+async function ubicar(eps: Episodio[]) {
+    const hechas = new Map<string, Promise<{ cliente: { nombre: string } | null; texto: string }>>();
+    await Promise.all(eps.map(async (e) => {
+        const j = detalle(e.dets[0]);
+        const k = `${e.deviceId || ""}|${j.nvrId || j.nvr || ""}`;
+        if (!hechas.has(k)) hechas.set(k, CL.ubicacion(prisma, { deviceId: e.deviceId, nvrId: j.nvrId || null, nvrNombre: j.nvr || null }).catch(() => ({ cliente: null, area: null, texto: "" })));
+        const u = await hechas.get(k)!;
+        e.donde = u.texto; e.cliente = u.cliente?.nombre || null;
+    }));
+}
 
 async function episodios(donde: any = {}): Promise<{ eps: Episodio[]; n: Map<string, { name: string; tipo: string }> }> {
     // Lo que pasó con el sitio desarmado no es un evento a atender: se deja afuera salvo que se pida.
@@ -87,19 +101,22 @@ async function episodios(donde: any = {}): Promise<{ eps: Episodio[]; n: Map<str
         const nuevo: Episodio = { clave: d.id, dets: [d], desde: d.timestamp, hasta: d.timestamp, camara, deviceId: d.deviceId, sinAtender: d.acknowledged ? 0 : 1 };
         abierto.set(k, nuevo); eps.push(nuevo);
     }
+    await ubicar(eps);
     return { eps, n };
 }
 const tiposDe = (e: Episodio) => [...new Set(e.dets.map((d) => d.type))];
 const clasesDe = (e: Episodio) => [...new Set(e.dets.map((d) => (d.label || "").trim()).filter(Boolean))].slice(0, 3);
 const duracion = (e: Episodio) => Math.round((e.hasta.getTime() - e.desde.getTime()) / 1000);
+/** Un evento de la lista, en dos renglones: cuándo y qué; y de quién y dónde. */
 function renglon(e: Episodio, i: number): string {
     const hoy = dia(new Date()); const t = tiposDe(e);
-    const cuanto = e.dets.length > 1 ? ` · ×${e.dets.length}${duracion(e) >= 5 ? ` en ${duracion(e) < 90 ? duracion(e) + " s" : Math.round(duracion(e) / 60) + " min"}` : ""}` : "";
-    return `*${i + 1}.* ${dia(e.desde) === hoy ? "" : dia(e.desde) + " "}${hora(e.desde)} · ${ICONO[t[0]] || "📹"} ${t.map((x) => NOMBRE[x] || "Evento").join(" + ")} · ${e.camara}${clasesDe(e).length ? ` · ${clasesDe(e).join(", ")}` : ""}${cuanto}${e.sinAtender ? " ⏳" : ""}`;
+    const cuanto = e.dets.length > 1 ? ` ×${e.dets.length}${duracion(e) >= 5 ? ` en ${duracion(e) < 90 ? duracion(e) + " s" : Math.round(duracion(e) / 60) + " min"}` : ""}` : "";
+    const quien = clasesDe(e).length ? ` · ${clasesDe(e).join(", ")}` : "";
+    return `*${i + 1}.* ${dia(e.desde) === hoy ? "" : dia(e.desde) + " "}${hora(e.desde).slice(0, 5)} · ${ICONO[t[0]] || "📹"} ${t.map((x) => NOMBRE[x] || "Evento").join(" + ")}${cuanto}${e.sinAtender ? " ⏳" : " ✅"}\n      ${e.cliente ? `🏢 ${e.cliente} · ` : ""}📍 ${e.camara}${quien}`;
 }
 function leyendaEp(e: Episodio): string {
     const t = tiposDe(e); const reglas = [...new Set(e.dets.map((d) => detalle(d).regla).filter(Boolean))].slice(0, 3);
-    return [`${ICONO[t[0]] || "📹"} *${t.map((x) => NOMBRE[x] || "Evento").join(" + ")}*`, `📍 ${e.camara}`,
+    return [`${ICONO[t[0]] || "📹"} *${t.map((x) => NOMBRE[x] || "Evento").join(" + ")}*`, e.donde ? `🏢 *${e.donde}*` : "", `📍 ${e.camara}`,
         `🕒 ${dia(e.desde)} ${hora(e.desde)}${duracion(e) >= 5 ? ` → ${hora(e.hasta)}` : ""}`,
         e.dets.length > 1 ? `🔁 ${e.dets.length} detecciones` : "", reglas.length ? `📐 ${reglas.join(", ")}` : "", clasesDe(e).length ? `🔎 ${clasesDe(e).join(", ")}` : "",
         e.sinAtender ? "⏳ Sin atender" : "✅ Atendido"].filter(Boolean).join("\n");
@@ -182,12 +199,12 @@ async function menu(chat: string, grupo: boolean) {
 async function selector(chat: string, eps: Episodio[]) {
     if (eps.length < 2) { if (eps[0]) await botonera(chat, eps[0], true); return; }
     const hoy = dia(new Date());
-    const ops = eps.slice(0, 10).map((e, i) => `${i + 1} · ${dia(e.desde) === hoy ? "" : dia(e.desde) + " "}${hora(e.desde).slice(0, 5)} · ${e.camara}`.slice(0, 60));
+    const ops = eps.slice(0, 10).map((e, i) => `${i + 1} · ${dia(e.desde) === hoy ? "" : dia(e.desde) + " "}${hora(e.desde).slice(0, 5)} · ${e.cliente ? e.cliente + " · " : ""}${e.camara}`.slice(0, 80));
     await WA.enviarEncuesta(prisma, chat, "👆 ¿Cuál querés ver?", ops, { tipo: "lista", dets: eps.slice(0, 10).map((e) => e.clave) });
 }
 /** La botonera de un evento. */
 async function botonera(chat: string, e: Episodio, conFoto: boolean) {
-    await WA.accionesDeEvento(prisma, chat, { det: e.clave, camId: e.deviceId, camara: e.camara, hora: hora(e.desde).slice(0, 5), conFoto });
+    await WA.accionesDeEvento(prisma, chat, { det: e.clave, camId: e.deviceId, camara: e.camara, hora: hora(e.desde).slice(0, 5), conFoto, donde: e.donde || "" } as any);
 }
 
 /** Lo último listado en cada chat, para ponerle el selector debajo. */
@@ -346,7 +363,7 @@ async function cerrar(chat: string, eps: Episodio[], resultado: "real" | "falsa"
         const cuales = e.sinAtender ? e.dets.filter((d) => !d.acknowledged) : e.dets;
         let n = 0;
         for (const d of cuales) if (await gestionarAlarma(`d:${d.id}`, { atender: true, resultado, nota: n === 0 ? nota : null }, por).catch(() => false)) n++;
-        if (n) hechos.push(`${e.camara} · ${hora(e.desde)}${n > 1 ? ` (${n} detecciones)` : ""}`);
+        if (n) hechos.push(`${e.cliente ? e.cliente + " · " : ""}${e.camara} · ${hora(e.desde)}${n > 1 ? ` (${n} detecciones)` : ""}`);
     }
     if (!hechos.length) { await sendWahaText(chat, "No pude cerrar ese evento (una alarma de central se trata desde su ficha)."); return "cierre: no se pudo"; }
     const que = resultado === "falsa" ? "❎ *Falsa alarma*" : resultado === "real" ? "🚨 *Confirmada real*" : "✅ *Atendido*";
@@ -356,7 +373,7 @@ async function cerrar(chat: string, eps: Episodio[], resultado: "real" | "falsa"
 /** Hace sonar el mensaje de siempre por el altavoz que cubre la cámara del episodio. */
 async function sonar(chat: string, e: Episodio, q: Quien): Promise<string> {
     const r = await disuadir({ camaraId: e.deviceId, clave: `d:${e.dets[e.dets.length - 1].id}`, por: q.rotulo });
-    await sendWahaText(chat, r.ok ? `📢 *Sonó «${r.mensaje}»* en ${r.sonaron.join(", ")}\n📍 ${e.camara} · ${hora(e.desde)}\n👤 ${q.rotulo.replace("WhatsApp · ", "")}` : `📢 No sonó: ${r.error || "sin motivo"}.`);
+    await sendWahaText(chat, r.ok ? `📢 *Sonó «${r.mensaje}»* en ${r.sonaron.join(", ")}${e.donde ? `\n🏢 ${e.donde}` : ""}\n📍 ${e.camara} · ${hora(e.desde)}\n👤 ${q.rotulo.replace("WhatsApp · ", "")}` : `📢 No sonó: ${r.error || "sin motivo"}.`);
     return r.ok ? "disuadió" : "disuadir: no sonó";
 }
 /** El episodio que contiene esa detección (también si pasó con el sitio desarmado). */
@@ -454,11 +471,11 @@ export async function atenderIntrusion(chat: string, texto: string, ctx: Context
     if (/^(hoy|resumen|estado|reporte)\b/.test(t)) {
         const { eps } = await episodios({ timestamp: { gte: inicioDeHoy() } });
         if (!eps.length) { await sendWahaText(chat, "📊 *Hoy*\n\nSin eventos de intrusión en lo que va del día."); return "hoy"; }
-        const porCam = new Map<string, number>(); const porTipo = new Map<string, number>(); let dets = 0, sin = 0;
-        for (const e of eps) { porCam.set(e.camara, (porCam.get(e.camara) || 0) + 1); for (const x of tiposDe(e)) porTipo.set(x, (porTipo.get(x) || 0) + 1); dets += e.dets.length; if (e.sinAtender) sin++; }
+        const porCam = new Map<string, number>(); const porTipo = new Map<string, number>(); const porCli = new Map<string, number>(); let dets = 0, sin = 0;
+        for (const e of eps) { porCam.set(e.camara, (porCam.get(e.camara) || 0) + 1); porCli.set(e.cliente || "Sin cliente", (porCli.get(e.cliente || "Sin cliente") || 0) + 1); for (const x of tiposDe(e)) porTipo.set(x, (porTipo.get(x) || 0) + 1); dets += e.dets.length; if (e.sinAtender) sin++; }
         const orden = (m: Map<string, number>) => [...m.entries()].sort((a, b) => b[1] - a[1]);
         await sendWahaText(chat, [`📊 *Hoy · ${eps.length} evento${eps.length === 1 ? "" : "s"}* (${dets} detecciones)`, `⏳ Sin atender: ${sin}`, `🕒 Último: ${hora(eps[0].hasta)} · ${eps[0].camara}`, "",
-            "*Por tipo*", ...orden(porTipo).map(([k, v]) => `${ICONO[k] || "📹"} ${NOMBRE[k] || k}: ${v}`), "", "*Por cámara*", ...orden(porCam).slice(0, 12).map(([k, v]) => `• ${k}: ${v}`)].join("\n"));
+            ...(porCli.size > 1 || !porCli.has("Sin cliente") ? ["*Por cliente*", ...orden(porCli).map(([k, v]) => `🏢 ${k}: ${v}`), ""] : []), "*Por tipo*", ...orden(porTipo).map(([k, v]) => `${ICONO[k] || "📹"} ${NOMBRE[k] || k}: ${v}`), "", "*Por cámara*", ...orden(porCam).slice(0, 12).map(([k, v]) => `• ${k}: ${v}`)].join("\n"));
         return "hoy";
     }
     /*

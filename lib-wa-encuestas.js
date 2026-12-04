@@ -117,10 +117,9 @@ async function tieneAltavoz(prisma, camId) {
  * La botonera de un evento. `det`: el id de cualquier detección del evento (el voto busca el
  * episodio que la contiene). `conFoto`: ofrecer «Ver foto» (en el aviso ya va la foto: no).
  */
-async function accionesDeEvento(prisma, chat, { det, camId, camara, hora, conFoto = true, cita }) {
+async function accionesDeEvento(prisma, chat, { det, camId, camara, hora, conFoto = true, cita, donde = "" }) {
     const ops = [...(conFoto ? [OPC.foto] : []), OPC.clip, ...((await tieneAltavoz(prisma, camId)) ? [OPC.disuadir] : []), OPC.atendido, OPC.falsa, OPC.real];
-    return enviarEncuesta(prisma, chat, `⚡ ${camara || "Evento"}${hora ? ` · ${hora}` : ""}
-Tocá lo que hacemos:`, ops, { tipo: "evento", det, camId: camId || null }, { cita });
+    return enviarEncuesta(prisma, chat, `⚡ ${camara || "Evento"}${hora ? ` · ${hora}` : ""}${donde ? `\n🏢 ${donde}` : ""}\nTocá lo que hacemos:`, ops, { tipo: "evento", det, camId: camId || null }, { cita });
 }
 
 module.exports = { enviarEncuesta, encuestaDe, tomar, reaccionar, idPelado, OPC, tieneAltavoz, accionesDeEvento };

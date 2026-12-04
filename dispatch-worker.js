@@ -263,7 +263,7 @@ async function botoneraDelAviso(chatId, deviceId, p) {
     if (ultimaBotonera.size > 500) for (const [x, t] of ultimaBotonera) if (Date.now() - t > 600_000) ultimaBotonera.delete(x);
     const inst = new Date(Date.parse(p.instante || "") || Date.now());
     const hora = inst.toLocaleTimeString("es-UY", { timeZone: "America/Montevideo", hour: "2-digit", minute: "2-digit", hour12: false });
-    const r = await require("./lib-wa-encuestas").accionesDeEvento(prisma, chatId, { det: p.detectionId, camId: deviceId || null, camara: p.deviceName || "Evento", hora, conFoto: false });
+    const r = await require("./lib-wa-encuestas").accionesDeEvento(prisma, chatId, { det: p.detectionId, camId: deviceId || null, camara: p.deviceName || "Evento", hora, conFoto: false, donde: p.donde || "" });
     if (!r.ok) console.log("[wa-botones] no salió la botonera: " + r.error);
 }
 function wahaPost(baseUrl, apiKey, ruta, cuerpo, timeout) {

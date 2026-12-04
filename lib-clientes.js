@@ -7,7 +7,7 @@
  */
 const CLAVE = "INTRUSION_CLIENTES", CLAVE_AREAS = "DEVICE_AREAS";
 const ID = /^cl_[\w-]{4,40}$/;
-let cache = { t: 0, clientes: [], padre: {}, equipoArea: {} };
+let cache = { t: 0, clientes: [], padre: {}, nombreArea: {}, equipoArea: {} };
 
 async function cargar(prisma, fresco = false) {
     if (!fresco && Date.now() - cache.t < 30_000) return cache;
@@ -15,8 +15,9 @@ async function cargar(prisma, fresco = false) {
         const filas = await prisma.setting.findMany({ where: { key: { in: [CLAVE, CLAVE_AREAS] } } });
         const de = (k) => { try { return JSON.parse((filas.find((f) => f.key === k) || {}).value || "{}"); } catch { return {}; } };
         const c = de(CLAVE), a = de(CLAVE_AREAS);
-        const padre = {}; for (const x of Array.isArray(a.areas) ? a.areas : []) if (x && x.id) padre[x.id] = x.padre || null;
-        cache = { t: Date.now(), clientes: (Array.isArray(c.clientes) ? c.clientes : []).filter((x) => x && ID.test(String(x.id))), padre, equipoArea: a.equipos && typeof a.equipos === "object" ? a.equipos : {} };
+        const padre = {}, nombreArea = {};
+        for (const x of Array.isArray(a.areas) ? a.areas : []) if (x && x.id) { padre[x.id] = x.padre || null; nombreArea[x.id] = String(x.nombre || "").trim(); }
+        cache = { t: Date.now(), nombreArea, clientes: (Array.isArray(c.clientes) ? c.clientes : []).filter((x) => x && ID.test(String(x.id))), padre, equipoArea: a.equipos && typeof a.equipos === "object" ? a.equipos : {} };
     } catch { cache = { ...cache, t: Date.now() }; }
     return cache;
 }
@@ -37,4 +38,24 @@ async function clienteDe(prisma, ...equipos) {
 /** Los equipos (ids) que un cliente tiene por sus grabadores: para saber de quién es una detección guardada. */
 async function clientes(prisma, fresco = false) { return (await cargar(prisma, fresco)).clientes; }
 
-module.exports = { ID, clienteDe, clientes };
+/**
+ * Dónde queda un equipo, para decirlo en los avisos y en el bot (3/12, Mauricio: «que se sepa claro
+ * de dónde pertenece»): el cliente cargado y su área (con el área de arriba: «Depósito › Fondo»).
+ * `nvrNombre`: para las detecciones viejas, que guardan el grabador por nombre.
+ * → { cliente: { id, nombre } | null, area: string | null, texto: "Cliente · Área" | "" }
+ */
+async function ubicacion(prisma, { deviceId = null, nvrId = null, nvrNombre = null } = {}) {
+    let nvr = nvrId;
+    if (!nvr && nvrNombre) { const d = await prisma.device.findFirst({ where: { name: String(nvrNombre), deviceType: "NVR" }, select: { id: true } }).catch(() => null); nvr = d ? d.id : null; }
+    const { padre, nombreArea, equipoArea } = await cargar(prisma);
+    const c = await clienteDe(prisma, deviceId, nvr);
+    let area = null;
+    for (const id of [deviceId, nvr]) {
+        const a = id && equipoArea[id];
+        if (a && nombreArea[a]) { const arriba = padre[a] && nombreArea[padre[a]]; area = arriba ? `${arriba} › ${nombreArea[a]}` : nombreArea[a]; break; }
+    }
+    const cliente = c ? { id: c.id, nombre: String(c.nombre || "Cliente") } : null;
+    return { cliente, area, texto: [cliente && cliente.nombre, area].filter(Boolean).join(" · ") };
+}
+
+module.exports = { ID, clienteDe, clientes, ubicacion };

@@ -197,7 +197,7 @@ async function onEvent(nvr, code, gtype, idx, data) {
     const deviceId = camId || nvr.id;
     if (await deps.estaApagado(deviceId).catch(() => false)) return;
     const clase = claseDe(data);
-    const detalles = { origen: "dahua", nvr: nvr.name, canal: ch, regla: (data && data.Name) || null, accion: (data && data.Action) || null, sentido: (data && data.Direction) || null };
+    const detalles = { origen: "dahua", nvr: nvr.name, nvrId: nvr.id, canal: ch, regla: (data && data.Name) || null, accion: (data && data.Action) || null, sentido: (data && data.Direction) || null };
     // Lo que la analítica vio, para dibujarlo sobre la foto: zona o línea de la regla y el recuadro
     // del objeto. El equipo da las coordenadas de 0 a 8191; se guardan de 0 a 1.
     try {
