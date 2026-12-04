@@ -170,7 +170,11 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
                         alSeleccionar={m.setSeleccion} alCambiar={m.alCambiar} alCrear={m.alCrear} alCancelar={() => m.setHerramienta(null)} alBorrar={m.alBorrar} /></div>}
                 </Escenario>
             </div>
-            {activo === "imagen" && !quieto && <ControlesLente deviceId={device.id} className="z-20" />}
+            {/* Zoom y foco del lente: en todos los módulos que muestran la cámara (4/12, Nico: «debo poder
+                manejar el zoom, enfoque» desde Lectura LPR). Va a la IZQUIERDA: a la derecha, donde estaba,
+                quedaba debajo del panel y sólo se veía con el panel plegado. El control se oculta solo si
+                la cámara no tiene lente motorizado. Visual Track es un mapa, no la escena: ahí no va. */}
+            {activo && activo !== "seguimiento" && !quieto && <ControlesLente deviceId={device.id} className="left-4 right-auto z-20" />}
 
             {/* ── La barra, flotando ── */}
             <header className="pointer-events-none absolute inset-x-3 top-3 z-30 flex items-start gap-2">

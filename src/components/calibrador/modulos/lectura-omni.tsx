@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import type { Forma, Pt } from "@/components/calibrador/Lienzo";
 import { ComoFunciona } from "@/components/calibrador/ComoFunciona";
 import { CapaEnVivo, ListaEnVivo, PilaCapturas, useLecturasVivas, type LecturaViva } from "@/components/calibrador/EnVivo";
+import { PuntosLectura, type PuntoLectura } from "@/components/calibrador/PuntosLectura";
 import { BotonPanel, Deslizador, Pildoras, Seccion, TarjetaElemento, Vacio, type HerramientaDock, type Modulo } from "@/components/calibrador/piezas";
 
 /**
@@ -47,6 +48,7 @@ type Estado = { escena: number; confianza: number; fps: number; roi: Roi; linea:
 type Prueba = { lecturas: number; conMovimiento: number; fuera: number; contramano: number; elementos: { id: string; tipo: "carril" | "linea" | "zona"; nombre: string; n: number; movidas: number }[] };
 
 export const COLOR_LECTURA = { entra: "#34d399", sale: "#fb923c", ambos: "#38bdf8", zona: "#facc15", linea: "#f472b6", recorte: "#60a5fa", disparo: "#e2e8f0" } as const;
+
 const ROI_TODO: Roi = { x: 0, y: 0, w: 1, h: 1 };
 const GEO_VACIA: Geo = { v: 1, activa: true, rebote: 30, carriles: [], zonas: [], lineas: [] };
 const esTodo = (r: Roi) => r.x < 0.01 && r.y < 0.01 && r.w > 0.99 && r.h > 0.99;
@@ -72,7 +74,7 @@ export function useLecturaOmni(deviceId: string, activo: boolean, equipo?: { dir
     const [modo, setModo] = useState<ModoDisparo>("escena");
     const [regla, setRegla] = useState<{ soportaLinea?: boolean; soportaZona?: boolean; enVision?: boolean; lineaActiva?: boolean; lineaCamara?: LineaDisparo | null } | null>(null);
     const [lineaCamaraOriginal, setLineaCamaraOriginal] = useState<string | null>(null);
-    const [puntos, setPuntos] = useState<{ x: number; y: number; quieto: boolean }[]>([]);
+    const [puntos, setPuntos] = useState<PuntoLectura[]>([]);
     const [verPuntos, setVerPuntos] = useState(true);
     const [seleccion, setSeleccion] = useState<string | null>(null);
     const [herramienta, setHerramienta] = useState<string | null>(null);
@@ -247,7 +249,7 @@ export function useLecturaOmni(deviceId: string, activo: boolean, equipo?: { dir
     // «Dónde leer» es la misma sección para los dos lectores: lo dibujado y el elemento elegido.
     const seccionDonde = !estado || !g ? null : (
         <Seccion titulo={anpr ? "Lo dibujado" : "Dónde leer"} icono={Layers} ayuda="Lo dibujado sobre la imagen. Tocá un elemento para ajustarlo; las herramientas están abajo de la escena."
-            accion={<button type="button" onClick={() => setVerPuntos((v) => !v)} title="Dónde se leyeron chapas en las últimas 48 h" className="inline-flex h-6 items-center gap-1 rounded-full bg-foreground/[0.06] px-2 text-[10.5px] font-semibold text-foreground/70 hover:bg-foreground/[0.12]">{verPuntos ? <EyeOff size={11} /> : <Eye size={11} />} lecturas {puntos.length}</button>}>
+            accion={<button type="button" onClick={() => setVerPuntos((v) => !v)} title="Dónde se leyeron chapas en las últimas 48 h. El color dice qué tan buena fue la lectura (confianza y tamaño de la chapa) y el tamaño del punto, qué tan grande entró la chapa. Pasá el mouse por un punto para ver la lectura." className="inline-flex h-6 items-center gap-1 rounded-full bg-foreground/[0.06] px-2 text-[10.5px] font-semibold text-foreground/70 hover:bg-foreground/[0.12]">{verPuntos ? <EyeOff size={11} /> : <Eye size={11} />} lecturas {puntos.length}</button>}>
             <label className="flex cursor-pointer items-center gap-2.5 rounded-[10px] bg-foreground/[0.04] px-3 py-2.5">
                 <input type="checkbox" checked={g.activa} onChange={(e) => cambiarGeo((gg) => { gg.activa = e.target.checked; })} className="h-4 w-4 accent-emerald-500" />
                 <span className="min-w-0">
@@ -262,7 +264,7 @@ export function useLecturaOmni(deviceId: string, activo: boolean, equipo?: { dir
                 </p>
             )}
             {g.carriles.length + g.zonas.length + g.lineas.length === 0 && esTodo(estado.roi) && !estado.linea
-                ? <Vacio>Todavía no hay nada dibujado{anpr ? "" : ": OmniVision lee todo el cuadro"}. Elegí <b className="text-foreground/80">Carril</b>, <b className="text-foreground/80">Zona</b> o <b className="text-foreground/80">Línea</b> abajo y tocá sobre la imagen. Los puntos blancos son donde se leyeron chapas: dibujá encima.</Vacio>
+                ? <Vacio>Todavía no hay nada dibujado{anpr ? "" : ": OmniVision lee todo el cuadro"}. Elegí <b className="text-foreground/80">Carril</b>, <b className="text-foreground/80">Zona</b> o <b className="text-foreground/80">Línea</b> abajo y tocá sobre la imagen. Los puntos son donde se leyeron chapas: dibujá encima.</Vacio>
                 : (
                     <div className="space-y-0.5">
                         {g.carriles.map((c) => <TarjetaElemento key={c.id} color={COLOR_LECTURA[c.sentido]} nombre={c.nombre} detalle={`Carril · ${c.sentido === "entra" ? "entra" : c.sentido === "sale" ? "sale" : "dos manos"}`} elegido={seleccion === c.id} apagado={!g.activa} alElegir={() => setSeleccion(c.id)} />)}
@@ -328,7 +330,7 @@ export function useLecturaOmni(deviceId: string, activo: boolean, equipo?: { dir
             </p>
         </Seccion>
 
-        <Seccion titulo="En vivo" icono={Eye} ayuda="Las lecturas de la cámara, apenas avisa: la caja marca dónde estaba la matrícula y dice qué carril la tomó. Si la cámara avisa más de una vez del mismo vehículo, la caja recorre el camino.">
+        <Seccion titulo="En vivo" icono={Eye} ayuda="Las lecturas de la cámara, apenas avisa, con el carril que las tomó. Dónde cayó cada una queda marcado con un punto sobre la imagen.">
             <ListaEnVivo lecturas={vivo.lecturas.filter((l) => !l.historica)} conectado={vivo.conectado} activo={verVivo} cambiar={setVerVivo}
                 espera="Esperando que pase un auto. Aparece apenas la cámara avisa una lectura." />
         </Seccion>
@@ -356,7 +358,7 @@ export function useLecturaOmni(deviceId: string, activo: boolean, equipo?: { dir
     </>);
 
     const panel = !estado || !g ? <div className="flex items-center gap-2 p-5 text-[12.5px] text-foreground/60"><Loader2 size={14} className="animate-spin" /> Leyendo la calibración…</div> : anpr ? panelAnpr : (<>
-        <Seccion titulo="En vivo" icono={Eye} ayuda="Las lecturas que hace OmniVision con esta cámara, apenas pasan: la caja sigue a la chapa y dice qué carril la tomó, o por qué no.">
+        <Seccion titulo="En vivo" icono={Eye} ayuda="Las lecturas que hace OmniVision con esta cámara, apenas pasan, con el carril que las tomó o por qué no. Dónde cayó cada una queda marcado con un punto sobre la imagen.">
             <ListaEnVivo lecturas={vivo.lecturas.filter((l) => !l.historica)} conectado={vivo.conectado} activo={verVivo} cambiar={setVerVivo} />
         </Seccion>
 
@@ -423,12 +425,13 @@ export function useLecturaOmni(deviceId: string, activo: boolean, equipo?: { dir
         )}
     </>);
 
-    const capaPuntos = verPuntos && puntos.length > 0 ? (
-        <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 1000 1000" preserveAspectRatio="none">
-            {puntos.map((p, i) => <ellipse key={i} cx={p.x * 1000} cy={p.y * 1000} rx={3.2} ry={5.4} fill={p.quieto ? "rgba(255,255,255,0.25)" : "rgba(255,255,255,0.75)"} stroke="rgba(0,0,0,0.5)" strokeWidth={0.8} vectorEffect="non-scaling-stroke" />)}
-        </svg>
-    ) : null;
-    const capa = <>{capaPuntos}{verVivo && <CapaEnVivo vivas={vivo.vivas} ahora={vivo.ahora} resaltada={resaltada} />}</>;
+    // Los disparos de las últimas 48 h, con su grado y su etiqueta al pasar el mouse (PuntosLectura).
+    // Mientras se dibuja (hay una herramienta tomada) no contestan al mouse, para no estorbar.
+    const capaPuntos = verPuntos && puntos.length > 0 ? <PuntosLectura puntos={puntos} sinMouse={!!herramienta} /> : null;
+    // La capa en vivo que se movía por el recorrido se retiró del módulo Lectura (4/12, Nico): sobre los
+    // puntos confundía. La lectura en vivo sigue en la lista del panel y en la pila de capturas; al pasar
+    // el mouse por una captura de la pila, se marca quieta sobre la escena (sin animación).
+    const capa = <>{capaPuntos}{resaltada && <CapaEnVivo vivas={[]} ahora={vivo.ahora} resaltada={resaltada} />}</>;
     const lateral = verVivo ? <PilaCapturas lecturas={vivo.lecturas} ahora={vivo.ahora} alResaltar={setResaltada} /> : undefined;
 
     return {

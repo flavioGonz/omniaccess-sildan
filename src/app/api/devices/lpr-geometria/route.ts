@@ -24,6 +24,8 @@ import { prisma } from "@/lib/prisma";
 const geo = require("../../../../../lib-geometria-lpr.js");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const anpr = require("../../../../../lib-geometria-anpr.js");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { sinLectura } = require("../../../../../lib-decision-lpr.js");
 
 export const dynamic = "force-dynamic";
 const SIN_CACHE = { "Cache-Control": "no-store" };
@@ -33,25 +35,40 @@ const json = <T,>(s: string | null | undefined): T | null => { try { return s ? 
 
 type Caja = { x: number; y: number; w: number; h: number; s?: number | null };
 /**
+ * Un punto de lectura para el calibrador: dónde cayó la chapa y, para poder mirar qué tan bien se
+ * leyó (4/12, pedido de Nico), qué chapa, con qué confianza (0–100), en cuántos cuadros de la ráfaga
+ * y de qué ancho entró la matrícula (fracción del cuadro: una chapa grande se lee mejor que una
+ * chiquita). Lo que no se sabe queda en null.
+ */
+type Punto = { x: number; y: number; quieto: boolean; plate: string | null; conf: number | null; reads: number | null; w: number };
+const pct = (n: number) => +n.toFixed(4);
+
+/**
  * Las lecturas de la lectora de una cámara en las últimas 48 h, con dónde estaba la matrícula: los
  * recuadros guardados en el porqué (con los de los avisos repetidos) o, en los eventos anteriores a
  * eso, el «PlateRect: x/y/w/h» que ya quedaba en `details`.
  */
-async function lecturasDeLectora(deviceId: string): Promise<{ cajas: Caja[]; quieto: boolean }[]> {
+async function lecturasDeLectora(deviceId: string): Promise<{ cajas: Caja[]; quieto: boolean; plate: string | null; conf: number | null; reads: number | null }[]> {
     const filas = await prisma.accessEvent.findMany({
         where: { deviceId, accessType: "PLATE", timestamp: { gte: new Date(Date.now() - VENTANA_MS) }, details: { contains: "PlateRect:" } },
-        select: { details: true, porque: true }, orderBy: { timestamp: "desc" }, take: MAX_PUNTOS,
+        select: { details: true, porque: true, plateDetected: true }, orderBy: { timestamp: "desc" }, take: MAX_PUNTOS,
     });
-    const salida: { cajas: Caja[]; quieto: boolean }[] = [];
+    const salida: { cajas: Caja[]; quieto: boolean; plate: string | null; conf: number | null; reads: number | null }[] = [];
     for (const f of filas) {
-        const g = (f.porque as { geometria?: { cajas?: Caja[] } } | null)?.geometria;
-        let cajas: Caja[] = anpr.cajasDe(g);
+        const p = f.porque as { geometria?: { cajas?: Caja[] }; lectura?: { confianza?: number; lecturas?: number } } | null;
+        let cajas: Caja[] = anpr.cajasDe(p?.geometria);
         if (!cajas.length) {
             const m = String(f.details || "").match(/PlateRect:\s*(\d+)\/(\d+)\/(\d+)\/(\d+)/);
             const c = m ? anpr.cajaDeCamara({ x: +m[1], y: +m[2], w: +m[3], h: +m[4] }) : null;
             if (c) cajas = [c];
         }
-        if (cajas.length) salida.push({ cajas, quieto: /Quieto:/.test(String(f.details || "")) });
+        if (cajas.length) salida.push({
+            cajas, quieto: /Quieto:/.test(String(f.details || "")),
+            // Lo que escribe una lectora cuando no leyó («NO_LEIDA», «unknown») no es una matrícula.
+            plate: sinLectura(f.plateDetected) ? null : f.plateDetected,
+            conf: typeof p?.lectura?.confianza === "number" ? Math.round(p.lectura.confianza) : null,
+            reads: typeof p?.lectura?.lecturas === "number" ? p.lectura.lecturas : null,
+        });
     }
     return salida;
 }
@@ -67,19 +84,20 @@ export async function GET(req: NextRequest) {
             ok: true, lectora: true,
             geometria: geo.normalizar(json(d.lprGeometria)) || { v: 1, activa: true, rebote: geo.REBOTE_DEF, carriles: [], zonas: [], lineas: [] },
             guardada: !!d.lprGeometria, roi: null, linea: null,
-            puntos: lecturas.map((l) => ({ x: +(l.cajas[0].x + l.cajas[0].w / 2).toFixed(4), y: +(l.cajas[0].y + l.cajas[0].h / 2).toFixed(4), quieto: l.quieto })),
+            puntos: lecturas.map((l): Punto => ({ x: pct(l.cajas[0].x + l.cajas[0].w / 2), y: pct(l.cajas[0].y + l.cajas[0].h / 2), quieto: l.quieto, plate: l.plate, conf: l.conf, reads: l.reads, w: pct(l.cajas[0].w) })),
         }, { headers: SIN_CACHE });
     }
     const roi = json<{ x: number; y: number; w: number; h: number }>(d.trackRoi);
     const filas = await prisma.plateSighting.findMany({
         where: { deviceId: id, timestamp: { gte: new Date(Date.now() - VENTANA_MS) }, bbox: { not: null } },
-        select: { bbox: true, estado: true }, orderBy: { timestamp: "desc" }, take: MAX_PUNTOS,
+        select: { bbox: true, estado: true, plate: true, confidence: true, reads: true }, orderBy: { timestamp: "desc" }, take: MAX_PUNTOS,
     });
-    const puntos = filas.map((f) => {
+    const puntos = filas.map((f): Punto | null => {
         const b = json<{ x: number; y: number; w: number; h: number; ar?: number }>(f.bbox);
         if (!b || !Number.isFinite(b.x)) return null;
         const r = geo.aCuadroEntero(b, roi);
-        return { x: +(r.x + r.w / 2).toFixed(4), y: +(r.y + r.h / 2).toFixed(4), quieto: f.estado !== "PASO" };
+        return { x: pct(r.x + r.w / 2), y: pct(r.y + r.h / 2), quieto: f.estado !== "PASO",
+            plate: f.plate || null, conf: typeof f.confidence === "number" ? Math.round(f.confidence * 100) : null, reads: f.reads ?? null, w: pct(r.w) };
     }).filter(Boolean);
     return NextResponse.json({
         ok: true,
@@ -90,6 +108,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- la sesión es el JWT crudo
     const s: any = await getSession();
     if (!s) return NextResponse.json({ ok: false, error: "Hace falta una sesión del panel." }, { status: 401 });
     const { permisosDeSesion } = await import("@/lib/permisos");
