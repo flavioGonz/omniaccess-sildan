@@ -399,8 +399,10 @@ async function avisar(nombre, caido, detalle, minutos) {
         : `✅ OmniAccess · ${nombre} volvió${minutos ? ` (estuvo ${minutos} min abajo)` : ""}`;
     log(caido ? `CAYO ${nombre}: ${detalle}` : `volvio ${nombre} tras ${minutos} min`);
 
+    // El correo sólo si hay servidor de correo (4/12, SST: sin SMTP, cada aviso fallaba 5 veces en la cola).
+    const hayCorreo = !!(await ajuste("SMTP_HOST", process.env.SMTP_HOST || ""));
     const canales = (await ajuste("VIGIA_CANALES", "whatsapp,email"))
-        .split(",").map((c) => c.trim()).filter(Boolean);
+        .split(",").map((c) => c.trim()).filter((c) => c && (c !== "email" || hayCorreo));
     for (const canal of canales) {
         await encolar(canal, texto, `OmniAccess: ${nombre} ${caido ? "caído" : "recuperado"}`)
             .catch((e) => log(`no se pudo encolar el aviso por ${canal}: ${e.message}`));
