@@ -174,7 +174,18 @@ function anotarCorte(src: string, motivo: string) {
  * (Se probó si dos <video> con la misma dirección —la baldosa y la ficha del mismo canal—
  * compartían la descarga y se pisaban al cerrar una: no, cada uno abre la suya.)
  */
-export function Vivo({ src, alResultado, className, alMedir, alAtraso, alSinClave }: { src: string; alResultado?: (ok: boolean) => void; className?: string;
+/**
+ * Cómo le va a un vivo en este navegador, para diagnosticar (4/12, Nico: «algo de la conexión a la
+ * cámara para diagnóstico: delay, ms, bitrate»). Todo sale del propio <video>, sin pedirle nada más
+ * a nadie: cuánto está llegando, cuántos cuadros por segundo muestra, cuánto tiene guardado sin
+ * mostrar (el retraso que agrega este reproductor) y cuántas veces tuvo que reconectar.
+ * `kbps` sólo lo informan Chrome y Edge; en los demás queda en null.
+ */
+export type DiagVivo = { kbps: number | null; fps: number | null; retrasoMs: number | null; ancho: number | null; alto: number | null; perdidos: number | null; reconexiones: number };
+
+export function Vivo({ src, alResultado, className, alMedir, alAtraso, alSinClave, alDiag }: { src: string; alResultado?: (ok: boolean) => void; className?: string;
+    /** Con esto puesto, cada dos segundos cuenta cómo le va (DiagVivo). Sin esto no se calcula nada. */
+    alDiag?: (d: DiagVivo) => void;
     /** La cámara rechaza la clave guardada y el visor dejó de insistir (o dejó de ser así): la baldosa deja de esperar. */
     alSinClave?: (si: boolean) => void;
     /** El tamaño real del video, cuando se sabe: lo usan las siluetas para caer donde van. */
@@ -193,6 +204,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, alSinClav
     const medir = useRef(alMedir); medir.current = alMedir;
     const darAtraso = useRef(alAtraso); darAtraso.current = alAtraso;
     const avisarClave = useRef(alSinClave); avisarClave.current = alSinClave;
+    const diagnosticar = useRef(alDiag); diagnosticar.current = alDiag;
     /** La cámara rechaza la clave guardada: no se insiste. `vuelta` cambia cuando alguien aprieta «Probar de nuevo». */
     const [sinClave, setSinClave] = useState(false);
     const [probando, setProbando] = useState(false);
@@ -319,7 +331,25 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, alSinClav
             mal(); reconectar(motivo);
         };
 
+        let diagAntes: { t: number; bytes: number | null; cuadros: number | null } | null = null;
         const vigia = setInterval(() => {
+            // El diagnóstico, sólo si alguien lo pidió: lo que cambió desde la vuelta anterior.
+            if (diagnosticar.current) {
+                const ahoraD = performance.now();
+                const q = typeof v.getVideoPlaybackQuality === "function" ? v.getVideoPlaybackQuality() : null;
+                const bytes = (v as unknown as { webkitVideoDecodedByteCount?: number }).webkitVideoDecodedByteCount ?? null;
+                let finD = -1; try { const b = v.buffered; if (b.length) finD = b.end(b.length - 1); } catch { }
+                if (diagAntes && ahoraD > diagAntes.t) {
+                    const dt = (ahoraD - diagAntes.t) / 1000;
+                    diagnosticar.current({
+                        kbps: bytes != null && diagAntes.bytes != null && bytes >= diagAntes.bytes ? Math.round(((bytes - diagAntes.bytes) * 8) / dt / 1000) : null,
+                        fps: q && diagAntes.cuadros != null && q.totalVideoFrames >= diagAntes.cuadros ? Math.round((q.totalVideoFrames - diagAntes.cuadros) / dt) : null,
+                        retrasoMs: finD >= 0 && v.readyState >= 2 ? Math.max(0, Math.round((finD - v.currentTime) * 1000)) : null,
+                        ancho: v.videoWidth || null, alto: v.videoHeight || null, perdidos: q ? q.droppedVideoFrames : null, reconexiones: Math.max(0, intento - 1),
+                    });
+                }
+                diagAntes = { t: ahoraD, bytes, cuadros: q ? q.totalVideoFrames : null };
+            }
             // Con la pestaña oculta el navegador frena el video a propósito: eso no es un corte.
             if (document.hidden || reintento || parado) { ultimoAvance = Date.now(); return; }
             const t = v.currentTime;

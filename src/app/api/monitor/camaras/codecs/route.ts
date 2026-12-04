@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
 import { autorizarMonitor, SIN_CACHE } from "@/lib/monitor/servidor";
+import { prisma } from "@/lib/prisma";
 
 /**
  * GET /api/monitor/camaras/codecs → el códec de origen de cada stream de la pared.
@@ -44,8 +45,27 @@ function normCodec(media: string): string | null {
     return mm ? mm[1] : null;
 }
 
+/*
+ * Por dónde llega cada vivo (4/12, Nico: «en las grillas debe indicar por dónde se está viendo el
+ * video en vivo, si es directo a la cámara o vía NVR»). Desde que una cámara que no abre directo pasa
+ * sola a su grabador (go2rtc-sync: vivoPorNvr), eso ya no se deduce de cómo se dio de alta: se mira
+ * con qué RTSP está registrado el stream AHORA en go2rtc y si esa dirección es la de un grabador.
+ */
+const NVRS_VIGENTES_MS = 60_000;
+let nvrs: { t: number; ips: Set<string> } | null = null;
+async function ipsDeGrabadores(): Promise<Set<string>> {
+    if (nvrs && Date.now() - nvrs.t < NVRS_VIGENTES_MS) return nvrs.ips;
+    const filas = await prisma.device.findMany({ where: { deviceType: "NVR" }, select: { ip: true } }).catch(() => []);
+    nvrs = { t: Date.now(), ips: new Set(filas.map((f) => f.ip).filter((x): x is string => !!x)) };
+    return nvrs.ips;
+}
+/** El equipo al que apunta un RTSP, sin el usuario ni la clave que lleva adelante. */
+const equipoDe = (u: string): string | null => (u.match(/^rtsps?:\/\/(?:[^@/]*@)?([^:/?#]+)/i) || [])[1] || null;
+
 async function leer(): Promise<Record<string, any>> {
     const out: Record<string, any> = {};
+    const via: Record<string, "camara" | "nvr"> = {};
+    const grabadores = await ipsDeGrabadores();
     const bytesAhora: Record<string, number> = {};
     const sinVideo = new Set<string>();
     try {
@@ -55,6 +75,9 @@ async function leer(): Promise<Record<string, any>> {
         if (!r.ok) return out;
         const streams: Record<string, any> = await r.json();
         for (const [id, s] of Object.entries(streams)) {
+            const rtsp = (s?.producers || []).map((p: any) => String(p?.url || "")).find((u: string) => /^rtsps?:\/\//i.test(u));
+            const equipo = rtsp ? equipoDe(rtsp) : null;
+            if (equipo) via[id] = grabadores.has(equipo) ? "nvr" : "camara";
             const prods: any[] = (s?.producers || []).filter((p: any) => p?.medias?.length);
             // Precargado (preload, sólo el subflujo) pero sin video: go2rtc lo reintenta y la cámara no contesta.
             // El _hd no se precarga: sin consumidores está quieto, no caído.
@@ -82,6 +105,7 @@ async function leer(): Promise<Record<string, any>> {
             muestra = { t: ahora, bytes: bytesAhora };
         } else if (!muestra) muestra = { t: ahora, bytes: bytesAhora };
         out._senal = senalPrev;
+        out._via = via;
     } catch { /* sin go2rtc, sin códecs: la baldosa anda igual */ }
     return out;
 }

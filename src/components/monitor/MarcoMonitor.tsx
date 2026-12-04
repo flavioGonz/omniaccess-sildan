@@ -1,6 +1,7 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { esVentanaDesacoplada } from "@/components/monitor/camaras/ventanas";
 import { createPortal } from "react-dom";
 import { Maximize2, Minimize2, Volume2, VolumeX, WifiOff, RefreshCw, AlertTriangle, Link2Off, Cctv } from "lucide-react";
 import { useTiempoReal } from "@/lib/tiempo-real";
@@ -67,6 +68,8 @@ type Marco = {
     barra: HTMLElement | null;
     setUsaBarra: (v: boolean) => void;
 };
+/** Para useSyncExternalStore: si una ventana es desacoplada no cambia mientras vive. */
+const sinCambios = () => () => { };
 const Ctx = createContext<Marco | null>(null);
 export const useMarco = () => { const c = useContext(Ctx); if (!c) throw new Error("useMarco fuera de MarcoMonitor"); return c; };
 
@@ -144,6 +147,13 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
     const [montado, setMontado] = useState(false);
     const [barra, setBarra] = useState<HTMLDivElement | null>(null);
     const [usaBarra, setUsaBarra] = useState(false);
+    /**
+     * Una ventana desacoplada del panel (la del segundo monitor) usa el tema del panel, claro u oscuro
+     * (4/12, Nico: «el monitor que abro aparte, para tener dos monitores, no se adapta al tema claro»).
+     * El oscuro fijo es para la pantalla de pared, que se abre con un enlace y queda prendida todo el día.
+     * Se lee con useSyncExternalStore porque el servidor no sabe qué ventana es: así no hay diferencia al hidratar.
+     */
+    const delPanel = useSyncExternalStore(sinCambios, esVentanaDesacoplada, () => false);
     /** La vista puso sus controles en el encabezado (la pared de cámaras): la barra va en cápsulas, como la del calibrador. */
     const capsulas = usaBarra;
     useEffect(() => { setMontado(true); }, []);
@@ -213,7 +223,7 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
 
     return (
         <Ctx.Provider value={valor}>
-            <div ref={raiz} className={cn("overflow-hidden relative", embebido ? "h-full" : "dark h-[100dvh]", " bg-background text-foreground flex flex-col select-none overscroll-none touch-manipulation [-webkit-tap-highlight-color:transparent] transition-[background-color] duration-700", quieto && !tactil && !embebido && "cursor-none")}
+            <div ref={raiz} className={cn("overflow-hidden relative", embebido ? "h-full" : cn("h-[100dvh]", !delPanel && "dark"), " bg-background text-foreground flex flex-col select-none overscroll-none touch-manipulation [-webkit-tap-highlight-color:transparent] transition-[background-color] duration-700", quieto && !tactil && !embebido && "cursor-none")}
                 style={fondo ? ({
                     // Con una lectura en pantalla, TODA la interfaz toma su color: el fondo y también cada
                     // panel (card, muted, borde), que pasan a ser velos claros sobre ese color en vez de negro.

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { FolderTree, Server, VideoOff, ChevronLeft, ChevronRight, ChevronDown, Cpu, MoreHorizontal, Zap, Image as ImageIcon, ShieldAlert, Car, Check, Plus, Pencil, AppWindow, Monitor, Timer, LogIn, LogOut, LayoutGrid, Rows3, Columns2, Gauge, X, Maximize2, History, Camera, ScanEye, Crosshair, ScanSearch } from "lucide-react";
+import { FolderTree, Server, VideoOff, ChevronLeft, ChevronRight, ChevronDown, Cpu, MoreHorizontal, Activity, Zap, Image as ImageIcon, ShieldAlert, Car, Check, Plus, Pencil, AppWindow, Monitor, Timer, LogIn, LogOut, LayoutGrid, Rows3, Columns2, Gauge, X, Maximize2, History, Camera, ScanEye, Crosshair, ScanSearch } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { useMarco, BarraDelMarco, CORTE_BARRA } from "@/components/monitor/MarcoMonitor";
 import { fondoDe, type TonoFondo } from "@/lib/monitor/fondos";
@@ -22,7 +22,7 @@ import { geomDeIntrusion } from "@/lib/vision-capa";
 import { getImagePath } from "@/lib/image-path";
 import { conAncho } from "@/lib/ancho-foto";
 import { DISPOSICIONES, disposicionDe, disposicionDeGrilla, DISPOSICION_POR_DEFECTO, CLAVE_CANAL, type Casilla, type VistaCamaras as VistaGuardada } from "@/lib/monitor/disposiciones";
-import { Vivo, Foto, EsperaVideo, Geometria, Glifo, Flotante, estiloCasilla, fotoDe, vivoDe, ubicacion, grupoDe, idCanal, reproduceH265, usaHls, FOTO_MS, type Canal, type Alerta, type Lectura, type Modo } from "@/components/monitor/camaras/piezas";
+import { Vivo, Foto, EsperaVideo, type DiagVivo, Geometria, Glifo, Flotante, estiloCasilla, fotoDe, vivoDe, ubicacion, grupoDe, idCanal, reproduceH265, usaHls, FOTO_MS, type Canal, type Alerta, type Lectura, type Modo } from "@/components/monitor/camaras/piezas";
 import { Recursos, useMedida, resumenDeRecursos } from "@/components/monitor/camaras/Recursos";
 import { FichaCanal } from "@/components/monitor/camaras/Ficha";
 import { PasoVisionCanal, type PasoVision } from "@/components/monitor/camaras/PasoVision";
@@ -112,7 +112,7 @@ type Datos = {
     /** Faltó algún grabador o alguna línea (se siguen leyendo de fondo): se vuelve a pedir enseguida. */
     incompleto?: boolean };
 /** colMovil: en el celular la pared es una lista que se desliza, de 1 o 2 columnas. */
-type Prefs = { vista: string; disposicion: string; pagSeg: number; pausa: boolean; nvr: string; area: string; colMovil: 1 | 2; tipo?: TipoCanal; /** Cámaras puestas a mano en casillas vacías de la vista automática (además de las que filtra). */ extras?: string[] };
+type Prefs = { vista: string; disposicion: string; pagSeg: number; pausa: boolean; nvr: string; area: string; colMovil: 1 | 2; tipo?: TipoCanal; /** El diagnóstico de la conexión a la vista en cada baldosa. */ diag?: boolean; /** Cámaras puestas a mano en casillas vacías de la vista automática (además de las que filtra). */ extras?: string[] };
 /**
  * Por lo que hace la cámara (27/11, Nico: «no puedo filtrar y mostrar las cámaras LPR de
  * OmniVision; elijo el área LPR y falta una»). El área es dónde está; una LPR interior que vive en
@@ -235,7 +235,7 @@ const PASO_VISION_MIN_MS = 1400;
 const PASO_VISION_LISTO_MS = 2600;
 const PASO_VISION_ERROR_MS = 9000;
 
-function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alTocar, alResultado, hls, libre, dormida, alGrabacion, alVentana, alVision, pasoVision = null, alCerrarPaso, enlaces = [], editandoSeg = false, alSeguir, alSoltarCanal, alCambiarEnlaces, lista = null, alMenu, alElegirVacia, alSoltarEnVacia }: {
+function Baldosa({ celda, modo, codec, senal, via, diag, alerta, lecturas, destello, alTocar, alResultado, hls, libre, dormida, alGrabacion, alVentana, alVision, pasoVision = null, alCerrarPaso, enlaces = [], editandoSeg = false, alSeguir, alSoltarCanal, alCambiarEnlaces, lista = null, alMenu, alElegirVacia, alSoltarEnVacia }: {
     /** Casilla vacía: abrir las cámaras para elegir una, o soltar una arrastrada (27/11). */
     alElegirVacia?: () => void; alSoltarEnVacia?: (clave: string) => void;
     celda: Celda; modo: Modo; alerta: Alerta | null; lecturas: Lectura[]; destello: Lectura | null;
@@ -249,6 +249,10 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
     codec?: string | null;
     /** Lo que llega de verdad desde la cámara (medido en go2rtc): sin señal no se abre el video. */
     senal?: { estado: "ok" | "debil" | "sin"; kbps: number };
+    /** Por dónde llega el vivo ahora: directo de la cámara o por su grabador (/api/monitor/camaras/codecs). */
+    via?: "camara" | "nvr";
+    /** Mostrar en la baldosa cómo va la conexión (lo prende «Diagnóstico» en el menú Más). */
+    diag?: boolean;
     /** En el celular: la baldosa no va en una casilla de la cuadrícula sino en una lista, a 16:9. */
     libre?: boolean;
     /** Fuera de la pantalla del celular: no abre video (datos y batería). */
@@ -275,7 +279,8 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
     /** Cómo va la foto de la baldosa y si el visor paró porque la cámara rechaza la clave: con eso se sabe si todavía se espera imagen. */
     const [fotoEstado, setFotoEstado] = useState<"espera" | "lista" | "falla">("espera");
     const [sinClave, setSinClave] = useState(false);
-    useEffect(() => { setVivoListo(false); setFotoEstado("espera"); setSinClave(false); }, [celda.canal?.clave, modo]);
+    const [diagVivo, setDiagVivo] = useState<DiagVivo | null>(null);
+    useEffect(() => { setVivoListo(false); setFotoEstado("espera"); setSinClave(false); setDiagVivo(null); }, [celda.canal?.clave, modo]);
     const ocupadoVision = pasoVision?.fase === "enviando" || pasoVision?.fase === "retirando";
     const c = celda.canal;
     const grande = celda.casilla.w > 1;
@@ -331,7 +336,7 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
                 {modo === "directo" && !vivoListo && foto && <Foto src={foto} ms={FOTO_MS} alEstado={setFotoEstado} sinEspera className="absolute inset-0 w-full h-full object-cover" />}
                 {modo === "directo" && senal?.estado === "debil" && <span title={`Llegan ${senal.kbps} kbps desde la cámara: pocos cuadros por segundo. Es la cámara o su enlace al NVR.`} className="absolute left-2 bottom-2 z-[5] rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-semibold text-amber-300">Señal débil en origen</span>}
                 <Vivo src={vivoDe(c.stream, modo === "convertido", hls)}
-                    alResultado={(ok) => { setVivoListo(ok); alResultado(c, modo, ok); }} alMedir={(w, h) => { if (w && h) setAspecto(w / h); }} alSinClave={setSinClave}
+                    alResultado={(ok) => { setVivoListo(ok); alResultado(c, modo, ok); }} alMedir={(w, h) => { if (w && h) setAspecto(w / h); }} alSinClave={setSinClave} alDiag={diag ? setDiagVivo : undefined}
                     className={cn("absolute inset-0 w-full h-full object-cover", modo === "directo" && !vivoListo && "opacity-0")} />
             </>)}
             {/* La espera, encima de la imagen que está por llegar: cuando llega, se va fundiendo y se desmonta
@@ -407,6 +412,14 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
 
             <div className="absolute bottom-2 left-2 right-2 flex items-end gap-2">
                 <div className="min-w-0 flex-1 flex flex-col items-start gap-1">
+                    {/* El diagnóstico de la conexión («Más» → Diagnóstico): lo que manda el origen y cómo lo recibe este equipo. */}
+                    {diag && !caido && (
+                        <span className="max-w-full rounded-[6px] bg-black/70 px-1.5 py-1 text-[10.5px] font-medium leading-[1.35] tabular-nums text-white/85"
+                            title="Origen: lo que le llega al servidor desde la cámara o el grabador. Acá: lo que recibe y muestra este navegador. Retraso: lo que el reproductor tiene guardado sin mostrar.">
+                            <span className="block truncate">Origen {senal ? `${senal.kbps.toLocaleString("es-UY")} kbps` : "—"}{diagVivo?.kbps != null && <> · acá {diagVivo.kbps.toLocaleString("es-UY")} kbps</>}</span>
+                            <span className="block truncate">{diagVivo ? <>{diagVivo.fps != null ? `${diagVivo.fps} fps` : "— fps"} · retraso {diagVivo.retrasoMs != null ? `${diagVivo.retrasoMs.toLocaleString("es-UY")} ms` : "—"}{diagVivo.ancho ? ` · ${diagVivo.ancho}×${diagVivo.alto}` : ""}{diagVivo.reconexiones > 0 ? ` · ${diagVivo.reconexiones} reconex.` : ""}</> : modo === "foto" ? "Foto que se renueva: sin video" : "Esperando el video…"}</span>
+                        </span>
+                    )}
                     {alerta && m && (
                         <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-bold pleno-mal max-w-full truncate"><m.Icon size={13} /> {m.label} · <span className="tabular-nums">{horaCorta(alerta.ts)}</span></span>
                     )}
@@ -416,7 +429,10 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
                     {lecturas.slice(0, grande ? CHAPAS_GRANDE : CHAPAS_CHICA).map((l) => <ChapaMini key={l.id} l={l} nueva={destello?.id === l.id} />)}
                 </div>
                 {!caido && (
-                    <span title={`${codec ? `Códec de origen: ${codec}. ` : ""}${r.titulo}`} className="inline-flex items-center gap-1.5 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-semibold shrink-0 backdrop-blur-sm">
+                    <span title={`${via ? (via === "nvr" ? "El video llega por el grabador (NVR). " : "El video llega directo de la cámara. ") : ""}${codec ? `Códec de origen: ${codec}. ` : ""}${r.titulo}`} className="inline-flex items-center gap-1.5 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-semibold shrink-0 backdrop-blur-sm">
+                        {/* Por dónde llega: desde que una cámara que no abre directo pasa sola a su grabador, hay que verlo. */}
+                        {via && <span className="inline-flex items-center gap-1 text-white/85">{via === "nvr" ? <Server size={10} /> : <Camera size={10} />}{via === "nvr" ? "NVR" : "Directa"}</span>}
+                        {via && <span className="h-0.5 w-0.5 rounded-full bg-white/35" />}
                         {codec && <span className="text-white/85 tabular-nums">{codec}</span>}
                         {codec && <span className="h-0.5 w-0.5 rounded-full bg-white/35" />}
                         <span className={cn("inline-flex items-center gap-1", r.tono)}>{r.Ic ? <r.Ic size={11} /> : <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />} {r.t}</span>
@@ -446,12 +462,13 @@ export function VistaCamaras() {
     // El modo GPU/CPU lo decide este navegador; el códec no se puede saber del lado del cliente.
     const [codecs, setCodecs] = useState<Record<string, string | null>>({});
     const [senales, setSenales] = useState<Record<string, { estado: "ok" | "debil" | "sin"; kbps: number }>>({});
+    const [vias, setVias] = useState<Record<string, "camara" | "nvr">>({});
     // Hasta saber la señal de cada cámara no se abre ningún video: así una cámara que no manda nada
     // no alcanza a pedir su video (500 de go2rtc) en los primeros segundos de la pared.
     const [senalLista, setSenalLista] = useState(false);
     useEffect(() => {
         let vivo = true;
-        const cargar = () => fetch("/api/monitor/camaras/codecs", { cache: "no-store" }).then((r) => r.ok ? r.json() : {}).then((j) => { if (!vivo) return; const { _senal, ...c } = (j || {}) as any; setCodecs(c); setSenales(_senal || {}); setSenalLista(true); }).catch(() => { });
+        const cargar = () => fetch("/api/monitor/camaras/codecs", { cache: "no-store" }).then((r) => r.ok ? r.json() : {}).then((j) => { if (!vivo) return; const { _senal, _via, ...c } = (j || {}) as any; setCodecs(c); setSenales(_senal || {}); setVias(_via || {}); setSenalLista(true); }).catch(() => { });
         cargar();
         const iv = setInterval(cargar, INTERVALO_MS);
         return () => { vivo = false; clearInterval(iv); };
@@ -967,7 +984,7 @@ export function VistaCamaras() {
     const baldosa = (celda: Celda, i: number, libre = false) => !celda.canal && esClaveWeb(celda.claveFaltante) ? (
         <CasillaWeb key={`${celda.claveFaltante}-${i}`} casilla={celda.casilla} clave={celda.claveFaltante} libre={libre} fuente={fuentesPorId.get(idDeClaveWeb(celda.claveFaltante)) || null} />
     ) : (
-        <Baldosa key={celda.canal?.clave || `vacia-${i}`} celda={celda} modo={celda.canal ? modos.get(celda.canal.clave) || "foto" : "foto"} codec={celda.canal ? (codecs[celda.canal.stream] ?? null) : null} senal={celda.canal ? senales[celda.canal.stream] : undefined} hls={hls} libre={libre}
+        <Baldosa key={celda.canal?.clave || `vacia-${i}`} celda={celda} modo={celda.canal ? modos.get(celda.canal.clave) || "foto" : "foto"} codec={celda.canal ? (codecs[celda.canal.stream] ?? null) : null} via={celda.canal ? vias[celda.canal.stream] : undefined} diag={!!prefs?.diag} senal={celda.canal ? senales[celda.canal.stream] : undefined} hls={hls} libre={libre}
             dormida={!senalLista || (libre && !!celda.canal && !aLaVista.has(celda.canal.clave))}
             alerta={celda.canal ? alertaDe(celda.canal) : null} lecturas={celda.canal ? lecturasDe(celda.canal) : []}
             lista={celda.canal?.equipoId ? listas[celda.canal.equipoId] || null : null}
@@ -1100,6 +1117,8 @@ export function VistaCamaras() {
                                 <MoreHorizontal size={16} />
                             </BotonBarra>
                             <Flotante abierto={menu === "ventanas"} alCerrar={cerrarMenu} lado="derecha" className="w-[300px]">
+                                <OpcionMenu onClick={() => { setPrefs({ diag: !prefs?.diag }); setMenu(null); }} elegida={!!prefs?.diag}><Activity size={15} className="text-muted-foreground" /> Diagnóstico de la conexión en cada cámara</OpcionMenu>
+                                <div className="my-1 h-px bg-border" />
                                 {datos?.puedeEditar && modoVista !== "solo" && (<>
                                     <OpcionMenu onClick={() => { setEditandoSeg((x) => !x); setMenu(null); }} elegida={editandoSeg}><Crosshair size={15} className="text-muted-foreground" /> Seguimiento visual: enlazar cámaras</OpcionMenu>
                                     <div className="my-1 h-px bg-border" />
