@@ -640,7 +640,13 @@ export function VistaCamaras() {
     const guardada = prefs && prefs.vista !== AUTO ? datos?.vistas.find((v) => v.id === prefs.vista) || null : null;
     const modoVista: "solo" | "guardada" | "auto" = canalSolo ? "solo" : guardada ? "guardada" : "auto";
     const disp = disposicionDe(modoVista === "solo" ? "1" : guardada ? guardada.disposicion : prefs?.disposicion);
-    const filtro = prefs?.nvr && (prefs.nvr === "todos" || nvrs.includes(prefs.nvr)) ? prefs.nvr : "todos";
+    /*
+     * Uno o VARIOS grabadores a la vez (4/12, Nico, sobre el filtro de NVR: «permití selección múltiple»).
+     * Van en el mismo ajuste de siempre (`nvr`), uno por renglón: una ventana que tenía guardado un solo
+     * grabador sigue mostrando ese. `filtro` es cómo se dice: «todos», los nombres, o cuántos son.
+     */
+    const nvrsElegidos = useMemo(() => (prefs?.nvr && prefs.nvr !== "todos" ? prefs.nvr.split("\n").filter((n) => nvrs.includes(n)) : []), [prefs?.nvr, nvrs]);
+    const filtro = nvrsElegidos.length === 0 ? "todos" : nvrsElegidos.length <= 2 ? nvrsElegidos.join(" + ") : `${nvrsElegidos.length} grabadores`;
     /*
      * Por área de Dispositivos (21/10, Nico: «filtrar las cámaras por áreas también acá»). Un área
      * incluye las de adentro; un canal sin equipo cuenta en el área de su NVR. Se combina con el NVR.
@@ -660,13 +666,13 @@ export function VistaCamaras() {
 
     // Automática: las que detectan van primero (a la casilla grande, si hay); el resto en el orden del NVR.
     const ordenados = useMemo(() => {
-        const base = todos.filter((c) => (filtro === "todos" || grupoDe(c) === filtro) && enArea(c, areaSel) && deTipo(c, tipoSel));
+        const base = todos.filter((c) => (nvrsElegidos.length === 0 || nvrsElegidos.includes(grupoDe(c))) && enArea(c, areaSel) && deTipo(c, tipoSel));
         // Las elegidas a mano para una casilla vacía (ver CajonCanales) van además de las del filtro.
         const ya = new Set(base.map((c) => c.clave));
         const f = [...base, ...(prefs?.extras || []).map((k) => todos.find((c) => c.clave === k)).filter((c): c is Canal => !!c && !ya.has(c.clave))];
         const con = f.filter((c) => alertaDe(c)).sort((a, b) => +new Date(alertaDe(b)!.ts) - +new Date(alertaDe(a)!.ts));
         return [...con, ...f.filter((c) => !alertaDe(c))];
-    }, [todos, filtro, alertaDe, enArea, areaSel, deTipo, tipoSel, prefs?.extras]);
+    }, [todos, nvrsElegidos, alertaDe, enArea, areaSel, deTipo, tipoSel, prefs?.extras]);
     const enVista = useMemo(() => new Set((modoVista === "guardada" && guardada ? guardada.canales.filter(Boolean) as string[] : ordenados.map((c) => c.clave))), [modoVista, guardada, ordenados]);
     const porPagina = disp.casillas.length;
     const paginas = modoVista === "auto" ? Math.max(1, Math.ceil(ordenados.length / porPagina)) : 1;
@@ -875,7 +881,13 @@ export function VistaCamaras() {
     const opcionesNvr = (
         <>
             {["todos", ...nvrs].map((n) => (
-                <OpcionMenu key={n} onClick={() => { setPrefs({ nvr: n }); setPagina(0); setMenu(null); }} elegida={filtro === n}>
+                <OpcionMenu key={n} elegida={n === "todos" ? nvrsElegidos.length === 0 : nvrsElegidos.includes(n)}
+                    // «Todos» limpia y cierra; un grabador se suma o se saca y el menú queda abierto, para elegir otro.
+                    onClick={() => {
+                        if (n === "todos") { setPrefs({ nvr: "todos" }); setMenu(null); }
+                        else { const s = nvrsElegidos.includes(n) ? nvrsElegidos.filter((x) => x !== n) : [...nvrsElegidos, n]; setPrefs({ nvr: s.length ? s.join("\n") : "todos" }); }
+                        setPagina(0);
+                    }}>
                     <span className="flex-1 truncate">{n === "todos" ? "Todos los NVR" : n}</span>
                     <span className="text-[12px] text-muted-foreground tabular-nums">{n === "todos" ? todos.length : todos.filter((c) => grupoDe(c) === n).length}</span>
                 </OpcionMenu>
@@ -887,6 +899,7 @@ export function VistaCamaras() {
                     <span className="text-[12px]">no responde</span>
                 </div>
             ))}
+            <p className="px-2.5 pt-1.5 pb-0.5 text-[11.5px] text-muted-foreground">Se pueden elegir varios a la vez.</p>
         </>
     );
     const hayNvrs = nvrs.length > 1 || nvrsCaidos.length > 0;
@@ -1070,7 +1083,7 @@ export function VistaCamaras() {
                                 </div>
                                 {hayNvrs && (
                                     <div className="relative shrink-0">
-                                        <BotonBarra onClick={() => alternar("nvr")} activo={menu === "nvr"} titulo={`Mostrar los canales de un solo grabador${filtro === "todos" ? "" : `. Ahora: ${filtro}`}`} className="px-2.5">
+                                        <BotonBarra onClick={() => alternar("nvr")} activo={menu === "nvr"} titulo={`Mostrar los canales de uno o varios grabadores${filtro === "todos" ? "" : `. Ahora: ${nvrsElegidos.join(", ")}`}`} className="px-2.5">
                                             <Server size={15} className={filtro === "todos" ? "opacity-60" : "text-[var(--accion)]"} />
                                             {nvrsCaidos.length > 0 && <span className="h-2 w-2 rounded-full bg-[var(--mal)]" title={`${nvrsCaidos.length} sin respuesta`} />}
                                         </BotonBarra>
