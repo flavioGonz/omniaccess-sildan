@@ -75,7 +75,7 @@ async function leer(): Promise<Record<string, any>> {
         if (!r.ok) return out;
         const streams: Record<string, any> = await r.json();
         for (const [id, s] of Object.entries(streams)) {
-            const rtsp = (s?.producers || []).map((p: any) => String(p?.url || "")).find((u: string) => /^rtsps?:\/\//i.test(u));
+            const rtsp = ((s?.producers || []) as { url?: unknown }[]).map((p) => String(p?.url || "")).find((u) => /^rtsps?:\/\//i.test(u));
             const equipo = rtsp ? equipoDe(rtsp) : null;
             if (equipo) via[id] = grabadores.has(equipo) ? "nvr" : "camara";
             const prods: any[] = (s?.producers || []).filter((p: any) => p?.medias?.length);
