@@ -36,6 +36,8 @@ export const ACCIONES: Record<string, Archivo> = {
     avisos: { defecto: P("dispositivos.editar") },
     auth: { defecto: S },
     barriomap: { defecto: P("mapa.editar") },
+    // Los rótulos de texto sobre la escena: los escribe quien edita el seguimiento visual de esa cámara.
+    "rotulos-escena": { defecto: P("intrusion.reglas", "ajustes") },
     bitacora: { defecto: P("guardia") },
     "bot-historial": { defecto: P("notificaciones") },
     // El censo da de alta residentes y matrículas: el mismo permiso que editar el padrón. La

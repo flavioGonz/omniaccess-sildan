@@ -25,10 +25,12 @@ export type CapasVisibles = {
     zonas: boolean;
     /** La línea y la zona de la propia cámara. */
     camara: boolean;
+    /** Los rótulos de texto escritos sobre la escena: el nombre de la calle, un portón (lib/rotulos-escena). */
+    rotulos: boolean;
 };
 export type ClaveCapa = keyof CapasVisibles;
 
-export const CAPAS_DEFECTO: CapasVisibles = { persona: true, vehiculo: true, animal: true, propio: true, chapas: true, zonas: false, camara: true };
+export const CAPAS_DEFECTO: CapasVisibles = { persona: true, vehiculo: true, animal: true, propio: true, chapas: true, zonas: false, camara: true, rotulos: true };
 /** Las que salen del análisis de OmniVision cuadro a cuadro. */
 export const CAPAS_DE_SILUETA: ClaveCapa[] = ["persona", "vehiculo", "animal", "propio"];
 export const CLAVE_CAPAS = "oa.visor.capas";

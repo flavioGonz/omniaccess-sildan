@@ -21,6 +21,7 @@ import { getSession } from "@/app/actions/auth";
 import { permisosDeSesion } from "@/lib/permisos";
 import { leerArbolAreas } from "@/lib/areas-historial";
 import { sinEsperar, ultimoDe } from "@/lib/monitor/sin-esperar";
+import { AJUSTE_ROTULOS, rotulosDeAjuste } from "@/lib/rotulos-escena";
 
 /**
  * GET /api/monitor/camaras → los canales que dibuja la pared de video (vista Cámaras).
@@ -226,7 +227,7 @@ export async function GET() {
         }).catch(() => []),
         prisma.detection.groupBy({ by: ["deviceId"], where: { timestamp: { gte: desdeActividad }, type: { not: "MOTION" } } }).catch(() => []),
         prisma.accessEvent.groupBy({ by: ["deviceId"], where: { timestamp: { gte: desdeActividad } } }).catch(() => []),
-        prisma.setting.findMany({ where: { key: { in: [AJUSTE_VISTAS_CAMARAS, "VISUAL_TRACK_LINKS", AJUSTE_FUENTES_WEB] } } }).catch(() => []),
+        prisma.setting.findMany({ where: { key: { in: [AJUSTE_VISTAS_CAMARAS, "VISUAL_TRACK_LINKS", AJUSTE_FUENTES_WEB, AJUSTE_ROTULOS] } } }).catch(() => []),
         p.auth.pantalla ? Promise.resolve(false) : puedeDisenarVistas(),
     ]);
 
@@ -359,7 +360,11 @@ export async function GET() {
         // Seguimiento visual (el mismo Setting que la ficha de intrusión): por cámara, a qué vecinas
         // se pasa y por qué punto. Se manda entero: son pocas cámaras y pocos enlaces.
         seguimiento: (() => { try { return JSON.parse(filasAjustes.find((f) => f.key === "VISUAL_TRACK_LINKS")?.value || "{}"); } catch { return {}; } })(),
+        // Los rótulos de texto de cada escena (lib/rotulos-escena): por canal, pocos y chicos. Se mandan enteros.
+        rotulos: rotulosDeAjuste(filasAjustes.find((f) => f.key === AJUSTE_ROTULOS)?.value),
         puedeEditar,
+        // Escribir rótulos pide lo mismo que la acción que los guarda (lib/permisos-acciones, «rotulos-escena»).
+        puedeRotular: !p.auth.pantalla && !!sesion && permisosDeSesion(sesion as Parameters<typeof permisosDeSesion>[0]).some((x) => x === "intrusion.reglas" || x === "ajustes"),
         go2rtc: !!streams,
         ventanaAlertaMs: VENTANA_ALERTA_MS,
         // Chapas de la lista negra a la vista en una cámara y todavía sin atender: la pared resalta ese cuadro.

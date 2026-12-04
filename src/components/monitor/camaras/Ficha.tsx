@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, ChevronLeft, ChevronRight, History, AppWindow, Maximize2, Minimize2, Camera, Radio, VideoOff, LogIn, LogOut, Crosshair, ScanEye, Joystick, ScanSearch, TriangleAlert, Route, Circle, Square, CircleCheck, BellOff, Ban, CalendarDays } from "lucide-react";
+import { Type, X, ChevronLeft, ChevronRight, History, AppWindow, Maximize2, Minimize2, Camera, Radio, VideoOff, LogIn, LogOut, Crosshair, ScanEye, Joystick, ScanSearch, TriangleAlert, Route, Circle, Square, CircleCheck, BellOff, Ban, CalendarDays } from "lucide-react";
 import { Cajon, CajonContenido } from "@/components/ui/cajon";
 import { FrecuenciaDeChapa } from "@/components/visor/FrecuenciaDeChapa";
 import type { AlertaLista, AccionAlertaLista } from "./AlertaDeLista";
@@ -17,6 +17,11 @@ import { TipVisor, tip } from "./TipVisor";
 import { getImagePath } from "@/lib/image-path";
 import { Vivo, Foto, Geometria, fotoDe, vivoDe, ubicacion, idCanal, FOTO_MS, useSiluetasEnVivo, type Canal, type Alerta, type Lectura, type DiagVivo } from "./piezas";
 import { decodificadoTxt, caudalTxt, retrasoTxt } from "@/lib/vivo-diag";
+import { RotulosEscena } from "./RotulosEscena";
+import type { RotuloEscena } from "@/lib/rotulos-escena";
+
+/** Un canal sin rótulos: siempre la misma lista vacía, para no rehacer lo que depende de ella. */
+const SIN_ROTULOS: RotuloEscena[] = [];
 import { CapaAnalisis, type ChapaEnFoto, type OpcionObjeto } from "@/components/vision/CapaAnalisis";
 import { WatchlistDialog } from "@/components/WatchlistDialog";
 import { useFuncion } from "@/lib/funciones-cliente";
@@ -273,7 +278,7 @@ function PildoraRec({ desde, acumulado, graba, camaras, alDetener }: {
     );
 }
 
-export function FichaCanal({ codec = null, codecHd = null, lista = null, alAlertaLista, tecladoAjeno = false, alGrabado, c, h265, hls = false, alerta, lecturas, alCerrar, alMover, alVentana, grabacionInicial = null, canales = [], seguimiento = {}, puedeEditar = false, alertaDe, alSeguir, origen, alVolverOrigen, alSoltarOrigen, alVision, pasoVision = null, alCerrarPaso, alGuardarSeguimiento, alBuscar, alSeguirChapa }: {
+export function FichaCanal({ rotulos, puedeRotular = false, alGuardarRotulos, codec = null, codecHd = null, lista = null, alAlertaLista, tecladoAjeno = false, alGrabado, c, h265, hls = false, alerta, lecturas, alCerrar, alMover, alVentana, grabacionInicial = null, canales = [], seguimiento = {}, puedeEditar = false, alertaDe, alSeguir, origen, alVolverOrigen, alSoltarOrigen, alVision, pasoVision = null, alCerrarPaso, alGuardarSeguimiento, alBuscar, alSeguirChapa }: {
     /** «Seguirlo»: abrir el seguimiento de la matrícula de un vehículo tocado (dónde está, cuándo llegó, por dónde pasó). */
     alSeguirChapa?: (plate: string) => void;
     /**
@@ -299,6 +304,8 @@ export function FichaCanal({ codec = null, codecHd = null, lista = null, alAlert
     c: Canal | null; h265: boolean; hls?: boolean; alerta: Alerta | null; lecturas: Lectura[];
     /** El códec de origen del subflujo y el de la alta calidad (de go2rtc; el de la alta se sabe recién cuando está abierta). */
     codec?: string | null; codecHd?: string | null;
+    /** Los rótulos de texto de cada escena, por canal; si esta sesión los puede escribir; y el aviso de que guardó. */
+    rotulos?: Record<string, RotuloEscena[]>; puedeRotular?: boolean; alGuardarRotulos?: (idCanal: string, rotulos: RotuloEscena[]) => void;
     /** Todas las cámaras de la pared y los enlaces del seguimiento visual (por idCanal). */
     canales?: Canal[]; seguimiento?: Record<string, TrackLink[]>; puedeEditar?: boolean;
     /** Se guardaron enlaces desde la ficha: la pared los muestra sin esperar la próxima recarga. */
@@ -452,6 +459,10 @@ export function FichaCanal({ codec = null, codecHd = null, lista = null, alAlert
         const width = tamVideo.w * k, height = tamVideo.h * k;
         return { left: (pantallaTam.w - width) / 2, top: (pantallaTam.h - height) / 2, width, height };
     }, [tamVideo, pantallaTam]);
+    // La herramienta de rótulos, guardada con su canal: al pasar a otra cámara se cierra sola.
+    const [rotulandoEn, setRotulandoEn] = useState<string | null>(null);
+    const editandoRotulos = !!c && rotulandoEn === c.clave;
+    const rotulosDelCanal = (c && rotulos?.[idCanal(c)]) || SIN_ROTULOS;
     const [editandoSeguimiento, setEditandoSeguimiento] = useState(false);
     useEffect(() => { setEditandoSeguimiento(false); }, [c?.clave]);
     // PTZ: se le pregunta al equipo si la cámara se mueve (el servidor lo recuerda media hora); el
@@ -465,7 +476,7 @@ export function FichaCanal({ codec = null, codecHd = null, lista = null, alAlert
     // de analíticas dibujan un recuadro que no debe estar»): se prenden desde el menú de capas.
     const verCapas = vis.zonas;
     // Las capas que este canal tiene para ofrecer: las zonas sólo si alguna analítica dibujó una, la línea sólo si la cámara tiene.
-    const filasDeCapas = useMemo<ClaveCapa[]>(() => ["persona", "vehiculo", "animal", "propio", "chapas", ...(capas ? ["zonas" as const] : []), ...(c?.geom ? ["camara" as const] : [])], [capas, c?.geom]);
+    const filasDeCapas = useMemo<ClaveCapa[]>(() => ["persona", "vehiculo", "animal", "propio", "chapas", ...(capas ? ["zonas" as const] : []), ...(c?.geom ? ["camara" as const] : []), ...(rotulosDelCanal.length ? ["rotulos" as const] : [])], [capas, c?.geom, rotulosDelCanal.length]);
     /*
      * «Grabar» (13/11, Nico: «un botón Grabar: comenzar un fragmento de video de lo que está viendo…
      * poder descargarlo o enviarlo por Telegram o WhatsApp como el resto de clips»). El botón marca
@@ -705,6 +716,13 @@ export function FichaCanal({ codec = null, codecHd = null, lista = null, alAlert
 
                     {grabacion == null && <PasoVisionCanal paso={pasoVision} nombre={c.nombre} foto={foto} grande alCerrar={alCerrarPaso} capa="z-0" />}
 
+                    {/* Los rótulos de texto de la escena (el nombre de la calle). Van antes de la barra de arriba: editando
+                        ocupan toda la escena, y la barra tiene que seguir encima. */}
+                    {(vis.rotulos || editandoRotulos) && (
+                        <RotulosEscena key={`${c.clave}-rot-${editandoRotulos ? "e" : "v"}`} idCanal={idCanal(c)} cuadro={cuadro} rotulos={rotulosDelCanal} editando={editandoRotulos}
+                            alGuardado={(n) => alGuardarRotulos?.(idCanal(c), n)} alTerminar={() => setRotulandoEn(null)} />
+                    )}
+
                     {/* Arriba a la izquierda: qué se mira. Texto sobre la imagen, sin caja. */}
                     <div className={cn("absolute top-0 inset-x-0 p-3 sm:p-5 md:px-7 flex flex-col sm:flex-row items-start justify-between gap-3 sm:gap-4 bg-gradient-to-b from-black/70 to-transparent transition-opacity duration-300", !visibles && "opacity-0 pointer-events-none")}>
                         <div className="min-w-0 visor-sombra-texto">
@@ -713,8 +731,6 @@ export function FichaCanal({ codec = null, codecHd = null, lista = null, alAlert
                                 {grabacion != null ? <History size={14} className="text-[var(--accion-en-oscuro)] shrink-0" /> : <Radio size={14} className="text-[var(--mal)] animate-pulse shrink-0" />}
                                 <span className="font-semibold text-white/90">{ubicacion(c)}</span>
                                 <span className="text-white/30">·</span><span>{grabacion != null ? "grabación" : calidad}</span>
-                                {/* Lo que se está decodificando: códec, tamaño, cuadros, caudal y cuánto atrasa. */}
-                                {grabacion == null && decodificado && (<><span className="text-white/30">·</span><span className="whitespace-nowrap text-white/90" data-decodificado title="Lo que este equipo está decodificando: códec, tamaño de los cuadros, cuadros por segundo, lo que recibe y cuánto atrasa contra el presente.">{decodificado}</span></>)}
                                 {grabacion == null && verSiluetas && estadoSil !== "apagado" && (<>
                                     <span className="text-white/30">·</span>
                                     <span className={cn(estadoSil === "ocupado" || estadoSil === "error" ? "text-[var(--aviso-texto)]" : "")}>
@@ -722,6 +738,12 @@ export function FichaCanal({ codec = null, codecHd = null, lista = null, alAlert
                                     </span>
                                 </>)}
                             </p>
+                            {/* Lo que se está decodificando: códec, tamaño, cuadros, caudal y cuánto atrasa. En su propio renglón:
+                                en el de arriba, con la calidad y las siluetas, llegaba a meterse debajo de la barra del centro. */}
+                            {grabacion == null && decodificado && (
+                                <p className="mt-0.5 truncate text-[13px] tabular-nums text-white/70 max-w-[80vw] lg:max-w-[calc(50vw-330px)]" data-decodificado
+                                    title="Lo que este equipo está decodificando: códec, tamaño de los cuadros, cuadros por segundo, lo que recibe y cuánto atrasa contra el presente.">{decodificado}</p>
+                            )}
                             {alerta && m && (
                                 <span className="mt-2 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[14px] font-bold pleno-mal"><m.Icon size={15} /> {m.label} · {horaCorta(alerta.ts)} · {hace(alerta.ts)}</span>
                             )}
@@ -766,6 +788,10 @@ export function FichaCanal({ codec = null, codecHd = null, lista = null, alAlert
                                 {grabacion == null && puedeEditar && (
                                     <Icono onClick={() => setEditandoSeguimiento((x) => !x)} activo={editandoSeguimiento}
                                         titulo={editandoSeguimiento ? "Terminar de editar el seguimiento visual" : "Editar el seguimiento visual (a qué cámaras se pasa desde esta)"}><Crosshair size={18} /></Icono>
+                                )}
+                                {grabacion == null && puedeRotular && (
+                                    <Icono onClick={() => { setEditandoSeguimiento(false); setRotulandoEn((x) => (x === c.clave ? null : c.clave)); }} activo={editandoRotulos}
+                                        titulo={editandoRotulos ? "Terminar de escribir rótulos" : "Escribir sobre la escena: el nombre de la calle, un portón (se muestran u ocultan desde Capas)"}><Type size={18} /></Icono>
                                 )}
                                 {ptz && grabacion == null && c.online !== false && (
                                     <Icono onClick={() => setVerPtz((x) => !x)} activo={verPtz} titulo={verPtz ? "Ocultar el joystick" : "Mover la cámara (PTZ)"}><Joystick size={18} /></Icono>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Boxes, Car, Layers, PawPrint, RectangleEllipsis, Spline, User, type LucideIcon } from "lucide-react";
+import { Boxes, Car, Layers, PawPrint, RectangleEllipsis, Spline, Type, User, type LucideIcon } from "lucide-react";
 import { COLOR_GRUPO } from "@/components/vision/CapaAnalisis";
 import { CAPAS_DEFECTO, type CapasVisibles, type ClaveCapa } from "@/lib/capas-visibles";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -23,6 +23,7 @@ const FILAS: Record<ClaveCapa, { rotulo: string; nota?: string; Icono: LucideIco
     chapas: { rotulo: "Matrículas", nota: "De los vehículos estacionados", Icono: RectangleEllipsis },
     zonas: { rotulo: "Zonas de las analíticas", nota: "Reglas, vigías y lectura", Icono: Layers },
     camara: { rotulo: "Línea y zona de la cámara", Icono: Spline },
+    rotulos: { rotulo: "Rótulos de la escena", nota: "Nombres de calles y lugares", Icono: Type },
 };
 
 export function MenuDeCapas({ valor, alCambiar, filas, estado, claseBoton, abre = "arriba" }: {

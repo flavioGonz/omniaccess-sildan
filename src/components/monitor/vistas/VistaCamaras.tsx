@@ -23,6 +23,7 @@ import { getImagePath } from "@/lib/image-path";
 import { conAncho } from "@/lib/ancho-foto";
 import { DISPOSICIONES, disposicionDe, disposicionDeGrilla, DISPOSICION_POR_DEFECTO, CLAVE_CANAL, type Casilla, type VistaCamaras as VistaGuardada } from "@/lib/monitor/disposiciones";
 import { decodificadoTxt, caudalTxt, retrasoTxt } from "@/lib/vivo-diag";
+import type { RotuloEscena } from "@/lib/rotulos-escena";
 import { Vivo, Foto, EsperaVideo, SinRed, pedirMotivo, type DiagVivo, Geometria, Glifo, Flotante, estiloCasilla, fotoDe, vivoDe, ubicacion, grupoDe, idCanal, reproduceH265, usaHls, FOTO_MS, type Canal, type Alerta, type Lectura, type Modo } from "@/components/monitor/camaras/piezas";
 import { Recursos, useMedida, resumenDeRecursos } from "@/components/monitor/camaras/Recursos";
 import { FichaCanal } from "@/components/monitor/camaras/Ficha";
@@ -110,6 +111,8 @@ type Datos = {
     fuentes?: FuenteWeb[];
     /** Seguimiento visual: por idCanal, los enlaces a las cámaras vecinas. */
     seguimiento?: Record<string, { to: string; x: number; y: number }[]>;
+    /** Los rótulos de texto de cada escena, por canal (lib/rotulos-escena), y si esta sesión los puede escribir. */
+    rotulos?: Record<string, RotuloEscena[]>; puedeRotular?: boolean;
     /** Faltó algún grabador o alguna línea (se siguen leyendo de fondo): se vuelve a pedir enseguida. */
     incompleto?: boolean };
 /** colMovil: en el celular la pared es una lista que se desliza, de 1 o 2 columnas. */
@@ -860,6 +863,9 @@ export function VistaCamaras() {
      */
     const [segLocal, setSegLocal] = useState<Record<string, TrackLink[]>>({});
     const seguimiento = useMemo(() => ({ ...(datos?.seguimiento || {}), ...segLocal }), [datos?.seguimiento, segLocal]);
+    // Los rótulos recién guardados valen ya, sin esperar a la próxima vuelta de datos (igual que el seguimiento).
+    const [rotLocal, setRotLocal] = useState<Record<string, RotuloEscena[]>>({});
+    const rotulos = useMemo(() => ({ ...(datos?.rotulos || {}), ...rotLocal }), [datos?.rotulos, rotLocal]);
     const porIdCanal = useMemo(() => new Map(todos.map((c) => [idCanal(c), c])), [todos]);
     const enlacesDe = useCallback((c: Canal): Enlace[] => (seguimiento[idCanal(c)] || [])
         .map((link) => { const destino = porIdCanal.get(link.to); return destino ? { link, destino, alarma: !!alertaDe(destino) } : null; })
@@ -1338,7 +1344,7 @@ export function VistaCamaras() {
                     }} />
             )}
             {!pantalla && <BandejaDeClips clips={grabados.clips} alQuitar={grabados.quitar} alReintentar={grabados.reintentar} elevada={!!abierta} />}
-            <FichaCanal codec={abierta ? codecs[abierta.stream] ?? null : null} codecHd={abierta ? codecs[`${abierta.stream}_hd`] ?? null : null} alSeguirChapa={seguirChapa} alGrabado={pantalla ? undefined : grabados.encolar} tecladoAjeno={!!retirando} c={abierta && senales[abierta.stream]?.estado === "sin" ? { ...abierta, sinVideo: true } as any : abierta}
+            <FichaCanal rotulos={rotulos} puedeRotular={!!datos?.puedeRotular} alGuardarRotulos={(id, n) => setRotLocal((s) => ({ ...s, [id]: n }))} codec={abierta ? codecs[abierta.stream] ?? null : null} codecHd={abierta ? codecs[`${abierta.stream}_hd`] ?? null : null} alSeguirChapa={seguirChapa} alGrabado={pantalla ? undefined : grabados.encolar} tecladoAjeno={!!retirando} c={abierta && senales[abierta.stream]?.estado === "sin" ? { ...abierta, sinVideo: true } as any : abierta}
                 lista={abierta?.equipoId ? listas[abierta.equipoId] || null : null}
                 alAlertaLista={abierta ? async (accion: AccionAlertaLista, plate: string) => {
                     const l = abierta.equipoId ? listas[abierta.equipoId] || null : null;

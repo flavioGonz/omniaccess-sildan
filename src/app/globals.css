@@ -936,6 +936,14 @@ video::-webkit-media-controls { display: none !important; }
 @keyframes vid-espera-brillo { to { transform: translateX(170%); } }
 @media (prefers-reduced-motion: reduce) { .vid-espera::before { animation: none; opacity: 0; } }
 
+/* Los rótulos de texto sobre la escena (components/monitor/camaras/RotulosEscena): blanco con el borde
+   oscuro hecho de sombras, como el nombre de una calle en un plano. Se lee sobre asfalto, pasto o cielo,
+   de día y de noche. En `em`: el borde acompaña al tamaño de la letra. */
+.rotulo-escena {
+  letter-spacing: 0.012em;
+  text-shadow: 0 0 0.07em rgba(0, 0, 0, 0.95), 0 0 0.16em rgba(0, 0, 0, 0.8), 0 0.05em 0.32em rgba(0, 0, 0, 0.55);
+}
+
 /* «No se llega por la red» (monitor/camaras/piezas: SinRed, 4/12): los tres puntos que salen del servidor
    a buscar la cámara y no llegan. Sólo opacidad y escala, uno detrás del otro. */
 .oa-red-punto { animation: oa-red-punto 1.3s ease-in-out infinite; }
