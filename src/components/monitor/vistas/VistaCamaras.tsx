@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { FolderTree, Server, VideoOff, ChevronLeft, ChevronRight, ChevronDown, Cpu, Zap, Image as ImageIcon, ShieldAlert, Car, Check, Plus, Pencil, AppWindow, Monitor, Timer, LogIn, LogOut, LayoutGrid, Rows3, Columns2, Gauge, X, Maximize2, History, Camera, ScanEye, Crosshair, ScanSearch } from "lucide-react";
+import { FolderTree, Server, VideoOff, ChevronLeft, ChevronRight, ChevronDown, Cpu, MoreHorizontal, Zap, Image as ImageIcon, ShieldAlert, Car, Check, Plus, Pencil, AppWindow, Monitor, Timer, LogIn, LogOut, LayoutGrid, Rows3, Columns2, Gauge, X, Maximize2, History, Camera, ScanEye, Crosshair, ScanSearch } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
-import { useMarco, BarraDelMarco, CAPSULA_BARRA, CORTE_BARRA } from "@/components/monitor/MarcoMonitor";
+import { useMarco, BarraDelMarco, CORTE_BARRA } from "@/components/monitor/MarcoMonitor";
 import { fondoDe, type TonoFondo } from "@/lib/monitor/fondos";
 import type { ClaseBusqueda } from "@/lib/vivo-menu";
 import { BuscarEnPared, canalesParaBuscar } from "@/components/monitor/camaras/BuscarEnPared";
@@ -23,7 +23,7 @@ import { getImagePath } from "@/lib/image-path";
 import { conAncho } from "@/lib/ancho-foto";
 import { DISPOSICIONES, disposicionDe, disposicionDeGrilla, DISPOSICION_POR_DEFECTO, CLAVE_CANAL, type Casilla, type VistaCamaras as VistaGuardada } from "@/lib/monitor/disposiciones";
 import { Vivo, Foto, EsperaVideo, Geometria, Glifo, Flotante, estiloCasilla, fotoDe, vivoDe, ubicacion, grupoDe, idCanal, reproduceH265, usaHls, FOTO_MS, type Canal, type Alerta, type Lectura, type Modo } from "@/components/monitor/camaras/piezas";
-import { Recursos } from "@/components/monitor/camaras/Recursos";
+import { Recursos, useMedida, resumenDeRecursos } from "@/components/monitor/camaras/Recursos";
 import { FichaCanal } from "@/components/monitor/camaras/Ficha";
 import { PasoVisionCanal, type PasoVision } from "@/components/monitor/camaras/PasoVision";
 import { EnlacesBaldosa, cuadroCover, aCuadro, type Enlace } from "@/components/monitor/camaras/EnlacesBaldosa";
@@ -743,6 +743,9 @@ export function VistaCamaras() {
 
     // Menús de la barra.
     const [menu, setMenu] = useState<null | "vista" | "disposicion" | "nvr" | "area" | "paginas" | "ventanas" | "recursos">(null);
+    // Los recursos del servidor, para el resumen de la barra y su desplegable (una sola consulta para los dos).
+    const medida = useMedida(!movil);
+    const recursos = resumenDeRecursos(medida.m, medida.error, h265, directosOk, directosMal);
     const cerrarMenu = useCallback(() => setMenu(null), []);
     const alternar = (m: NonNullable<typeof menu>) => setMenu((x) => (x === m ? null : m));
     const [editando, setEditando] = useState<VistaGuardada | null>(null);
@@ -1010,8 +1013,13 @@ export function VistaCamaras() {
             {/* Escritorio: los controles van en el encabezado del marco, en la misma fila que el título y la hora. */}
             {!movil && (
                 <BarraDelMarco>
-                    <div className="flex items-center gap-2 min-w-0 w-full">
-                        {modoVista !== "solo" && (<div className={cn(CAPSULA_BARRA, "shrink-0")}>
+                    {/* Una sola fila compacta dentro de la cápsula del marco (4/12, Nico: «son 3 barras y queda feo, debe
+                        ser una sola compacta; expandirse si es necesario o tener sub elementos»). En la barra queda lo de
+                        todos los días —la vista, cómo se divide, el filtro, la página, buscar—; los medidores se resumen
+                        en un botón que los despliega, y el seguimiento y las ventanas van en «Más». Un rótulo aparece
+                        sólo cuando dice algo: el del filtro, si hay uno puesto. */}
+                    <div className="flex items-center gap-0.5 min-w-0">
+                        {modoVista !== "solo" && (<>
                             <div className="relative shrink-0">
                                 <BotonBarra onClick={() => alternar("vista")} activo={menu === "vista"} titulo="Elegir o diseñar una vista">
                                     <LayoutGrid size={15} className="opacity-60" /> <span className="max-w-[180px] truncate">{nombreVista}</span> <ChevronDown size={14} className="opacity-60" />
@@ -1036,33 +1044,30 @@ export function VistaCamaras() {
                                         </div>
                                     </Flotante>
                                 </div>
-                                {modoVista === "auto" && (
-                                    <div className="relative shrink-0">
-                                        <BotonBarra onClick={() => alternar("area")} activo={menu === "area"} titulo="Mostrar las cámaras de un tipo (LPR, intrusión) o de un área de Dispositivos">
-                                            <FolderTree size={15} className={areaSel === "todas" && tipoSel === "todos" ? "opacity-60" : "text-[var(--accion)]"} />
-                                            <span className="max-w-[160px] truncate">{nombreArea || "Todas las cámaras"}</span>
-                                            <ChevronDown size={14} className="opacity-60" />
-                                        </BotonBarra>
-                                        <Flotante abierto={menu === "area"} alCerrar={cerrarMenu} className="w-[280px] max-h-[60vh] overflow-y-auto">{opcionesArea}</Flotante>
-                                    </div>
-                                )}
+                                <div className="relative shrink-0">
+                                    <BotonBarra onClick={() => alternar("area")} activo={menu === "area"} titulo={`Mostrar las cámaras de un tipo (LPR, intrusión) o de un área de Dispositivos${nombreArea ? `. Ahora: ${nombreArea}` : ""}`} className="px-2.5">
+                                        {/* El nombre del filtro ya lo dice el botón de la vista: acá alcanza con que el ícono se prenda. */}
+                                        <FolderTree size={15} className={nombreArea ? "text-[var(--accion)]" : "opacity-60"} />
+                                    </BotonBarra>
+                                    <Flotante abierto={menu === "area"} alCerrar={cerrarMenu} className="w-[280px] max-h-[60vh] overflow-y-auto">{opcionesArea}</Flotante>
+                                </div>
                                 {hayNvrs && (
                                     <div className="relative shrink-0">
-                                        <BotonBarra onClick={() => alternar("nvr")} activo={menu === "nvr"} titulo="Mostrar los canales de un solo grabador">
-                                            <Server size={15} className="opacity-60" /> <span className="hidden 2xl:inline">{filtro === "todos" ? "Todos los NVR" : filtro}</span>
+                                        <BotonBarra onClick={() => alternar("nvr")} activo={menu === "nvr"} titulo={`Mostrar los canales de un solo grabador${filtro === "todos" ? "" : `. Ahora: ${filtro}`}`} className="px-2.5">
+                                            <Server size={15} className={filtro === "todos" ? "opacity-60" : "text-[var(--accion)]"} />
                                             {nvrsCaidos.length > 0 && <span className="h-2 w-2 rounded-full bg-[var(--mal)]" title={`${nvrsCaidos.length} sin respuesta`} />}
-                                            <ChevronDown size={14} className="opacity-60" />
                                         </BotonBarra>
                                         <Flotante abierto={menu === "nvr"} alCerrar={cerrarMenu} className="w-[260px]">{opcionesNvr}</Flotante>
                                     </div>
                                 )}
                                 {paginas > 1 && (
-                                    <div className="relative flex items-center gap-0.5 shrink-0">
+                                    <div className="relative flex items-center shrink-0">
                                         <span className={CORTE_BARRA} />
                                         <BotonBarra onClick={() => setPagina((p) => (p - 1 + paginas) % paginas)} titulo="Página anterior" className="px-2"><ChevronLeft size={16} /></BotonBarra>
-                                        <BotonBarra onClick={() => alternar("paginas")} activo={menu === "paginas"} titulo="Cada cuánto pasa de página">
+                                        <BotonBarra onClick={() => alternar("paginas")} activo={menu === "paginas"} className="px-2"
+                                            titulo={`Página ${pag + 1} de ${paginas}. ${pausada || hayAlerta ? "Queda fija" : `Pasa cada ${prefs?.pagSeg || 20} s`}. Tocá para cambiarlo.`}>
                                             <span className="tabular-nums">{pag + 1}/{paginas}</span>
-                                            <span className="inline-flex items-center gap-1 font-normal opacity-60"><Timer size={13} /> {pausada ? "fija" : hayAlerta ? "fija" : `${prefs?.pagSeg || 20} s`}</span>
+                                            {!(pausada || hayAlerta) && <Timer size={12} className="opacity-60" />}
                                         </BotonBarra>
                                         <BotonBarra onClick={() => setPagina((p) => (p + 1) % paginas)} titulo="Página siguiente" className="px-2"><ChevronRight size={16} /></BotonBarra>
                                         <Flotante abierto={menu === "paginas"} alCerrar={cerrarMenu} className="w-[200px] left-9">
@@ -1072,26 +1077,34 @@ export function VistaCamaras() {
                                     </div>
                                 )}
                             </>)}
-                        </div>)}
-                        <div className={cn(CAPSULA_BARRA, "ml-auto min-w-0")}>
-                            <BotonBarra onClick={() => setBuscar({ canal: null })} activo={!!buscar} titulo="Buscar parecidos: una persona, un vehículo, un objeto o un animal, desde un canal o una foto del celular">
-                                <ScanSearch size={15} className="text-[var(--accion)]" /> <span className="hidden xl:inline">Buscar parecidos</span>
+                            <span className={CORTE_BARRA} />
+                        </>)}
+                        <BotonBarra onClick={() => setBuscar({ canal: null })} activo={!!buscar} className="px-2.5" titulo="Buscar parecidos: una persona, un vehículo, un objeto o un animal, desde un canal o una foto del celular">
+                            <ScanSearch size={16} className="text-[var(--accion)]" />
+                        </BotonBarra>
+                        <div className="relative shrink-0">
+                            <BotonBarra onClick={() => alternar("recursos")} activo={menu === "recursos"} titulo={recursos.titulo} className="px-2.5">
+                                <Cpu size={15} className="opacity-60" /> <span className="tabular-nums">{recursos.cpu}</span>
+                                {(recursos.tono === "aviso" || recursos.tono === "mal") && <span className="h-2 w-2 rounded-full" style={{ background: `var(--${recursos.tono})` }} />}
                             </BotonBarra>
-                            <span className={CORTE_BARRA} />
-                            <Recursos h265={h265} directosOk={directosOk} directosMal={directosMal} enCapsula />
-                            <span className={CORTE_BARRA} />
-                            {datos?.puedeEditar && modoVista !== "solo" && (
-                                <BotonBarra onClick={() => setEditandoSeg((x) => !x)} activo={editandoSeg} className="px-2.5"
-                                    titulo={editandoSeg ? "Terminar de editar el seguimiento visual" : "Seguimiento visual: enlazar cámaras arrastrando una sobre otra"}>
-                                    <Crosshair size={16} />{editandoSeg && <span>Listo</span>}
-                                </BotonBarra>
-                            )}
-                            <div className="relative shrink-0">
-                                <BotonBarra onClick={() => alternar("ventanas")} activo={menu === "ventanas"} titulo="Desacoplar esta vista en otra ventana, para otro monitor" className="px-2.5">
-                                    <AppWindow size={16} />
-                                </BotonBarra>
-                                <Flotante abierto={menu === "ventanas"} alCerrar={cerrarMenu} lado="derecha" className="w-[300px]">
-                                    <OpcionMenu onClick={() => desacoplar(null)}><AppWindow size={15} className="text-muted-foreground" /> Abrir «{nombreVista}» en otra ventana</OpcionMenu>
+                            <Flotante abierto={menu === "recursos"} alCerrar={cerrarMenu} lado="derecha" className="w-[440px] p-3">
+                                <p className="pb-2 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Recursos del servidor</p>
+                                <Recursos h265={h265} directosOk={directosOk} directosMal={directosMal} envolver medida={medida} />
+                            </Flotante>
+                        </div>
+                        {editandoSeg && (
+                            <BotonBarra onClick={() => setEditandoSeg(false)} activo titulo="Terminar de editar el seguimiento visual"><Crosshair size={15} /> Listo</BotonBarra>
+                        )}
+                        <div className="relative shrink-0">
+                            <BotonBarra onClick={() => alternar("ventanas")} activo={menu === "ventanas"} titulo="Más: seguimiento visual y abrir la vista en otra ventana" className="px-2.5">
+                                <MoreHorizontal size={16} />
+                            </BotonBarra>
+                            <Flotante abierto={menu === "ventanas"} alCerrar={cerrarMenu} lado="derecha" className="w-[300px]">
+                                {datos?.puedeEditar && modoVista !== "solo" && (<>
+                                    <OpcionMenu onClick={() => { setEditandoSeg((x) => !x); setMenu(null); }} elegida={editandoSeg}><Crosshair size={15} className="text-muted-foreground" /> Seguimiento visual: enlazar cámaras</OpcionMenu>
+                                    <div className="my-1 h-px bg-border" />
+                                </>)}
+                                <OpcionMenu onClick={() => desacoplar(null)}><AppWindow size={15} className="text-muted-foreground" /> Abrir «{nombreVista}» en otra ventana</OpcionMenu>
                                     {hayVariasPantallasApi() && (<>
                                         <div className="my-1 h-px bg-border" />
                                         {!pantallas ? (
@@ -1105,8 +1118,7 @@ export function VistaCamaras() {
                                         ))}
                                     </>)}
                                     <p className="px-2.5 py-1.5 text-[12px] text-muted-foreground">Cada ventana guarda su vista y su disposición. En la ventana nueva, el primer toque la pone en pantalla completa.</p>
-                                </Flotante>
-                            </div>
+                            </Flotante>
                         </div>
                     </div>
                 </BarraDelMarco>

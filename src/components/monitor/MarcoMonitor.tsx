@@ -86,8 +86,9 @@ export function SiFuncion({ id, children }: { id: string; children: React.ReactN
  *
  * La barra del calibrador no es una franja: son cápsulas de vidrio que flotan sobre la imagen, y lo
  * elegido es una píldora del color del texto (negra en el tema claro, blanca en el oscuro). La pared
- * de cámaras usa lo mismo: el encabezado deja de ser una franja con borde y pasa a ser el título, los
- * controles de la vista y el estado, cada grupo en su cápsula. Los colores salen del tema
+ * de cámaras usa lo mismo: el encabezado deja de ser una franja con borde y pasa a ser UNA cápsula
+ * compacta al centro, con el título, los controles de la vista y el estado (la primera versión eran
+ * tres cápsulas, y Nico: «son 3 barras y queda feo, debe ser una sola compacta»). Los colores salen del tema
  * (`--popover`, `--foreground`), así que sirve igual en el panel claro, en el oscuro y en la pared.
  *
  * El desenfoque es el que ya tenía la franja (xl), no el 2xl del calibrador: acá hay video moviéndose
@@ -226,8 +227,8 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
                     ya tiene su menú y su marca. El tema es el del panel (claro u oscuro), no el oscuro fijo. */}
                 <header onPointerEnter={() => setSobreBarra(true)} onPointerLeave={() => setSobreBarra(false)}
                     className={capsulas
-                        /* En cápsulas (la pared de cámaras) el encabezado no tiene fondo: es el lugar donde flotan. */
-                        ? cn("pointer-events-none shrink-0 flex items-center gap-2 px-3 h-[64px]",
+                        /* En cápsula (la pared de cámaras) el encabezado no tiene fondo: es el lugar donde flota la barra. */
+                        ? cn("pointer-events-none shrink-0 flex items-center px-3 h-[64px]",
                             autoOcultar && !tactil && "absolute inset-x-0 top-0 z-40 transition-[transform,opacity] duration-300",
                             autoOcultar && !tactil && quieto && !sobreBarra && !sinDatos && "-translate-y-full opacity-0")
                         : cn("shrink-0 flex items-center border-b transition-colors", embebido ? "gap-3 px-4 h-[52px]" : "gap-4 lg:gap-5 px-4 lg:px-6 h-[50px]",
@@ -236,14 +237,25 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
                             autoOcultar && !tactil && !sinDatos && !fondo && "bg-card/85",
                             autoOcultar && !tactil && quieto && !sobreBarra && !sinDatos && "-translate-y-full opacity-0 pointer-events-none")}>
                     {capsulas ? (
-                        <div className={cn(VIDRIO_BARRA, "flex h-12 min-w-0 items-center gap-2.5 rounded-[14px] pl-1.5 pr-3.5 md:shrink-0 md:max-w-[260px]")}>
-                            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-foreground/[0.07] text-foreground/80"><Cctv size={17} /></span>
-                            <div className="min-w-0">
-                                <p className="truncate text-[13.5px] font-bold leading-tight">{embebido ? tituloFijo || titulo || "Monitor" : valor.barrio}</p>
-                                <p className="truncate text-[11px] text-foreground/50">{embebido ? valor.barrio : titulo}</p>
-                            </div>
+                        /* UNA sola cápsula, al centro: qué pantalla es, los controles de la vista, y el estado con la
+                           hora y los botones del marco. Lo que anda bien no se anuncia: «en vivo» es un punto verde;
+                           sólo cuando reconecta o se queda sin datos aparece el texto, en ámbar. */
+                        <div className={cn(CAPSULA_BARRA, "mx-auto min-w-0 max-w-full", tactil && "h-auto min-h-12")}>
+                            <span title={embebido ? valor.barrio : titulo || undefined} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-foreground/[0.07] text-foreground/80"><Cctv size={16} /></span>
+                            <span className="hidden xl:inline max-w-[200px] truncate pl-1.5 pr-1 text-[13px] font-bold">{embebido ? tituloFijo || titulo || "Monitor" : valor.barrio}</span>
+                            <span className={CORTE_BARRA} />
+                            <div ref={setBarra} className="flex min-w-0 items-center" />
+                            <span className={CORTE_BARRA} />
+                            {sinDatos ? <span className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--aviso)] px-2.5 text-[11.5px] font-bold text-[#16120a]"><AlertTriangle size={14} /> Sin datos hace {minutosSin} min</span>
+                                : reconectando ? <span className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap px-1.5 text-[11.5px] font-bold text-[var(--aviso-texto)]"><RefreshCw size={13} className="animate-spin" /> Reconectando</span>
+                                    : <span title="En vivo" aria-label="En vivo" className="grid h-9 w-5 shrink-0 place-items-center"><span className="h-2 w-2 rounded-full bg-[var(--bien)] animate-pulse" /></span>}
+                            <span className="shrink-0 px-1.5 text-[14px] font-bold leading-none tabular-nums" suppressHydrationWarning>{montado ? hora : "--:--:--"}</span>
+                            <button onClick={alternarSilencio} title={silencio ? "Activar sonido" : "Silenciar esta pantalla"} aria-label={silencio ? "Activar sonido" : "Silenciar"}
+                                className={cn("grid shrink-0 place-items-center rounded-full text-foreground/65 hover:bg-foreground/[0.08] hover:text-foreground active:scale-95 transition-transform duration-150", tactil ? "h-12 w-12" : "h-9 w-9")}>{silencio ? <VolumeX size={tactil ? 22 : 16} /> : <Volume2 size={tactil ? 22 : 16} />}</button>
+                            <button onClick={alternarLleno} title={lleno ? "Salir de pantalla completa" : "Pantalla completa"} aria-label="Pantalla completa"
+                                className={cn("grid shrink-0 place-items-center rounded-full text-foreground/65 hover:bg-foreground/[0.08] hover:text-foreground active:scale-95 transition-transform duration-150", tactil ? "h-12 w-12" : "h-9 w-9")}>{lleno ? <Minimize2 size={tactil ? 22 : 16} /> : <Maximize2 size={tactil ? 22 : 16} />}</button>
                         </div>
-                    ) : (
+                    ) : (<>
                     <div className={cn("min-w-0 flex items-baseline gap-3", usaBarra && "md:shrink-0 md:max-w-[300px]")}>
                         {embebido ? (
                             <>
@@ -257,29 +269,25 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
                             </>
                         )}
                     </div>
-                    )}
                     {/* Los controles de la vista, si los pone (BarraDelMarco). Fuera de escritorio no: en
                         un celular no entran en la fila, y la vista los lleva abajo. */}
                     <div ref={setBarra} className={cn("min-w-0 flex-1 items-center", usaBarra ? "hidden md:flex" : "hidden")} />
-                    {/* El estado, la hora y los botones del marco: en cápsulas van juntos en una; si no, sueltos
-                        en la franja (`contents`: el envoltorio no cuenta para la fila). Sin datos, la cápsula entera es ámbar. */}
-                    <div className={capsulas ? cn(CAPSULA_BARRA, "ml-auto md:ml-0 shrink-0 gap-2.5 pl-4", tactil && "h-auto min-h-12", sinDatos && "border-transparent bg-[var(--aviso)] text-[#16120a]") : "contents"}>
-                    <div className={cn("ml-auto flex items-center gap-2 font-bold whitespace-nowrap", embebido || capsulas ? "text-[11px] uppercase tracking-[0.1em]" : "text-[12px] lg:text-[13px] uppercase tracking-[0.12em]", usaBarra && "md:ml-0", !sinDatos && (reconectando ? "text-[var(--aviso-texto)]" : "text-[var(--bien-texto)]"))}>
+                    <div className={cn("ml-auto flex items-center gap-2 font-bold whitespace-nowrap", embebido ? "text-[11px] uppercase tracking-[0.1em]" : "text-[12px] lg:text-[13px] uppercase tracking-[0.12em]", usaBarra && "md:ml-0", !sinDatos && (reconectando ? "text-[var(--aviso-texto)]" : "text-[var(--bien-texto)]"))}>
                         {sinDatos ? <><AlertTriangle size={embebido ? 15 : 18} /> Sin datos hace {minutosSin} min</>
                             : reconectando ? <><RefreshCw size={embebido ? 13 : 15} className="animate-spin" /> Reconectando</>
-                                : <><span className={cn("rounded-full bg-[var(--bien)] animate-pulse", embebido || capsulas ? "h-2 w-2" : "h-2.5 w-2.5")} /> En vivo</>}
+                                : <><span className={cn("rounded-full bg-[var(--bien)] animate-pulse", embebido ? "h-2 w-2" : "h-2.5 w-2.5")} /> En vivo</>}
                     </div>
                     <div className="flex items-baseline gap-3 tabular-nums">
-                        {!embebido && !capsulas && <span className={cn("hidden text-[14px] capitalize whitespace-nowrap", usaBarra ? "min-[2200px]:inline" : "lg:inline", sinDatos ? "opacity-80" : "text-muted-foreground")} suppressHydrationWarning>{montado ? fecha : ""}</span>}
-                        <span className={cn("font-bold leading-none", embebido ? "text-[17px]" : capsulas ? "text-[19px]" : "text-[22px] lg:text-[24px]")} suppressHydrationWarning>{montado ? hora : "--:--:--"}</span>
+                        {!embebido && <span className={cn("hidden text-[14px] capitalize whitespace-nowrap", usaBarra ? "min-[2200px]:inline" : "lg:inline", sinDatos ? "opacity-80" : "text-muted-foreground")} suppressHydrationWarning>{montado ? fecha : ""}</span>}
+                        <span className={cn("font-bold leading-none", embebido ? "text-[17px]" : "text-[22px] lg:text-[24px]")} suppressHydrationWarning>{montado ? hora : "--:--:--"}</span>
                     </div>
-                    <div className={cn("flex items-center transition-opacity duration-300", capsulas ? "gap-0.5" : "gap-1", quieto && !tactil && !embebido && !capsulas ? "opacity-0" : "opacity-100")}>
+                    <div className={cn("flex items-center gap-1 transition-opacity duration-300", quieto && !tactil && !embebido ? "opacity-0" : "opacity-100")}>
                         <button onClick={alternarSilencio} title={silencio ? "Activar sonido" : "Silenciar esta pantalla"} aria-label={silencio ? "Activar sonido" : "Silenciar"}
-                            className={cn("grid place-items-center active:scale-95 transition-transform duration-150", capsulas ? "rounded-full hover:bg-foreground/[0.08]" : "rounded-xl hover:bg-accent active:bg-accent", !sinDatos && capsulas && "text-foreground/65 hover:text-foreground", tactil ? "h-12 w-12" : capsulas ? "h-9 w-9" : embebido ? "h-8 w-8 rounded-lg" : "h-9 w-9 rounded-lg")}>{silencio ? <VolumeX size={tactil ? 24 : embebido || capsulas ? 16 : 18} /> : <Volume2 size={tactil ? 24 : embebido || capsulas ? 16 : 18} />}</button>
+                            className={cn("grid place-items-center rounded-xl hover:bg-accent active:scale-95 active:bg-accent transition-transform duration-150", tactil ? "h-12 w-12" : embebido ? "h-8 w-8 rounded-lg" : "h-9 w-9 rounded-lg")}>{silencio ? <VolumeX size={tactil ? 24 : embebido ? 16 : 18} /> : <Volume2 size={tactil ? 24 : embebido ? 16 : 18} />}</button>
                         <button onClick={alternarLleno} title={lleno ? "Salir de pantalla completa" : "Pantalla completa"} aria-label="Pantalla completa"
-                            className={cn("grid place-items-center active:scale-95 transition-transform duration-150", capsulas ? "rounded-full hover:bg-foreground/[0.08]" : "rounded-xl hover:bg-accent active:bg-accent", !sinDatos && capsulas && "text-foreground/65 hover:text-foreground", tactil ? "h-12 w-12" : capsulas ? "h-9 w-9" : embebido ? "h-8 w-8 rounded-lg" : "h-9 w-9 rounded-lg")}>{lleno ? <Minimize2 size={tactil ? 24 : embebido || capsulas ? 16 : 18} /> : <Maximize2 size={tactil ? 24 : embebido || capsulas ? 16 : 18} />}</button>
+                            className={cn("grid place-items-center rounded-xl hover:bg-accent active:scale-95 active:bg-accent transition-transform duration-150", tactil ? "h-12 w-12" : embebido ? "h-8 w-8 rounded-lg" : "h-9 w-9 rounded-lg")}>{lleno ? <Minimize2 size={tactil ? 24 : embebido ? 16 : 18} /> : <Maximize2 size={tactil ? 24 : embebido ? 16 : 18} />}</button>
                     </div>
-                    </div>
+                    </>)}
                 </header>
                 {bloqueado && !silencio && (
                     <div className={cn("shrink-0 bg-[var(--info-suave)] text-[var(--info-texto)] font-semibold text-center", embebido ? "text-[12px] py-1" : "text-[15px] py-1.5")}>{embebido ? "Tocá la pantalla para habilitar el sonido" : "Tocá la pantalla para habilitar el sonido y la pantalla completa"}</div>

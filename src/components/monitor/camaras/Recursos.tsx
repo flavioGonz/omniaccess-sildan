@@ -59,12 +59,12 @@ function Medidor({ Icono, rotulo, pct, valor, extra, titulo, className, enCapsul
     );
 }
 
-export function Recursos({ h265, directosOk, directosMal, envolver, enCapsula }: { h265: boolean | null; directosOk: number; directosMal: number; envolver?: boolean;
-    /** Va adentro de la cápsula de vidrio de la barra (MarcoMonitor): los medidores no llevan fondo propio. */
-    enCapsula?: boolean }) {
+/** La medida de recursos del servidor, renovada cada INTERVALO_MS. Con `activo` en false no pide nada (la trae quien lo usa). */
+export function useMedida(activo = true): { m: Medida | null; error: boolean } {
     const [m, setM] = useState<Medida | null>(null);
     const [error, setError] = useState(false);
     useEffect(() => {
+        if (!activo) return;
         let vivo = true;
         const pedir = () => fetch("/api/monitor/camaras/recursos", { cache: "no-store" })
             .then((r) => (r.ok ? r.json() : Promise.reject(r.status))).then((j) => { if (vivo) { setM(j); setError(false); } })
@@ -72,7 +72,39 @@ export function Recursos({ h265, directosOk, directosMal, envolver, enCapsula }:
         pedir();
         const iv = setInterval(pedir, INTERVALO_MS);
         return () => { vivo = false; clearInterval(iv); };
-    }, []);
+    }, [activo]);
+    return { m, error };
+}
+
+/** El peor tono entre varios: con uno al límite, el resumen está al límite. */
+const ORDEN_TONO = ["quieto", "bien", "aviso", "mal"] as const;
+const peorTono = (ts: string[]) => ts.reduce((a, t) => (ORDEN_TONO.indexOf(t as never) > ORDEN_TONO.indexOf(a as never) ? t : a), "quieto");
+
+/**
+ * LOS RECURSOS EN UN SOLO BOTÓN (4/12, Nico: la barra del Monitor CCTV «debe ser una sola, compacta;
+ * expandirse si es necesario o tener sub elementos»). Los cinco medidores ocupaban media barra para
+ * decir casi siempre lo mismo: que sobra. En la barra queda el procesador y un tono que sólo importa
+ * cuando algo está exigido o al límite; los medidores enteros se despliegan al tocarlo. Esto arma ese
+ * resumen con la misma medida y los mismos umbrales que los medidores.
+ */
+export function resumenDeRecursos(m: Medida | null, error: boolean, h265: boolean | null, directosOk: number, directosMal: number): { cpu: string; tono: "bien" | "aviso" | "mal" | "quieto"; titulo: string } {
+    const memPct = m && m.memoria.total ? Math.round((m.memoria.usada / m.memoria.total) * 100) : null;
+    const navegador = h265 === null ? null : h265 && !(directosMal && !directosOk) ? "bien" : "aviso";
+    const calor = Math.max(m?.cpu.temp ?? 0, m?.gpu?.temp ?? 0);
+    const t = peorTono([tono(m?.cpu.uso), tono(memPct), tono(m?.gpu?.uso), m?.vision?.medido ? tono(Math.round((m.vision.total / m.vision.tope) * 100)) : "quieto",
+        calor >= TEMP.mal ? "mal" : calor >= TEMP.aviso ? "aviso" : "quieto", m?.gpuFalla === "sin-driver" ? "mal" : "quieto", navegador === "aviso" ? "aviso" : "quieto"]);
+    const detalle = m ? `Procesador ${m.cpu.uso ?? "—"} %${memPct != null ? `, memoria ${memPct} %` : ""}${m.gpu ? `, placa de video ${m.gpu.uso ?? "—"} %` : ""}` : error ? "Sin medida de recursos" : "Midiendo";
+    return { cpu: m?.cpu.uso != null ? `${m.cpu.uso} %` : "—", tono: t as "bien" | "aviso" | "mal" | "quieto", titulo: `Recursos del servidor. ${detalle}. Tocá para ver todos los medidores.` };
+}
+
+export function Recursos({ h265, directosOk, directosMal, envolver, enCapsula, medida }: { h265: boolean | null; directosOk: number; directosMal: number; envolver?: boolean;
+    /** Va adentro de la cápsula de vidrio de la barra (MarcoMonitor): los medidores no llevan fondo propio. */
+    enCapsula?: boolean;
+    /** La medida ya pedida por quien lo pone (RecursosCompacto): así no se le pregunta dos veces al servidor. */
+    medida?: { m: Medida | null; error: boolean } }) {
+    const propia = useMedida(!medida);
+    const { m, error } = medida || propia;
+
 
     const memPct = m ? Math.round((m.memoria.usada / m.memoria.total) * 100) : null;
     const gpuMemPct = m?.gpu?.mem != null && m.gpu.memTotal ? Math.round((m.gpu.mem / m.gpu.memTotal) * 100) : null;
