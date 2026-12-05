@@ -243,9 +243,32 @@ const PASO_VISION_MIN_MS = 1400;
 const PASO_VISION_LISTO_MS = 2600;
 const PASO_VISION_ERROR_MS = 9000;
 
-function Baldosa({ celda, modo, codec, senal, via, diag, alerta, lecturas, destello, alTocar, alResultado, hls, libre, dormida, alGrabacion, alVentana, alVision, pasoVision = null, alCerrarPaso, enlaces = [], editandoSeg = false, alSeguir, alSoltarCanal, alCambiarEnlaces, lista = null, alMenu, alElegirVacia, alSoltarEnVacia }: {
+/** Una baldosa sin rótulos: siempre el mismo arreglo vacío, para no re-renderizar de más. */
+const VACIO_ROTULOS: RotuloEscena[] = [];
+
+/**
+ * Los rótulos de la escena sobre una baldosa de la grilla, de sólo lectura (se escriben en la ficha).
+ * Van en fracciones del cuadro; el tamaño es `cqh` (fracción del alto de la baldosa) para que acompañe
+ * cualquier tamaño de baldosa sin medir en JS. El video va «cover», así que puede haber un corrimiento
+ * mínimo contra la ficha (que va «contain»): alcanza para ubicar el nombre de la calle.
+ */
+function RotulosBaldosa({ rotulos }: { rotulos: RotuloEscena[] }) {
+    if (!rotulos.length) return null;
+    return (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden" style={{ containerType: "size" }} data-rotulos-baldosa={rotulos.length}>
+            {rotulos.map((r) => (
+                <span key={r.id} className="rotulo-escena absolute whitespace-nowrap font-bold leading-none text-white"
+                    style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, transform: `translate(-50%, -50%) rotate(${r.giro}deg)`, fontSize: `${Math.max(2, r.tam * 100)}cqh` }}>{r.texto}</span>
+            ))}
+        </div>
+    );
+}
+
+function Baldosa({ celda, modo, codec, senal, via, diag, alerta, lecturas, destello, alTocar, alResultado, hls, libre, dormida, alGrabacion, alVentana, alVision, pasoVision = null, alCerrarPaso, enlaces = [], editandoSeg = false, alSeguir, alSoltarCanal, alCambiarEnlaces, lista = null, alMenu, alElegirVacia, alSoltarEnVacia, rotulos = [] }: {
     /** Casilla vacía: abrir las cámaras para elegir una, o soltar una arrastrada (27/11). */
     alElegirVacia?: () => void; alSoltarEnVacia?: (clave: string) => void;
+    /** Los rótulos de texto de la escena (nombre de calle), para verlos también en la grilla (5/12). */
+    rotulos?: RotuloEscena[];
     celda: Celda; modo: Modo; alerta: Alerta | null; lecturas: Lectura[]; destello: Lectura | null;
     /** Una chapa de la lista negra en este canal: se resalta y se dibuja su vehículo en vivo (ver AlertaDeLista). */
     lista?: AlertaLista | null;
@@ -391,6 +414,9 @@ function Baldosa({ celda, modo, codec, senal, via, diag, alerta, lecturas, deste
                     alResultado={(ok) => { setVivoListo(ok); alResultado(c, modo, ok); }} alMedir={(w, h) => { if (w && h) setAspecto(w / h); }} alSinClave={setSinClave} alSinRed={setSinRed} alDiag={diag ? setDiagVivo : undefined}
                     className={cn("absolute inset-0 w-full h-full object-cover", modo === "directo" && !vivoListo && "opacity-0")} />
             </>)}
+            {/* Los rótulos de la escena (nombre de calle) también acá, de sólo lectura, sobre el video (5/12, Nico:
+                «ese texto debe verse también en la grilla de canales»). Se escriben y se mueven en la ficha. */}
+            {!caido && !redALaVista && !evento && <RotulosBaldosa rotulos={rotulos} />}
             {/* La espera, encima de la imagen que está por llegar: cuando llega, se va fundiendo y se desmonta
                 (no queda nada animándose debajo del video). */}
             {redALaVista && <SinRed detalle={<>No se llega por la red{sinRed?.ip ? <> a <b className="font-semibold tabular-nums text-foreground/80">{sinRed.ip}</b></> : " a esta cámara"}. Se sigue intentando.</>} />}
@@ -1065,6 +1091,7 @@ export function VistaCamaras() {
         <CasillaWeb key={`${celda.claveFaltante}-${i}`} casilla={celda.casilla} clave={celda.claveFaltante} libre={libre} fuente={fuentesPorId.get(idDeClaveWeb(celda.claveFaltante)) || null} />
     ) : (
         <Baldosa key={celda.canal?.clave || `vacia-${i}`} celda={celda} modo={celda.canal ? modos.get(celda.canal.clave) || "foto" : "foto"} codec={celda.canal ? (codecs[celda.canal.stream] ?? null) : null} via={celda.canal ? vias[celda.canal.stream] : undefined} diag={!!prefs?.diag} senal={celda.canal ? senales[celda.canal.stream] : undefined} hls={hls} libre={libre}
+            rotulos={celda.canal ? (rotulos[idCanal(celda.canal)] || VACIO_ROTULOS) : VACIO_ROTULOS}
             dormida={!senalLista || (libre && !!celda.canal && !aLaVista.has(celda.canal.clave))}
             alerta={celda.canal ? alertaDe(celda.canal) : null} lecturas={celda.canal ? lecturasDe(celda.canal) : []}
             lista={celda.canal?.equipoId ? listas[celda.canal.equipoId] || null : null}
