@@ -17,30 +17,39 @@ export const dynamic = "force-dynamic";
 
 const GO2RTC = process.env.GO2RTC_API || "http://127.0.0.1:1984";
 
-type Prod = { url?: string; remote_addr?: string; bytes_recv?: number; medias?: string[]; [k: string]: unknown };
-type Cons = { type?: string; remote_addr?: string; user_agent?: string; bytes_send?: number; medias?: string[]; [k: string]: unknown };
+// Forma real de go2rtc (medido en el lab 6/12): el productor trae protocol/medias/bytes_recv y el
+// códec en receivers[].codec.codec_name. El consumidor NO expone bytes (solo user_agent/protocol):
+// por eso el caudal se mide del INGRESO (productor), no de la salida.
+type Codec = { codec_name?: string; codec_type?: string };
+type Prod = { url?: string; protocol?: string; format_name?: string; remote_addr?: string; bytes_recv?: number; medias?: string[]; receivers?: { codec?: Codec }[]; [k: string]: unknown };
+type Cons = { protocol?: string; format_name?: string; remote_addr?: string; user_agent?: string; medias?: string[]; [k: string]: unknown };
 type Stream = { producers?: Prod[]; consumers?: Cons[] };
 
-// Códec a partir de las "medias" que informa go2rtc (líneas tipo "video, recvonly, H264").
-function codecDe(medias?: string[]): string | null {
-    const txt = (medias || []).join(" ");
-    const m = txt.match(/\b(H265|HEVC|H264|AVC|MJPEG|JPEG|AV1|VP9|VP8)\b/i);
+// Códec: primero del receiver (lo que de verdad decodifica), si no de las "medias".
+function codecDe(p?: Prod): string | null {
+    const rc = p?.receivers?.[0]?.codec?.codec_name;
+    const txt = rc || (p?.medias || []).join(" ");
+    const m = String(txt).match(/\b(H265|HEVC|H264|AVC|MJPEG|JPEG|AV1|VP9|VP8|AAC|PCMA|PCMU)\b/i);
     if (!m) return null;
     const c = m[1].toUpperCase();
     return c === "HEVC" ? "H265" : c === "AVC" ? "H264" : c;
 }
-// Clase del espectador (sin IP): navegador, servidor o el propio go2rtc.
+// Clase del espectador (sin IP): navegador, servidor (el propio panel, user_agent "node") o go2rtc.
 function claseConsumidor(c: Cons): string {
-    const t = String(c.type || "").toLowerCase();
     const ua = String(c.user_agent || "").toLowerCase();
-    if (t.includes("rtsp") || ua.includes("go2rtc")) return "go2rtc";
-    if (ua.includes("mozilla") || ua.includes("chrome") || ua.includes("safari")) return "navegador";
-    if (!ua) return "servidor";
-    return "otro";
+    const proto = String(c.protocol || "").toLowerCase();
+    if (ua.includes("go2rtc") || proto.includes("rtsp")) return "go2rtc";
+    if (ua.includes("mozilla") || ua.includes("chrome") || ua.includes("safari") || ua.includes("edg") || ua.includes("firefox")) return "navegador";
+    return "servidor"; // user_agent "node" o vacío: el panel sirviendo cuadros/diagnóstico
 }
-function esquemaDe(url?: string): string | null {
-    const m = String(url || "").match(/^([a-z0-9]+):/i);
-    return m ? m[1].toLowerCase() : null;
+// Esquema del productor: protocol ("rtsp+tcp" → "rtsp") o format_name. NUNCA la url (lleva la clave).
+function esquemaDe(p?: Prod): string | null {
+    const s = p?.protocol || p?.format_name;
+    return s ? String(s).split("+")[0].toLowerCase() : null;
+}
+// ¿El flujo está realmente activo? Un stream solo configurado trae el productor con url y nada más.
+function activo(prods: Prod[], cons: Cons[]): boolean {
+    return cons.length > 0 || prods.some((p) => p.bytes_recv != null || (Array.isArray(p.medias) && p.medias.length > 0) || !!p.remote_addr);
 }
 
 export async function GET() {
@@ -61,15 +70,15 @@ export async function GET() {
     type FlujoOut = {
         stream: string; deviceId: string | null; canal: number | null; clase: string; nombre: string; calidad: string;
         origen: { conectado: boolean; esquema: string | null; codec: string | null; bytesRecv: number };
-        espectadores: { total: number; bytesSend: number; porClase: Record<string, number> };
+        espectadores: { total: number; porClase: Record<string, number> };
     };
     const flujos: FlujoOut[] = [];
-    let totBytesRecv = 0, totBytesSend = 0, totEspect = 0, activos = 0;
+    let totBytesRecv = 0, totEspect = 0, activos = 0;
 
     for (const [name, info] of Object.entries(crudo || {})) {
         const prods = Array.isArray(info?.producers) ? info.producers : [];
         const cons = Array.isArray(info?.consumers) ? info.consumers : [];
-        if (!prods.length && !cons.length) continue; // flujo configurado pero en reposo: se omite
+        if (!activo(prods, cons)) continue; // configurado pero en reposo (productor con solo url): se omite
         activos++;
 
         // Identificar el equipo del nombre del stream: lpr_<id>[_hd] (cámara) o nvrch-<nvr>-<ch> (canal de NVR).
@@ -81,8 +90,7 @@ export async function GET() {
 
         const p0 = prods[0];
         const bytesRecv = prods.reduce((a, p) => a + (Number(p?.bytes_recv) || 0), 0);
-        const bytesSend = cons.reduce((a, c) => a + (Number(c?.bytes_send) || 0), 0);
-        totBytesRecv += bytesRecv; totBytesSend += bytesSend; totEspect += cons.length;
+        totBytesRecv += bytesRecv; totEspect += cons.length;
 
         const porClase: Record<string, number> = {};
         for (const c of cons) { const k = claseConsumidor(c); porClase[k] = (porClase[k] || 0) + 1; }
@@ -95,12 +103,12 @@ export async function GET() {
             nombre: deviceId ? (nombre.get(deviceId) || name) : name,
             calidad: hd ? "hd" : "sd",
             origen: {
-                conectado: !!p0,
-                esquema: esquemaDe(p0?.url),           // rtsp / http — NUNCA la url completa
-                codec: codecDe(p0?.medias),
+                conectado: prods.some((p) => p.bytes_recv != null || !!p.remote_addr),
+                esquema: esquemaDe(p0),                 // rtsp / http — NUNCA la url completa
+                codec: codecDe(p0),
                 bytesRecv,
             },
-            espectadores: { total: cons.length, bytesSend, porClase },
+            espectadores: { total: cons.length, porClase },
         });
     }
 
@@ -111,7 +119,7 @@ export async function GET() {
         ok: true,
         go2rtc: true,
         ts: Date.now(),
-        totales: { activos, espectadores: totEspect, bytesRecv: totBytesRecv, bytesSend: totBytesSend, configurados: Object.keys(crudo || {}).length },
+        totales: { activos, espectadores: totEspect, bytesRecv: totBytesRecv, configurados: Object.keys(crudo || {}).length },
         flujos,
     });
 }

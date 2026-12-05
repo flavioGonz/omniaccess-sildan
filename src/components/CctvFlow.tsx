@@ -14,18 +14,18 @@ type Flujo = {
     stream: string; deviceId: string | null; canal: number | null; clase: "camara" | "nvr" | "otro";
     nombre: string; calidad: "hd" | "sd";
     origen: { conectado: boolean; esquema: string | null; codec: string | null; bytesRecv: number };
-    espectadores: { total: number; bytesSend: number; porClase: Record<string, number> };
+    espectadores: { total: number; porClase: Record<string, number> };
 };
-type Resp = { ok: boolean; go2rtc: boolean; ts: number; error?: string; totales?: { activos: number; espectadores: number; bytesRecv: number; bytesSend: number; configurados: number }; flujos?: Flujo[] };
+type Resp = { ok: boolean; go2rtc: boolean; ts: number; error?: string; totales?: { activos: number; espectadores: number; bytesRecv: number; configurados: number }; flujos?: Flujo[] };
 
 const fmtTasa = (bps: number) => bps <= 0 ? "—" : bps >= 1e6 ? `${(bps / 1e6).toFixed(1)} Mbps` : bps >= 1e3 ? `${Math.round(bps / 1e3)} kbps` : `${Math.round(bps)} bps`;
 
 export default function CctvFlow() {
     const [data, setData] = useState<Resp | null>(null);
     const [cargando, setCargando] = useState(true);
-    // Para el caudal: bytes y hora del refresco anterior, por stream.
-    const prev = useRef<{ ts: number; recv: Map<string, number>; send: Map<string, number> } | null>(null);
-    const [tasa, setTasa] = useState<{ recv: Map<string, number>; send: Map<string, number>; totRecv: number; totSend: number }>({ recv: new Map(), send: new Map(), totRecv: 0, totSend: 0 });
+    // Para el caudal de INGRESO (go2rtc no expone el de salida): bytes y hora del refresco anterior.
+    const prev = useRef<{ ts: number; recv: Map<string, number> } | null>(null);
+    const [tasa, setTasa] = useState<{ recv: Map<string, number>; totRecv: number }>({ recv: new Map(), totRecv: 0 });
 
     useEffect(() => {
         let vivo = true;
@@ -37,19 +37,17 @@ export default function CctvFlow() {
                 setData(j);
                 if (j.ok && j.flujos) {
                     const recvAbs = new Map(j.flujos.map((f) => [f.stream, f.origen.bytesRecv] as const));
-                    const sendAbs = new Map(j.flujos.map((f) => [f.stream, f.espectadores.bytesSend] as const));
                     const p = prev.current;
-                    const recv = new Map<string, number>(), send = new Map<string, number>();
-                    let totRecv = 0, totSend = 0;
+                    const recv = new Map<string, number>();
+                    let totRecv = 0;
                     if (p) {
                         const dt = (j.ts - p.ts) / 1000;
                         if (dt > 0.3) {
                             for (const [k, v] of recvAbs) { const d = v - (p.recv.get(k) ?? v); const bps = d > 0 ? (d * 8) / dt : 0; recv.set(k, bps); totRecv += bps; }
-                            for (const [k, v] of sendAbs) { const d = v - (p.send.get(k) ?? v); const bps = d > 0 ? (d * 8) / dt : 0; send.set(k, bps); totSend += bps; }
                         }
                     }
-                    prev.current = { ts: j.ts, recv: recvAbs, send: sendAbs };
-                    setTasa({ recv, send, totRecv, totSend });
+                    prev.current = { ts: j.ts, recv: recvAbs };
+                    setTasa({ recv, totRecv });
                 }
             } catch { /* se reintenta en el próximo tick */ }
             finally { if (vivo) setCargando(false); }
@@ -98,7 +96,7 @@ export default function CctvFlow() {
                         { l: "Flujos activos", v: String(data?.totales?.activos ?? 0) },
                         { l: "Espectadores", v: String(data?.totales?.espectadores ?? 0) },
                         { l: "Caudal ↓ (ingreso)", v: fmtTasa(tasa.totRecv) },
-                        { l: "Caudal ↑ (salida)", v: fmtTasa(tasa.totSend) },
+                        { l: "Configurados", v: String(data?.totales?.configurados ?? 0) },
                     ].map((c) => (
                         <div key={c.l} className="rounded-xl border border-border bg-card px-3 py-2.5">
                             <div className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">{c.l}</div>
@@ -155,12 +153,12 @@ export default function CctvFlow() {
 
                 {/* Tabla de flujos */}
                 <div className="rounded-2xl border border-border bg-card overflow-hidden">
-                    <div className="grid grid-cols-[1.6fr_.5fr_.7fr_.8fr_.6fr_.8fr] gap-2 px-3 py-2 text-[10px] font-bold uppercase tracking-wide text-muted-foreground border-b border-border">
-                        <div>Origen</div><div>Calidad</div><div>Códec</div><div>Caudal ↓</div><div>Espect.</div><div>Caudal ↑</div>
+                    <div className="grid grid-cols-[1.8fr_.5fr_.7fr_.9fr_.6fr] gap-2 px-3 py-2 text-[10px] font-bold uppercase tracking-wide text-muted-foreground border-b border-border">
+                        <div>Origen</div><div>Calidad</div><div>Códec</div><div>Caudal ↓</div><div>Espect.</div>
                     </div>
                     {activos.length === 0 && <div className="px-3 py-6 text-center text-sm text-muted-foreground">No hay flujos abiertos ahora mismo.</div>}
                     {activos.map((f) => (
-                        <div key={f.stream} className="grid grid-cols-[1.6fr_.5fr_.7fr_.8fr_.6fr_.8fr] gap-2 px-3 py-2 text-xs items-center border-b border-border/50 last:border-0">
+                        <div key={f.stream} className="grid grid-cols-[1.8fr_.5fr_.7fr_.9fr_.6fr] gap-2 px-3 py-2 text-xs items-center border-b border-border/50 last:border-0">
                             <div className="flex items-center gap-1.5 min-w-0">
                                 {f.clase === "nvr" ? <HardDrive size={13} className="text-sky-400 shrink-0" /> : <Video size={13} className="text-[var(--accion)] shrink-0" />}
                                 <span className="font-semibold truncate">{f.nombre}{f.canal != null ? ` · ch ${f.canal}` : ""}</span>
@@ -170,7 +168,6 @@ export default function CctvFlow() {
                             <div className="text-muted-foreground">{f.origen.codec || "—"}</div>
                             <div className="tabular-nums">{fmtTasa(tasa.recv.get(f.stream) || 0)}</div>
                             <div className="tabular-nums">{f.espectadores.total}</div>
-                            <div className="tabular-nums">{fmtTasa(tasa.send.get(f.stream) || 0)}</div>
                         </div>
                     ))}
                 </div>
