@@ -9,6 +9,8 @@ export interface BarrioMapData {
     perimeter: [number, number][];
     streets: { id: string; name?: string; points: [number, number][] }[];
     cameras: { deviceId: string; lat: number; lng: number; rumbo?: number | null; size?: number; color?: string }[];
+    /** Garitas / puestos del guardia: punto fijo con nombre (Puesto 1, 2, …; Delta es el central). */
+    garitas: { id: string; name: string; lat: number; lng: number }[];
     lotes: { id: string; name?: string; points: [number, number][]; parkingSlotId?: string }[];
     divisions: { id: string; tipo: string; points: [number, number][]; color?: string; weight?: number }[];
     intrusions?: { id: string; deviceId: string; kind: "line" | "zone"; points: [number, number][] }[];
@@ -20,6 +22,7 @@ const DEFAULT: BarrioMapData = {
     perimeter: [],
     streets: [],
     cameras: [],
+    garitas: [],
     lotes: [],
     divisions: [],
     intrusions: [],
@@ -55,6 +58,7 @@ export async function getBarrioMap(): Promise<BarrioMapData> {
             perimeter: Array.isArray(d.perimeter) ? d.perimeter : [],
             streets: Array.isArray(d.streets) ? d.streets : [],
             cameras: Array.isArray(d.cameras) ? d.cameras : [],
+            garitas: Array.isArray(d.garitas) ? d.garitas : [],
             lotes: normalizarLotes(d),
             divisions: Array.isArray(d.divisions) ? d.divisions : [],
             intrusions: Array.isArray(d.intrusions) ? d.intrusions : [],

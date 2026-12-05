@@ -36,11 +36,12 @@ import { CapaGps } from "@/components/mapa/CapaGps";
 import { useFuncion } from "@/lib/funciones-cliente";
 import { CapaUbicacionLotes } from "@/components/mapa/CapaUbicacionLotes";
 
-type Tool = "select" | "perimeter" | "camera" | "lote" | "division" | "street";
+type Tool = "select" | "perimeter" | "camera" | "lote" | "division" | "street" | "garita";
+type Garita = { id: string; name: string; lat: number; lng: number };
 type LL = [number, number];
 type Base = "Táctico" | "Satélite" | "Calles";
 type SelKind = "street" | "camera" | "lote";
-type CtxKind = "street" | "camera" | "lote" | "guard" | "division" | "map" | "intr";
+type CtxKind = "street" | "camera" | "lote" | "guard" | "division" | "map" | "intr" | "garita";
 type DivTipo = "pared" | "tejido" | "alambrado";
 
 // Estilo de cada tipo de división (línea)
@@ -77,6 +78,15 @@ const guardIconHtml = (name: string, heading?: number | null) => `
   <span style="position:relative;width:30px;height:30px;border-radius:50%;background:#10b981;border:3px solid #fff;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 8px rgba(0,0,0,.45)">
     ${heading != null ? `<span style="position:absolute;top:-9px;left:50%;transform:translateX(-50%) rotate(${Math.round(heading)}deg);transform-origin:50% 24px"><svg width="14" height="14" viewBox="0 0 24 24" fill="#10b981" stroke="#fff" stroke-width="1.5"><path d="M12 2 L19 21 L12 17 L5 21 Z"/></svg></span>` : ``}
     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>
+  </span>
+</div>`;
+
+/** La garita/puesto del guardia: una casita en un cuadrado azul, con su nombre arriba. */
+const garitaIconHtml = (name: string) => `
+<div style="display:flex;flex-direction:column;align-items:center;transform:translateY(-2px)">
+  <span style="margin-bottom:2px;padding:1px 6px;border-radius:6px;background:rgba(10,99,184,.95);color:#fff;font-size:10px;font-weight:700;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.4)">${name.replace(/[<>&"]/g, "")}</span>
+  <span style="width:28px;height:28px;border-radius:8px;background:#0a63b8;border:3px solid #fff;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 8px rgba(0,0,0,.45)">
+    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 3l9 6.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/></svg>
   </span>
 </div>`;
 
@@ -671,7 +681,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     // Por rendimiento: por defecto NO se dibujan los polígonos de lotes, solo los nombres.
     /* Con la característica Rastreo GPS apagada (25/11), los vehículos no se dibujan. */
     const gpsOn = useFuncion("FUNC_GPS");
-    const [show, setShow] = useState({ cameras: true, lotes: false, loteNames: false, ubicLotes: true, divisions: true, perimeter: true, guards: true, names: true, intrusion: true, fov: false });
+    const [show, setShow] = useState({ cameras: true, lotes: false, loteNames: false, ubicLotes: true, divisions: true, perimeter: true, guards: true, names: true, intrusion: true, fov: false, garitas: true });
     const [mapBounds, setMapBounds] = useState<L.LatLngBounds | null>(null);
     const [openCamPopup, setOpenCamPopup] = useState<string | null>(null); // cámara con popup de video abierto (lazy)
     const [pantalla, setPantalla] = useState(false);
@@ -988,7 +998,17 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
             setData((d) => d ? { ...d, cameras: [...d.cameras.filter((c) => c.deviceId !== pendingCam), { deviceId: pendingCam, lat: ll[0], lng: ll[1] }] } : d);
             setPendingCam(""); setTool("select");
         }
+        else if (tool === "garita") { placeGarita(ll); setTool("select"); }
     };
+    // Garitas / puestos del guardia. Se guardan al instante (no esperan a «Guardar»), como un elemento más del mapa.
+    const placeGarita = (ll: LL) => {
+        const gs = data.garitas || [];
+        const n = Math.max(0, ...gs.map((g) => parseInt(String(g.name).replace(/\D/g, ""), 10) || 0)) + 1;
+        persistNow({ ...data, garitas: [...gs, { id: `g_${Date.now()}`, name: `Puesto ${n}`, lat: ll[0], lng: ll[1] }] }, `Puesto ${n} colocado`);
+    };
+    const removeGarita = (id: string) => persistNow({ ...data, garitas: (data.garitas || []).filter((g) => g.id !== id) }, "Puesto borrado");
+    const moveGarita = (id: string, ll: LL) => persistNow({ ...data, garitas: (data.garitas || []).map((g) => g.id === id ? { ...g, lat: ll[0], lng: ll[1] } : g) }, "Puesto movido");
+    const renameGarita = (id: string, name: string) => setData((d) => d ? { ...d, garitas: (d.garitas || []).map((g) => g.id === id ? { ...g, name } : g) } : d);
     const commitPerimeter = () => { if (draftPerimeter.length >= 3) setData((d) => d ? { ...d, perimeter: draftPerimeter } : d); setDraftPerimeter([]); setTool("select"); };
     const commitLote = () => {
         if (draftLote.length >= 3) setLoteModal({ mode: "create", name: "", parkingSlotId: "", points: draftLote });
@@ -1105,6 +1125,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         { id: "lote", icon: LandPlot, label: "Dibujar lote" },
         { id: "division", icon: Fence, label: "Dibujar división (pared/tejido/alambrado)" },
         { id: "perimeter", icon: Hexagon, label: "Dibujar perímetro" },
+        { id: "garita", icon: Home, label: "Colocar garita / puesto del guardia" },
     ];
     const fondos: Base[] = ["Satélite", "Táctico", "Calles"];
     const capas: { key: keyof typeof show; label: string; Icon: any }[] = [
@@ -1118,6 +1139,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         { key: "divisions", label: "Divisiones", Icon: Fence },
         { key: "perimeter", label: "Perímetro", Icon: PerimIco },
         { key: "guards", label: "Guardias", Icon: GuardIco },
+        { key: "garitas", label: "Puestos", Icon: Home },
         { key: "names", label: "Nombres", Icon: TypeIco },
     ];
     /** Cuántos filtros están prendidos (para el badge del botón «Filtros»). */
@@ -1296,6 +1318,23 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                                     )}
                                 </div>
                             </Popup>
+                        </Marker>
+                    ))}
+
+                    {show.garitas && (data.garitas || []).filter((g) => !mapBounds || mapBounds.contains([g.lat, g.lng] as LL)).map((g: Garita) => (
+                        <Marker key={g.id} position={[g.lat, g.lng]} draggable={editing && tool === "select"}
+                            icon={L.divIcon({ className: "bg-transparent border-0", html: garitaIconHtml(g.name || "Puesto"), iconSize: [90, 48], iconAnchor: [45, 44] })}
+                            eventHandlers={{ contextmenu: (e) => openCtx(e, "garita", g.id), dragend: (e) => { const ll = (e.target as L.Marker).getLatLng(); moveGarita(g.id, [ll.lat, ll.lng]); } }}>
+                            {editing && (
+                                <Popup>
+                                    <div className="p-1 w-[180px]">
+                                        <label className="block text-[10px] font-bold uppercase tracking-wide text-muted-foreground mb-1">Nombre del puesto</label>
+                                        <input defaultValue={g.name} onChange={(e) => renameGarita(g.id, e.target.value)} onBlur={() => persistNow(data, "Puesto renombrado")}
+                                            className="w-full h-8 px-2 rounded-lg border border-border bg-background text-sm font-semibold outline-none focus:ring-2 focus:ring-[var(--accion)]" placeholder="Puesto 1, Delta…" />
+                                        <p className="mt-1.5 text-[10.5px] text-muted-foreground">Arrastrá la garita para moverla. Clic derecho para borrarla.</p>
+                                    </div>
+                                </Popup>
+                            )}
                         </Marker>
                     ))}
 
@@ -1627,6 +1666,9 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                         </>) : ctx.type === "guard" ? (<>
                             <button onClick={() => { const g = guards.find((x) => String(x.id) === ctx.id); abrirBitacora(g?.guardName || ""); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><BookText size={13} className="text-emerald-500" /> Bitácora</button>
                             <button onClick={() => { const g = guards.find((x) => String(x.id) === ctx.id); if (g && mapRef.current) mapRef.current.setView([g.lat, g.lng], Math.max(mapRef.current.getZoom(), 18)); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Crosshair size={13} /> Centrar en el guardia</button>
+                        </>) : ctx.type === "garita" ? (<>
+                            <button onClick={() => { const g = (data.garitas || []).find((x) => x.id === ctx.id); if (g && mapRef.current) mapRef.current.setView([g.lat, g.lng], Math.max(mapRef.current.getZoom(), 18)); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Crosshair size={13} /> Centrar en el puesto</button>
+                            <button onClick={() => { removeGarita(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-red-400"><Trash2 size={13} /> Borrar puesto</button>
                         </>) : ctx.type === "lote" ? (<>
                             <button onClick={() => { editLote(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><PencilIcon size={13} /> Editar lote / plaza</button>
                             <button onClick={() => { const lo = lotes.find((l) => l.id === ctx.id); if (lo && mapRef.current) { mapRef.current.setView(centroid(lo.points), Math.max(mapRef.current.getZoom(), 19)); localizar("lote", lo.id); } setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><LocateFixed size={13} className="text-amber-500" /> Localizar</button>
