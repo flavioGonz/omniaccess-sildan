@@ -22,7 +22,7 @@ import { getSlotDetail, type SlotDetail } from "@/app/actions/plazas";
 import { getBitacoraPage } from "@/app/actions/bitacora";
 import { io } from "socket.io-client";
 import { FlowAnims, FlowColumn, useFlow } from "@/components/barrio/FlowLayer";
-import { CircleDashed, LogIn, LogOut, MoreHorizontal } from "lucide-react";
+import { CircleDashed, LogIn, LogOut, MoreHorizontal, SlidersHorizontal } from "lucide-react";
 import { pedirGeocerca, useHayRastreadores } from "@/lib/gps-puente";
 import { getDevices } from "@/app/actions/devices";
 import { getIntrusionCameras, getAnalyticsGeometryBatch, ackAlarms, getDetectionHistory, getTodayIntrusionCounts, type IntrusionCam } from "@/app/actions/detections";
@@ -666,6 +666,8 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     const [menuCapas, setMenuCapas] = useState(false);
     /** El menú «Más» de la barra: lo secundario (vivo, resaltar, sonido, feeds) que antes flotaba suelto y se pisaba. */
     const [menuMas, setMenuMas] = useState(false);
+    /** Los filtros (qué se muestra en el mapa): su propio control premium en la barra, aparte del mapa de fondo. */
+    const [menuFiltros, setMenuFiltros] = useState(false);
     // Por rendimiento: por defecto NO se dibujan los polígonos de lotes, solo los nombres.
     /* Con la característica Rastreo GPS apagada (25/11), los vehículos no se dibujan. */
     const gpsOn = useFuncion("FUNC_GPS");
@@ -802,7 +804,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         F.chapasPorPlaza().then((m: any) => { plateMapRef.current = m || {}; }).catch(() => { });
     }, []);
     useEffect(() => {
-        const close = () => { setCtx(null); setIntrMenu(false); setSchedEdit(null); setMenuMas(false); };
+        const close = () => { setCtx(null); setIntrMenu(false); setSchedEdit(null); setMenuMas(false); setMenuFiltros(false); };
         window.addEventListener("click", close);
         return () => window.removeEventListener("click", close);
     }, []);
@@ -1118,6 +1120,8 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         { key: "guards", label: "Guardias", Icon: GuardIco },
         { key: "names", label: "Nombres", Icon: TypeIco },
     ];
+    /** Cuántos filtros están prendidos (para el badge del botón «Filtros»). */
+    const capasOn = capas.filter((c) => show[c.key]).length;
     const gbtn = "h-9 w-9 flex items-center justify-center rounded-xl text-muted-foreground hover:text-foreground hover:bg-white/10 transition-colors disabled:opacity-30";
     // Barra al estilo de la de Monitor CCTV: una sola cápsula de vidrio con botones redondos, el activo
     // en tinta plena (como las píldoras del monitor), y un solo azul de acción (DESIGN.md).
@@ -1438,10 +1442,17 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                         </div>
                         <div className={corte} />
                         {/* Capas y mapa de fondo */}
-                        <button onClick={(e) => { e.stopPropagation(); setMenuMas(false); setMenuCapas((v) => !v); }}
+                        <button onClick={(e) => { e.stopPropagation(); setMenuMas(false); setMenuFiltros(false); setMenuCapas((v) => !v); }}
                             className={cn("h-9 pl-2.5 pr-2 flex items-center gap-1.5 rounded-full text-xs font-bold transition-colors shrink-0", menuCapas ? pillOn : "text-foreground/70 hover:text-foreground hover:bg-foreground/10")}>
                             <Layers3 size={15} /> <span className="hidden sm:inline">{base}</span> <ChevronDown size={12} className={cn("transition-transform", menuCapas && "rotate-180")} />
                         </button>
+                        {/* Filtros: qué capas se ven en el mapa, premium, en la barra (5/12, Nico). */}
+                        <Tooltip><TooltipTrigger asChild>
+                            <button onClick={(e) => { e.stopPropagation(); setMenuCapas(false); setMenuMas(false); setMenuFiltros((v) => !v); }}
+                                className={cn("h-9 px-2.5 flex items-center gap-1.5 rounded-full text-xs font-bold transition-colors shrink-0", menuFiltros ? pillOn : "text-foreground/70 hover:text-foreground hover:bg-foreground/10")}>
+                                <SlidersHorizontal size={15} /> <span className="hidden md:inline">Filtros</span>{capasOn > 0 && <span className={cn("ml-0.5 rounded-full px-1.5 text-[10px] font-black tabular-nums", menuFiltros ? "bg-background/20 text-background" : "bg-[var(--accion)] text-white")}>{capasOn}</span>}
+                            </button>
+                        </TooltipTrigger><TooltipContent>Filtros: qué se muestra en el mapa</TooltipContent></Tooltip>
                         <div className={corte} />
 
                         {editing ? (
@@ -1493,8 +1504,8 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                                 )}
                                 <div className={corte} />
                                 {/* Más: lo secundario (vivo, resaltar, sonido, feeds), para que la barra no se amontone */}
-                                <Tooltip><TooltipTrigger asChild><button onClick={(e) => { e.stopPropagation(); setMenuCapas(false); setMenuMas((v) => !v); }} className={cn(pill, menuMas && pillOn)}><MoreHorizontal size={18} /></button></TooltipTrigger><TooltipContent>Más opciones</TooltipContent></Tooltip>
-                                <button onClick={() => { setMenuCapas(false); setMenuMas(false); setVivoTodas(false); setEditing(true); }} className={primario}><Pencil size={14} /> <span className="hidden sm:inline">Editar mapa</span></button>
+                                <Tooltip><TooltipTrigger asChild><button onClick={(e) => { e.stopPropagation(); setMenuCapas(false); setMenuFiltros(false); setMenuMas((v) => !v); }} className={cn(pill, menuMas && pillOn)}><MoreHorizontal size={18} /></button></TooltipTrigger><TooltipContent>Más opciones</TooltipContent></Tooltip>
+                                <button onClick={() => { setMenuCapas(false); setMenuMas(false); setMenuFiltros(false); setVivoTodas(false); setEditing(true); }} className={primario}><Pencil size={14} /> <span className="hidden sm:inline">Editar mapa</span></button>
                             </>
                         )}
                     </div>
@@ -1508,8 +1519,16 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                                         className={cn("h-9 rounded-xl text-[11px] font-bold transition-colors", base === f ? pillOn : "bg-foreground/5 text-muted-foreground hover:text-foreground hover:bg-foreground/10")}>{f}</button>
                                 ))}
                             </div>
-                            <div className="h-px bg-border my-2" />
-                            <p className="px-2 pb-1.5 text-[10px] font-black uppercase tracking-widest text-muted-foreground/70">Mostrar</p>
+                        </div>
+                    )}
+
+                    {menuFiltros && (
+                        <div onClick={(e) => e.stopPropagation()} className={cn(VIDRIO, "w-[232px] p-2 rounded-2xl")}>
+                            <div className="flex items-center justify-between px-2 pt-1 pb-1.5">
+                                <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/70">Filtros · qué se ve</p>
+                                <button onClick={() => setShow((s) => { const todo = capas.every((c) => s[c.key]); const n = { ...s }; for (const c of capas) n[c.key] = !todo; if (!todo) n.ubicLotes = false; return n; })}
+                                    className="text-[10px] font-bold text-[var(--accion)] hover:underline">{capas.every((c) => show[c.key]) ? "Ninguno" : "Todos"}</button>
+                            </div>
                             <div className="space-y-0.5">
                                 {capas.map(({ key, label, Icon }) => (
                                     <button key={key} onClick={() => setShow((s) => {
