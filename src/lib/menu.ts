@@ -146,6 +146,7 @@ export function armarMenu(c: ContextoMenu): SeccionMenu[] {
         ...grupo("intrusion", "Intrusión", "intrusion", hoja(f.intrusion, { id: "intrusion-monitor", rotulo: "Monitor de intrusión", href: "/admin/monitor-intrusion" })),
         ...grupo("video", "Video", "video", [
             ...hoja(!m.filas, { id: "video-cctv", rotulo: "Monitor CCTV", href: "/admin/monitor-cctv" }),
+            ...hoja(!m.filas, { id: "video-flow", rotulo: "CCTV Flow", href: "/admin/cctv-flow" }),
             ...hoja(true, { id: "video-pared", rotulo: "Pared de monitores", href: "/admin/monitores", unico: "Pared de monitores" }),
         ]),
         /* Sus cinco pestañas, cada una con su dirección: del menú se llega derecho a Comandos. */
