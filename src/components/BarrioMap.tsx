@@ -1108,7 +1108,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     const capas: { key: keyof typeof show; label: string; Icon: any }[] = [
         { key: "cameras", label: "Cámaras", Icon: CamIco },
         { key: "intrusion", label: "Cruces / Zonas", Icon: ShieldAlert },
-        { key: "fov", label: "Campo de visiÃ³n", Icon: Eye },
+        { key: "fov", label: "Campo de visión", Icon: Eye },
         { key: "lotes", label: "Lotes (polígonos)", Icon: LoteIco },
         { key: "loteNames", label: "Nombres de lotes", Icon: TypeIco },
         /* Los lotes del padrón en su ubicación (25/11). La capa «Ubicación del censo» se retiró el 30/11. */
