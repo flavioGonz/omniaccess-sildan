@@ -1,57 +1,51 @@
-/** El diagnóstico de imagen sobre cuadros sintéticos: tapada, borrosa y movida (21/10). */
-import { test } from "node:test";
+/** El veredicto de escena por franja horaria del diagnóstico de imagen (lib/diagnostico-imagen; 5/12). */
+import test from "node:test";
 import assert from "node:assert/strict";
-import sharp from "sharp";
-import { medir, calce } from "@/lib/diagnostico-imagen";
+import { veredictoEscena, franjaDe, type Cand } from "@/lib/diagnostico-imagen";
 
-/** Un cuadro con bloques y bordes (una «escena»), desplazable. */
-async function escena(dx = 0, borroso = false) {
-    const W = 640, H = 360, buf = Buffer.alloc(W * H * 3);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const xx = x + dx, v = ((Math.floor(xx / 40) + Math.floor(y / 40)) % 2 ? 200 : 40) + ((xx * 7 + y * 13) % 23);
-        const i = (y * W + x) * 3; buf[i] = v; buf[i + 1] = v; buf[i + 2] = Math.min(255, v + 30);
-    }
-    let img = sharp(buf, { raw: { width: W, height: H, channels: 3 } });
-    if (borroso) img = img.blur(12);
-    return img.jpeg().toBuffer();
-}
+const C = (cero: number, habitual: number, extra: Partial<Cand> = {}): Cand => ({ cero, mejor: cero, dx: 0, dy: 0, habitual, nr: 3, ...extra });
 
-test("diagnóstico: un cuadro negro no tiene variación (tapada)", async () => {
-    const negro = await sharp({ create: { width: 640, height: 360, channels: 3, background: { r: 0, g: 0, b: 0 } } }).jpeg().toBuffer();
-    const { medida } = await medir(negro);
-    assert.ok(medida.desvio < 6, `desvío ${medida.desvio}`);
+test("franja: parte el día en bloques de 2 h por la hora local", () => {
+    assert.equal(franjaDe(new Date(2026, 11, 5, 9, 44)), 4);
+    assert.equal(franjaDe(new Date(2026, 11, 5, 0, 5)), 0);
+    assert.equal(franjaDe(new Date(2026, 11, 5, 23, 59)), 11);
+    assert.equal(franjaDe(new Date(2026, 11, 5, 5, 11)), 2);
 });
-test("diagnóstico: el desenfoque baja mucho la nitidez", async () => {
-    const a = await medir(await escena()), b = await medir(await escena(0, true));
-    assert.ok(b.medida.nitidez < a.medida.nitidez * 0.35, `${b.medida.nitidez} contra ${a.medida.nitidez}`);
+
+test("sano: el parecido llega a lo habitual de su franja (misma escena, su propia luz)", () => {
+    assert.equal(veredictoEscena([C(0.82, 0.9)], false).tipo, "sano");
+    // El caso que antes daba falso: de noche con reflector, pero comparado contra SU franja (habitual bajo) → sano.
+    assert.equal(veredictoEscena([C(0.55, 0.7)], false).tipo, "sano");
 });
-/**
- * Una escena sin repeticiones (rectángulos de tamaños y grises distintos, siempre los mismos): el
- * tablero de arriba es periódico y, corrido un período, calza consigo mismo.
- */
-async function calle(dx = 0, sombra = false) {
-    const W = 640, H = 360, buf = Buffer.alloc(W * H * 3, 90);
-    let s = 7; const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
-    const rects = Array.from({ length: 40 }, () => ({ x: r() * W, y: r() * H, w: 20 + r() * 120, h: 20 + r() * 90, v: 30 + r() * 200 }));
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const xx = x + dx; let v = 90;
-        for (const q of rects) if (xx >= q.x && xx < q.x + q.w && y >= q.y && y < q.y + q.h) v = q.v;
-        // La sombra de la tarde: la mitad derecha más oscura. Cambia el brillo, no el encuadre.
-        if (sombra && x > W / 2) v *= 0.55;
-        const i = (y * W + x) * 3; buf[i] = v; buf[i + 1] = v; buf[i + 2] = Math.min(255, v + 20);
-    }
-    return sharp(buf, { raw: { width: W, height: H, channels: 3 } }).jpeg().toBuffer();
-}
-test("diagnóstico: la misma escena calza sin correr, aunque cambie la luz", async () => {
-    const ref = (await medir(await calle())).gris;
-    const igual = calce(ref, (await medir(await calle())).gris);
-    assert.ok(igual.cero > 0.9 && igual.dx === 0 && igual.dy === 0, JSON.stringify(igual));
-    const sombra = calce(ref, (await medir(await calle(0, true))).gris);
-    assert.ok(sombra.dx === 0 && sombra.dy === 0, `con sombra calzó corrida: ${JSON.stringify(sombra)}`);
+
+test("distinta: el parecido se desploma contra lo habitual y ningún corrimiento lo recupera (movió de verdad)", () => {
+    const v = veredictoEscena([C(0.10, 0.9)], false);
+    assert.equal(v.tipo, "distinta");
 });
-test("diagnóstico: la escena corrida calza mejor corriéndola (cámara movida)", async () => {
-    const ref = (await medir(await calle())).gris;
-    const c = calce(ref, (await medir(await calle(25))).gris);
-    assert.ok(Math.abs(c.dx) >= 2, JSON.stringify(c));
-    assert.ok(c.mejor - c.cero >= 0.08, JSON.stringify(c));
+
+test("zona de duda: parecido intermedio no alerta (una nube, una luz nueva)", () => {
+    assert.equal(veredictoEscena([C(0.50, 0.9)], false).tipo, "abstener");
+});
+
+test("corrida: un corrimiento recupera un parecido alto → movida corrida, no distinta", () => {
+    const v = veredictoEscena([C(0.10, 0.9, { mejor: 0.80, dx: 5, dy: 0 })], false);
+    assert.equal(v.tipo, "corrida");
+    assert.equal(v.best?.dx, 5);
+});
+
+test("reflejo/sol quemando el cuadro: no se juzga (abstener), aunque el parecido esté bajo", () => {
+    assert.equal(veredictoEscena([C(0.10, 0.9)], true).tipo, "abstener");
+    // pero si calza, un cuadro algo saturado igual es sano
+    assert.equal(veredictoEscena([C(0.82, 0.9)], true).tipo, "sano");
+});
+
+test("franja vecina rescata el borde: si la actual no calza pero una vecina sí, es sano", () => {
+    const v = veredictoEscena([C(0.12, 0.9), C(0.80, 0.9)], false);
+    assert.equal(v.tipo, "sano");
+    assert.equal(v.best?.cero, 0.80);
+});
+
+test("sin franjas aprendidas todavía: se abstiene (no alerta durante el aprendizaje)", () => {
+    assert.equal(veredictoEscena([], false).tipo, "abstener");
+    assert.equal(veredictoEscena([C(0.1, 0.9, { nr: 1 })], false).tipo, "abstener");
 });
