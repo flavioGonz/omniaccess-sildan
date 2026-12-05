@@ -22,7 +22,7 @@ import { getSlotDetail, type SlotDetail } from "@/app/actions/plazas";
 import { getBitacoraPage } from "@/app/actions/bitacora";
 import { io } from "socket.io-client";
 import { FlowAnims, FlowColumn, useFlow } from "@/components/barrio/FlowLayer";
-import { CircleDashed, LogIn, LogOut } from "lucide-react";
+import { CircleDashed, LogIn, LogOut, MoreHorizontal } from "lucide-react";
 import { pedirGeocerca, useHayRastreadores } from "@/lib/gps-puente";
 import { getDevices } from "@/app/actions/devices";
 import { getIntrusionCameras, getAnalyticsGeometryBatch, ackAlarms, getDetectionHistory, getTodayIntrusionCounts, type IntrusionCam } from "@/app/actions/detections";
@@ -664,6 +664,8 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
 
     const [base, setBase] = useState<Base>("Satélite");
     const [menuCapas, setMenuCapas] = useState(false);
+    /** El menú «Más» de la barra: lo secundario (vivo, resaltar, sonido, feeds) que antes flotaba suelto y se pisaba. */
+    const [menuMas, setMenuMas] = useState(false);
     // Por rendimiento: por defecto NO se dibujan los polígonos de lotes, solo los nombres.
     /* Con la característica Rastreo GPS apagada (25/11), los vehículos no se dibujan. */
     const gpsOn = useFuncion("FUNC_GPS");
@@ -800,7 +802,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         F.chapasPorPlaza().then((m: any) => { plateMapRef.current = m || {}; }).catch(() => { });
     }, []);
     useEffect(() => {
-        const close = () => { setCtx(null); setIntrMenu(false); setSchedEdit(null); };
+        const close = () => { setCtx(null); setIntrMenu(false); setSchedEdit(null); setMenuMas(false); };
         window.addEventListener("click", close);
         return () => window.removeEventListener("click", close);
     }, []);
@@ -1117,6 +1119,19 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         { key: "names", label: "Nombres", Icon: TypeIco },
     ];
     const gbtn = "h-9 w-9 flex items-center justify-center rounded-xl text-muted-foreground hover:text-foreground hover:bg-white/10 transition-colors disabled:opacity-30";
+    // Barra al estilo de la de Monitor CCTV: una sola cápsula de vidrio con botones redondos, el activo
+    // en tinta plena (como las píldoras del monitor), y un solo azul de acción (DESIGN.md).
+    const VIDRIO = "border border-foreground/10 bg-popover/85 backdrop-blur-xl shadow-[var(--sombra-flotante)]";
+    const pill = "h-9 w-9 grid place-items-center rounded-full text-foreground/70 hover:text-foreground hover:bg-foreground/10 transition-colors disabled:opacity-30 shrink-0";
+    const pillOn = "bg-foreground text-background hover:bg-foreground hover:text-background";
+    const corte = "mx-0.5 h-5 w-px bg-foreground/15 shrink-0";
+    const primario = "h-9 px-3.5 flex items-center gap-1.5 rounded-full text-xs font-bold text-white bg-[var(--accion)] hover:brightness-110 transition-[filter] shrink-0";
+    /** El interruptor de los menús (capas, más): prendido en el azul de acción. */
+    const sw = (on: boolean) => (
+        <span className={cn("relative inline-flex h-4 w-7 items-center rounded-full transition-colors shrink-0", on ? "bg-[var(--accion)]" : "bg-muted-foreground/25")}>
+            <span className={cn("inline-block h-3 w-3 rounded-full bg-white transition-transform", on ? "translate-x-3.5" : "translate-x-0.5")} />
+        </span>
+    );
     const locatedLoteId = located?.type === "lote" ? located.id : null;
 
     return (
@@ -1331,18 +1346,15 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
 
                 {/* Velo rojo que respira durante una alerta activa */}
                 {hasActiveAlert && <div className="omni-alert-veil" />}
-                {/* HUD de estado del sistema: respira verde en reposo, rojo en alerta */}
-                <div className={cn("absolute top-[4.75rem] left-1/2 -translate-x-1/2 z-[605] flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-extrabold tracking-wide backdrop-blur-md shadow-lg border transition-colors", hasActiveAlert ? "bg-red-600/90 text-white border-red-300" : "bg-black/55 text-white border-white/15")}>
+                {/* En la pared (sin barra) el estado del sistema va suelto; en el panel vive dentro de la barra de arriba. */}
+                {pared && <div className={cn("absolute top-4 left-1/2 -translate-x-1/2 z-[605] flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-extrabold tracking-wide backdrop-blur-md shadow-lg border transition-colors", hasActiveAlert ? "bg-red-600/90 text-white border-red-300" : "bg-black/55 text-white border-white/15")}>
                     <span className="relative flex h-2.5 w-2.5">
                         <span className={cn("absolute inline-flex h-full w-full rounded-full", hasActiveAlert ? "bg-red-300 animate-ping" : "bg-emerald-400 hud-breathe")} />
                         <span className={cn("relative inline-flex rounded-full h-2.5 w-2.5", hasActiveAlert ? "bg-red-100" : "bg-emerald-400")} />
                     </span>
                     {hasActiveAlert ? "INTRUSIÓN ACTIVA" : "SISTEMA ARMADO"}
                     <span className="opacity-60 font-semibold">· {eventosHoy} hoy</span>
-                </div>
-                <button onClick={() => setSoundOn((v) => !v)} title={soundOn ? "Silenciar alertas" : "Activar sonido de alertas"} className={cn("absolute top-4 left-4 z-[601] h-9 w-9 grid place-items-center rounded-xl backdrop-blur-sm shadow-lg transition-colors", soundOn ? "bg-card/80 text-foreground hover:bg-card" : "bg-red-600/90 text-white")}>{soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}</button>
-                <button onClick={() => setFeedOpen((v) => !v)} title="Feed de intrusiones" className={cn("absolute top-4 left-[3.5rem] z-[601] h-9 w-9 grid place-items-center rounded-xl backdrop-blur-sm shadow-lg transition-colors", feedOpen ? "bg-red-600/90 text-white" : "bg-card/80 text-foreground hover:bg-card")}><Activity size={16} /></button>
-                <button onClick={() => setLprFeedOn((v) => !v)} title="Feed LPR (entradas / salidas)" className={cn("absolute top-4 left-[6rem] z-[601] h-9 w-9 grid place-items-center rounded-xl backdrop-blur-sm shadow-lg transition-colors", lprFeedOn ? "bg-amber-500/90 text-white" : "bg-card/80 text-foreground hover:bg-card")}><Car size={16} /></button>
+                </div>}
                 {feedOpen && !camCustom && !placeDrawer && !intrDrawer && (
                     <div className="absolute top-4 right-4 bottom-4 z-[600] w-[270px] bg-card/95 backdrop-blur-xl border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden">
                         <div className="flex items-center justify-between px-3 py-2.5 border-b border-border shrink-0">
@@ -1409,92 +1421,140 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     </>
                 )}
 
-                {/* ── Barra superior glass ── (no en la pared: ahí no se edita ni se elige nada) */}
-                {!pared && <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[530] flex flex-col items-center">
-                    <div className="flex items-center gap-1 bg-card/90 backdrop-blur-2xl border border-border rounded-2xl shadow-2xl p-1.5">
-                        <button onClick={(e) => { e.stopPropagation(); setMenuCapas((v) => !v); }}
-                            className={cn("h-9 px-3 flex items-center gap-1.5 rounded-xl text-xs font-bold transition-colors", menuCapas ? "bg-white/10 text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-white/10")}>
-                            <Layers3 size={15} /> {base} <ChevronDown size={12} className={cn("transition-transform", menuCapas && "rotate-180")} />
+                {/* ── Barra superior: una sola cápsula, al estilo de Monitor CCTV ──
+                    Antes había tres grupos sueltos arriba (estado, botones de la izquierda y la barra) que se
+                    pisaban (5/12, Nico). Ahora todo vive en una cápsula; lo secundario pasa a «Más». En la pared
+                    no se edita ni se elige, así que no va. */}
+                {!pared && <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[530] flex flex-col items-center gap-2 max-w-[calc(100vw-1.5rem)]">
+                    <div className={cn(VIDRIO, "flex items-center gap-0.5 rounded-full p-1.5 max-w-full")}>
+                        {/* Estado del sistema (antes flotaba aparte y se superponía) */}
+                        <div title={hasActiveAlert ? `Intrusión activa · ${eventosHoy} hoy` : `Sistema armado · ${eventosHoy} eventos hoy`} className="flex items-center gap-1.5 h-9 pl-2 pr-1 shrink-0">
+                            <span className="relative flex h-2.5 w-2.5">
+                                <span className={cn("absolute inline-flex h-full w-full rounded-full", hasActiveAlert ? "bg-red-400 animate-ping" : "bg-emerald-400 hud-breathe")} />
+                                <span className={cn("relative inline-flex rounded-full h-2.5 w-2.5", hasActiveAlert ? "bg-red-500" : "bg-emerald-400")} />
+                            </span>
+                            <span className={cn("hidden md:inline text-[11px] font-extrabold uppercase tracking-wide", hasActiveAlert ? "text-[var(--mal)]" : "text-foreground/80")}>{hasActiveAlert ? "Intrusión" : "Armado"}</span>
+                            <span className="hidden sm:inline text-[11px] font-semibold text-foreground/45 tabular-nums">· {eventosHoy}</span>
+                        </div>
+                        <div className={corte} />
+                        {/* Capas y mapa de fondo */}
+                        <button onClick={(e) => { e.stopPropagation(); setMenuMas(false); setMenuCapas((v) => !v); }}
+                            className={cn("h-9 pl-2.5 pr-2 flex items-center gap-1.5 rounded-full text-xs font-bold transition-colors shrink-0", menuCapas ? pillOn : "text-foreground/70 hover:text-foreground hover:bg-foreground/10")}>
+                            <Layers3 size={15} /> <span className="hidden sm:inline">{base}</span> <ChevronDown size={12} className={cn("transition-transform", menuCapas && "rotate-180")} />
                         </button>
-                        <div className="w-px h-6 bg-border mx-0.5" />
+                        <div className={corte} />
 
                         {editing ? (
                             <>
                                 {tools.map((t) => (
                                     <Tooltip key={t.id}><TooltipTrigger asChild>
-                                        <button onClick={() => { setTool(t.id); setSelected(null); }} className={cn(gbtn, tool === t.id && "bg-blue-600 text-white hover:bg-blue-500 hover:text-white")}><t.icon size={16} /></button>
+                                        <button onClick={() => { setTool(t.id); setSelected(null); }} className={cn(pill, tool === t.id && pillOn)}><t.icon size={16} /></button>
                                     </TooltipTrigger><TooltipContent>{t.label}</TooltipContent></Tooltip>
                                 ))}
-                                <div className="relative">
+                                <div className="relative shrink-0">
                                     <Tooltip><TooltipTrigger asChild>
-                                        <button onClick={(e) => { e.stopPropagation(); setIntrMenu((v) => !v); }} className={cn(gbtn, intrMenu && "bg-white/10 text-foreground")}><Video size={16} /></button>
+                                        <button onClick={(e) => { e.stopPropagation(); setIntrMenu((v) => !v); }} className={cn(pill, intrMenu && pillOn)}><Video size={16} /></button>
                                     </TooltipTrigger><TooltipContent>Cámaras: cruces y zonas</TooltipContent></Tooltip>
                                     {intrMenu && (
-                                        <div className="absolute top-full mt-2 left-0 z-[560] bg-popover border border-border rounded-xl shadow-2xl py-1 min-w-[180px]" onClick={(e) => e.stopPropagation()}>
-                                            <button onClick={() => { setPlaceDrawer(true); setIntrMenu(false); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-xs font-bold"><Video size={13} className="text-blue-400" /> Colocar cámara</button>
+                                        <div className={cn(VIDRIO, "absolute top-full mt-2 left-0 z-[560] rounded-xl py-1 min-w-[180px]")} onClick={(e) => e.stopPropagation()}>
+                                            <button onClick={() => { setPlaceDrawer(true); setIntrMenu(false); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-xs font-bold"><Video size={13} className="text-[var(--accion)]" /> Colocar cámara</button>
                                             <div className="h-px bg-border my-1" />
                                             <button onClick={() => { setIntrDrawer("line"); setIntrMenu(false); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-xs font-bold"><Route size={13} className="text-sky-400" /> Cruces de línea</button>
                                             <button onClick={() => { setIntrDrawer("zone"); setIntrMenu(false); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-xs font-bold"><ShieldAlert size={13} className="text-sky-400" /> Zonas de intrusión</button>
                                         </div>
                                     )}
                                 </div>
-                                <div className="w-px h-6 bg-border mx-0.5" />
-                                <Tooltip><TooltipTrigger asChild><button onClick={importOsmStreets} disabled={importingOsm} className={cn(gbtn, "text-sky-400 hover:text-sky-300 hover:bg-sky-500/10")}>{importingOsm ? <Loader2 size={16} className="animate-spin" /> : <Route size={16} />}</button></TooltipTrigger><TooltipContent>Importar calles reales del barrio (OpenStreetMap) para el ruteo</TooltipContent></Tooltip>
-                                <div className="w-px h-6 bg-border mx-0.5" />
-                                <Tooltip><TooltipTrigger asChild><button onClick={deleteSelected} disabled={!selected} className={cn(gbtn, selected && "text-red-400 hover:text-red-300 hover:bg-red-500/10")}><Trash2 size={16} /></button></TooltipTrigger><TooltipContent>Borrar seleccionado</TooltipContent></Tooltip>
-                                <button onClick={save} disabled={saving} className="h-9 px-3.5 ml-0.5 flex items-center gap-1.5 rounded-xl text-xs font-bold bg-blue-600 text-white hover:bg-blue-500 transition-colors">{saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Guardar</button>
-                                <button onClick={() => { setEditing(false); setTool("select"); setDraftPerimeter([]); setDraftLote([]); setDraftDivision([]); setDraftStreet([]); setSelected(null); F.barrio().then(setData); }} className={gbtn}><X size={16} /></button>
+                                <div className={corte} />
+                                <Tooltip><TooltipTrigger asChild><button onClick={importOsmStreets} disabled={importingOsm} className={cn(pill, "text-sky-400 hover:text-sky-300")}>{importingOsm ? <Loader2 size={16} className="animate-spin" /> : <Route size={16} />}</button></TooltipTrigger><TooltipContent>Importar calles reales del barrio (OpenStreetMap) para el ruteo</TooltipContent></Tooltip>
+                                <Tooltip><TooltipTrigger asChild><button onClick={deleteSelected} disabled={!selected} className={cn(pill, selected && "text-[var(--mal)] hover:text-[var(--mal)]")}><Trash2 size={16} /></button></TooltipTrigger><TooltipContent>Borrar seleccionado</TooltipContent></Tooltip>
+                                <div className={corte} />
+                                <button onClick={save} disabled={saving} className={cn(primario, "ml-0.5")}>{saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Guardar</button>
+                                <button onClick={() => { setEditing(false); setTool("select"); setDraftPerimeter([]); setDraftLote([]); setDraftDivision([]); setDraftStreet([]); setSelected(null); F.barrio().then(setData); }} className={pill}><X size={16} /></button>
                             </>
                         ) : (
                             <>
-                                <Tooltip><TooltipTrigger asChild><button onClick={() => acercar(1)} className={gbtn}><Plus size={16} /></button></TooltipTrigger><TooltipContent>Acercar</TooltipContent></Tooltip>
-                                <Tooltip><TooltipTrigger asChild><button onClick={() => acercar(-1)} className={gbtn}><Minus size={16} /></button></TooltipTrigger><TooltipContent>Alejar</TooltipContent></Tooltip>
-                                <Tooltip><TooltipTrigger asChild><button onClick={centrar} className={gbtn}><Crosshair size={16} /></button></TooltipTrigger><TooltipContent>Centrar en el barrio</TooltipContent></Tooltip>
-                                <Tooltip><TooltipTrigger asChild><button onClick={toggleVivo} disabled={!data.cameras.length} className={cn(gbtn, vivoTodas && "bg-red-600 text-white hover:bg-red-500 hover:text-white")}>{vivoTodas ? <EyeOff size={16} /> : <Eye size={16} />}</button></TooltipTrigger><TooltipContent>{vivoTodas ? "Apagar las cámaras en vivo" : "Ver todas las cámaras en vivo"}</TooltipContent></Tooltip>
-                                <Tooltip><TooltipTrigger asChild><button onClick={() => setAutoResaltar((v) => !v)} className={cn(gbtn, autoResaltar && "bg-emerald-600 text-white hover:bg-emerald-500 hover:text-white")}><Home size={16} /></button></TooltipTrigger><TooltipContent>{autoResaltar ? "Auto: resalta la casa al detectar matrícula (ON)" : "Resaltar la casa automáticamente al detectar matrícula"}</TooltipContent></Tooltip>
-                                <Tooltip><TooltipTrigger asChild><button onClick={alternarPantalla} className={gbtn}>{pantalla ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button></TooltipTrigger><TooltipContent>{pantalla ? "Salir de pantalla completa" : "Pantalla completa"}</TooltipContent></Tooltip>
+                                <Tooltip><TooltipTrigger asChild><button onClick={() => acercar(1)} className={pill}><Plus size={16} /></button></TooltipTrigger><TooltipContent>Acercar</TooltipContent></Tooltip>
+                                <Tooltip><TooltipTrigger asChild><button onClick={() => acercar(-1)} className={pill}><Minus size={16} /></button></TooltipTrigger><TooltipContent>Alejar</TooltipContent></Tooltip>
+                                <Tooltip><TooltipTrigger asChild><button onClick={centrar} className={pill}><Crosshair size={16} /></button></TooltipTrigger><TooltipContent>Centrar en el barrio</TooltipContent></Tooltip>
+                                <Tooltip><TooltipTrigger asChild><button onClick={alternarPantalla} className={pill}>{pantalla ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button></TooltipTrigger><TooltipContent>{pantalla ? "Salir de pantalla completa" : "Pantalla completa"}</TooltipContent></Tooltip>
                                 {/* El buscador: un ícono que se despliega acá mismo. Escape o la cruz lo cierran y limpian lo buscado. */}
                                 {buscando ? (
-                                    <div className="flex items-center gap-1 h-9 pl-2.5 pr-1 rounded-xl border border-border bg-background/70">
+                                    <div className="flex items-center gap-1 h-9 pl-2.5 pr-1 rounded-full border border-border bg-background/70 shrink-0">
                                         <Search size={14} className="text-muted-foreground shrink-0" />
                                         <input autoFocus value={q} onChange={(e) => setQ(e.target.value.toUpperCase())}
                                             onKeyDown={(e) => { if (e.key === "Enter") buscar(); if (e.key === "Escape") { setBuscando(false); setQ(""); setLocated(null); } }}
                                             placeholder="Lote, cámara o calle…" aria-label="Buscar en el mapa"
-                                            className="w-[190px] bg-transparent outline-none text-xs font-medium placeholder:text-muted-foreground/60" />
-                                        <button onClick={buscar} aria-label="Ir" className="h-7 w-7 rounded-lg bg-blue-600 text-white grid place-items-center hover:bg-blue-500 transition-colors"><LocateFixed size={13} /></button>
-                                        <button onClick={() => { setBuscando(false); setQ(""); setLocated(null); }} aria-label="Cerrar el buscador" className="h-7 w-7 rounded-lg grid place-items-center text-muted-foreground hover:text-foreground hover:bg-accent"><X size={14} /></button>
+                                            className="w-[150px] sm:w-[190px] bg-transparent outline-none text-xs font-medium placeholder:text-muted-foreground/60" />
+                                        <button onClick={buscar} aria-label="Ir" className="h-7 w-7 rounded-full bg-[var(--accion)] text-white grid place-items-center hover:brightness-110"><LocateFixed size={13} /></button>
+                                        <button onClick={() => { setBuscando(false); setQ(""); setLocated(null); }} aria-label="Cerrar el buscador" className="h-7 w-7 rounded-full grid place-items-center text-muted-foreground hover:text-foreground hover:bg-accent"><X size={14} /></button>
                                     </div>
                                 ) : (
-                                    <Tooltip><TooltipTrigger asChild><button onClick={() => setBuscando(true)} className={gbtn}><Search size={16} /></button></TooltipTrigger><TooltipContent>Buscar un lote, una cámara o una calle</TooltipContent></Tooltip>
+                                    <Tooltip><TooltipTrigger asChild><button onClick={() => setBuscando(true)} className={pill}><Search size={16} /></button></TooltipTrigger><TooltipContent>Buscar un lote, una cámara o una calle</TooltipContent></Tooltip>
                                 )}
-                                <div className="w-px h-6 bg-border mx-0.5" />
-                                <button onClick={() => { setMenuCapas(false); setVivoTodas(false); setEditing(true); }} className="h-9 px-3.5 flex items-center gap-1.5 rounded-xl text-xs font-bold bg-blue-600 text-white hover:bg-blue-500 transition-colors"><Pencil size={14} /> Editar mapa</button>
+                                <div className={corte} />
+                                {/* Más: lo secundario (vivo, resaltar, sonido, feeds), para que la barra no se amontone */}
+                                <Tooltip><TooltipTrigger asChild><button onClick={(e) => { e.stopPropagation(); setMenuCapas(false); setMenuMas((v) => !v); }} className={cn(pill, menuMas && pillOn)}><MoreHorizontal size={18} /></button></TooltipTrigger><TooltipContent>Más opciones</TooltipContent></Tooltip>
+                                <button onClick={() => { setMenuCapas(false); setMenuMas(false); setVivoTodas(false); setEditing(true); }} className={primario}><Pencil size={14} /> <span className="hidden sm:inline">Editar mapa</span></button>
                             </>
                         )}
                     </div>
 
                     {menuCapas && (
-                        <div onClick={(e) => e.stopPropagation()} className="mt-2 w-[220px] p-2 rounded-2xl bg-card/95 backdrop-blur-2xl border border-border shadow-2xl">
+                        <div onClick={(e) => e.stopPropagation()} className={cn(VIDRIO, "w-[230px] p-2 rounded-2xl")}>
                             <p className="px-2 pt-1 pb-1.5 text-[10px] font-black uppercase tracking-widest text-muted-foreground/70">Mapa de fondo</p>
-                            <div className="grid grid-cols-2 gap-1">
+                            <div className="grid grid-cols-3 gap-1">
                                 {fondos.map((f) => (
                                     <button key={f} onClick={() => setBase(f)}
-                                        className={cn("h-9 rounded-xl text-[11px] font-bold transition-colors", base === f ? "bg-blue-600 text-white" : "bg-background/40 text-muted-foreground hover:text-foreground hover:bg-white/10")}>{f}</button>
+                                        className={cn("h-9 rounded-xl text-[11px] font-bold transition-colors", base === f ? pillOn : "bg-foreground/5 text-muted-foreground hover:text-foreground hover:bg-foreground/10")}>{f}</button>
                                 ))}
                             </div>
                             <div className="h-px bg-border my-2" />
                             <p className="px-2 pb-1.5 text-[10px] font-black uppercase tracking-widest text-muted-foreground/70">Mostrar</p>
                             <div className="space-y-0.5">
                                 {capas.map(({ key, label, Icon }) => (
-                                    <button key={key} onClick={() => setShow((s) => ({ ...s, [key]: !s[key] }))}
-                                        className="w-full flex items-center gap-2.5 px-2 h-9 rounded-xl hover:bg-white/10 transition-colors text-left">
-                                        <Icon size={14} className={show[key] ? "text-blue-400" : "text-muted-foreground/50"} />
+                                    <button key={key} onClick={() => setShow((s) => {
+                                        const v = !s[key];
+                                        // Los nombres de lotes salían DOS VECES (5/12, Nico): la capa de nombres de los lotes
+                                        // dibujados y la del padrón escriben el mismo nombre encima. Son excluyentes: prender
+                                        // una apaga la otra.
+                                        if (v && key === "loteNames") return { ...s, loteNames: true, ubicLotes: false };
+                                        if (v && key === "ubicLotes") return { ...s, ubicLotes: true, loteNames: false };
+                                        return { ...s, [key]: v };
+                                    })}
+                                        className="w-full flex items-center gap-2.5 px-2 h-9 rounded-xl hover:bg-foreground/10 transition-colors text-left">
+                                        <Icon size={14} className={show[key] ? "text-[var(--accion)]" : "text-muted-foreground/50"} />
                                         <span className={cn("text-xs font-semibold flex-1", show[key] ? "text-foreground" : "text-muted-foreground/60")}>{label}</span>
-                                        <span className={cn("relative inline-flex h-4 w-7 items-center rounded-full transition-colors", show[key] ? "bg-blue-500" : "bg-muted-foreground/25")}>
-                                            <span className={cn("inline-block h-3 w-3 rounded-full bg-white transition-transform", show[key] ? "translate-x-3.5" : "translate-x-0.5")} />
-                                        </span>
+                                        {sw(!!show[key])}
                                     </button>
                                 ))}
+                            </div>
+                        </div>
+                    )}
+
+                    {menuMas && !editing && (
+                        <div onClick={(e) => e.stopPropagation()} className={cn(VIDRIO, "w-[230px] p-2 rounded-2xl")}>
+                            <p className="px-2 pt-1 pb-1.5 text-[10px] font-black uppercase tracking-widest text-muted-foreground/70">Más</p>
+                            <div className="space-y-0.5">
+                                <button onClick={() => toggleVivo()} disabled={!data.cameras.length} className="w-full flex items-center gap-2.5 px-2 h-9 rounded-xl hover:bg-foreground/10 transition-colors text-left disabled:opacity-40">
+                                    {vivoTodas ? <EyeOff size={14} className="text-[var(--accion)]" /> : <Eye size={14} className="text-muted-foreground/50" />}
+                                    <span className={cn("text-xs font-semibold flex-1", vivoTodas ? "text-foreground" : "text-muted-foreground/60")}>Ver todas en vivo</span>{sw(vivoTodas)}
+                                </button>
+                                <button onClick={() => setAutoResaltar((v) => !v)} className="w-full flex items-center gap-2.5 px-2 h-9 rounded-xl hover:bg-foreground/10 transition-colors text-left">
+                                    <Home size={14} className={autoResaltar ? "text-[var(--accion)]" : "text-muted-foreground/50"} />
+                                    <span className={cn("text-xs font-semibold flex-1", autoResaltar ? "text-foreground" : "text-muted-foreground/60")}>Resaltar la casa al detectar</span>{sw(autoResaltar)}
+                                </button>
+                                <button onClick={() => setSoundOn((v) => !v)} className="w-full flex items-center gap-2.5 px-2 h-9 rounded-xl hover:bg-foreground/10 transition-colors text-left">
+                                    {soundOn ? <Volume2 size={14} className="text-[var(--accion)]" /> : <VolumeX size={14} className="text-[var(--mal)]" />}
+                                    <span className={cn("text-xs font-semibold flex-1", soundOn ? "text-foreground" : "text-muted-foreground/60")}>Sonido de alertas</span>{sw(soundOn)}
+                                </button>
+                                <button onClick={() => setFeedOpen((v) => !v)} className="w-full flex items-center gap-2.5 px-2 h-9 rounded-xl hover:bg-foreground/10 transition-colors text-left">
+                                    <Activity size={14} className={feedOpen ? "text-[var(--accion)]" : "text-muted-foreground/50"} />
+                                    <span className={cn("text-xs font-semibold flex-1", feedOpen ? "text-foreground" : "text-muted-foreground/60")}>Feed de intrusiones</span>{sw(feedOpen)}
+                                </button>
+                                <button onClick={() => setLprFeedOn((v) => !v)} className="w-full flex items-center gap-2.5 px-2 h-9 rounded-xl hover:bg-foreground/10 transition-colors text-left">
+                                    <Car size={14} className={lprFeedOn ? "text-[var(--accion)]" : "text-muted-foreground/50"} />
+                                    <span className={cn("text-xs font-semibold flex-1", lprFeedOn ? "text-foreground" : "text-muted-foreground/60")}>Feed de matrículas</span>{sw(lprFeedOn)}
+                                </button>
                             </div>
                         </div>
                     )}
