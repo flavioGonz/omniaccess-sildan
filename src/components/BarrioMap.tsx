@@ -35,13 +35,14 @@ import { useRouter } from "next/navigation";
 import { CapaGps } from "@/components/mapa/CapaGps";
 import { useFuncion } from "@/lib/funciones-cliente";
 import { CapaUbicacionLotes } from "@/components/mapa/CapaUbicacionLotes";
+import { ubicacionesDeLotes, type UbicacionDeLote } from "@/app/actions/administraciones";
 
 type Tool = "select" | "perimeter" | "camera" | "lote" | "division" | "street" | "garita";
 type Garita = { id: string; name: string; lat: number; lng: number };
 type LL = [number, number];
-type Base = "Táctico" | "Satélite" | "Calles";
+type Base = "Táctico" | "Satélite" | "Híbrido" | "Calles";
 type SelKind = "street" | "camera" | "lote";
-type CtxKind = "street" | "camera" | "lote" | "guard" | "division" | "map" | "intr" | "garita";
+type CtxKind = "street" | "camera" | "lote" | "lotep" | "guard" | "division" | "map" | "intr" | "garita";
 type DivTipo = "pared" | "tejido" | "alambrado";
 
 // Estilo de cada tipo de división (línea)
@@ -688,9 +689,14 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     const [q, setQ] = useState("");
     /** El buscador vive en la barra de arriba, plegado en un ícono: abajo le pisaba el panel del recorrido del GPS (21/11). */
     const [buscando, setBuscando] = useState(false);
+    /** Lotes del padrón (posiciones reales importadas), con su nombre real. Se traen una vez y se usan
+     *  para dibujarlos (CapaUbicacionLotes), para el buscador y para su menú contextual (6/12, Nico). */
+    const [padron, setPadron] = useState<UbicacionDeLote[]>([]);
+    useEffect(() => { let vivo = true; ubicacionesDeLotes().then((l) => { if (vivo) setPadron(l); }).catch(() => { }); return () => { vivo = false; }; }, []);
     const [zoom, setZoom] = useState(16);
     const [movingCam, setMovingCam] = useState<string | null>(null);
     const [located, setLocated] = useState<{ type: "lote" | "camera"; id: string } | null>(null);
+    const [padronLoc, setPadronLoc] = useState<string | null>(null); // lote del padrón resaltado por el buscador
     const locateTimer = useRef<any>(null);
 
     const [loteModal, setLoteModal] = useState<{ mode: "create" | "edit"; id?: string; name: string; parkingSlotId: string; points: LL[] } | null>(null);
@@ -1109,8 +1115,13 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         else el.requestFullscreen?.().catch(() => { });
     };
     const toggleVivo = () => { setOcultas([]); setVivoTodas((v) => !v); };
-    const buscar = () => {
-        const s = q.trim().toUpperCase(); if (!s || !mapRef.current) return;
+    // Lleva el mapa a un lote del padrón (posición real) y lo resalta un rato.
+    const irAPadron = (p: UbicacionDeLote) => { if (!mapRef.current) return; mapRef.current.setView([p.lat, p.lng], Math.max(mapRef.current.getZoom(), 19)); setPadronLoc(p.id); if (locateTimer.current) clearTimeout(locateTimer.current); locateTimer.current = setTimeout(() => setPadronLoc(null), 4500); };
+    const buscar = (raw?: string) => {
+        const s = (raw ?? q).trim().toUpperCase(); if (!s || !mapRef.current) return;
+        // El padrón (nombres reales importados) va PRIMERO: es lo que el barrio llama por su nombre.
+        const pd = padron.find((p) => (p.nombre || "").toUpperCase() === s) || padron.find((p) => (p.nombre || "").toUpperCase().includes(s));
+        if (pd) { irAPadron(pd); setBuscando(false); return; }
         const lo = lotes.find((l) => (l.name || "").toUpperCase().includes(s));
         if (lo && lo.points.length) { mapRef.current.setView(centroid(lo.points), Math.max(mapRef.current.getZoom(), 19)); localizar("lote", lo.id); return; }
         const cam = data.cameras.find((c) => (devById[c.deviceId]?.name || "").toUpperCase().includes(s));
@@ -1119,6 +1130,19 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         if (st && st.points.length) { mapRef.current.setView(st.points[Math.floor(st.points.length / 2)] as any, 18); return; }
         toast.error({ title: "Sin coincidencias", description: "No encontré ese lote, cámara o calle." });
     };
+    // Sugerencias en vivo del buscador: padrón + lotes dibujados + cámaras + calles. Máx. 8, para no tapar el mapa.
+    // No es un hook a propósito: así puede vivir junto a buscar() (después de los early returns del componente) y,
+    // como corta apenas la caja está vacía, no recorre nada en el render común.
+    type Sug = { kind: string; id: string; label: string; sub: string; go: () => void };
+    const sugerencias: Sug[] = ((): Sug[] => {
+        const s = q.trim().toUpperCase(); if (!s) return [];
+        const out: Sug[] = [];
+        for (const p of padron) { if ((p.nombre || "").toUpperCase().includes(s)) out.push({ kind: "lote", id: `p_${p.id}`, label: p.nombre || "Lote", sub: "Lote", go: () => { irAPadron(p); setBuscando(false); setQ(""); } }); if (out.length >= 8) break; }
+        if (out.length < 8) for (const l of lotes) { if ((l.name || "").toUpperCase().includes(s) && l.points.length) { out.push({ kind: "lote", id: `l_${l.id}`, label: l.name || "Lote", sub: "Lote (polígono)", go: () => { mapRef.current?.setView(centroid(l.points), Math.max(mapRef.current.getZoom(), 19)); localizar("lote", l.id); setBuscando(false); setQ(""); } }); if (out.length >= 8) break; } }
+        if (out.length < 8) for (const c of data.cameras) { const nm = devById[c.deviceId]?.name || ""; if (nm.toUpperCase().includes(s)) { out.push({ kind: "cam", id: c.deviceId, label: nm || "Cámara", sub: "Cámara", go: () => { mapRef.current?.setView([c.lat, c.lng], Math.max(mapRef.current.getZoom(), 18)); localizar("camera", c.deviceId); setBuscando(false); setQ(""); } }); if (out.length >= 8) break; } }
+        if (out.length < 8) for (const x of data.streets) { if ((x.name || "").toUpperCase().includes(s) && x.points.length) { const mid = x.points[Math.floor(x.points.length / 2)]; out.push({ kind: "calle", id: x.id, label: x.name || "Calle", sub: "Calle", go: () => { mapRef.current?.setView(mid, 18); setBuscando(false); setQ(""); } }); if (out.length >= 8) break; } }
+        return out;
+    })();
 
     const tools: { id: Tool; icon: any; label: string }[] = [
         { id: "select", icon: MousePointer2, label: "Seleccionar" },
@@ -1127,7 +1151,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         { id: "perimeter", icon: Hexagon, label: "Dibujar perímetro" },
         { id: "garita", icon: Home, label: "Colocar garita / puesto del guardia" },
     ];
-    const fondos: Base[] = ["Satélite", "Táctico", "Calles"];
+    const fondos: Base[] = ["Satélite", "Híbrido", "Táctico", "Calles"];
     const capas: { key: keyof typeof show; label: string; Icon: any }[] = [
         { key: "cameras", label: "Cámaras", Icon: CamIco },
         { key: "intrusion", label: "Cruces / Zonas", Icon: ShieldAlert },
@@ -1189,6 +1213,14 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                 .ruta-draw{stroke-dasharray:6000 !important;stroke-dashoffset:6000;animation:rutaDraw 1.15s cubic-bezier(.4,0,.2,1) forwards}
                 .cam-locate .cam-glyph{animation:loteBlink 0.9s ease-in-out infinite}
                 .map-tactico .leaflet-tile-pane{filter:grayscale(.65) contrast(1.05) brightness(.72)}
+                /* Arrastre premium: la cámara/garita movible muestra la mano de «agarrar», y al tomarla «agarrando». */
+                .leaflet-marker-draggable{cursor:grab}
+                .leaflet-marker-draggable:active{cursor:grabbing}
+                .leaflet-dragging .leaflet-marker-draggable{cursor:grabbing}
+                .leaflet-drag-target{filter:drop-shadow(0 8px 14px rgba(0,0,0,.5));transition:filter .12s ease}
+                /* Lote del padrón que el buscador acaba de ubicar: late unos segundos para que el ojo lo encuentre. */
+                @keyframes loteUbicPulse{0%,100%{opacity:1}50%{opacity:.35}}
+                .lote-ubic-on{animation:loteUbicPulse .8s ease-in-out infinite}
                 /* Cursor flecha (no manito) mientras se dibuja en el mapa */
                 .map-draw .leaflet-grab,.map-draw.leaflet-dragging .leaflet-grab{cursor:default !important}
                 .map-draw .leaflet-container{cursor:default !important}
@@ -1226,9 +1258,17 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     {(movingCam || extendDiv || intrDraw || (editing && tool !== "select")) && <ClickHandler onClick={onMapClick} />}
                     <MapCtxMenu onCtx={(oe) => setCtx({ x: oe.clientX, y: oe.clientY, type: "map", id: "" })} />
 
-                    {base === "Satélite" && (
+                    {(base === "Satélite" || base === "Híbrido") && (
                         <TileLayer key="esri" attribution="&copy; Esri" url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" maxNativeZoom={19} maxZoom={21} />
                     )}
+                    {/* Híbrido = satélite + etiquetas de Esri (calles, lugares, límites), como el híbrido de Google.
+                        Son teselas transparentes que se montan ENCIMA de la imagen. Van en dos capas: lugares/límites
+                        y transporte (donde viven los nombres de calle). En un barrio privado las calles internas pueden
+                        no tener nombre en el dato de Esri; para esas queda la herramienta de trazar y nombrar calles. */}
+                    {base === "Híbrido" && (<>
+                        <TileLayer key="esri-ref" attribution="&copy; Esri" url="https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}" maxNativeZoom={19} maxZoom={21} zIndex={350} />
+                        <TileLayer key="esri-tr" attribution="&copy; Esri" url="https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}" maxNativeZoom={19} maxZoom={21} zIndex={351} />
+                    </>)}
                     {(base === "Calles" || base === "Táctico") && (
                         <TileLayer key="osm" attribution="&copy; OpenStreetMap" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" maxNativeZoom={19} maxZoom={21} />
                     )}
@@ -1236,7 +1276,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     {show.perimeter && data.perimeter.length >= 3 && <Polygon positions={data.perimeter} pathOptions={{ color: "#22c55e", weight: 2, fillOpacity: 0.08, className: "perim-breath" }} />}
                     {draftPerimeter.length > 0 && <Polyline positions={draftPerimeter} pathOptions={{ color: "#22c55e", weight: 2, dashArray: "6 6" }} />}
 
-                    {modo === "panel" && show.ubicLotes && <CapaUbicacionLotes zoom={zoom} bounds={mapBounds} />}
+                    {modo === "panel" && show.ubicLotes && <CapaUbicacionLotes lotes={padron} zoom={zoom} bounds={mapBounds} locatedId={padronLoc} onCtx={(e, id) => openCtx(e, "lotep", id)} />}
                     {(show.lotes || show.loteNames) && (
                         <LotesLayer lotes={lotes} selectedId={selected?.type === "lote" ? selected.id : null} showNames={show.loteNames} showPolys={show.lotes} zoom={zoom} bounds={mapBounds}
                             locatedId={locatedLoteId} onSelect={onSelectLote} onEdit={editLote} onCtx={onCtxLote} />
@@ -1340,10 +1380,15 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
 
                     {show.cameras && data.cameras.filter((c) => !mapBounds || mapBounds.contains([c.lat, c.lng] as any)).map((c) => (
                         <Marker key={`${c.deviceId}_${(c as any).rumbo ?? "n"}_${(c as any).size ?? 30}_${(c as any).color ?? "d"}`} position={[c.lat, c.lng]}
+                            draggable={editing && tool === "select"}
                             icon={camIconDe({ rumbo: (c as any).rumbo, size: (c as any).size, color: (c as any).color }, located?.type === "camera" && located.id === c.deviceId ? "cam-locate" : "")}
                             eventHandlers={{
                                 click: () => { if (editing && tool === "select") setSelected({ type: "camera", id: c.deviceId }); },
                                 contextmenu: (e) => openCtx(e, "camera", c.deviceId),
+                                // Arrastre directo: se agarra la cámara y se suelta donde va. Persiste al soltar (6/12, Nico:
+                                // «drag and drop, soltarlas fácilmente»). El flujo viejo (clic derecho → editar posición) sigue sirviendo.
+                                dragstart: () => setSelected({ type: "camera", id: c.deviceId }),
+                                dragend: (e) => { const ll = (e.target as L.Marker).getLatLng(); persistNow({ ...data, cameras: data.cameras.map((x) => x.deviceId === c.deviceId ? { ...x, lat: ll.lat, lng: ll.lng } : x) }, "Posición de la cámara actualizada"); },
                                 popupopen: () => setOpenCamPopup(c.deviceId),
                                 popupclose: () => setOpenCamPopup((v) => v === c.deviceId ? null : v),
                             }}>
@@ -1529,14 +1574,31 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                                 <Tooltip><TooltipTrigger asChild><button onClick={alternarPantalla} className={pill}>{pantalla ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button></TooltipTrigger><TooltipContent>{pantalla ? "Salir de pantalla completa" : "Pantalla completa"}</TooltipContent></Tooltip>
                                 {/* El buscador: un ícono que se despliega acá mismo. Escape o la cruz lo cierran y limpian lo buscado. */}
                                 {buscando ? (
-                                    <div className="flex items-center gap-1 h-9 pl-2.5 pr-1 rounded-full border border-border bg-background/70 shrink-0">
-                                        <Search size={14} className="text-muted-foreground shrink-0" />
-                                        <input autoFocus value={q} onChange={(e) => setQ(e.target.value.toUpperCase())}
-                                            onKeyDown={(e) => { if (e.key === "Enter") buscar(); if (e.key === "Escape") { setBuscando(false); setQ(""); setLocated(null); } }}
-                                            placeholder="Lote, cámara o calle…" aria-label="Buscar en el mapa"
-                                            className="w-[150px] sm:w-[190px] bg-transparent outline-none text-xs font-medium placeholder:text-muted-foreground/60" />
-                                        <button onClick={buscar} aria-label="Ir" className="h-7 w-7 rounded-full bg-[var(--accion)] text-white grid place-items-center hover:brightness-110"><LocateFixed size={13} /></button>
-                                        <button onClick={() => { setBuscando(false); setQ(""); setLocated(null); }} aria-label="Cerrar el buscador" className="h-7 w-7 rounded-full grid place-items-center text-muted-foreground hover:text-foreground hover:bg-accent"><X size={14} /></button>
+                                    <div className="relative shrink-0">
+                                        <div className="flex items-center gap-1 h-9 pl-2.5 pr-1 rounded-full border border-border bg-background/70">
+                                            <Search size={14} className="text-muted-foreground shrink-0" />
+                                            <input autoFocus value={q} onChange={(e) => setQ(e.target.value.toUpperCase())}
+                                                onKeyDown={(e) => { if (e.key === "Enter") { if (sugerencias[0]) sugerencias[0].go(); else buscar(); } if (e.key === "Escape") { setBuscando(false); setQ(""); setLocated(null); setPadronLoc(null); } }}
+                                                placeholder="Lote, cámara o calle…" aria-label="Buscar en el mapa"
+                                                className="w-[150px] sm:w-[190px] bg-transparent outline-none text-xs font-medium placeholder:text-muted-foreground/60" />
+                                            <button onClick={() => buscar()} aria-label="Ir" className="h-7 w-7 rounded-full bg-[var(--accion)] text-white grid place-items-center hover:brightness-110"><LocateFixed size={13} /></button>
+                                            <button onClick={() => { setBuscando(false); setQ(""); setLocated(null); setPadronLoc(null); }} aria-label="Cerrar el buscador" className="h-7 w-7 rounded-full grid place-items-center text-muted-foreground hover:text-foreground hover:bg-accent"><X size={14} /></button>
+                                        </div>
+                                        {/* Sugerencias en vivo: lo que se escribe se resuelve contra el padrón, los lotes, las cámaras y las calles. */}
+                                        {q.trim() && sugerencias.length > 0 && (
+                                            <div className="absolute top-[calc(100%+6px)] left-0 w-[230px] sm:w-[270px] max-h-[320px] overflow-auto rounded-xl border border-border bg-popover shadow-xl py-1 z-[1200]">
+                                                {sugerencias.map((su) => (
+                                                    <button key={`${su.kind}_${su.id}`} onClick={su.go} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2">
+                                                        {su.kind === "cam" ? <Video size={13} className="text-blue-400 shrink-0" /> : su.kind === "calle" ? <Route size={13} className="text-sky-400 shrink-0" /> : <LandPlot size={13} className="text-amber-500 shrink-0" />}
+                                                        <span className="text-xs font-semibold truncate flex-1">{su.label}</span>
+                                                        <span className="text-[10px] text-muted-foreground shrink-0">{su.sub}</span>
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+                                        {q.trim() && sugerencias.length === 0 && (
+                                            <div className="absolute top-[calc(100%+6px)] left-0 w-[230px] sm:w-[270px] rounded-xl border border-border bg-popover shadow-xl px-3 py-2.5 text-[11px] text-muted-foreground z-[1200]">Sin coincidencias.</div>
+                                        )}
                                     </div>
                                 ) : (
                                     <Tooltip><TooltipTrigger asChild><button onClick={() => setBuscando(true)} className={pill}><Search size={16} /></button></TooltipTrigger><TooltipContent>Buscar un lote, una cámara o una calle</TooltipContent></Tooltip>
@@ -1673,6 +1735,11 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                             <button onClick={() => { editLote(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><PencilIcon size={13} /> Editar lote / plaza</button>
                             <button onClick={() => { const lo = lotes.find((l) => l.id === ctx.id); if (lo && mapRef.current) { mapRef.current.setView(centroid(lo.points), Math.max(mapRef.current.getZoom(), 19)); localizar("lote", lo.id); } setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><LocateFixed size={13} className="text-amber-500" /> Localizar</button>
                             <button onClick={() => { removeLote(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-red-400"><Trash2 size={13} /> Borrar lote</button>
+                        </>) : ctx.type === "lotep" ? (<>
+                            {/* Lote del padrón (posición real importada, nombre real). 6/12. */}
+                            <div className="px-3 pt-1 pb-0.5 text-[11px] font-bold text-foreground truncate">{padron.find((p) => p.id === ctx.id)?.nombre || "Lote"}</div>
+                            <button onClick={() => { const p = padron.find((x) => x.id === ctx.id); if (p) irAPadron(p); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><LocateFixed size={13} className="text-amber-500" /> Localizar</button>
+                            <button onClick={() => { const p = padron.find((x) => x.id === ctx.id); if (p?.nombre) { navigator.clipboard?.writeText(p.nombre).catch(() => { }); toast.success({ title: "Nombre copiado", description: p.nombre }); } setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><TypeIco size={13} className="text-sky-500" /> Copiar nombre</button>
                         </>) : ctx.type === "division" ? (<>
                             <button onClick={() => { setExtendDiv(null); setEditDivPts(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Move size={13} className="text-amber-400" /> Editar puntos (mover / quitar)</button>
                             <button onClick={() => { setEditDivPts(null); setExtendDiv(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Plus size={13} className="text-blue-400" /> Seguir agregando puntos</button>
