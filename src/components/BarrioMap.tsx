@@ -700,6 +700,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     const locateTimer = useRef<any>(null);
 
     const [loteModal, setLoteModal] = useState<{ mode: "create" | "edit"; id?: string; name: string; parkingSlotId: string; points: LL[] } | null>(null);
+    const [renGarita, setRenGarita] = useState<{ id: string; name: string } | null>(null); // renombrar puesto desde el menú contextual
     const [loteDetail, setLoteDetail] = useState<{ lote: any; loading: boolean; data: SlotDetail | null } | null>(null);
     const [bitacora, setBitacora] = useState<{ guardName: string; loading: boolean; entries: any[] } | null>(null);
     const [camCustom, setCamCustom] = useState<{ deviceId: string; rumbo: number; size: number; color: string } | null>(null);
@@ -1729,7 +1730,10 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                             <button onClick={() => { const g = guards.find((x) => String(x.id) === ctx.id); abrirBitacora(g?.guardName || ""); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><BookText size={13} className="text-emerald-500" /> Bitácora</button>
                             <button onClick={() => { const g = guards.find((x) => String(x.id) === ctx.id); if (g && mapRef.current) mapRef.current.setView([g.lat, g.lng], Math.max(mapRef.current.getZoom(), 18)); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Crosshair size={13} /> Centrar en el guardia</button>
                         </>) : ctx.type === "garita" ? (<>
+                            <div className="px-3 pt-1 pb-0.5 text-[11px] font-bold text-foreground truncate">{(data.garitas || []).find((x) => x.id === ctx.id)?.name || "Puesto"}</div>
                             <button onClick={() => { const g = (data.garitas || []).find((x) => x.id === ctx.id); if (g && mapRef.current) mapRef.current.setView([g.lat, g.lng], Math.max(mapRef.current.getZoom(), 18)); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Crosshair size={13} /> Centrar en el puesto</button>
+                            <button onClick={() => { const g = (data.garitas || []).find((x) => x.id === ctx.id); setRenGarita({ id: ctx.id, name: g?.name || "" }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><PencilIcon size={13} className="text-blue-400" /> Renombrar</button>
+                            <button onClick={() => { setEditing(true); setTool("select"); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Move size={13} className="text-amber-400" /> Mover (arrastrar en edición)</button>
                             <button onClick={() => { removeGarita(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-red-400"><Trash2 size={13} /> Borrar puesto</button>
                         </>) : ctx.type === "lote" ? (<>
                             <button onClick={() => { editLote(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><PencilIcon size={13} /> Editar lote / plaza</button>
@@ -1954,6 +1958,22 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                         />
                     )}
                 </AnimatePresence>
+
+                {/* Renombrar puesto desde el menú contextual (6/12). Diálogo mínimo: Enter guarda, Escape cierra. */}
+                {renGarita && (
+                    <div className="fixed inset-0 z-[3000] grid place-items-center bg-black/40" onClick={() => setRenGarita(null)}>
+                        <div className="w-[300px] rounded-2xl border border-border bg-background p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
+                            <label className="block text-[10px] font-bold uppercase tracking-wide text-muted-foreground mb-1.5">Nombre del puesto</label>
+                            <input autoFocus value={renGarita.name} onChange={(e) => setRenGarita((r) => r ? { ...r, name: e.target.value } : r)}
+                                onKeyDown={(e) => { if (e.key === "Enter") { const n = (renGarita.name || "").trim(); if (n) persistNow({ ...data, garitas: (data.garitas || []).map((g) => g.id === renGarita.id ? { ...g, name: n } : g) }, "Puesto renombrado"); setRenGarita(null); } if (e.key === "Escape") setRenGarita(null); }}
+                                placeholder="Puesto 1, Delta…" className="w-full h-9 px-3 rounded-lg border border-border bg-background text-sm font-semibold outline-none focus:ring-2 focus:ring-[var(--accion)]" />
+                            <div className="mt-3 flex justify-end gap-2">
+                                <button onClick={() => setRenGarita(null)} className="h-8 px-3 rounded-lg text-sm text-muted-foreground hover:bg-accent">Cancelar</button>
+                                <button onClick={() => { const n = (renGarita.name || "").trim(); if (n) persistNow({ ...data, garitas: (data.garitas || []).map((g) => g.id === renGarita.id ? { ...g, name: n } : g) }, "Puesto renombrado"); setRenGarita(null); }} className="h-8 px-3 rounded-lg text-sm font-semibold bg-[var(--accion)] text-white hover:brightness-110">Guardar</button>
+                            </div>
+                        </div>
+                    </div>
+                )}
 
                 {/* Drawer de ficha del lote (clic en el lote) */}
                 <AnimatePresence>
