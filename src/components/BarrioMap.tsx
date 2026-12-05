@@ -91,6 +91,10 @@ const garitaIconHtml = (name: string) => `
   </span>
 </div>`;
 
+// Nombre de la calle escrito SOBRE la línea y rotado como en Google. Halo negro para que se lea sobre el satélite.
+const calleLabelHtml = (name: string, rot: number) => `
+<div style="transform:translate(-50%,-50%) rotate(${rot}deg);white-space:nowrap;font-family:Outfit,system-ui,sans-serif;font-size:11px;font-weight:600;letter-spacing:.02em;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000,0 1px 2px rgba(0,0,0,.95);opacity:.96;pointer-events:none">${name.replace(/[<>&"]/g, "")}</div>`;
+
 const centroid = (pts: LL[]): LL => {
     if (!pts.length) return [0, 0];
     let a = 0, cx = 0, cy = 0;
@@ -700,7 +704,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     const locateTimer = useRef<any>(null);
 
     const [loteModal, setLoteModal] = useState<{ mode: "create" | "edit"; id?: string; name: string; parkingSlotId: string; points: LL[] } | null>(null);
-    const [renGarita, setRenGarita] = useState<{ id: string; name: string } | null>(null); // renombrar puesto desde el menú contextual
+    const [renEl, setRenEl] = useState<{ kind: "garita" | "calle"; id: string; name: string } | null>(null); // renombrar puesto o calle desde el menú contextual
     const [loteDetail, setLoteDetail] = useState<{ lote: any; loading: boolean; data: SlotDetail | null } | null>(null);
     const [bitacora, setBitacora] = useState<{ guardName: string; loading: boolean; entries: any[] } | null>(null);
     const [camCustom, setCamCustom] = useState<{ deviceId: string; rumbo: number; size: number; color: string } | null>(null);
@@ -1059,7 +1063,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     const removeCameraPersist = (id: string) => persistNow({ ...data, cameras: data.cameras.filter((c) => c.deviceId !== id) }, "Cámara quitada del mapa");
     const removeStreet = (id: string) => setData((d) => d ? { ...d, streets: d.streets.filter((s) => s.id !== id) } : d);
     const removeLote = async (id: string) => { const next = { ...data, lotes: (data.lotes || []).filter((l) => l.id !== id) }; await persistNow(next, "Lote eliminado"); };
-    const renameStreet = (id: string) => { const n = window.prompt("Nombre de la calle:"); if (n != null) setData((d) => d ? { ...d, streets: d.streets.map((s) => s.id === id ? { ...s, name: n } : s) } : d); };
+    const renameStreet = (id: string) => setRenEl({ kind: "calle", id, name: (data.streets.find((s) => s.id === id)?.name) || "" });
     const deleteSelected = () => { if (!selected) return; if (selected.type === "camera") removeCamera(selected.id); else if (selected.type === "street") removeStreet(selected.id); else removeLote(selected.id); setSelected(null); };
 
     const saveLoteModal = async () => {
@@ -1092,9 +1096,22 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         setImportingOsm(true);
         toast.info({ title: "Importando calles…", description: "Consultando OpenStreetMap para esta vista." });
         try {
-            const r = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", headers: { "Content-Type": "text/plain;charset=UTF-8" }, body: ql });
-            if (!r.ok) throw new Error(`Overpass HTTP ${r.status}`);
-            const d = await r.json();
+            // overpass-api.de se satura y tira 502/504 seguido. Se prueban varios espejos hasta que uno conteste.
+            const ESPEJOS = [
+                "https://overpass-api.de/api/interpreter",
+                "https://overpass.kumi.systems/api/interpreter",
+                "https://overpass.private.coffee/api/interpreter",
+                "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+            ];
+            let d: { elements?: unknown[] } | null = null, ultimo = "";
+            for (const url of ESPEJOS) {
+                try {
+                    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=UTF-8" }, body: ql });
+                    if (!r.ok) { ultimo = `HTTP ${r.status}`; continue; }
+                    d = await r.json(); break;
+                } catch (err) { ultimo = err instanceof Error ? err.message : String(err); }
+            }
+            if (!d) throw new Error(`Ningún servidor de OSM respondió (${ultimo})`);
             const streets = (d.elements || [])
                 .filter((e: any) => e.type === "way" && Array.isArray(e.geometry) && e.geometry.length >= 2)
                 .map((e: any) => ({ id: `osm_${e.id}`, name: e.tags?.name || "", points: e.geometry.map((g: any) => [g.lat, g.lon] as LL) }));
@@ -1294,9 +1311,20 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                                 click: () => tool === "select" && setSelected({ type: "street", id: s.id }),
                                 contextmenu: (e) => openCtx(e, "street", s.id),
                             }}>
-                            {s.name && show.names && <LTooltip sticky className="cam-name-tip">{s.name}</LTooltip>}
                         </Polyline>
                     ))}
+
+                    {/* Nombre de cada calle escrito SOBRE la línea y rotado (como Google), visible siempre (no solo
+                        en edición). Para un barrio privado los nombres los pone Nico al trazar/renombrar la calle:
+                        OSM no tiene las calles internas. (6/12). */}
+                    {show.names && zoom >= 16 && data.streets.filter((s) => s.name && s.points.length >= 2 && (!mapBounds || s.points.some((p) => mapBounds.contains(p)))).map((s) => {
+                        const i = Math.max(1, Math.floor(s.points.length / 2));
+                        const a = s.points[i - 1], b = s.points[Math.min(s.points.length - 1, i)];
+                        let rot = bearingOf(a, b) - 90; if (rot > 90) rot -= 180; if (rot < -90) rot += 180;
+                        const mid: LL = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+                        return <Marker key={`stlbl_${s.id}_${s.name}`} position={mid} interactive={false} zIndexOffset={340}
+                            icon={L.divIcon({ className: "bg-transparent border-0", html: calleLabelHtml(s.name!, rot), iconSize: [0, 0], iconAnchor: [0, 0] })} />;
+                    })}
 
                     {/* Divisiones (pared / tejido / alambrado) */}
                     {show.divisions && ((data as any).divisions || []).map((dv: any) => {
@@ -1732,7 +1760,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                         </>) : ctx.type === "garita" ? (<>
                             <div className="px-3 pt-1 pb-0.5 text-[11px] font-bold text-foreground truncate">{(data.garitas || []).find((x) => x.id === ctx.id)?.name || "Puesto"}</div>
                             <button onClick={() => { const g = (data.garitas || []).find((x) => x.id === ctx.id); if (g && mapRef.current) mapRef.current.setView([g.lat, g.lng], Math.max(mapRef.current.getZoom(), 18)); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Crosshair size={13} /> Centrar en el puesto</button>
-                            <button onClick={() => { const g = (data.garitas || []).find((x) => x.id === ctx.id); setRenGarita({ id: ctx.id, name: g?.name || "" }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><PencilIcon size={13} className="text-blue-400" /> Renombrar</button>
+                            <button onClick={() => { const g = (data.garitas || []).find((x) => x.id === ctx.id); setRenEl({ kind: "garita", id: ctx.id, name: g?.name || "" }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><PencilIcon size={13} className="text-blue-400" /> Renombrar</button>
                             <button onClick={() => { setEditing(true); setTool("select"); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Move size={13} className="text-amber-400" /> Mover (arrastrar en edición)</button>
                             <button onClick={() => { removeGarita(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-red-400"><Trash2 size={13} /> Borrar puesto</button>
                         </>) : ctx.type === "lote" ? (<>
@@ -1959,21 +1987,34 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     )}
                 </AnimatePresence>
 
-                {/* Renombrar puesto desde el menú contextual (6/12). Diálogo mínimo: Enter guarda, Escape cierra. */}
-                {renGarita && (
-                    <div className="fixed inset-0 z-[3000] grid place-items-center bg-black/40" onClick={() => setRenGarita(null)}>
-                        <div className="w-[300px] rounded-2xl border border-border bg-background p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
-                            <label className="block text-[10px] font-bold uppercase tracking-wide text-muted-foreground mb-1.5">Nombre del puesto</label>
-                            <input autoFocus value={renGarita.name} onChange={(e) => setRenGarita((r) => r ? { ...r, name: e.target.value } : r)}
-                                onKeyDown={(e) => { if (e.key === "Enter") { const n = (renGarita.name || "").trim(); if (n) persistNow({ ...data, garitas: (data.garitas || []).map((g) => g.id === renGarita.id ? { ...g, name: n } : g) }, "Puesto renombrado"); setRenGarita(null); } if (e.key === "Escape") setRenGarita(null); }}
-                                placeholder="Puesto 1, Delta…" className="w-full h-9 px-3 rounded-lg border border-border bg-background text-sm font-semibold outline-none focus:ring-2 focus:ring-[var(--accion)]" />
-                            <div className="mt-3 flex justify-end gap-2">
-                                <button onClick={() => setRenGarita(null)} className="h-8 px-3 rounded-lg text-sm text-muted-foreground hover:bg-accent">Cancelar</button>
-                                <button onClick={() => { const n = (renGarita.name || "").trim(); if (n) persistNow({ ...data, garitas: (data.garitas || []).map((g) => g.id === renGarita.id ? { ...g, name: n } : g) }, "Puesto renombrado"); setRenGarita(null); }} className="h-8 px-3 rounded-lg text-sm font-semibold bg-[var(--accion)] text-white hover:brightness-110">Guardar</button>
+                {/* Renombrar puesto o calle desde el menú contextual (6/12). Diálogo mínimo: Enter guarda, Escape cierra. */}
+                {renEl && (() => {
+                    const guardar = () => {
+                        const n = (renEl.name || "").trim();
+                        if (n) {
+                            const next = renEl.kind === "garita"
+                                ? { ...data, garitas: (data.garitas || []).map((g) => g.id === renEl.id ? { ...g, name: n } : g) }
+                                : { ...data, streets: data.streets.map((s) => s.id === renEl.id ? { ...s, name: n } : s) };
+                            persistNow(next, renEl.kind === "garita" ? "Puesto renombrado" : "Calle renombrada");
+                        }
+                        setRenEl(null);
+                    };
+                    const esCalle = renEl.kind === "calle";
+                    return (
+                        <div className="fixed inset-0 z-[3000] grid place-items-center bg-black/40" onClick={() => setRenEl(null)}>
+                            <div className="w-[300px] rounded-2xl border border-border bg-background p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
+                                <label className="block text-[10px] font-bold uppercase tracking-wide text-muted-foreground mb-1.5">{esCalle ? "Nombre de la calle" : "Nombre del puesto"}</label>
+                                <input autoFocus value={renEl.name} onChange={(e) => setRenEl((r) => r ? { ...r, name: e.target.value } : r)}
+                                    onKeyDown={(e) => { if (e.key === "Enter") guardar(); if (e.key === "Escape") setRenEl(null); }}
+                                    placeholder={esCalle ? "Av. Principal, Calle 2…" : "Puesto 1, Delta…"} className="w-full h-9 px-3 rounded-lg border border-border bg-background text-sm font-semibold outline-none focus:ring-2 focus:ring-[var(--accion)]" />
+                                <div className="mt-3 flex justify-end gap-2">
+                                    <button onClick={() => setRenEl(null)} className="h-8 px-3 rounded-lg text-sm text-muted-foreground hover:bg-accent">Cancelar</button>
+                                    <button onClick={guardar} className="h-8 px-3 rounded-lg text-sm font-semibold bg-[var(--accion)] text-white hover:brightness-110">Guardar</button>
+                                </div>
                             </div>
                         </div>
-                    </div>
-                )}
+                    );
+                })()}
 
                 {/* Drawer de ficha del lote (clic en el lote) */}
                 <AnimatePresence>
