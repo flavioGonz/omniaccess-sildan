@@ -53,24 +53,27 @@ const DIV_STYLE: Record<DivTipo, { color: string; weight: number; dashArray?: st
 };
 
 const CAM_COLORS = ["#2563eb", "#ef4444", "#22c55e", "#f59e0b", "#a855f7", "#06b6d4", "#e5e7eb", "#111827"];
-const camGlyph = (size: number, color: string) => `
-  <span class="cam-glyph" style="width:${size}px;height:${size}px;border-radius:${Math.round(size * 0.27)}px;background:${color};border:2px solid #fff;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 6px rgba(0,0,0,.4)">
-    <svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(size * 0.57)}" height="${Math.round(size * 0.57)}" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2" ry="2"/></svg>
-  </span>`;
-// Flecha de dirección (hacia dónde apunta) orbitando el ícono según el rumbo (0 = norte).
+// La cámara en el mapa es un CÍRCULO DISCRETO (6/12, Nico), con una muesca que marca hacia
+// dónde apunta. El tamaño/color siguen siendo configurables; el diámetro del círculo sale del size.
+const camDiam = (size: number) => Math.max(12, Math.round(size * 0.55));
+const camGlyph = (size: number, color: string) => {
+    const d = camDiam(size);
+    return `<span class="cam-glyph" style="width:${d}px;height:${d}px;border-radius:50%;background:${color};border:2px solid #fff;box-shadow:0 2px 5px rgba(0,0,0,.5)"></span>`;
+};
+// Muesca de dirección (hacia dónde apunta) sobre el borde del círculo, según el rumbo (0 = norte).
 const camArrow = (size: number, color: string, rumbo?: number | null) => rumbo == null ? "" : `
   <span style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(${Math.round(rumbo)}deg);pointer-events:none">
-    <span style="display:block;transform:translateY(-${Math.round(size * 0.62 + 9)}px)">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="${color}" stroke="#fff" stroke-width="1.5"><path d="M12 2 L19 21 L12 17 L5 21 Z"/></svg>
+    <span style="display:block;transform:translateY(-${Math.round(camDiam(size) / 2 + 4)}px)">
+      <svg width="11" height="11" viewBox="0 0 24 24" fill="${color}" stroke="#fff" stroke-width="2.2"><path d="M12 3 L20 20 L12 15 L4 20 Z"/></svg>
     </span>
   </span>`;
 const camHtml = (o?: { rumbo?: number | null; size?: number; color?: string }) => {
     const size = o?.size || 30, color = o?.color || "#2563eb";
-    return `<div style="position:relative;display:flex;align-items:center;justify-content:center;transform:translateY(-4px)">${camArrow(size, color, o?.rumbo)}<span class="cam-breath"></span>${camGlyph(size, color)}</div>`;
+    return `<div style="position:relative;display:flex;align-items:center;justify-content:center">${camArrow(size, color, o?.rumbo)}<span class="cam-breath"></span>${camGlyph(size, color)}</div>`;
 };
 const camIconDe = (o?: { rumbo?: number | null; size?: number; color?: string }, extra = "") => {
-    const size = o?.size || 30;
-    return L.divIcon({ className: "bg-transparent border-0 " + extra, html: camHtml(o), iconSize: [size, size], iconAnchor: [size / 2, Math.round(size * 0.73)], popupAnchor: [0, -Math.round(size * 0.66)] });
+    const d = camDiam(o?.size || 30), box = d + 24; // deja aire para la muesca
+    return L.divIcon({ className: "bg-transparent border-0 " + extra, html: camHtml(o), iconSize: [box, box], iconAnchor: [box / 2, box / 2], popupAnchor: [0, -Math.round(d / 2 + 6)] });
 };
 
 const guardIconHtml = (name: string, heading?: number | null) => `
@@ -701,6 +704,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     const [movingCam, setMovingCam] = useState<string | null>(null);
     const [located, setLocated] = useState<{ type: "lote" | "camera"; id: string } | null>(null);
     const [padronLoc, setPadronLoc] = useState<string | null>(null); // lote del padrón resaltado por el buscador
+    const [aimDeg, setAimDeg] = useState<number | null>(null); // vista previa del rumbo mientras se apunta la cámara arrastrando
     const locateTimer = useRef<any>(null);
 
     const [loteModal, setLoteModal] = useState<{ mode: "create" | "edit"; id?: string; name: string; parkingSlotId: string; points: LL[] } | null>(null);
@@ -1314,17 +1318,23 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                         </Polyline>
                     ))}
 
-                    {/* Nombre de cada calle escrito SOBRE la línea y rotado (como Google), visible siempre (no solo
-                        en edición). Para un barrio privado los nombres los pone Nico al trazar/renombrar la calle:
-                        OSM no tiene las calles internas. (6/12). */}
-                    {show.names && zoom >= 16 && data.streets.filter((s) => s.name && s.points.length >= 2 && (!mapBounds || s.points.some((p) => mapBounds.contains(p)))).map((s) => {
-                        const i = Math.max(1, Math.floor(s.points.length / 2));
-                        const a = s.points[i - 1], b = s.points[Math.min(s.points.length - 1, i)];
-                        let rot = bearingOf(a, b) - 90; if (rot > 90) rot -= 180; if (rot < -90) rot += 180;
-                        const mid: LL = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-                        return <Marker key={`stlbl_${s.id}_${s.name}`} position={mid} interactive={false} zIndexOffset={340}
-                            icon={L.divIcon({ className: "bg-transparent border-0", html: calleLabelHtml(s.name!, rot), iconSize: [0, 0], iconAnchor: [0, 0] })} />;
-                    })}
+                    {/* Nombre de cada calle escrito SOBRE la línea y rotado (como Google), visible siempre.
+                        OSM parte una calle en muchos tramos con el MISMO nombre; si se rotulara cada tramo, el
+                        nombre se repetiría y quedaba amontonado (6/12, Nico: «parece poco profesional»). Por eso se
+                        rotula UNA vez por nombre, en el tramo de mayor extensión. */}
+                    {show.names && zoom >= 16 && (() => {
+                        const ext2 = (s: { points: LL[] }) => { const a = s.points[0], b = s.points[s.points.length - 1]; const dx = (b[1] - a[1]) * Math.cos((a[0] * Math.PI) / 180); const dy = b[0] - a[0]; return dx * dx + dy * dy; };
+                        const mejor = new Map<string, typeof data.streets[number]>();
+                        for (const s of data.streets) { if (!s.name || s.points.length < 2) continue; const p = mejor.get(s.name); if (!p || ext2(s) > ext2(p)) mejor.set(s.name, s); }
+                        return [...mejor.values()].filter((s) => !mapBounds || s.points.some((p) => mapBounds.contains(p))).map((s) => {
+                            const i = Math.max(1, Math.floor(s.points.length / 2));
+                            const a = s.points[i - 1], b = s.points[Math.min(s.points.length - 1, i)];
+                            let rot = bearingOf(a, b) - 90; if (rot > 90) rot -= 180; if (rot < -90) rot += 180;
+                            const mid: LL = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+                            return <Marker key={`stlbl_${s.name}`} position={mid} interactive={false} zIndexOffset={340}
+                                icon={L.divIcon({ className: "bg-transparent border-0", html: calleLabelHtml(s.name!, rot), iconSize: [0, 0], iconAnchor: [0, 0] })} />;
+                        });
+                    })()}
 
                     {/* Divisiones (pared / tejido / alambrado) */}
                     {show.divisions && ((data as any).divisions || []).map((dv: any) => {
@@ -1348,7 +1358,36 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     ))}
                     {draftDivision.length > 0 && <Polyline positions={draftDivision} pathOptions={{ color: DIV_STYLE[divTipo].color, weight: DIV_STYLE[divTipo].weight, dashArray: DIV_STYLE[divTipo].dashArray || "4 4", opacity: 0.8 }} />}
                     {draftStreet.length > 0 && <Polyline positions={draftStreet} pathOptions={{ color: "#38bdf8", weight: 4, dashArray: "6 6", opacity: 0.85, lineCap: "round" }} />}
-                    {show.fov && data.cameras.map((c) => { const h = (c as any).rumbo; if (h == null) return null; const r = 42, a = 26; const pL = destPoint(c.lat, c.lng, h - a, r); const pM = destPoint(c.lat, c.lng, h, r); const pR = destPoint(c.lat, c.lng, h + a, r); return <Polygon key={`fov_${c.deviceId}`} positions={[[c.lat, c.lng], pL, pM, pR]} pathOptions={{ color: "#38bdf8", weight: 1, opacity: 0.35, fillColor: "#38bdf8", fillOpacity: 0.07 }} interactive={false} />; })}
+                    {/* Campo de visión: siempre si el toggle está puesto, y además el de la cámara seleccionada,
+                        para ver hacia dónde apunta al tocarla (6/12). Usa el color de la cámara. */}
+                    {data.cameras.map((c) => {
+                        const sel = selected?.type === "camera" && selected.id === c.deviceId;
+                        if (!show.fov && !sel) return null;
+                        const h = (sel && aimDeg != null) ? aimDeg : c.rumbo;
+                        if (h == null) return null;
+                        const r = 42, a = 26;
+                        const pL = destPoint(c.lat, c.lng, h - a, r), pM = destPoint(c.lat, c.lng, h, r), pR = destPoint(c.lat, c.lng, h + a, r);
+                        const col = c.color || "#38bdf8";
+                        return <Polygon key={`fov_${c.deviceId}`} positions={[[c.lat, c.lng], pL, pM, pR]} pathOptions={{ color: col, weight: sel ? 1.5 : 1, opacity: sel ? 0.6 : 0.35, fillColor: col, fillOpacity: sel ? 0.14 : 0.07 }} interactive={false} />;
+                    })}
+                    {/* Tirador para APUNTAR arrastrando: aparece en la cámara seleccionada en edición. Se arrastra
+                        alrededor y la cámara gira hacia ahí. La posición del tirador cuelga del rumbo (no de la vista
+                        previa), para que el arrastre no pelee con el re-render. */}
+                    {editing && selected?.type === "camera" && (() => {
+                        const c = data.cameras.find((x) => x.deviceId === selected.id); if (!c) return null;
+                        const h = c.rumbo ?? 0;
+                        const col = c.color || "#38bdf8";
+                        const tip = destPoint(c.lat, c.lng, h, 46);
+                        return <>
+                            <Polyline positions={[[c.lat, c.lng], tip]} pathOptions={{ color: col, weight: 1.5, opacity: 0.5, dashArray: "4 5" }} interactive={false} />
+                            <Marker key={`aim_${c.deviceId}`} position={tip} draggable zIndexOffset={1200}
+                                icon={L.divIcon({ className: "bg-transparent border-0", html: `<div style="width:16px;height:16px;border-radius:50%;background:${col};border:2px solid #fff;box-shadow:0 2px 5px rgba(0,0,0,.5);cursor:grab"></div>`, iconSize: [16, 16], iconAnchor: [8, 8] })}
+                                eventHandlers={{
+                                    drag: (e) => { const ll = (e.target as L.Marker).getLatLng(); setAimDeg(Math.round(bearingOf([c.lat, c.lng], [ll.lat, ll.lng]))); },
+                                    dragend: (e) => { const ll = (e.target as L.Marker).getLatLng(); const deg = Math.round(bearingOf([c.lat, c.lng], [ll.lat, ll.lng])); setAimDeg(null); persistNow({ ...data, cameras: data.cameras.map((x) => x.deviceId === c.deviceId ? { ...x, rumbo: deg } : x) }, "Cámara apuntada"); },
+                                }} />
+                        </>;
+                    })()}
                     {show.intrusion && ((data as any).intrusions || []).map((g: any) => {
                         const active = !!intrAlerts[g.deviceId];
                         const armed = isArmedNow(g.cond);
@@ -1421,7 +1460,12 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                                 popupopen: () => setOpenCamPopup(c.deviceId),
                                 popupclose: () => setOpenCamPopup((v) => v === c.deviceId ? null : v),
                             }}>
-                            {show.names && zoom >= 16 && <LTooltip permanent direction="top" offset={[0, -22]} className="cam-name-tip">{devById[c.deviceId]?.name || "Cámara"}</LTooltip>}
+                            {/* El nombre de la cámara (largo: "Cremona hacia puesto 4 - c15") se muestra al pasar el
+                                mouse o en la seleccionada, no fijo sobre todas: fijos se pisaban entre sí y con los
+                                nombres de calle (6/12). */}
+                            {(selected?.type === "camera" && selected.id === c.deviceId)
+                                ? <LTooltip permanent direction="top" offset={[0, -14]} className="cam-name-tip">{devById[c.deviceId]?.name || "Cámara"}</LTooltip>
+                                : <LTooltip direction="top" offset={[0, -14]} className="cam-name-tip">{devById[c.deviceId]?.name || "Cámara"}</LTooltip>}
                             {!editing && !movingCam && (
                                 <Popup className="cam-live-popup" maxWidth={280} minWidth={260}>
                                     <div className="rounded-lg overflow-hidden">
