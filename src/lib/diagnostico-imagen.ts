@@ -71,6 +71,14 @@ const GANANCIA_MIN = 0.08;
 const HABITUAL_MIN = 0.6;
 /** El giro: el parecido sin correr cae a menos de esta fracción del habitual (4° simulados: 0,99 → 0,31-0,48). */
 const CAIDA = 0.55;
+/**
+ * 5/12: la alerta de «movida» queda APAGADA a propósito. Daba falsos por la luz, no por movimiento:
+ * el reflector blanco de noche se clasificaba como «día» y la referencia de día se congelaba sobre un
+ * cuadro nocturno o de amanecer (medido: 17 de ~126 cámaras en falso, una con racha 1600). La
+ * reemplaza el banco de referencias por franja horaria (ver claude/alerta-movida-camara-falsos-
+ * positivos-2026-12-05). Hasta que esté aprendido, no se alerta movida; tapada y borrosa siguen.
+ */
+const MOVIDA_ACTIVA = false;
 /** Cuánto pesa cada cuadro sano en la referencia y en el parecido habitual una vez aprendidos. */
 const MEZCLA = 0.15;
 
@@ -181,7 +189,7 @@ function juzgar(e: Estado, m: Omit<Medida, "escena">, gris: number[]): { problem
     if (c) {
         const corrida = Math.max(Math.abs(c.dx), Math.abs(c.dy)) >= DESPLAZA_MIN && c.mejor - c.cero >= GANANCIA_MIN;
         const girada = (base!.habitual ?? 0) >= HABITUAL_MIN && c.cero < (base!.habitual as number) * CAIDA;
-        if (corrida || girada) return { problema: "movida", calce: c, corrida };
+        if (MOVIDA_ACTIVA && (corrida || girada)) return { problema: "movida", calce: c, corrida };
     }
     return { problema: null, calce: c, corrida: false };
 }
@@ -262,7 +270,9 @@ export async function diagnosticar(d: { id: string; name: string }): Promise<Est
     const { medida, gris } = await medir(jpeg);
     // Cambio de criterio (2/11): una «movida» abierta con el criterio anterior se cierra sin aviso.
     // Eran falsas (ver arriba) y mandar un «normalizado» por cada una llenaba el grupo de Telegram.
-    if (e.problema === "movida" && !e.base[medida.momento]?.ref) {
+    // 5/12: con «movida» apagada, se cierran sin avisar las que habían quedado abiertas (eran falsas, y
+    // mandar un «normalizado» por cada una llenaría el grupo de Telegram).
+    if (e.problema === "movida") {
         await resolveAlert(d.id, d.name, "imagen", { silencioso: true });
         e.problema = null; e.racha = { problema: null, veces: 0 };
     }
