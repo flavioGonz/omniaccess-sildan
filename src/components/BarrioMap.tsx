@@ -40,7 +40,9 @@ import { ubicacionesDeLotes, type UbicacionDeLote } from "@/app/actions/administ
 type Tool = "select" | "perimeter" | "camera" | "lote" | "division" | "street" | "garita";
 type Garita = { id: string; name: string; lat: number; lng: number };
 type LL = [number, number];
-type Base = "Táctico" | "Satélite" | "Híbrido" | "Calles";
+type Base = "Táctico" | "Satélite" | "Híbrido" | "Satélite HD" | "Calles";
+// Satélite fresco de MapTiler (plan gratis). Sin clave, la base "Satélite HD" no se ofrece.
+const MAPTILER = process.env.NEXT_PUBLIC_MAPTILER_KEY || "";
 type SelKind = "street" | "camera" | "lote";
 type CtxKind = "street" | "camera" | "lote" | "lotep" | "guard" | "division" | "map" | "intr" | "garita";
 type DivTipo = "pared" | "tejido" | "alambrado";
@@ -1173,7 +1175,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         { id: "perimeter", icon: Hexagon, label: "Dibujar perímetro" },
         { id: "garita", icon: Home, label: "Colocar garita / puesto del guardia" },
     ];
-    const fondos: Base[] = ["Satélite", "Híbrido", "Táctico", "Calles"];
+    const fondos: Base[] = ["Satélite", "Híbrido", ...(MAPTILER ? ["Satélite HD" as Base] : []), "Táctico", "Calles"];
     const capas: { key: keyof typeof show; label: string; Icon: any }[] = [
         { key: "cameras", label: "Cámaras", Icon: CamIco },
         { key: "intrusion", label: "Cruces / Zonas", Icon: ShieldAlert },
@@ -1287,7 +1289,11 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                         Son teselas transparentes que se montan ENCIMA de la imagen. Van en dos capas: lugares/límites
                         y transporte (donde viven los nombres de calle). En un barrio privado las calles internas pueden
                         no tener nombre en el dato de Esri; para esas queda la herramienta de trazar y nombrar calles. */}
-                    {base === "Híbrido" && (<>
+                    {/* Satélite HD: imagen fresca de MapTiler (clave en NEXT_PUBLIC_MAPTILER_KEY). (6/12, Nico). */}
+                    {base === "Satélite HD" && MAPTILER && (
+                        <TileLayer key="mtsat" attribution="&copy; MapTiler &copy; OpenStreetMap" url={`https://api.maptiler.com/tiles/satellite-v2/{z}/{x}/{y}.jpg?key=${MAPTILER}`} maxNativeZoom={20} maxZoom={21} />
+                    )}
+                    {(base === "Híbrido" || base === "Satélite HD") && (<>
                         <TileLayer key="esri-ref" attribution="&copy; Esri" url="https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}" maxNativeZoom={19} maxZoom={21} zIndex={350} />
                         <TileLayer key="esri-tr" attribution="&copy; Esri" url="https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}" maxNativeZoom={19} maxZoom={21} zIndex={351} />
                     </>)}
