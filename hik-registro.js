@@ -137,6 +137,7 @@ async function alRenglon(j) {
         return;
     }
     if (j.que === "sale") { for (const [id, s] of sesiones) if (s.sesion === j.sesion) { s.sesion = null; s.cortes++; log(`salió ${id}`); } return; }
+    if (j.que === "alarma-fotos") { log(`la alarma trae ${j.n} foto(s) adentro · crudo: ${j.crudo}`); return; }
     if (j.que === "alarma") return alAlarma(j);
 }
 const nueva = (id) => { const s = { sesion: null, desde: null, ficha: null, canales: [], eventos: 0, ultimoEvento: null, ultimoContacto: null, cortes: 0, visto: Date.now(), nombre: "" }; sesiones.set(id, s); return s; };
@@ -151,6 +152,7 @@ async function alAlarma(j) {
     if (!code) { s.ruido = (s.ruido || 0) + 1; return; }       // movimiento común, pérdida de video, etc.
     if (estado && estado !== "active") return;
     s.eventos++; s.ultimoEvento = Date.now();
+    if (!s.vistos) s.vistos = new Set(); if (!s.vistos.has(tipo)) { s.vistos.add(tipo); log(`primer «${tipo}» de ${idIsup} · fotos ${j.fotos} · url «${j.url || ""}» · ${x.slice(0, 2500)}`); } // para aprender cómo lo manda cada modelo
     const deviceId = deviceDe(idIsup); if (!deviceId) return;
     const canal = Number(etiqueta(x, "dynChannelID") || etiqueta(x, "channelID")) || 1;
     const blanco = etiqueta(x, "detectionTarget") || etiqueta(x, "targetType");
