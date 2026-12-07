@@ -139,6 +139,7 @@ int main(void) {
     snprintf(ruta, sizeof ruta, "%s/libcrypto.so", libs); NET_ECMS_SetSDKInitCfg(0, ruta);
     snprintf(ruta, sizeof ruta, "%s/libssl.so", libs); NET_ECMS_SetSDKInitCfg(1, ruta);
     if (!NET_ECMS_Init()) { decir("\"que\":\"arranque\",\"ok\":false,\"error\":%u", NET_ECMS_GetLastError()); return 1; }
+    if (getenv("HIK_ISUP_LOG")) NET_ECMS_SetLogToFile(3, getenv("HIK_ISUP_LOG"), 1); /* el registro propio del SDK, para diagnosticar */
     DWORD v = NET_ECMS_GetBuildVersion();
     ACCESS_SECURITY s; memset(&s, 0, sizeof s); s.dwSize = sizeof s; s.byAccessSecurity = 0; /* 0: admite cualquier versión del protocolo */
     NET_ECMS_SetSDKLocalCfg(0, &s);
