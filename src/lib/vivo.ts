@@ -23,19 +23,29 @@ export const srcVivo = (deviceId: string, calidad: "hd" | "sd" = "sd") =>
  * dormido, y sin reintento la primera carga queda en negro para siempre. El tope existe
  * para que una cámara caída no reintente sin fin en segundo plano.
  */
-export function montarVivo(video: HTMLVideoElement, deviceId: string, intentos = 4, calidad: "hd" | "sd" = "sd") {
+/** Estado del vivo, para que la vista pueda mostrar "Sin conexión" en vez de quedar en negro. */
+export type EstadoVivo = "cargando" | "activo" | "caido";
+
+/**
+ * Reintenta POCAS veces (2): go2rtc tarda un momento en levantar un stream dormido, pero una cámara
+ * sin conexión devuelve 500 y no hay que insistir —cada intento es un 500 en la consola (7/12, Nico:
+ * cuando el barrio cae, limpiar los errores de la app)—. Agotados los intentos, avisa "caido".
+ */
+export function montarVivo(video: HTMLVideoElement, deviceId: string, intentos = 2, calidad: "hd" | "sd" = "sd", onEstado?: (e: EstadoVivo) => void) {
     let src = srcVivo(deviceId, calidad);
     let restantes = intentos;
     let temporizador: any = null;
 
     const arrancar = () => {
+        onEstado?.("cargando");
         video.src = src;
         video.play().catch(() => { });
     };
+    const alActivo = () => onEstado?.("activo");
     const alFallar = () => {
         // Un H.265 que el navegador dijo aceptar pero no pudo mostrar: el resto de la sesión, H.264.
         if (video.src.includes("h265")) { olvidarH265(); src = srcVivo(deviceId, calidad); }
-        if (restantes-- <= 0) return;
+        if (restantes-- <= 0) { onEstado?.("caido"); return; }
         temporizador = setTimeout(() => { if (video.isConnected) arrancar(); }, 1400);
     };
 
@@ -43,11 +53,15 @@ export function montarVivo(video: HTMLVideoElement, deviceId: string, intentos =
     video.autoplay = true;
     video.playsInline = true;
     video.addEventListener("error", alFallar);
+    video.addEventListener("playing", alActivo);
+    video.addEventListener("loadeddata", alActivo);
     arrancar();
 
     return () => {
         clearTimeout(temporizador);
         video.removeEventListener("error", alFallar);
+        video.removeEventListener("playing", alActivo);
+        video.removeEventListener("loadeddata", alActivo);
         try { video.pause(); video.removeAttribute("src"); video.load(); } catch { }
     };
 }

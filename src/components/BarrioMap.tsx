@@ -8,7 +8,7 @@ import L from "leaflet";
 import {
     MousePointer2, Hexagon, Video, Trash2, Save, Pencil, X, Check,
     MapPin, Undo2, Radio, Pencil as PencilIcon, LandPlot,
-    Layers3, ChevronDown, Plus, Minus, Crosshair, Maximize2, Minimize2, Search, Eye, EyeOff, SquareParking, Move, RotateCw,
+    Layers3, ChevronDown, Plus, Minus, Crosshair, Maximize2, Minimize2, Search, Eye, EyeOff, SquareParking, Move, RotateCw, VideoOff,
     Camera as CamIco, Hexagon as PerimIco, Shield as GuardIco, Type as TypeIco, LandPlot as LoteIco,
     BookText, LocateFixed, Tag, User as UserIcon, Fence, Car, Clock, StickyNote, Palette, Compass, Home, Route, ShieldAlert, Volume2, VolumeX, Play, Activity, ListFilter,
 } from "lucide-react";
@@ -29,7 +29,7 @@ import { getIntrusionCameras, getAnalyticsGeometryBatch, ackAlarms, getDetection
 import { LiveModal } from "@/components/intrusion/LiveModal";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { montarVivo } from "@/lib/vivo";
+import { montarVivo, type EstadoVivo } from "@/lib/vivo";
 import { BotonFijar, useVivo } from "@/components/vivo/PanelVivo";
 import { useRouter } from "next/navigation";
 import { CapaGps } from "@/components/mapa/CapaGps";
@@ -271,10 +271,17 @@ function ViewPersist() {
 function LiveMp4({ deviceId, className }: { deviceId: string; className?: string }) {
     const ref = useRef<HTMLVideoElement>(null);
     const [nonce, setNonce] = useState(0);
-    useEffect(() => { const v = ref.current; if (!v) return; return montarVivo(v, deviceId); }, [deviceId, nonce]);
+    const [estado, setEstado] = useState<EstadoVivo>("cargando");
+    // montarVivo avisa "cargando" al arrancar; no se llama setEstado directo acá (evita el render en cascada).
+    useEffect(() => { const v = ref.current; if (!v) return; return montarVivo(v, deviceId, 2, "sd", setEstado); }, [deviceId, nonce]);
     return (
         <div className={cn("relative block group/vid", className || "w-full h-full")}>
             <video ref={ref} muted autoPlay playsInline className="block w-full h-full object-cover bg-black" />
+            {estado === "caido" && (
+                <div className="absolute inset-0 grid place-items-center bg-black/80 text-center px-2">
+                    <div><VideoOff size={18} className="mx-auto text-muted-foreground mb-1" /><div className="text-[11px] font-semibold text-white/80">Sin conexión</div></div>
+                </div>
+            )}
             <button onClick={(e) => { e.stopPropagation(); setNonce((n) => n + 1); }} title="Refrescar video"
                 className="absolute top-1 right-1 z-[10] h-6 w-6 rounded-md bg-black/55 text-white/85 hover:bg-black/85 hover:text-white flex items-center justify-center opacity-0 group-hover/vid:opacity-100 transition-opacity">
                 <RotateCw size={12} />

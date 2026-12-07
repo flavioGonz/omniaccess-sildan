@@ -33,6 +33,19 @@ async function bucketsPermitidos(): Promise<Set<string>> {
     return s;
 }
 
+// Miniatura pedida (?w=): devuelve el ancho válido o 0. Para esos pedidos, un objeto que no existe
+// (cámara sin captura porque está sin conexión) se responde con un placeholder gris 200, no con 404:
+// así la consola no se llena de 404 ni el <img> parpadea en roto cuando el barrio está caído (7/12).
+function anchoMiniatura(req: NextRequest): number { const w = parseInt(req.nextUrl.searchParams.get("w") || "0"); return w > 0 && w <= 2000 ? w : 0; }
+async function placeholderJpeg(w: number): Promise<Buffer> {
+    const width = Math.min(2000, Math.max(16, w)), height = Math.round(width * 9 / 16);
+    const sharp = (await import("sharp")).default;
+    return sharp({ create: { width, height, channels: 3, background: { r: 24, g: 30, b: 40 } } }).jpeg({ quality: 55 }).toBuffer();
+}
+function respPlaceholder(buf: Buffer): Response {
+    return new Response(new Uint8Array(buf), { status: 200, headers: { "Content-Type": "image/jpeg", "Content-Length": String(buf.length), "Cache-Control": "public, max-age=60", "X-Placeholder": "1" } });
+}
+
 export async function GET(
     req: NextRequest,
     context: { params: Promise<{ key: string[] }> }
@@ -76,6 +89,8 @@ export async function GET(
         const response = await s3Client.send(command);
 
         if (!response.Body) {
+            const w = anchoMiniatura(req);
+            if (w) return respPlaceholder(await placeholderJpeg(w));
             return new NextResponse("File not found", { status: 404 });
         }
 
@@ -113,8 +128,11 @@ export async function GET(
         });
     } catch (error: any) {
         const msg = String(error?.name || "") + " " + String(error?.message || "");
-        // Bucket u objeto inexistente -> 404 (no 500), asi el <img> muestra el placeholder limpio
+        // Bucket u objeto inexistente: si es una miniatura, placeholder 200 (sin ruido de 404 en
+        // consola cuando la cámara está sin conexión); si no, 404 limpio (no 500).
         if (/NoSuchKey|NoSuchBucket|does not exist|NotFound/i.test(msg)) {
+            const w = anchoMiniatura(req);
+            if (w) { try { return respPlaceholder(await placeholderJpeg(w)); } catch { /* cae al 404 */ } }
             return new Response("File not found", { status: 404 });
         }
         console.error("[S3 Proxy] Critical Failure fetching:", error);

@@ -10,7 +10,7 @@ import {
     ChevronRight, ChevronLeft, Tag, Hash, Type, Plug, Car, Ban, Link2, Save, Crosshair, Download, Activity, ShieldCheck, Users, Sparkles, Image as ImageIcon,
     FolderTree, Plus, ChevronDown,
     Siren, Trash2,
-    Waypoints, Globe,
+    Waypoints, Globe, VideoOff,
 } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { leerAreas, crearArea, type Area } from "@/app/actions/areas";
@@ -1535,6 +1535,7 @@ function CabeceraVideo({ device, titulo, subtitulo, tipo, f, actual, nvrNombre, 
                 {!falla && <video key={device.id} src={`/go2rtc/api/stream.mp4?src=${encodeURIComponent(`lpr_${device.id}`)}&video=${codecsVivo()}`} autoPlay muted playsInline
                     onPlaying={() => setListo(true)} onError={() => setFalla(true)} className={cn("absolute inset-0 w-full h-full object-cover transition-opacity duration-500", listo ? "opacity-100" : "opacity-0")} />}
                 {!listo && !falla && <span className="absolute inset-0 grid place-items-center"><span className="flex items-center gap-2 text-white/80 text-[12px] font-semibold"><Loader2 size={15} className="animate-spin" /> Conectando el vivo…</span></span>}
+                {falla && <span className="absolute inset-0 grid place-items-center"><span className="flex flex-col items-center gap-1 text-white/70"><VideoOff size={20} /><span className="text-[12px] font-semibold">Sin conexión con la cámara</span></span></span>}
             </>)}
             {!esVideo && <span className="absolute right-6 top-1/2 -translate-y-1/2 text-sky-400/25"><HardDrive size={72} /></span>}
             {/* Las reglas que la cámara tiene dibujadas (26/11): para mirar; se editan en el calibrador. */}
