@@ -54,7 +54,7 @@ typedef struct { DWORD dwSize; BYTE byEnable; BYTE byRes1[3]; IPADDR struAddress
 typedef struct { char *pAlarmData; DWORD dwAlarmDataLen; BYTE byDataType; BYTE byPicturesNumber; BYTE byRes[2]; void *pPicPackData; BYTE byRes2[32]; } ALARM_ISAPI;
 BOOL NET_EALARM_Init(void); DWORD NET_EALARM_GetLastError(void); int NET_EALARM_StartListen(ALARM_LISTEN *p); BOOL NET_EALARM_SetDeviceSessionKey(void *p);
 BOOL NET_EALARM_SetSDKInitCfg(int tipo, void *p);
-static int ALARMA_PUERTO = 0, TIPO_ALARMA = 1; /* el puerto local de alarmas; los equipos mandan por el mismo puerto del registro */
+static int ALARMA_PUERTO = 0, TIPO_ALARMA = 1, APARTE = 0; /* APARTE: las alarmas por su propio puerto público (HIK_ISUP_ALARMAS_APARTE=1) */ /* el puerto local de alarmas; los equipos mandan por el mismo puerto del registro */
 
 static char CLAVE[33] = "";
 static char DIRECCION[128] = "127.0.0.1"; static int PUERTO = 7660; /* la dirección PÚBLICA del centro, para la redirección */
@@ -104,12 +104,12 @@ static BOOL alRegistrar(int id, DWORD tipo, void *pOut, DWORD nOut, void *pIn, D
     if (r) decir("\"que\":\"%s\",\"sesion\":%d,\"id\":\"%s\",\"desde\":\"%s:%u\",\"firmware\":\"%s\",\"nombre\":\"%s\",\"protocolo\":\"%s\",\"tipo\":%u",
         tipo < 8 ? N[tipo] : "?", id, limpio(r->struRegInfo.byDeviceID, 256, a), limpio((BYTE *)r->struRegAddr.szIP, 128, b), r->struRegAddr.wPort,
         limpio(r->struRegInfo.byFirmwareVersion, 24, c), limpio(r->sDevName, 32, d), limpio(r->struRegInfo.byDevProtocolVersion, 6, e), r->struRegInfo.dwDevType);
-    else decir("\"que\":\"%s\",\"sesion\":%d", tipo < 8 ? N[tipo] : "?", id);
+    else decir("\"que\":\"%s\",\"sesion\":%d,\"n\":%u", tipo < 8 ? N[tipo] : "?", id, tipo);
 
     if (tipo == 0) {            /* entra: cada cuánto late y cuándo se lo da por caído */
         if (pIn && nIn >= sizeof(SERVER_INFO_V50)) { SERVER_INFO_V50 *s = (SERVER_INFO_V50 *)pIn; s->dwKeepAliveSec = 15; s->dwTimeOutCount = 6; s->dwNTPInterval = 3600;
             /* Las alarmas, a esta misma dirección y puerto (se comparte el puerto del registro). */
-            if (ALARMA_PUERTO) { strncpy(s->struTCPAlarmSever.szIP, DIRECCION, 127); s->struTCPAlarmSever.wPort = (WORD)PUERTO; strncpy(s->struUDPAlarmSever.szIP, DIRECCION, 127); s->struUDPAlarmSever.wPort = (WORD)PUERTO; s->dwAlarmServerType = (DWORD)TIPO_ALARMA; } }
+            if (ALARMA_PUERTO) { strncpy(s->struTCPAlarmSever.szIP, DIRECCION, 127); s->struTCPAlarmSever.wPort = (WORD)(APARTE ? ALARMA_PUERTO : PUERTO); strncpy(s->struUDPAlarmSever.szIP, DIRECCION, 127); s->struUDPAlarmSever.wPort = (WORD)(APARTE ? ALARMA_PUERTO : PUERTO); s->dwAlarmServerType = (DWORD)TIPO_ALARMA; } }
         pthread_t h; if (!pthread_create(&h, NULL, pedirFicha, (void *)(long)id)) pthread_detach(h);
     } else if (tipo == 3) {     /* ISUP 5.0: el equipo se identifica; se le contesta con la clave que debe tener */
         if (pIn && nIn >= 32) { memset(pIn, 0, 32); memcpy(pIn, CLAVE, strlen(CLAVE)); }
@@ -148,8 +148,8 @@ int main(void) {
         if (!NET_EALARM_Init()) decir("\"que\":\"alarmas\",\"ok\":false,\"paso\":\"init\",\"error\":%u", NET_EALARM_GetLastError());
         else {
             AMS_ADDRESS am; memset(&am, 0, sizeof am); am.dwSize = sizeof am; am.byEnable = 1; strcpy(am.struAddress.szIP, "127.0.0.1"); am.struAddress.wPort = (WORD)pa;
-            BOOL okAms = NET_ECMS_SetSDKLocalCfg(1, &am);
-            ALARM_LISTEN al; memset(&al, 0, sizeof al); strcpy(al.struAddress.szIP, "127.0.0.1"); al.struAddress.wPort = (WORD)pa; al.fnMsgCb = alAlarma; al.byProtocolType = (BYTE)(TIPO_ALARMA == 2 ? 2 : 0); al.byUseCmsPort = 1; al.byUseThreadPool = 0;
+            APARTE = getenv("HIK_ISUP_ALARMAS_APARTE") != NULL; BOOL okAms = APARTE ? 1 : NET_ECMS_SetSDKLocalCfg(1, &am);
+            ALARM_LISTEN al; memset(&al, 0, sizeof al); strcpy(al.struAddress.szIP, APARTE ? "0.0.0.0" : "127.0.0.1"); al.struAddress.wPort = (WORD)pa; al.fnMsgCb = alAlarma; al.byProtocolType = (BYTE)(TIPO_ALARMA == 2 ? 2 : 0); al.byUseCmsPort = (BYTE)(APARTE ? 0 : 1); al.byUseThreadPool = 0;
             int ha = NET_EALARM_StartListen(&al);
             if (ha < 0) decir("\"que\":\"alarmas\",\"ok\":false,\"paso\":\"escucha\",\"error\":%u,\"ams\":%d", NET_EALARM_GetLastError(), okAms);
             else { ALARMA_PUERTO = pa; decir("\"que\":\"alarmas\",\"ok\":true,\"puertoLocal\":%d,\"ams\":%d,\"tipo\":%d", pa, okAms, TIPO_ALARMA); }
