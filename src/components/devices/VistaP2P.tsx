@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { HardDrive, Radio, Settings2, Plus } from "lucide-react";
+import { HardDrive, Radio, RadioTower, Settings2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabla, type ColumnaTabla } from "@/components/ui/tabla";
 import { Chip } from "@/components/ui/estados";
@@ -40,8 +40,7 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar }: { datos: Datos
             ip: g.ip, desde: g.desde, eventos: g.eventos, ultimoEvento: g.ultimoEvento, deviceId: g.id,
             contacto: g.ultimoContacto || null, cortes: g.cortes || 0, cliente: g.cliente || null, soloP2P: !!g.soloP2P,
         }));
-        const ajenas: Fila[] = datos.desconocidos.map((d) => ({ clave: `x:${d.id}`, nombre: "Sin dar de alta", idRegistro: d.id, estado: "sin-alta", ip: d.ip, desde: d.visto, eventos: 0, ultimoEvento: null, deviceId: null, contacto: d.visto, cortes: 0, cliente: null, soloP2P: false }));
-        return [...suyas, ...ajenas].filter((f) => !t || `${f.nombre} ${f.idRegistro} ${f.ip || ""}`.toLowerCase().includes(t));
+        return suyas.filter((f) => !t || `${f.nombre} ${f.idRegistro} ${f.ip || ""}`.toLowerCase().includes(t));
     }, [datos, busqueda]);
 
     const columnas = useMemo<ColumnaTabla<Fila>[]>(() => [
@@ -56,6 +55,29 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar }: { datos: Datos
         { clave: "desde", titulo: "Conectado desde", ancho: 150, valor: (f) => f.desde || "", celda: (f) => (f.desde && f.estado !== "sin-conectar" ? <Momento t={f.desde} /> : <Nada />) },
         { clave: "eventos", titulo: "Eventos por el canal", ancho: 170, valor: (f) => f.eventos, celda: (f) => (f.deviceId ? <span className="tabular-nums">{f.eventos}{f.ultimoEvento ? <span className="text-muted-foreground"> · último <Momento t={f.ultimoEvento} /></span> : null}</span> : <Nada />) },
         { clave: "accion", titulo: "", ancho: 130, auxiliar: true, celda: (f) => (f.deviceId ? null : <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); alDarDeAlta(f.idRegistro); }}><Plus size={14} /> Asociar</Button>) },
+    ], [alDarDeAlta]);
+
+    /*
+     * Los que se presentaron y nadie adoptó (7/12, Mauricio: «abajo, una tabla de aparecidos sin
+     * adoptar»). Antes iban mezclados con los adoptados como «Sin dar de alta». Ahora tienen su
+     * propia tabla debajo, y cada fila se adopta con un botón que abre el cajón con ese equipo elegido.
+     */
+    type Aparecido = { id: string; ip: string; visto: string };
+    const aparecidos = useMemo<Aparecido[]>(() => {
+        const t = busqueda.trim().toLowerCase();
+        return (datos?.desconocidos || []).filter((d) => !t || `${d.id} ${d.ip}`.toLowerCase().includes(t));
+    }, [datos, busqueda]);
+    const columnasAparecidos = useMemo<ColumnaTabla<Aparecido>[]>(() => [
+        { clave: "id", titulo: "Se presentó como", icono: Radio, valor: (d) => d.id, celda: (d) => (
+            <span className="inline-flex items-center gap-2.5 min-w-0">
+                <span className="relative flex h-2 w-2 shrink-0"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--aviso)] opacity-60" /><span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--aviso)]" /></span>
+                <span className="font-mono text-[12.5px] font-semibold truncate">{d.id}</span>
+            </span>
+        ) },
+        { clave: "ip", titulo: "Llama desde", ancho: 170, valor: (d) => d.ip, celda: (d) => <span className="tabular-nums">{d.ip}</span> },
+        { clave: "visto", titulo: "Último llamado", ancho: 170, valor: (d) => d.visto, celda: (d) => <Momento t={d.visto} /> },
+        { clave: "estado", titulo: "Estado", ancho: 150, valor: () => "", celda: () => <Chip tono="aviso">Sin adoptar</Chip> },
+        { clave: "accion", titulo: "", ancho: 140, auxiliar: true, celda: (d) => <Button size="sm" onClick={(e) => { e.stopPropagation(); alDarDeAlta(d.id); }}><Plus size={14} /> Adoptar</Button> },
     ], [alDarDeAlta]);
 
     const s = datos?.servicio;
@@ -73,8 +95,36 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar }: { datos: Datos
             </div>
             <Tabla<Fila> id="equipos-p2p" seleccionCeldas={false} cargando={!datos} filas={filas} clave={(f) => f.clave} columnas={columnas}
                 alClickFila={(f) => { if (f.deviceId) alAbrir(f.deviceId); }}
-                vacio={{ titulo: busqueda.trim() ? "Ningún equipo P2P con esa búsqueda" : "Todavía no hay equipos P2P", ayuda: busqueda.trim() ? undefined : "Con «Asociar grabador» se carga uno y OmniAccess te dice qué poner en el equipo. Los que se presenten solos también aparecen acá." }}
-                pie={<span className="tabular-nums">{filas.length} {filas.length === 1 ? "equipo" : "equipos"}</span>} />
+                vacio={{ titulo: busqueda.trim() ? "Ningún grabador adoptado con esa búsqueda" : "Todavía no hay grabadores adoptados", ayuda: busqueda.trim() ? undefined : "Con «Asociar grabador» se carga uno y OmniAccess te dice qué poner en el equipo. Los que se presenten solos también aparecen acá." }}
+                pie={<span className="tabular-nums">{filas.length} {filas.length === 1 ? "grabador adoptado" : "grabadores adoptados"}</span>} />
+
+            <section className="pt-4">
+                <div className="mb-2.5 flex items-end justify-between gap-3">
+                    <div>
+                        <h3 className="flex items-center gap-2 text-[13.5px] font-semibold">
+                            <RadioTower size={15} className="text-muted-foreground" /> Aparecidos sin adoptar
+                            {aparecidos.length > 0 && <Chip tono="aviso" className="tabular-nums">{aparecidos.length}</Chip>}
+                        </h3>
+                        <p className="mt-0.5 text-[12px] text-muted-foreground">Llamaron al puerto {datos?.ajuste.puerto || 7000} con un ID que ningún grabador tiene. Adoptalo para que entren sus eventos y su video.</p>
+                    </div>
+                </div>
+                {datos && !aparecidos.length ? (
+                    <div className="flex items-center gap-3.5 rounded-[12px] border border-dashed border-border px-4 py-5">
+                        <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-full bg-muted">
+                            <span className="absolute inset-0 animate-ping rounded-full bg-muted opacity-70 [animation-duration:2.4s]" />
+                            <RadioTower size={16} className="relative text-muted-foreground" />
+                        </span>
+                        <div className="min-w-0 text-[12.5px] leading-snug">
+                            <div className="font-semibold">{busqueda.trim() ? "Ningún aparecido con esa búsqueda" : "Escuchando. No hay equipos esperando."}</div>
+                            <div className="text-muted-foreground">Cuando un grabador tenga cargado <span className="font-medium text-foreground">{datos.host || "este servidor"}</span> y el puerto {datos.ajuste.puerto}, aparece acá solo, con su ID, para adoptarlo.</div>
+                        </div>
+                    </div>
+                ) : (
+                    <Tabla<Aparecido> id="p2p-aparecidos" seleccionCeldas={false} cargando={!datos} filas={aparecidos} clave={(d) => d.id} columnas={columnasAparecidos}
+                        alClickFila={(d) => alDarDeAlta(d.id)}
+                        pie={<span className="tabular-nums">{aparecidos.length} sin adoptar</span>} />
+                )}
+            </section>
             {asociar !== null && datos && <AsociarP2P idPresentado={asociar || null} datos={datos} host={datos.host || ""} alCerrar={() => { setAsociar(null); alCambiar(); }} alCambiar={alCambiar} />}
         </div>
     );
