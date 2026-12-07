@@ -35,7 +35,9 @@ export async function GET(req: NextRequest) {
     if (auth.pantalla) return forbiddenResponse();
     const [ajuste, estado, grabadores, clientes] = await Promise.all([
         leer(), servicio(),
-        prisma.device.findMany({ where: { deviceType: "NVR", brand: "DAHUA" }, select: { id: true, name: true, ip: true, lastOnlinePush: true }, orderBy: { name: "asc" } }).catch(() => []),
+        // Grabadores, y las cámaras sueltas que llaman solas (7/12): las que ya tienen ID o no tienen dirección propia.
+        // Las cámaras que son canales de un grabador no van: entran por su grabador.
+        prisma.device.findMany({ where: { brand: "DAHUA", OR: [{ deviceType: "NVR" }, { deviceType: "CAMERA", ip: { startsWith: "p2p:" } }, { deviceType: "CAMERA", id: { in: Object.keys((await leer()).equipos || {}) } }] }, select: { id: true, name: true, ip: true, lastOnlinePush: true, deviceType: true }, orderBy: { name: "asc" } }).catch(() => []),
         leerClientes().catch(() => []),
     ]);
     const clienteDe = new Map<string, { id: string; nombre: string; color: string }>();
@@ -47,7 +49,7 @@ export async function GET(req: NextRequest) {
         grabadores: grabadores.map((g) => { const v = vivos.get(g.id); return { id: g.id, nombre: g.name, idRegistro: ajuste.equipos[g.id] || "", sugerido: idSugerido(g.id), conectado: !!v?.conectado, ip: v?.ip || null, desde: v?.desde || null, eventos: v?.eventos || 0, ultimoEvento: v?.ultimoEvento || null, suscrito: !!v?.suscrito, rechazo: !!v?.rechazo,
             // El último contacto: el del canal si el servicio lo tiene; si no, el que quedó en la ficha del equipo.
             ultimoContacto: v?.ultimoContacto || (ajuste.equipos[g.id] && g.lastOnlinePush ? g.lastOnlinePush.toISOString() : null), cortes: v?.cortes || 0, paraVideo: v?.paraVideo || 0,
-            soloP2P: String(g.ip || "").startsWith("p2p:"), cliente: clienteDe.get(g.id) || null }; }),
+            tipo: g.deviceType === "CAMERA" ? "camara" : "grabador", soloP2P: String(g.ip || "").startsWith("p2p:"), cliente: clienteDe.get(g.id) || null }; }),
         clientes: clientes.map((c) => ({ id: c.id, nombre: c.nombre })),
         desconocidos: estado?.desconocidos || [],
         seguridad: { rechazadas: estado?.seguridad?.rechazadas || 0, bloqueadas: estado?.seguridad?.bloqueadas || [] },
@@ -79,7 +81,7 @@ export async function POST(req: NextRequest) {
     if (!Number.isInteger(puerto) || puerto < 1024 || puerto > 65535) return NextResponse.json({ error: "El puerto tiene que ser un número entre 1024 y 65535." }, { status: 400 });
     const propios = [10000, 10001, 1984, 8554, 8555, 8556, 8557, 9000, 9001, 5432, 6379];
     if (propios.includes(puerto)) return NextResponse.json({ error: `El puerto ${puerto} ya lo usa otro servicio de OmniAccess.` }, { status: 400 });
-    const validos = new Set((await prisma.device.findMany({ where: { deviceType: "NVR", brand: "DAHUA" }, select: { id: true } })).map((d) => d.id));
+    const validos = new Set((await prisma.device.findMany({ where: { deviceType: { in: ["NVR", "CAMERA"] }, brand: "DAHUA" }, select: { id: true } })).map((d) => d.id));
     const equipos: Record<string, string> = {}; const usados = new Set<string>();
     for (const [deviceId, crudo] of Object.entries((b?.equipos && typeof b.equipos === "object" ? b.equipos : {}) as Record<string, unknown>)) {
         const id = String(crudo ?? "").trim();

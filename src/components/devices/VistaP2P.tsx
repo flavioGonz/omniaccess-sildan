@@ -18,11 +18,11 @@ import { AsociarP2P } from "./AsociarP2P";
 export type DatosP2P = {
     ajuste: { activo: boolean; puerto: number }; host?: string;
     servicio: { corre: boolean; escuchando: boolean; puerto: number | null; error: string | null };
-    grabadores: { id: string; nombre: string; idRegistro: string; conectado: boolean; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; suscrito: boolean; rechazo: boolean; ultimoContacto?: string | null; cortes?: number; soloP2P?: boolean; cliente?: { id: string; nombre: string; color: string } | null }[];
+    grabadores: { id: string; nombre: string; idRegistro: string; conectado: boolean; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; suscrito: boolean; rechazo: boolean; ultimoContacto?: string | null; cortes?: number; soloP2P?: boolean; tipo?: "grabador" | "camara"; cliente?: { id: string; nombre: string; color: string } | null }[];
     clientes?: { id: string; nombre: string }[];
     desconocidos: { id: string; ip: string; visto: string }[];
 };
-type Fila = { clave: string; nombre: string; idRegistro: string; estado: "conectado" | "sin-conectar" | "rechazo" | "sin-alta"; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; deviceId: string | null; contacto: string | null; cortes: number; cliente: { nombre: string; color: string } | null; soloP2P: boolean };
+type Fila = { clave: string; nombre: string; idRegistro: string; estado: "conectado" | "sin-conectar" | "rechazo" | "sin-alta"; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; deviceId: string | null; contacto: string | null; cortes: number; cliente: { nombre: string; color: string } | null; soloP2P: boolean ; camara?: boolean };
 
 /** Cuántos equipos tiene la vista: los que tienen ID de registro más los que se presentaron sin alta. */
 export const cuentaP2P = (d: DatosP2P | null) => (d ? d.grabadores.filter((g) => g.idRegistro).length + d.desconocidos.length : 0);
@@ -38,14 +38,14 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar, pedidoAsociar = 
         const suyas: Fila[] = datos.grabadores.filter((g) => g.idRegistro).map((g) => ({
             clave: g.id, nombre: g.nombre, idRegistro: g.idRegistro, estado: g.rechazo ? "rechazo" : g.conectado ? "conectado" : "sin-conectar",
             ip: g.ip, desde: g.desde, eventos: g.eventos, ultimoEvento: g.ultimoEvento, deviceId: g.id,
-            contacto: g.ultimoContacto || null, cortes: g.cortes || 0, cliente: g.cliente || null, soloP2P: !!g.soloP2P,
+            contacto: g.ultimoContacto || null, cortes: g.cortes || 0, cliente: g.cliente || null, soloP2P: !!g.soloP2P, camara: g.tipo === "camara",
         }));
         return suyas.filter((f) => !t || `${f.nombre} ${f.idRegistro} ${f.ip || ""}`.toLowerCase().includes(t));
     }, [datos, busqueda]);
 
     const columnas = useMemo<ColumnaTabla<Fila>[]>(() => [
         { clave: "equipo", titulo: "Equipo", icono: HardDrive, valor: (f) => f.nombre, celda: (f) => (
-            <div className="min-w-0"><div className={f.deviceId ? "truncate font-semibold" : "truncate text-muted-foreground"}>{f.nombre}</div>{f.soloP2P && <div className="text-[11px] text-muted-foreground">Sólo P2P · sin dirección propia</div>}</div>
+            <div className="min-w-0"><div className={f.deviceId ? "truncate font-semibold" : "truncate text-muted-foreground"}>{f.nombre}</div><div className="text-[11px] text-muted-foreground">{f.camara ? "Cámara suelta" : "Grabador"}{f.soloP2P ? " · sólo P2P, sin dirección propia" : ""}</div></div>
         ) },
         { clave: "cliente", titulo: "Cliente", ancho: 170, valor: (f) => f.cliente?.nombre || "", celda: (f) => (f.cliente ? <span className="inline-flex items-center gap-2 min-w-0"><span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: f.cliente.color }} /><span className="truncate">{f.cliente.nombre}</span></span> : f.deviceId ? <span className="tono-aviso text-[12.5px]">Sin cliente</span> : <Nada />) },
         { clave: "id", titulo: "ID de registro", ancho: 190, valor: (f) => f.idRegistro, celda: (f) => <span className="font-mono text-[12.5px]">{f.idRegistro}</span> },
@@ -87,13 +87,13 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar, pedidoAsociar = 
                 el estado del servicio; asociar es el «Agregar» de la página, y el puerto vive en Ajustes → Drivers. */}
             <div className="flex items-center gap-2 px-0.5 text-[12.5px] text-muted-foreground">
                 <Radio size={14} className="shrink-0" />
-                <span className="min-w-0 flex-1 truncate">Grabadores que llaman al centro: sin abrir puertos en el sitio.</span>
+                <span className="min-w-0 flex-1 truncate">Grabadores y cámaras que llaman al centro: sin abrir puertos en el sitio.</span>
                 {datos && (!s?.corre ? <Chip tono="mal">El servicio no corre</Chip> : !datos.ajuste.activo ? <Chip tono="neutro">Apagado</Chip> : s.error ? <Chip tono="mal">No abrió el puerto</Chip> : <Chip tono="bien" className="tabular-nums">Escuchando en el {s.puerto || datos.ajuste.puerto}</Chip>)}
             </div>
             <Tabla<Fila> id="equipos-p2p" seleccionCeldas={false} cargando={!datos} filas={filas} clave={(f) => f.clave} columnas={columnas}
                 alClickFila={(f) => { if (f.deviceId) alAbrir(f.deviceId); }}
-                vacio={{ titulo: busqueda.trim() ? "Ningún grabador adoptado con esa búsqueda" : "Todavía no hay grabadores adoptados", ayuda: busqueda.trim() ? undefined : "Con «Agregar» se carga uno y OmniAccess te dice qué poner en el equipo. Los que se presenten solos aparecen abajo, para adoptarlos." }}
-                pie={<span className="tabular-nums">{filas.length} {filas.length === 1 ? "grabador adoptado" : "grabadores adoptados"}</span>} />
+                vacio={{ titulo: busqueda.trim() ? "Ningún equipo adoptado con esa búsqueda" : "Todavía no hay equipos adoptados", ayuda: busqueda.trim() ? undefined : "Con «Agregar» se carga uno y OmniAccess te dice qué poner en el equipo. Los que se presenten solos aparecen abajo, para adoptarlos." }}
+                pie={<span className="tabular-nums">{filas.length} {filas.length === 1 ? "equipo adoptado" : "equipos adoptados"}</span>} />
 
             <section className="pt-4">
                 <div className="mb-2.5 flex items-end justify-between gap-3">
@@ -102,7 +102,7 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar, pedidoAsociar = 
                             <RadioTower size={15} className="text-muted-foreground" /> Aparecidos sin adoptar
                             {aparecidos.length > 0 && <Chip tono="aviso" className="tabular-nums">{aparecidos.length}</Chip>}
                         </h3>
-                        <p className="mt-0.5 text-[12px] text-muted-foreground">Llamaron al puerto {datos?.ajuste.puerto || 7000} con un ID que ningún grabador tiene. Adoptalo para que entren sus eventos y su video.</p>
+                        <p className="mt-0.5 text-[12px] text-muted-foreground">Llamaron al puerto {datos?.ajuste.puerto || 7000} con un ID que ningún equipo tiene. Adoptalo para que entren sus eventos y su video.</p>
                     </div>
                 </div>
                 {datos && !aparecidos.length ? (
@@ -113,7 +113,7 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar, pedidoAsociar = 
                         </span>
                         <div className="min-w-0 text-[12.5px] leading-snug">
                             <div className="font-semibold">{busqueda.trim() ? "Ningún aparecido con esa búsqueda" : "Escuchando. No hay equipos esperando."}</div>
-                            <div className="text-muted-foreground">Cuando un grabador tenga cargado <span className="font-medium text-foreground">{datos.host || "este servidor"}</span> y el puerto {datos.ajuste.puerto}, aparece acá solo, con su ID, para adoptarlo.</div>
+                            <div className="text-muted-foreground">Cuando un grabador o una cámara tenga cargado <span className="font-medium text-foreground">{datos.host || "este servidor"}</span> y el puerto {datos.ajuste.puerto}, aparece acá solo, con su ID, para adoptarlo.</div>
                         </div>
                     </div>
                 ) : (

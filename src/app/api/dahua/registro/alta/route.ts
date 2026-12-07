@@ -32,24 +32,41 @@ export async function POST(req: NextRequest) {
     if (!idRegistro) { do { idRegistro = `OMNI-${randomBytes(4).toString("hex").toUpperCase()}`; } while (Object.values(equipos).includes(idRegistro)); }
 
     let deviceId = String(b?.deviceId ?? "").trim();
+    const esCamara = b?.tipo === "camara";
     const duenio = Object.entries(equipos).find(([, id]) => id === idRegistro)?.[0];
-    if (duenio && duenio !== deviceId) return error("Ese ID ya es de otro grabador.");
+    if (duenio && duenio !== deviceId) return error("Ese ID ya es de otro equipo.");
 
     if (deviceId) {
-        const d = await prisma.device.findFirst({ where: { id: deviceId, deviceType: "NVR", brand: "DAHUA" }, select: { id: true } });
-        if (!d) return error("Ese grabador no existe o no es un Dahua.");
+        const d = await prisma.device.findFirst({ where: { id: deviceId, deviceType: { in: ["NVR", "CAMERA"] }, brand: "DAHUA" }, select: { id: true } });
+        if (!d) return error("Ese equipo no existe o no es un Dahua.");
     } else {
         const nombre = String(b?.nombre ?? "").trim().slice(0, 80), usuario = String(b?.usuario ?? "").trim().slice(0, 64), clave = String(b?.clave ?? "");
-        if (!nombre) return error("Falta el nombre del grabador.");
-        if (!usuario || !clave) return error("Faltan el usuario y la clave del grabador: con ellos se entra por el canal.");
+        if (!nombre) return error("Falta el nombre del equipo.");
+        if (!usuario || !clave) return error("Faltan el usuario y la clave del equipo: con ellos se entra por el canal.");
         // Sin dirección propia: a este grabador no se lo va a buscar, llama él. La marca `p2p:` lo dice.
-        const d = await prisma.device.create({ data: { name: nombre, deviceType: "NVR", brand: "DAHUA", ip: `p2p:${idRegistro}`, username: usuario, password: clave, authType: "DIGEST" }, select: { id: true } });
+        // `tipo: "camara"` (7/12): una cámara suelta también llama al centro; queda como cámara de intrusión.
+        const d = await prisma.device.create({ data: { name: nombre, deviceType: esCamara ? "CAMERA" : "NVR", brand: "DAHUA", ip: `p2p:${idRegistro}`, username: usuario, password: clave, authType: "DIGEST" }, select: { id: true } });
         deviceId = d.id;
     }
     equipos[deviceId] = idRegistro;
     const valor = JSON.stringify({ activo: aj.activo !== false, puerto: Number(aj.puerto) >= 1024 ? Number(aj.puerto) : 7000, equipos, video: aj.video === true });
     await prisma.setting.upsert({ where: { key: CLAVE }, update: { value: valor }, create: { key: CLAVE, value: valor } });
     await fetch(`${CONTROL}/releer`, { method: "POST", signal: AbortSignal.timeout(4000) }).catch(() => null);
+    /*
+     * Una cámara suelta es «su propio grabador de un canal»: se la anota en el mapa de canales apuntando
+     * a sí misma (canal 1). Con eso todo lo que ya resuelve cámara → grabador + canal (foto, vivo, clip
+     * del evento, grabación, entorno) le sirve sin tocarlo. No pisa a una cámara que ya es canal de un grabador.
+     */
+    try {
+        const cam = await prisma.device.findFirst({ where: { id: deviceId, deviceType: "CAMERA" }, select: { ip: true } });
+        if (cam?.ip) {
+            const fm = await prisma.setting.findUnique({ where: { key: "NVR_CHANNEL_MAP" } });
+            let mapa: Record<string, any> = {}; try { mapa = JSON.parse(fm?.value || "{}") || {}; } catch { mapa = {}; }
+            if (!mapa[cam.ip]) { mapa[cam.ip] = { nvr: deviceId, ch: 1 }; const value = JSON.stringify(mapa); await prisma.setting.upsert({ where: { key: "NVR_CHANNEL_MAP" }, update: { value }, create: { key: "NVR_CHANNEL_MAP", value } }); }
+        }
+    } catch { /* sin mapa: el vivo igual se registra abajo */ }
+    // Una cámara suelta: su vivo se registra ya (el de un grabador sale de sus canales, al importarlos).
+    try { const cam = await prisma.device.findFirst({ where: { id: deviceId, deviceType: "CAMERA" } }); if (cam && String(cam.ip).startsWith("p2p:")) { const { syncLprStream } = await import("@/lib/go2rtc-sync"); await syncLprStream(cam as any); } } catch { /* se registra al guardarla */ }
     // El cliente de Intrusión, en el mismo paso: uno que ya existe, o uno nuevo con ese nombre.
     let avisoCliente: string | null = null;
     const clienteId = String(b?.clienteId ?? "").trim(), clienteNuevo = String(b?.clienteNuevo ?? "").trim().slice(0, 80);

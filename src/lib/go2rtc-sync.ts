@@ -268,6 +268,18 @@ export async function syncLprStream(dev: Dev): Promise<void> {
         if (!dev.ip) return;
 
         /*
+         * Una cámara Dahua SUELTA adoptada por P2P (7/12, Mauricio: «no son sólo los NVR, las cámaras
+         * individuales también»): no tiene dirección (ip «p2p:…»), llama ella al centro, y su único
+         * canal es el 1 de sí misma. El vivo sale del servicio de registro, igual que el de un grabador.
+         */
+        if (String(dev.ip).startsWith("p2p:")) {
+            if (String(dev.brand || "").toUpperCase() !== "DAHUA" || dev.deviceType === "NVR") return;
+            const { vivoPorRegistro } = await import("@/lib/registro-video");
+            await writeStreams(name, nameHd, vivoPorRegistro(dev.id, 1, false), vivoPorRegistro(dev.id, 1, true));
+            return;
+        }
+
+        /*
          * Bosch (20/10, contador de filas del Hospital Británico en el lab): `?inst=1` es el primer
          * flujo y `?inst=2` el segundo; `h26x=4` le pide H.264. Antes una Bosch no tenía receta y
          * guardarla desde la ficha no registraba su vivo. Un contador de filas además tiene

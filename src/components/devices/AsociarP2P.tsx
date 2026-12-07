@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Copy, Check, HardDrive, PlugZap, Radio, Building2, RadioTower, KeyRound, User, Sparkles, Circle } from "lucide-react";
+import { Copy, Check, HardDrive, Cctv, PlugZap, Radio, Building2, RadioTower, KeyRound, User, Sparkles, Circle } from "lucide-react";
 import { Girando as Loader2, IsotipoAnimado } from "@/components/brand/CargaOmni";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,6 +35,8 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
     const hace = (iso: string) => { const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000)); return s < 60 ? `hace ${s} s` : `hace ${Math.round(s / 60)} min`; };
     const [quien, setQuien] = useState<string>(NUEVO);
     const [f, setF] = useState({ nombre: "", usuario: "admin", clave: "" });
+    /** Qué es el que llama (7/12): un grabador con sus canales, o una cámara suelta. */
+    const [tipo, setTipo] = useState<"grabador" | "camara">("grabador");
     /** El cliente de Intrusión: ninguno, uno que ya existe (su id) o uno nuevo (con nombre). */
     const [cliente, setCliente] = useState<string>(SIN);
     const [clienteNombre, setClienteNombre] = useState("");
@@ -49,12 +51,12 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
         setGuardando(true); setError(null);
         try {
             const deCliente = cliente === NUEVO ? { clienteNuevo: clienteNombre.trim() } : cliente !== SIN ? { clienteId: cliente } : {};
-            const cuerpo = quien === NUEVO ? { idRegistro: elegido || undefined, nombre: f.nombre, usuario: f.usuario, clave: f.clave, ...deCliente } : { idRegistro: elegido || undefined, deviceId: quien, ...deCliente };
+            const cuerpo = quien === NUEVO ? { idRegistro: elegido || undefined, tipo, nombre: f.nombre, usuario: f.usuario, clave: f.clave, ...deCliente } : { idRegistro: elegido || undefined, deviceId: quien, ...deCliente };
             const r = await fetch("/api/dahua/registro/alta", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(cuerpo) });
             const j = await r.json().catch(() => null);
             if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
             setHecho({ deviceId: j.deviceId, idRegistro: j.idRegistro }); setAvisoCliente(j.avisoCliente || null); alCambiar();
-        } catch (e: any) { setError(e?.message || "No se pudo asociar el grabador."); }
+        } catch (e: any) { setError(e?.message || "No se pudo asociar el equipo."); }
         finally { setGuardando(false); }
     };
 
@@ -74,7 +76,7 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
 
     return (
         <Cajon open onOpenChange={(o) => { if (!o && !guardando) alCerrar(); }}>
-            <CajonContenido ancho="medio" titulo="Asociar un grabador por P2P" descripcion="El grabador llama al centro: en el sitio no hay que abrir puertos."
+            <CajonContenido ancho="medio" titulo="Adoptar un equipo por P2P" descripcion="El grabador o la cámara llama al centro: en el sitio no hay que abrir puertos."
                 pie={<div className="flex w-full items-center gap-2">
                     {error && <span role="alert" className="chip-mal inline-flex min-w-0 items-center rounded-md px-2.5 py-1.5 text-[12px]">{error}</span>}
                     <Button variant="outline" className="ml-auto" disabled={guardando} onClick={alCerrar}>{hecho ? "Cerrar" : "Cancelar"}</Button>
@@ -85,7 +87,7 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
                     <div className="mx-6 mt-5 flex items-center gap-3 rounded-[12px] border border-border bg-muted/30 px-4 py-3.5">
                         <span className="grid h-11 w-11 shrink-0 place-items-center rounded-[10px] bg-[var(--accion)] text-[var(--accion-texto)]"><RadioTower size={21} /></span>
                         <ol className="flex min-w-0 flex-1 items-center gap-2 text-[12px] font-semibold">
-                            {["Se presenta en el puerto", "Lo asociás acá", "Entra solo"].map((t, n) => (
+                            {["Se presenta en el puerto", "Lo adoptás acá", "Entra solo"].map((t, n) => (
                                 <li key={t} className="flex min-w-0 items-center gap-2">
                                     {n > 0 && <span className="h-px w-4 shrink-0 bg-border" aria-hidden />}
                                     <span className={cn("grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10.5px] font-bold tabular-nums", n === 1 ? "bg-[var(--accion)] text-[var(--accion-texto)]" : "bg-muted text-muted-foreground")}>{n + 1}</span>
@@ -95,7 +97,7 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
                         </ol>
                     </div>
 
-                    <CajonSeccion titulo={`Se presentaron en el puerto ${datos.ajuste.puerto}`} icono={Radio} ayuda="Los equipos que llamaron al centro y todavía no son de ningún grabador. Elegí el que estás asociando.">
+                    <CajonSeccion titulo={`Se presentaron en el puerto ${datos.ajuste.puerto}`} icono={Radio} ayuda="Los equipos que llamaron al centro y todavía nadie adoptó. Elegí el que estás adoptando.">
                         <div role="radiogroup" aria-label="Equipo a asociar" className="flex flex-col gap-1.5">
                             {presentados.map((d) => {
                                 const sel = elegido === d.id;
@@ -122,18 +124,29 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
                                 <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[8px] bg-muted text-foreground"><Sparkles size={16} /></span>
                                 <span className="min-w-0 flex-1">
                                     <span className="block text-[13px] font-semibold">Todavía no se presentó</span>
-                                    <span className="block text-[11.5px] text-muted-foreground">OmniAccess le genera un ID y te muestra qué cargar en el grabador.</span>
+                                    <span className="block text-[11.5px] text-muted-foreground">OmniAccess le genera un ID y te muestra qué cargar en el equipo.</span>
                                 </span>
                                 <span className={cn("grid h-5 w-5 shrink-0 place-items-center rounded-full border", elegido === null ? "border-[var(--accion)] bg-[var(--accion)] text-[var(--accion-texto)]" : "border-border")}>{elegido === null && <Check size={12} />}</span>
                             </button>
                         </div>
                     </CajonSeccion>
 
-                    <CajonSeccion titulo="Qué grabador es" icono={HardDrive}>
+                    <CajonSeccion titulo="Qué equipo es" icono={HardDrive}>
+                        {quien === NUEVO && (
+                            <div role="radiogroup" aria-label="Tipo de equipo" className="grid grid-cols-2 gap-2">
+                                {([["grabador", "Grabador (NVR)", "Con sus canales", HardDrive], ["camara", "Cámara suelta", "Llama ella sola", Cctv]] as const).map(([v, t, d, Icono]) => (
+                                    <button key={v} type="button" role="radio" aria-checked={tipo === v} onClick={() => setTipo(v)}
+                                        className={cn("flex items-center gap-2.5 rounded-[10px] border px-3 py-2.5 text-left transition-colors", tipo === v ? "border-[var(--accion)] bg-[color-mix(in_oklab,var(--accion)_8%,transparent)]" : "border-border hover:bg-muted/50")}>
+                                        <Icono size={17} className={tipo === v ? "text-[var(--accion)]" : "text-muted-foreground"} />
+                                        <span className="min-w-0"><span className="block text-[13px] font-semibold">{t}</span><span className="block text-[11.5px] text-muted-foreground">{d}</span></span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
                         {libres.length > 0 && (
-                            <CajonCampo etiqueta="Grabador">
+                            <CajonCampo etiqueta="Equipo">
                                 <Select value={quien} onValueChange={setQuien}>
-                                    <SelectTrigger aria-label="Grabador"><SelectValue /></SelectTrigger>
+                                    <SelectTrigger aria-label="Equipo"><SelectValue /></SelectTrigger>
                                     <SelectContent>
                                         <SelectItem value={NUEVO}>Uno nuevo</SelectItem>
                                         {libres.map((g) => <SelectItem key={g.id} value={g.id}>{g.nombre} (ya cargado)</SelectItem>)}
@@ -142,12 +155,12 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
                             </CajonCampo>
                         )}
                         {quien === NUEVO ? (<>
-                            <CajonCampo etiqueta="Nombre" ayuda="Como se va a ver en OmniAccess."><Input value={f.nombre} maxLength={80} autoFocus placeholder="NVR del depósito" onChange={(e) => setF({ ...f, nombre: e.target.value })} /></CajonCampo>
+                            <CajonCampo etiqueta="Nombre" ayuda="Como se va a ver en OmniAccess."><Input value={f.nombre} maxLength={80} autoFocus placeholder={tipo === "camara" ? "Cámara del portón" : "NVR del depósito"} onChange={(e) => setF({ ...f, nombre: e.target.value })} /></CajonCampo>
                             <div className="grid grid-cols-2 gap-3">
-                                <CajonCampo etiqueta="Usuario del grabador">
+                                <CajonCampo etiqueta="Usuario del equipo">
                                     <div className="relative"><User size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" /><Input className="pl-8" value={f.usuario} maxLength={64} autoComplete="off" onChange={(e) => setF({ ...f, usuario: e.target.value })} /></div>
                                 </CajonCampo>
-                                <CajonCampo etiqueta="Clave del grabador">
+                                <CajonCampo etiqueta="Clave del equipo">
                                     <div className="relative"><KeyRound size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" /><Input className="pl-8" type="password" value={f.clave} maxLength={128} autoComplete="new-password" onChange={(e) => setF({ ...f, clave: e.target.value })} /></div>
                                 </CajonCampo>
                             </div>
