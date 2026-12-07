@@ -53,6 +53,11 @@ function pedido(host: string, port: number, metodo: string, ruta: string, header
 async function put(d: CamDev, ruta: string, body: string): Promise<string> { return isapi(d, "PUT", ruta, body); }
 async function isapi(d: CamDev, metodo: "GET" | "PUT" | "DELETE", ruta: string, body?: string): Promise<string> {
     exigirEscritura(d.ip || "", metodo, ruta);
+    // Un equipo Hikvision por ISUP no tiene dirección: va por su túnel (lib/digest-auth), que además cambia el canal 1 por el suyo.
+    if (String(d.ip || "").startsWith("p2p:")) {
+        const { authenticatedRequest } = await import("@/lib/digest-auth");
+        return String(await authenticatedRequest(metodo as any, ruta, d as any, { data: body, responseType: "text" }));
+    }
     const hp = await hostHttp(d.ip || "", d.httpPort);
     const [host, puerto] = hp.split(":");
     const port = Number(puerto) || 80;
