@@ -136,7 +136,7 @@ function alConectar(s) {
     s.once("close", () => { const n = (abiertas.get(ip) || 1) - 1; if (n > 0) abiertas.set(ip, n); else abiertas.delete(ip); });
     let buf = Buffer.alloc(0), modo = null, paso = "espera", sesion = 0, sec = 0, canal = null, cred = null;
     const espera = new Map();
-    let subDe = null; const sub = { s, alOtro: null, usada: false };
+    let subDe = null; const sub = { s, alOtro: null, usada: false, desde: Date.now() };
     s.setNoDelay(true);
     // Quien no se presenta enseguida no es un grabador: se corta.
     const presentacion = setTimeout(() => { if (paso === "espera" && modo !== "web") { falta(ip, "no se presentó"); s.destroy(); } }, PRESENTACION_MS);
@@ -198,7 +198,11 @@ function alConectar(s) {
         if (previo && !previo.s.destroyed) {
             paso = "quieto"; subDe = previo; s.setKeepAlive(true, 30_000);
             (previo.ociosas = previo.ociosas || []).push(sub); atarSub(previo, sub);
-            s.once("close", () => { previo.ociosas = (previo.ociosas || []).filter((x) => x !== sub); });
+            s.once("close", () => {
+                previo.ociosas = (previo.ociosas || []).filter((x) => x !== sub);
+                // En un equipo de pocas conexiones (una cámara suelta trae 3) cada una que se va importa: queda anotado cuándo y cómo.
+                if (!previo.s.destroyed && previo.ociosas.length < 8) dice(`${previo.nombre}: se cerró una conexión de video (${sub.ocupada ? "en uso" : sub.lleva ? "ya usada" : "sin estrenar"}, vivió ${Math.round((Date.now() - (sub.desde || Date.now())) / 1000)} s); le quedan ${previo.ociosas.filter((x) => x.conexion).length}`);
+            });
             return;
         }
         const n = await prisma.device.findUnique({ where: { id: deviceId }, select: { id: true, name: true, username: true, password: true } }).catch(() => null);
@@ -629,7 +633,20 @@ async function abrirVivo(c, canal, flujo, alVideo, extra) {
     const clave = `${canal}/${flujo}`;
     const libres = (c.ociosas || []).filter((x) => !x.s.destroyed && !x.ocupada && x.conexion);
     const su = libres.find((x) => x.lleva === clave) || libres.find((x) => !x.lleva) || libres.sort((a, b) => (a.usada || 0) - (b.usada || 0))[0];
-    if (!su) throw new Error("no le quedan conexiones libres para el video");
+    if (!su) {
+        /*
+         * Sin ninguna (7/12, cámara suelta): antes de darse por vencido se le PIDE una al equipo. El pedido «Passive»
+         * es justamente eso; si el equipo abre una conexión nueva, entra sola por alConectar y queda atada.
+         */
+        if (!(c.ociosas || []).some((x) => !x.s.destroyed && x.conexion) && Date.now() - (c.pidioSub || 0) > 20_000) {
+            c.pidioSub = Date.now(); const antes = (c.ociosas || []).length;
+            const r = await c.f4(PASIVA).catch((e) => String(e && e.message));
+            for (let i = 0; i < 16 && !(c.ociosas || []).some((x) => !x.s.destroyed && x.conexion && !x.ocupada); i++) await new Promise((ok) => setTimeout(ok, 250));
+            dice(`${c.nombre}: sin conexiones de video, se le pidió una → ${String(r).replace(/\s+/g, " ").slice(0, 90)} · llegaron ${(c.ociosas || []).length - antes}`);
+            if ((c.ociosas || []).some((x) => !x.s.destroyed && x.conexion && !x.ocupada)) return abrirVivo(c, canal, flujo, alVideo, extra);
+        }
+        throw new Error("no le quedan conexiones libres para el video");
+    }
     su.ocupada = true; su.usada = Date.now();
     if (su.lleva && su.lleva !== clave && process.env.DAHUA_REUSO !== "mismo") {
         const r = await c.f4(PASIVA); const id = (r.match(/ConnectionID:(\d+)/) || [])[1];
