@@ -178,14 +178,18 @@ async function alAlarma(j) {
  * quien la pidió. `flujo`: 0 principal, 1 subflujo. ──
  */
 const esperandoVideo = new Map(); // nº de pedido → función que recibe la conexión
+const llegados = new Map();       // nº de pedido → la conexión que llegó antes de tiempo
 net.createServer((c) => {
     let cab = Buffer.alloc(0);
     const alDato = (d) => {
         cab = Buffer.concat([cab, d]); const i = cab.indexOf(10); if (i < 0) { if (cab.length > 64) c.destroy(); return; }
         c.off("data", alDato); c.pause();
         const m = /^V (\d+)$/.exec(cab.subarray(0, i).toString()); const toma = m && esperandoVideo.get(Number(m[1]));
-        if (!toma) return c.destroy();
-        esperandoVideo.delete(Number(m[1])); toma(c, cab.subarray(i + 1));
+        if (!m) return c.destroy();
+        const n = Number(m[1]), resto = cab.subarray(i + 1);
+        if (toma) { esperandoVideo.delete(n); return toma(c, resto); }
+        // El equipo llegó antes de que se anotara quién lo pidió: se lo guarda un momento.
+        llegados.set(n, { c, resto }); setTimeout(() => { if (llegados.get(n)?.c === c) { llegados.delete(n); c.destroy(); } }, 5000).unref();
     };
     c.on("data", alDato); c.on("error", () => { });
 }).listen(INGESTA, "127.0.0.1");
@@ -198,8 +202,9 @@ async function abrirVivo(idIsup, canal, flujo) {
     return await new Promise((ok, no) => {
         let cortado = false;
         const cortar = () => { if (cortado) return; cortado = true; esperandoVideo.delete(pedido); if (hijo && sesiones.get(idIsup)?.sesion === sesion) { const id = nPedido++; pendientes.set(id, { ok() { }, no() { } }); setTimeout(() => pendientes.delete(id), 8000).unref(); try { hijo.stdin.write(`${id} ${sesion} PARAR ${pedido}\n`); } catch { /* ya no está */ } } };
-        const t = setTimeout(() => { cortar(); no(new Error("El equipo no mandó el video (¿el puerto de video está publicado?)")); }, 12000);
-        esperandoVideo.set(pedido, (c, resto) => { clearTimeout(t); c.on("close", cortar); if (resto.length) c.unshift(resto); ok({ datos: c, cortar: () => { cortar(); c.destroy(); } }); });
+        const t = setTimeout(() => { cortar(); log(`video: ${idIsup} canal ${canal} flujo ${flujo} (pedido ${pedido}) no llegó`); no(new Error("El equipo no mandó el video (¿el puerto de video está publicado?)")); }, 12000);
+        const toma = (c, resto) => { clearTimeout(t); c.on("close", cortar); if (resto.length) c.unshift(resto); ok({ datos: c, cortar: () => { cortar(); c.destroy(); } }); };
+        const ya = llegados.get(pedido); if (ya) { llegados.delete(pedido); toma(ya.c, ya.resto); } else esperandoVideo.set(pedido, toma);
     });
 }
 /** Lo mismo, pasado a MPEG-TS (lo que go2rtc sabe leer de una dirección HTTP) o a una foto. */

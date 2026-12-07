@@ -340,7 +340,7 @@ export async function GET() {
         for (const c of canales) {
             const u = streams.fuente.get(c.stream) || ""; if (!u) continue;
             const host = (u.match(/^[a-z]+:\/\/(?:[^@/]*@)?([^:/?#]+)/i) || [])[1] || "";
-            c.via = /:8557\/vivo\//.test(u) ? "p2p" : /^rtsp:\/\/127\.0\.0\.1:8556\//.test(u) ? "nvr-web" : ipsNvr.has(host) ? "nvr" : "directo";
+            c.via = /:855[78]\/vivo\//.test(u) ? "p2p" : /^rtsp:\/\/127\.0\.0\.1:8556\//.test(u) ? "nvr-web" : ipsNvr.has(host) ? "nvr" : "directo";
         }
     }
     const enCurso = canales.map((c) => c.alerta?.id).filter(Boolean) as string[];
