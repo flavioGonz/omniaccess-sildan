@@ -28,6 +28,8 @@ export type Punto = { x: number; y: number };
 export type Canal = {
     clave: string; nombre: string; nvrId: string | null; nvr: string | null; ch: number | null; online: boolean | null;
     stream: string; equipoId: string | null; alerta: Alerta | null;
+    /** El cliente (Intrusión → Clientes) de la cámara o de su grabador. */
+    clienteId?: string | null;
     /** La alta calidad es el mismo flujo de la cámara que el subflujo (lib/go2rtc-fuentes): no se abre dos veces. */
     hdIgual?: boolean;
     /** Por dónde llega el video (lo dice la API mirando la fuente del flujo). */

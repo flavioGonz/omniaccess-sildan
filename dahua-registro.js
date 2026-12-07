@@ -43,6 +43,8 @@ const cabecera = (hex8, largo, cola8) => { const h = Buffer.alloc(32); Buffer.fr
 let ajuste = { activo: false, puerto: PUERTO_DEFECTO, equipos: {} };
 /** Cuándo se cortó por última vez cada equipo por haber entrado sin conexiones para el video. */
 const cortePorVideo = new Map();
+/** Equipos que alguna vez trajeron conexiones para el video (desde que arrancó el servicio). */
+const tuvoVideo = new Set();
 let servidor = null, puertoAbierto = null, errorPuerto = null;
 /** Por grabador: el canal vivo y sus cuentas. */
 const canales = new Map();
@@ -244,7 +246,10 @@ function alConectar(s) {
                  * minutos sin video, hasta que al sitio le cambió la IP). Si pasa, se corta una vez para
                  * que entre de cero. No más de una vez cada diez minutos: si no las trae, no es por esto.
                  */
-                if (ajuste.video && Date.now() - canal.desde > 45_000 && !(canal.ociosas || []).some((x) => !x.s.destroyed && x.conexion)
+                // Sólo a quien ALGUNA VEZ las trajo (7/12): una cámara suelta no las abre al entrar (medido con una
+                // DH-P3D-3F-PV-P: eventos y fotos sí, ninguna conexión de video) y cortarla cada diez minutos no arregla nada.
+                if ((canal.ociosas || []).some((x) => !x.s.destroyed && x.conexion)) tuvoVideo.add(canal.deviceId);
+                if (ajuste.video && tuvoVideo.has(canal.deviceId) && Date.now() - canal.desde > 45_000 && !(canal.ociosas || []).some((x) => !x.s.destroyed && x.conexion)
                     && Date.now() - (cortePorVideo.get(canal.deviceId) || 0) > 600_000) {
                     cortePorVideo.set(canal.deviceId, Date.now());
                     dice(`${canal.nombre}: entró sin conexiones para el video, se corta para que entre de nuevo`);

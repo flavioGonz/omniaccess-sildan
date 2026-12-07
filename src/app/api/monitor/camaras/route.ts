@@ -118,6 +118,8 @@ export type CanalPared = {
     equipoId: string | null;
     /** El área de Dispositivos (la del equipo; un canal sin equipo toma la de su NVR). Para filtrar la pared. */
     areaId?: string | null;
+    /** El cliente cargado (Intrusión → Clientes) de la cámara o de su grabador. Para filtrar la pared (7/12). */
+    clienteId?: string | null;
     /**
      * La detección en curso (de los últimos VENTANA_ALERTA_MS). `foto` es su captura y `verif` lo
      * que OmniVision vio en ella (siluetas y veredicto): la baldosa la muestra un rato con las
@@ -347,11 +349,28 @@ export async function GET() {
         c.vision = { analiza: enVision.ids.has(id), porSeg: carga.porCamara[id] ?? null };
         c.areaId = (c.equipoId && arbol.equipoArea[c.equipoId]) || (c.nvrId && arbol.equipoArea[c.nvrId]) || null;
     }
+    // De qué cliente es cada cámara: por su grabador o por su área (la misma cuenta que los avisos, lib-clientes.js).
+    let clientes: { id: string; nombre: string; color: string }[] = [];
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const L = require("../../../../../lib-clientes.js");
+        const lista: any[] = await L.clientes(prisma);
+        if (lista.length) {
+            const visto = new Map<string, string | null>();
+            for (const c of canales) {
+                const k = `${c.equipoId || ""}|${c.nvrId || ""}`;
+                if (!visto.has(k)) visto.set(k, (await L.clienteDe(prisma, c.equipoId, c.nvrId).catch(() => null))?.id || null);
+                c.clienteId = visto.get(k) || null;
+            }
+            clientes = lista.map((x) => ({ id: x.id, nombre: String(x.nombre || "Cliente"), color: String(x.color || "") }));
+        }
+    } catch { /* sin clientes: no hay filtro */ }
 
     return NextResponse.json({
         canales,
         // Las áreas de Dispositivos (21/10, Nico: «filtrar las cámaras por áreas también acá»).
         areas: arbol.areas,
+        clientes,
         vision: { ...carga, cuantas: enVision.ids.size, puedeCambiar: !!sesion && permisosDeSesion(sesion as any).includes("vision.config") },
         errores,
         vistas: leerVistas(filasAjustes.find((f) => f.key === AJUSTE_VISTAS_CAMARAS)?.value),

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { FolderTree, Server, VideoOff, ChevronLeft, ChevronRight, ChevronDown, Cpu, Zap, Image as ImageIcon, ShieldAlert, Car, Check, Plus, Pencil, AppWindow, Monitor, Timer, LogIn, LogOut, LayoutGrid, Rows3, Columns2, Gauge, X, Maximize2, History, Camera, ScanEye, Crosshair, ScanSearch } from "lucide-react";
+import { FolderTree, Building2, Server, VideoOff, ChevronLeft, ChevronRight, ChevronDown, Cpu, Zap, Image as ImageIcon, ShieldAlert, Car, Check, Plus, Pencil, AppWindow, Monitor, Timer, LogIn, LogOut, LayoutGrid, Rows3, Columns2, Gauge, X, Maximize2, History, Camera, ScanEye, Crosshair, ScanSearch } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { useMarco, BarraDelMarco } from "@/components/monitor/MarcoMonitor";
 import { fondoDe, type TonoFondo } from "@/lib/monitor/fondos";
@@ -105,7 +105,7 @@ type Datos = {
     /** Las áreas de Dispositivos, en el orden del árbol. */
     /** Chapas de la lista negra a la vista y sin atender (api/monitor/camaras). */
     listaALaVista?: ALaVista[];
-    areas?: { id: string; nombre: string; padre: string | null; color: string; nivel: number }[]; ventanaAlertaMs: number; ahora: string; vistas: VistaGuardada[]; puedeEditar: boolean;
+    areas?: { id: string; nombre: string; padre: string | null; color: string; nivel: number }[]; clientes?: { id: string; nombre: string; color: string }[]; ventanaAlertaMs: number; ahora: string; vistas: VistaGuardada[]; puedeEditar: boolean;
     /** Las páginas web para las casillas `web:` (openspec pared-vms). */
     fuentes?: FuenteWeb[];
     /** Seguimiento visual: por idCanal, los enlaces a las cámaras vecinas. */
@@ -113,7 +113,7 @@ type Datos = {
     /** Faltó algún grabador o alguna línea (se siguen leyendo de fondo): se vuelve a pedir enseguida. */
     incompleto?: boolean };
 /** colMovil: en el celular la pared es una lista que se desliza, de 1 o 2 columnas. */
-type Prefs = { vista: string; disposicion: string; pagSeg: number; pausa: boolean; nvr: string; area: string; colMovil: 1 | 2; tipo?: TipoCanal; /** Cámaras puestas a mano en casillas vacías de la vista automática (además de las que filtra). */ extras?: string[] };
+type Prefs = { vista: string; disposicion: string; pagSeg: number; pausa: boolean; nvr: string; area: string; /** Cliente de Intrusión elegido, o "todos" (7/12). */ cliente?: string; colMovil: 1 | 2; tipo?: TipoCanal; /** Cámaras puestas a mano en casillas vacías de la vista automática (además de las que filtra). */ extras?: string[] };
 /**
  * Por lo que hace la cámara (27/11, Nico: «no puedo filtrar y mostrar las cámaras LPR de
  * OmniVision; elijo el área LPR y falta una»). El área es dónde está; una LPR interior que vive en
@@ -607,6 +607,9 @@ export function VistaCamaras() {
      * Por área de Dispositivos (21/10, Nico: «filtrar las cámaras por áreas también acá»). Un área
      * incluye las de adentro; un canal sin equipo cuenta en el área de su NVR. Se combina con el NVR.
      */
+    /* Por cliente (7/12, Mauricio: «debe tener un filtro de clientes también»): el de la cámara o el de su grabador. */
+    const clientes = datos?.clientes || [];
+    const clienteSel = prefs?.cliente && clientes.some((c) => c.id === prefs.cliente) ? prefs.cliente : "todos";
     const areas = datos?.areas || [];
     const areaSel = prefs?.area && (prefs.area === "todas" || prefs.area === SIN_AREA || areas.some((a) => a.id === prefs.area)) ? prefs.area : "todas";
     const bajoArea = useMemo(() => {
@@ -622,13 +625,13 @@ export function VistaCamaras() {
 
     // Automática: las que detectan van primero (a la casilla grande, si hay); el resto en el orden del NVR.
     const ordenados = useMemo(() => {
-        const base = todos.filter((c) => (filtro === "todos" || grupoDe(c) === filtro) && enArea(c, areaSel) && deTipo(c, tipoSel));
+        const base = todos.filter((c) => (filtro === "todos" || grupoDe(c) === filtro) && (clienteSel === "todos" || c.clienteId === clienteSel) && enArea(c, areaSel) && deTipo(c, tipoSel));
         // Las elegidas a mano para una casilla vacía (ver CajonCanales) van además de las del filtro.
         const ya = new Set(base.map((c) => c.clave));
         const f = [...base, ...(prefs?.extras || []).map((k) => todos.find((c) => c.clave === k)).filter((c): c is Canal => !!c && !ya.has(c.clave))];
         const con = f.filter((c) => alertaDe(c)).sort((a, b) => +new Date(alertaDe(b)!.ts) - +new Date(alertaDe(a)!.ts));
         return [...con, ...f.filter((c) => !alertaDe(c))];
-    }, [todos, filtro, alertaDe, enArea, areaSel, deTipo, tipoSel, prefs?.extras]);
+    }, [todos, filtro, clienteSel, alertaDe, enArea, areaSel, deTipo, tipoSel, prefs?.extras]);
     const enVista = useMemo(() => new Set((modoVista === "guardada" && guardada ? guardada.canales.filter(Boolean) as string[] : ordenados.map((c) => c.clave))), [modoVista, guardada, ordenados]);
     const porPagina = disp.casillas.length;
     const paginas = modoVista === "auto" ? Math.max(1, Math.ceil(ordenados.length / porPagina)) : 1;
@@ -692,7 +695,7 @@ export function VistaCamaras() {
     }, [celdas, h265, resultados, movil, lista, aLaVista]);
 
     // Hay cámaras, pero los filtros de grabador y área no dejan ninguna.
-    const sinPorFiltro = modoVista === "auto" && !!datos && datos.canales.length > 0 && ordenados.length === 0 && (filtro !== "todos" || areaSel !== "todas" || tipoSel !== "todos");
+    const sinPorFiltro = modoVista === "auto" && !!datos && datos.canales.length > 0 && ordenados.length === 0 && (filtro !== "todos" || clienteSel !== "todos" || areaSel !== "todas" || tipoSel !== "todos");
     // Cuántas baldosas de la pantalla están sin su vivo porque falló: las que tienen un fallo anotado
     // y no están reproduciendo en el modo que les tocó. No cuentan las que van en foto por el tope de
     // convertidas, ni la que no abre directo pero sí convertida. La que se está probando de nuevo
@@ -721,7 +724,7 @@ export function VistaCamaras() {
     }, [abiertaClave, enPantalla]);
 
     // Menús de la barra.
-    const [menu, setMenu] = useState<null | "vista" | "disposicion" | "nvr" | "area" | "paginas" | "ventanas" | "recursos">(null);
+    const [menu, setMenu] = useState<null | "vista" | "disposicion" | "nvr" | "cliente" | "area" | "paginas" | "ventanas" | "recursos">(null);
     const cerrarMenu = useCallback(() => setMenu(null), []);
     const alternar = (m: NonNullable<typeof menu>) => setMenu((x) => (x === m ? null : m));
     const [editando, setEditando] = useState<VistaGuardada | null>(null);
@@ -831,6 +834,22 @@ export function VistaCamaras() {
             {movil && datos?.puedeEditar && <p className="px-2.5 py-1.5 text-[12px] text-muted-foreground">Las vistas se diseñan desde una pantalla grande.</p>}
         </>
     );
+    const opcionesCliente = (
+        <>
+            <OpcionMenu onClick={() => { setPrefs({ cliente: "todos" }); setPagina(0); setMenu(null); }} elegida={clienteSel === "todos"}>
+                <span className="flex-1 truncate">Todos los clientes</span>
+                <span className="text-[12px] text-muted-foreground tabular-nums">{todos.length}</span>
+            </OpcionMenu>
+            {clientes.map((c) => (
+                <OpcionMenu key={c.id} onClick={() => { setPrefs({ cliente: c.id }); setPagina(0); setMenu(null); }} elegida={clienteSel === c.id}>
+                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: c.color || "var(--muted-foreground)" }} />
+                    <span className="flex-1 truncate">{c.nombre}</span>
+                    <span className="text-[12px] text-muted-foreground tabular-nums">{todos.filter((x) => x.clienteId === c.id).length}</span>
+                </OpcionMenu>
+            ))}
+        </>
+    );
+    const nombreCliente = clienteSel === "todos" ? null : clientes.find((c) => c.id === clienteSel)?.nombre || null;
     const opcionesNvr = (
         <>
             {["todos", ...nvrs].map((n) => (
@@ -1025,6 +1044,15 @@ export function VistaCamaras() {
                                         <Flotante abierto={menu === "area"} alCerrar={cerrarMenu} className="w-[280px] max-h-[60vh] overflow-y-auto">{opcionesArea}</Flotante>
                                     </div>
                                 )}
+                                {clientes.length > 0 && (
+                                    <div className="relative shrink-0">
+                                        <BotonBarra onClick={() => alternar("cliente")} activo={menu === "cliente"} titulo="Mostrar las cámaras de un solo cliente">
+                                            <Building2 size={15} className="text-muted-foreground" /> <span className="hidden 2xl:inline">{nombreCliente || "Todos los clientes"}</span>
+                                            <ChevronDown size={14} className="text-muted-foreground" />
+                                        </BotonBarra>
+                                        <Flotante abierto={menu === "cliente"} alCerrar={cerrarMenu} className="w-[260px] max-h-[60vh] overflow-y-auto">{opcionesCliente}</Flotante>
+                                    </div>
+                                )}
                                 {hayNvrs && (
                                     <div className="relative shrink-0">
                                         <BotonBarra onClick={() => alternar("nvr")} activo={menu === "nvr"} titulo="Mostrar los canales de un solo grabador">
@@ -1114,7 +1142,7 @@ export function VistaCamaras() {
                     {sinPorFiltro && (
                         <div role="status" className="rounded-[10px] chip-aviso border px-3 py-2 text-[13px] flex items-center gap-3">
                             <span className="flex-1">Ninguna cámara coincide con lo elegido arriba ({[filtro !== "todos" ? `grabador «${filtro}»` : null, areaSel !== "todas" ? `área «${areaSel === SIN_AREA ? "sin área" : areas.find((x) => x.id === areaSel)?.nombre || "elegida"}»` : null, tipoSel !== "todos" ? `tipo «${tipoSel === "lpr" ? "LPR" : "intrusión"}»` : null].filter(Boolean).join(" y ")}).</span>
-                            <button type="button" onClick={() => setPrefs({ nvr: "todos", area: "todas", tipo: "todos" })} className="h-8 px-3 rounded-[6px] bg-[var(--accion)] text-white text-[12.5px] font-semibold shrink-0">Ver todas las cámaras</button>
+                            <button type="button" onClick={() => setPrefs({ nvr: "todos", cliente: "todos", area: "todas", tipo: "todos" })} className="h-8 px-3 rounded-[6px] bg-[var(--accion)] text-white text-[12.5px] font-semibold shrink-0">Ver todas las cámaras</button>
                         </div>
                     )}
                     {!canalSolo && prefs && prefs.vista !== AUTO && !guardada && datos && <div className="rounded-[10px] chip-aviso border px-3 py-2 text-[13px]">Esa vista ya no existe: se muestra la automática.</div>}
@@ -1144,14 +1172,16 @@ export function VistaCamaras() {
                         { k: "vista", Icono: LayoutGrid, rotulo: guardada ? guardada.nombre : "Vista", activo: menu === "vista", onClick: () => alternar("vista") },
                         { k: "col", Icono: prefs?.colMovil === 2 ? Columns2 : Rows3, rotulo: prefs?.colMovil === 2 ? "2 columnas" : "1 columna", onClick: () => setPrefs({ colMovil: prefs?.colMovil === 2 ? 1 : 2 }) },
                         ...(modoVista === "auto" ? [{ k: "area", Icono: FolderTree, rotulo: nombreArea || "Áreas", activo: menu === "area", onClick: () => alternar("area") }] : []),
+                        ...(modoVista === "auto" && clientes.length > 0 ? [{ k: "cliente", Icono: Building2, rotulo: nombreCliente || "Clientes", activo: menu === "cliente", onClick: () => alternar("cliente") }] : []),
                         ...(modoVista === "auto" && hayNvrs ? [{ k: "nvr", Icono: Server, rotulo: filtro === "todos" ? "NVR" : filtro, activo: menu === "nvr", onClick: () => alternar("nvr"), punto: nvrsCaidos.length > 0 }] : []),
                         { k: "buscar", Icono: ScanSearch, rotulo: "Buscar", activo: !!buscar, onClick: () => setBuscar({ canal: null }) },
                         { k: "recursos", Icono: Gauge, rotulo: "Servidor", activo: menu === "recursos", onClick: () => alternar("recursos") },
                     ]} />
             )}
             {movil && (
-                <Hoja abierta={menu === "vista" || menu === "nvr" || menu === "area" || menu === "recursos"} titulo={menu === "vista" ? "Vista" : menu === "nvr" ? "Grabador" : menu === "area" ? "Área" : "Lo que usa el servidor"} alCerrar={cerrarMenu}>
+                <Hoja abierta={menu === "vista" || menu === "nvr" || menu === "cliente" || menu === "area" || menu === "recursos"} titulo={menu === "vista" ? "Vista" : menu === "cliente" ? "Cliente" : menu === "nvr" ? "Grabador" : menu === "area" ? "Área" : "Lo que usa el servidor"} alCerrar={cerrarMenu}>
                     {menu === "vista" && opcionesVista}
+                    {menu === "cliente" && opcionesCliente}
                     {menu === "area" && opcionesArea}
                     {menu === "nvr" && opcionesNvr}
                     {menu === "recursos" && <div className="flex flex-wrap gap-1.5"><Recursos h265={h265} directosOk={directosOk} directosMal={directosMal} envolver /></div>}

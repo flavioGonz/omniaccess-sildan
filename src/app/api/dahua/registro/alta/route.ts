@@ -39,6 +39,13 @@ export async function POST(req: NextRequest) {
     if (deviceId) {
         const d = await prisma.device.findFirst({ where: { id: deviceId, deviceType: { in: ["NVR", "CAMERA"] }, brand: "DAHUA" }, select: { id: true } });
         if (!d) return error("Ese equipo no existe o no es un Dahua.");
+        // { deviceId, tipo: "camara" }: se adoptó como grabador y era una cámara suelta (7/12). Sólo si no tiene canales cargados.
+        if (esCamara) {
+            const fm = await prisma.setting.findUnique({ where: { key: "NVR_CHANNEL_MAP" } }).catch(() => null);
+            let mapa: Record<string, any> = {}; try { mapa = JSON.parse(fm?.value || "{}") || {}; } catch { mapa = {}; }
+            if (Object.values(mapa).some((e: any) => (e?.nvr || e?.nvrId) === deviceId && e?.ch)) return error("Ese grabador ya tiene cámaras en sus canales: no es una cámara suelta.");
+            await prisma.device.update({ where: { id: deviceId }, data: { deviceType: "CAMERA" } });
+        }
     } else {
         const nombre = String(b?.nombre ?? "").trim().slice(0, 80), usuario = String(b?.usuario ?? "").trim().slice(0, 64), clave = String(b?.clave ?? "");
         if (!nombre) return error("Falta el nombre del equipo.");
