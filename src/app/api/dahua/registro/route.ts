@@ -30,6 +30,9 @@ async function servicio(ruta = "/estado", metodo = "GET") {
 /** Un ID por defecto, estable, para un grabador que todavía no tiene uno. */
 const idSugerido = (deviceId: string) => `OMNI-${deviceId.replace(/[^a-z0-9]/gi, "").slice(-8).toUpperCase()}`;
 
+const aseguradas: Set<string> = (globalThis as any).__p2pAseguradas ?? new Set();
+(globalThis as any).__p2pAseguradas = aseguradas;
+
 export async function GET(req: NextRequest) {
     const auth = await verifyApiAuth();
     if (!auth.authenticated) return unauthorizedResponse();
@@ -44,6 +47,15 @@ export async function GET(req: NextRequest) {
     const clienteDe = new Map<string, { id: string; nombre: string; color: string }>();
     for (const c of clientes) for (const g of c.grabadores) clienteDe.set(g, { id: c.id, nombre: c.nombre, color: c.color });
     const vivos = new Map<string, any>((estado?.equipos || []).map((e: any) => [e.deviceId, e]));
+    // Una cámara suelta conectada: que tenga su vivo registrado y sus lentes de más (7/12: daba 404 hasta abrir Monitor CCTV).
+    // Una vez por cámara y por conexión; no demora la respuesta.
+    for (const g of grabadores) {
+        const v = vivos.get(g.id);
+        if ((g as any).deviceType === "CAMERA" && v?.conectado && String(g.ip || "").startsWith("p2p:")) {
+            const k = `${g.id}|${v.desde}`;
+            if (!aseguradas.has(k)) { aseguradas.add(k); void import("@/lib/camara-p2p").then((m) => m.asegurarCamaraP2P(g.id)).catch(() => aseguradas.delete(k)); }
+        }
+    }
     const host = String(req.headers.get("x-forwarded-host") || req.headers.get("host") || "").split(":")[0];
     /*
      * Las escuchas P2P (7/12, Mauricio: «podemos incorporar todos los puertos P2P»): una por protocolo.
