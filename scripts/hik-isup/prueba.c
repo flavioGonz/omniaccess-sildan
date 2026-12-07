@@ -97,14 +97,14 @@ static void *pedirFicha(void *arg) {
 }
 
 static BOOL alRegistrar(int id, DWORD tipo, void *pOut, DWORD nOut, void *pIn, DWORD nIn, void *u) {
-    (void)u; (void)nOut;
+    (void)u;
     static const char *N[] = { "entra", "sale", "cambio-de-direccion", "autentica", "clave-de-sesion", "pide-redireccion", "pide-clave-de-sesion", "se-vuelve-a-registrar" };
     REG_INFO_V12 *r = (tipo == 0 || tipo == 2 || tipo == 3 || tipo == 4) ? (REG_INFO_V12 *)pOut : NULL;
     char a[260], b[130], c[30], d[40], e[20];
     if (r) decir("\"que\":\"%s\",\"sesion\":%d,\"id\":\"%s\",\"desde\":\"%s:%u\",\"firmware\":\"%s\",\"nombre\":\"%s\",\"protocolo\":\"%s\",\"tipo\":%u",
         tipo < 8 ? N[tipo] : "?", id, limpio(r->struRegInfo.byDeviceID, 256, a), limpio((BYTE *)r->struRegAddr.szIP, 128, b), r->struRegAddr.wPort,
         limpio(r->struRegInfo.byFirmwareVersion, 24, c), limpio(r->sDevName, 32, d), limpio(r->struRegInfo.byDevProtocolVersion, 6, e), r->struRegInfo.dwDevType);
-    else decir("\"que\":\"%s\",\"sesion\":%d,\"n\":%u", tipo < 8 ? N[tipo] : "?", id, tipo);
+    else decir("\"que\":\"%s\",\"sesion\":%d,\"n\":%u,\"sale\":%u,\"entra\":%u", tipo < 8 ? N[tipo] : "?", id, tipo, nOut, nIn);
 
     if (tipo == 0) {            /* entra: cada cuánto late y cuándo se lo da por caído */
         if (pIn && nIn >= sizeof(SERVER_INFO_V50)) { SERVER_INFO_V50 *s = (SERVER_INFO_V50 *)pIn; s->dwKeepAliveSec = 15; s->dwTimeOutCount = 6; s->dwNTPInterval = 3600;
@@ -121,6 +121,7 @@ static BOOL alRegistrar(int id, DWORD tipo, void *pOut, DWORD nOut, void *pIn, D
     } else if (tipo == 4 && r) { /* ISUP 5.0: la clave de sesión, para descifrar lo que siga */
         SESSIONKEY k; memset(&k, 0, sizeof k); memcpy(k.sDeviceID, r->struRegInfo.byDeviceID, 256); memcpy(k.sSessionKey, r->struRegInfo.bySessionKey, 16);
         NET_ECMS_SetDeviceSessionKey(&k);
+        if (getenv("HIK_ISUP_DEPURAR")) { char hx[33]; for (int i = 0; i < 16; i++) sprintf(hx + 2 * i, "%02x", k.sSessionKey[i]); decir("\"que\":\"depurar-clave\",\"k\":\"%s\"", hx); } /* sólo para descifrar una captura en laboratorio */
         if (ALARMA_PUERTO) NET_EALARM_SetDeviceSessionKey(&k);
     }
     /* 7 = el equipo pregunta si tiene que registrarse de nuevo. Lo que se contesta se elige por entorno, para medirlo. */
