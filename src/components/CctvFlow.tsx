@@ -14,12 +14,11 @@ type Flujo = {
     stream: string; deviceId: string | null; canal: number | null; clase: "camara" | "nvr" | "otro";
     nombre: string; calidad: "hd" | "sd";
     origen: { conectado: boolean; esquema: string | null; codec: string | null; bytesRecv: number };
-    espectadores: { total: number; porClase: Record<string, number> };
+    espectadores: { total: number; navegadores: number; internos: number; porClase: Record<string, number> };
 };
-type Resp = { ok: boolean; go2rtc: boolean; ts: number; error?: string; totales?: { activos: number; espectadores: number; bytesRecv: number; configurados: number }; flujos?: Flujo[] };
+type Resp = { ok: boolean; go2rtc: boolean; ts: number; error?: string; totales?: { activos: number; espectadores: number; internos: number; bytesRecv: number; configurados: number }; flujos?: Flujo[] };
 
 const fmtTasa = (bps: number) => bps <= 0 ? "—" : bps >= 1e6 ? `${(bps / 1e6).toFixed(1)} Mbps` : bps >= 1e3 ? `${Math.round(bps / 1e3)} kbps` : `${Math.round(bps)} bps`;
-const resumenClases = (c: Record<string, number>) => Object.entries(c).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(" · ");
 
 const COLS = "grid-cols-[2.2fr_.7fr_.7fr_1.3fr_.9fr]";
 
@@ -84,14 +83,15 @@ export default function CctvFlow() {
             {/* totales */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 px-4 sm:px-6 mb-3">
                 {[
-                    { l: "Flujos activos", v: String(data?.totales?.activos ?? 0), hot: (data?.totales?.activos ?? 0) > 0 },
-                    { l: "Espectadores", v: String(data?.totales?.espectadores ?? 0), hot: (data?.totales?.espectadores ?? 0) > 0 },
-                    { l: "Caudal ↓ (ingreso)", v: fmtTasa(tasa.totRecv), hot: tasa.totRecv > 0 },
-                    { l: "Configurados", v: String(data?.totales?.configurados ?? 0), hot: false },
+                    { l: "Flujos activos", v: String(data?.totales?.activos ?? 0), sub: "", hot: (data?.totales?.activos ?? 0) > 0 },
+                    { l: "Espectadores", v: String(data?.totales?.espectadores ?? 0), sub: (data?.totales?.internos ?? 0) > 0 ? `+${data?.totales?.internos} del servidor` : "", hot: (data?.totales?.espectadores ?? 0) > 0 },
+                    { l: "Caudal ↓ (ingreso)", v: fmtTasa(tasa.totRecv), sub: "", hot: tasa.totRecv > 0 },
+                    { l: "Configurados", v: String(data?.totales?.configurados ?? 0), sub: "", hot: false },
                 ].map((c) => (
                     <div key={c.l} className={cn("rounded-xl border px-3 py-2.5 transition-colors", c.hot ? "border-[var(--accion)]/40 bg-[var(--accion)]/[0.06]" : "border-border bg-card")}>
                         <div className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">{c.l}</div>
                         <div className={cn("text-xl font-bold tabular-nums mt-0.5", c.hot && "text-[var(--accion)]")}>{c.v}</div>
+                        {c.sub && <div className="text-[10px] text-muted-foreground tabular-nums -mt-0.5">{c.sub}</div>}
                     </div>
                 ))}
             </div>
@@ -131,16 +131,16 @@ export default function CctvFlow() {
                                     </div>
                                     <span className="text-xs tabular-nums w-[72px] text-right shrink-0">{fmtTasa(bps)}</span>
                                 </div>
-                                {/* espectadores */}
+                                {/* espectadores reales (navegadores); los del servidor van abajo, muteados */}
                                 <div className="text-right">
-                                    <div className="inline-flex items-center gap-1.5 text-sm font-semibold tabular-nums"><Users size={13} className="text-muted-foreground" />{f.espectadores.total}</div>
-                                    {f.espectadores.total > 0 && <div className="text-[10px] text-muted-foreground truncate">{resumenClases(f.espectadores.porClase)}</div>}
+                                    <div className={cn("inline-flex items-center gap-1.5 text-sm font-semibold tabular-nums", f.espectadores.navegadores > 0 ? "text-[var(--accion)]" : "text-muted-foreground")}><Users size={13} className="opacity-70" />{f.espectadores.navegadores}</div>
+                                    {f.espectadores.internos > 0 && <div className="text-[10px] text-muted-foreground tabular-nums">+{f.espectadores.internos} del servidor</div>}
                                 </div>
                             </div>
                         );
                     })}
                 </div>
-                <div className="px-4 py-1.5 text-[10px] text-muted-foreground border-t border-border shrink-0">Los espectadores entran por el proxy del panel, así que go2rtc los ve como el servidor: se agrupan por tipo. go2rtc entrega el caudal de ingreso (cámara→servidor), no el de salida por espectador.</div>
+                <div className="px-4 py-1.5 text-[10px] text-muted-foreground border-t border-border shrink-0"><b>Espectadores</b> = navegadores (gente mirando). «del servidor» son pedidos de cuadros del propio OmniAccess (snapshots, analíticas), no gente; con el barrio sin conexión esos pedidos quedan colgados y se acumulan en go2rtc. go2rtc entrega el caudal de ingreso (cámara→servidor), no el de salida por espectador.</div>
             </div>
             <style>{`@keyframes cctvDot{0%,100%{opacity:1}50%{opacity:.35}} .cctv-dot{animation:cctvDot 1.4s ease-in-out infinite}`}</style>
         </div>

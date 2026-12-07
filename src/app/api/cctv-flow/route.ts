@@ -70,10 +70,10 @@ export async function GET() {
     type FlujoOut = {
         stream: string; deviceId: string | null; canal: number | null; clase: string; nombre: string; calidad: string;
         origen: { conectado: boolean; esquema: string | null; codec: string | null; bytesRecv: number };
-        espectadores: { total: number; porClase: Record<string, number> };
+        espectadores: { total: number; navegadores: number; internos: number; porClase: Record<string, number> };
     };
     const flujos: FlujoOut[] = [];
-    let totBytesRecv = 0, totEspect = 0, activos = 0;
+    let totBytesRecv = 0, totEspect = 0, totInternos = 0, activos = 0;
 
     for (const [name, info] of Object.entries(crudo || {})) {
         const prods = Array.isArray(info?.producers) ? info.producers : [];
@@ -90,10 +90,15 @@ export async function GET() {
 
         const p0 = prods[0];
         const bytesRecv = prods.reduce((a, p) => a + (Number(p?.bytes_recv) || 0), 0);
-        totBytesRecv += bytesRecv; totEspect += cons.length;
 
         const porClase: Record<string, number> = {};
         for (const c of cons) { const k = claseConsumidor(c); porClase[k] = (porClase[k] || 0) + 1; }
+        // ESPECTADORES de verdad = navegadores (gente). El resto (user_agent "node", go2rtc) es el propio
+        // servidor pidiendo cuadros (snapshots, analíticas) y relays de go2rtc: NO es gente. Con el barrio
+        // caído esos pedidos quedan colgados y se acumulan en go2rtc, inflando el número (7/12, Nico).
+        const navegadores = porClase.navegador || 0;
+        const internos = cons.length - navegadores;
+        totBytesRecv += bytesRecv; totEspect += navegadores; totInternos += internos;
 
         flujos.push({
             stream: name,
@@ -108,18 +113,18 @@ export async function GET() {
                 codec: codecDe(p0),
                 bytesRecv,
             },
-            espectadores: { total: cons.length, porClase },
+            espectadores: { total: cons.length, navegadores, internos, porClase },
         });
     }
 
-    // Orden: más espectadores primero, luego por caudal de entrada.
-    flujos.sort((a, b) => (b.espectadores.total - a.espectadores.total) || (b.origen.bytesRecv - a.origen.bytesRecv));
+    // Orden: más espectadores reales primero, luego por caudal, luego por procesos internos.
+    flujos.sort((a, b) => (b.espectadores.navegadores - a.espectadores.navegadores) || (b.origen.bytesRecv - a.origen.bytesRecv) || (b.espectadores.internos - a.espectadores.internos));
 
     return NextResponse.json({
         ok: true,
         go2rtc: true,
         ts: Date.now(),
-        totales: { activos, espectadores: totEspect, bytesRecv: totBytesRecv, configurados: Object.keys(crudo || {}).length },
+        totales: { activos, espectadores: totEspect, internos: totInternos, bytesRecv: totBytesRecv, configurados: Object.keys(crudo || {}).length },
         flujos,
     });
 }
