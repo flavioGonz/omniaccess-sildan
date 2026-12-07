@@ -10,7 +10,7 @@
  * Las librerías son las de Hikvision tal como las redistribuye el paquete público
  * QuickNV.HikvisionISUPSDK.Native (ver LEEME.md: sin licencia clara — sólo laboratorio).
  *
- *   HIK_ISUP_PUERTO (7660) · HIK_ISUP_CLAVE (la «clave ISUP» que se carga en el equipo) · HIK_ISUP_LIBS (carpeta de las .so)
+ *   HIK_ISUP_DIRECCION (IP pública del centro) · HIK_ISUP_PUERTO (7660) · HIK_ISUP_CLAVE (la «clave ISUP» que se carga en el equipo) · HIK_ISUP_LIBS (carpeta de las .so)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,6 +47,7 @@ int NET_ECMS_StartListen(LISTEN_PARAM *p); BOOL NET_ECMS_StopListen(int h);
 BOOL NET_ECMS_SetDeviceSessionKey(SESSIONKEY *p); BOOL NET_ECMS_ISAPIPassThrough(int lUserID, PTXML *p);
 
 static char CLAVE[33] = "";
+static char DIRECCION[128] = "127.0.0.1"; static int PUERTO = 7660; /* la dirección PÚBLICA del centro, para la redirección */
 static pthread_mutex_t M = PTHREAD_MUTEX_INITIALIZER;
 
 /* Un texto del equipo, limpio para ir dentro de un JSON. */
@@ -88,6 +89,11 @@ static BOOL alRegistrar(int id, DWORD tipo, void *pOut, DWORD nOut, void *pIn, D
         pthread_t h; if (!pthread_create(&h, NULL, pedirFicha, (void *)(long)id)) pthread_detach(h);
     } else if (tipo == 3) {     /* ISUP 5.0: el equipo se identifica; se le contesta con la clave que debe tener */
         if (pIn && nIn >= 32) { memset(pIn, 0, 32); memcpy(pIn, CLAVE, strlen(CLAVE)); }
+    } else if (tipo == 5) {     /* ISUP 5.0: pregunta a qué servidor seguir conectado (redirección). Se le dice: a este mismo. */
+        if (pIn && nIn > 0) {
+            char j[512]; int n = snprintf(j, sizeof j, "{\"Type\":\"DAS\",\"DasInfo\":{\"Address\":\"%s\",\"Domain\":\"test.ys7.com\",\"ServerID\":\"das_%s_%d\",\"Port\":%d,\"UdpPort\":%d}}", DIRECCION, DIRECCION, PUERTO, PUERTO, PUERTO);
+            if (n > 0 && (DWORD)n < nIn) memcpy(pIn, j, (size_t)n + 1);
+        }
     } else if (tipo == 4 && r) { /* ISUP 5.0: la clave de sesión, para descifrar lo que siga */
         SESSIONKEY k; memset(&k, 0, sizeof k); memcpy(k.sDeviceID, r->struRegInfo.byDeviceID, 256); memcpy(k.sSessionKey, r->struRegInfo.bySessionKey, 16);
         NET_ECMS_SetDeviceSessionKey(&k);
@@ -100,6 +106,8 @@ int main(void) {
     int puerto = atoi(getenv("HIK_ISUP_PUERTO") ? getenv("HIK_ISUP_PUERTO") : "7660");
     const char *libs = getenv("HIK_ISUP_LIBS") ? getenv("HIK_ISUP_LIBS") : ".";
     if (getenv("HIK_ISUP_CLAVE")) strncpy(CLAVE, getenv("HIK_ISUP_CLAVE"), 32);
+    if (getenv("HIK_ISUP_DIRECCION")) strncpy(DIRECCION, getenv("HIK_ISUP_DIRECCION"), 127);
+    PUERTO = puerto;
     char ruta[512];
     snprintf(ruta, sizeof ruta, "%s/libcrypto.so", libs); NET_ECMS_SetSDKInitCfg(0, ruta);
     snprintf(ruta, sizeof ruta, "%s/libssl.so", libs); NET_ECMS_SetSDKInitCfg(1, ruta);
