@@ -37,7 +37,7 @@ export async function GET(req: NextRequest) {
         leer(), servicio(),
         // Grabadores, y las cámaras sueltas que llaman solas (7/12): las que ya tienen ID o no tienen dirección propia.
         // Las cámaras que son canales de un grabador no van: entran por su grabador.
-        prisma.device.findMany({ where: { brand: "DAHUA", OR: [{ deviceType: "NVR" }, { deviceType: "CAMERA", ip: { startsWith: "p2p:" } }, { deviceType: "CAMERA", id: { in: Object.keys((await leer()).equipos || {}) } }] }, select: { id: true, name: true, ip: true, lastOnlinePush: true, deviceType: true }, orderBy: { name: "asc" } }).catch(() => []),
+        prisma.device.findMany({ where: { brand: "DAHUA", OR: [{ deviceType: "NVR" }, { deviceType: "CAMERA", ip: { startsWith: "p2p:" }, NOT: { ip: { contains: "#" } } }, { deviceType: "CAMERA", id: { in: Object.keys((await leer()).equipos || {}) } }] }, select: { id: true, name: true, ip: true, lastOnlinePush: true, deviceType: true }, orderBy: { name: "asc" } }).catch(() => []),
         leerClientes().catch(() => []),
     ]);
     const clienteDe = new Map<string, { id: string; nombre: string; color: string }>();

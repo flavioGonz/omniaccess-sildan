@@ -274,8 +274,11 @@ export async function syncLprStream(dev: Dev): Promise<void> {
          */
         if (String(dev.ip).startsWith("p2p:")) {
             if (String(dev.brand || "").toUpperCase() !== "DAHUA" || dev.deviceType === "NVR") return;
+            // Va por el mapa de canales (ella misma, o el lente N de otra: lib/camara-p2p); sin entrada, canal 1 de sí misma.
+            const e = (await getChannelMap().catch(() => ({} as any)))[dev.ip];
             const { vivoPorRegistro } = await import("@/lib/registro-video");
-            await writeStreams(name, nameHd, vivoPorRegistro(dev.id, 1, false), vivoPorRegistro(dev.id, 1, true));
+            const de = e?.nvrId || dev.id, ch = Number(e?.ch) || 1;
+            await writeStreams(name, nameHd, vivoPorRegistro(de, ch, false), vivoPorRegistro(de, ch, true));
             return;
         }
 

@@ -320,6 +320,14 @@ export async function GET() {
     // Registrar en go2rtc es sólo dejar la receta: no abre ninguna conexión hasta que alguien mira.
     const tReg = Date.now();
     if (streams) await Promise.all(porRegistrar.map((x) => registrarCanalNvr(x.nvrId, x.ch).catch(() => null)));
+    // Cámaras sueltas por P2P sin su vivo registrado (recién adoptadas, o sus lentes de más): se completa acá.
+    if (streams) {
+        const faltan = canales.filter((c) => c.equipoId && !streams.has(c.stream)).map((c) => c.equipoId!);
+        if (faltan.length) {
+            const sueltas = await prisma.device.findMany({ where: { id: { in: faltan }, deviceType: "CAMERA", brand: "DAHUA", ip: { startsWith: "p2p:" }, NOT: { ip: { contains: "#" } } }, select: { id: true } }).catch(() => []);
+            if (sueltas.length) { const { asegurarCamaraP2P } = await import("@/lib/camara-p2p"); for (const d of sueltas) await asegurarCamaraP2P(d.id).catch(() => null); }
+        }
+    }
     marcar("go2rtc", tReg);
 
     // Lo que vio OmniVision en las capturas de las detecciones en curso (pocas: las de 2 minutos).
