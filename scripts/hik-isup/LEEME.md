@@ -20,3 +20,18 @@ HIK_ISUP_PUERTO=7660 HIK_ISUP_CLAVE=<clave ISUP> HIK_ISUP_LIBS=$PWD/libs ./prueb
 
 En el equipo: Red → Avanzado → Acceso a plataforma → ISUP, versión 5.0, servidor y puerto del
 centro, un ID de equipo y la misma clave.
+
+## Lo que se aprendió el 7/12 (por qué el registro se caía cada 2 s)
+
+- ISUP 5.0 viaja sobre MQTT. El equipo abre una conexión corta (autentica, clave de sesión, redirección) y después la conexión
+  de registro, por la que el centro le habla por ISAPI.
+- Apenas entra, **el SDK escribe en el equipo el destino de las alarmas** (`PUT /ISAPI/Event/notification/httpHosts/1`, protocolo
+  EHome) con la dirección que se le devuelve en los datos del centro (`struTCPAlarmSever`).
+- El equipo abre entonces **otra conexión MQTT a esa dirección para mandar eventos**. Si es el mismo puerto del registro, el módulo
+  de registro la toma por un registro nuevo (`ENUM_DEV_DAS_REREGISTER`), corta la sesión buena y no contesta: el equipo se cae y
+  vuelve a empezar, sin fin.
+- Arreglo: las alarmas por **su propio puerto** (`HIK_ISUP_ALARMAS=7661 HIK_ISUP_ALARMAS_APARTE=1 HIK_ISUP_TIPO_ALARMA=2`), que
+  hay que publicar en el router igual que el del registro (TCP). Con eso el registro quedó firme.
+- Los datos del centro hay que devolverlos también en el aviso 7 (re-registro), no sólo en el 0.
+- Para mirar: `HIK_ISUP_LOG=<carpeta>` deja el registro propio del SDK, que es muy detallado. `HIK_ISUP_VER` y `HIK_ISUP_DEPURAR`
+  son sólo de laboratorio (el segundo anota la clave de sesión: no dejarlo puesto).
