@@ -277,6 +277,8 @@ export default function DevicesPage() {
     const traerGps = () => { rastreadoresGps().then(setRastreadores).catch(() => { }); };
     useEffect(() => { traerGps(); const iv = setInterval(traerGps, 20_000); return () => clearInterval(iv); }, []);
     const cuantosGps = rastreadores.length;
+    /** «Agregar» parado en P2P abre el cajón de asociar (7/12: había dos botones de agregar). Cada clic suma uno. */
+    const [asociarP2P, setAsociarP2P] = useState(0);
     /** Los equipos que llaman al centro (components/devices/VistaP2P). Se vuelve a pedir cada 20 s. */
     const [p2p, setP2p] = useState<DatosP2P | null>(null);
     const traerP2p = () => { fetch("/api/dahua/registro", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) setP2p(j); }).catch(() => { }); };
@@ -710,7 +712,7 @@ export default function DevicesPage() {
                         <TimerReset size={17} className="text-emerald-500" />
                     </button>
                                     <span className="w-px h-7 bg-border mx-1" />
-                    <Button onClick={() => setAlta("lpr")} data-tooltip-id="tt-grab" data-tooltip-content="Alta guiada: primero elegís qué equipo es (cámara LPR, cámara de intrusión o NVR) y después sólo se piden los datos de ese tipo."
+                    <Button onClick={() => (typeFilter === "P2P" ? setAsociarP2P((n) => n + 1) : setAlta("lpr"))} data-tooltip-id="tt-grab" data-tooltip-content="Alta guiada: primero elegís qué equipo es (cámara LPR, cámara de intrusión o NVR) y después sólo se piden los datos de ese tipo."
                     className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold h-10 px-5 rounded-xl transition-all active:scale-95 text-sm gap-2 shrink-0 shadow-lg shadow-indigo-600/20">
                     <Plus size={16} /> Agregar
                 </Button>
@@ -741,7 +743,7 @@ export default function DevicesPage() {
 
             {typeFilter === "ALARM_HUB" && <VistaCentrales alAbrir={(id) => setCentral(id)} version={versionCentrales} busqueda={searchTerm} />}
             {typeFilter === "GPS" && <VistaGps lista={rastreadores} busqueda={searchTerm} alCambiar={() => { traerGps(); loadData(); }} />}
-            {typeFilter === "P2P" && <VistaP2P datos={p2p} busqueda={searchTerm}
+            {typeFilter === "P2P" && <VistaP2P datos={p2p} busqueda={searchTerm} pedidoAsociar={asociarP2P}
                 alAbrir={(id) => { const d = devices.find((x) => x.id === id); if (d) abrir(d); }}
                 alCambiar={() => { traerP2p(); loadData(); }} />}
             {typeFilter !== "NVR" && typeFilter !== "CAMERA" && typeFilter !== "ALARM_HUB" && typeFilter !== "GPS" && typeFilter !== "P2P" && (

@@ -1,8 +1,7 @@
 "use client";
 
-import Link from "next/link";
-import { useMemo, useState } from "react";
-import { HardDrive, Radio, RadioTower, Settings2, Plus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { HardDrive, Radio, RadioTower, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabla, type ColumnaTabla } from "@/components/ui/tabla";
 import { Chip } from "@/components/ui/estados";
@@ -28,10 +27,11 @@ type Fila = { clave: string; nombre: string; idRegistro: string; estado: "conect
 /** Cuántos equipos tiene la vista: los que tienen ID de registro más los que se presentaron sin alta. */
 export const cuentaP2P = (d: DatosP2P | null) => (d ? d.grabadores.filter((g) => g.idRegistro).length + d.desconocidos.length : 0);
 
-export function VistaP2P({ datos, busqueda, alAbrir, alCambiar }: { datos: DatosP2P | null; busqueda: string; alAbrir: (deviceId: string) => void; alCambiar: () => void }) {
+export function VistaP2P({ datos, busqueda, alAbrir, alCambiar, pedidoAsociar = 0 }: { datos: DatosP2P | null; busqueda: string; alAbrir: (deviceId: string) => void; alCambiar: () => void; /** Sube con cada «Agregar» de la página: abre el cajón de asociar. */ pedidoAsociar?: number }) {
     /** El cajón de asociar: `null` cerrado, "" para uno que todavía no se presentó, o el ID con que se presentó. */
     const [asociar, setAsociar] = useState<string | null>(null);
     const alDarDeAlta = setAsociar;
+    useEffect(() => { if (pedidoAsociar > 0) setAsociar(""); }, [pedidoAsociar]);
     const filas = useMemo<Fila[]>(() => {
         if (!datos) return [];
         const t = busqueda.trim().toLowerCase();
@@ -83,19 +83,16 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar }: { datos: Datos
     const s = datos?.servicio;
     return (
         <div className="space-y-3">
-            <div className="flex items-center gap-3 rounded-[10px] border border-border px-3 py-2.5">
-                <Radio size={16} className="shrink-0 text-muted-foreground" />
-                <div className="min-w-0 flex-1 text-[12.5px] leading-snug">
-                    <span className="font-semibold">Equipos que llaman al centro.</span>{" "}
-                    <span className="text-muted-foreground">No hay que abrir puertos en el sitio: el equipo se conecta solo y por ahí llegan sus eventos. Siguen estando en su tipo y en su área.</span>
-                </div>
-                {datos && (!s?.corre ? <Chip tono="mal">El servicio no corre</Chip> : !datos.ajuste.activo ? <Chip tono="neutro">Apagado</Chip> : s.error ? <Chip tono="mal">No abrió el puerto</Chip> : <Chip tono="bien" className="tabular-nums">Escuchando en el {s.puerto}</Chip>)}
-                <Button variant="outline" size="sm" asChild><Link href="/admin/settings?seccion=drivers"><Settings2 size={14} /> Puerto e IDs</Link></Button>
-                <Button size="sm" disabled={!datos} onClick={() => setAsociar("")}><Plus size={14} /> Asociar grabador</Button>
+            {/* 7/12, Mauricio: la franja con «Puerto e IDs» y un segundo «Asociar» quedaba rara. Queda sólo
+                el estado del servicio; asociar es el «Agregar» de la página, y el puerto vive en Ajustes → Drivers. */}
+            <div className="flex items-center gap-2 px-0.5 text-[12.5px] text-muted-foreground">
+                <Radio size={14} className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate">Grabadores que llaman al centro: sin abrir puertos en el sitio.</span>
+                {datos && (!s?.corre ? <Chip tono="mal">El servicio no corre</Chip> : !datos.ajuste.activo ? <Chip tono="neutro">Apagado</Chip> : s.error ? <Chip tono="mal">No abrió el puerto</Chip> : <Chip tono="bien" className="tabular-nums">Escuchando en el {s.puerto || datos.ajuste.puerto}</Chip>)}
             </div>
             <Tabla<Fila> id="equipos-p2p" seleccionCeldas={false} cargando={!datos} filas={filas} clave={(f) => f.clave} columnas={columnas}
                 alClickFila={(f) => { if (f.deviceId) alAbrir(f.deviceId); }}
-                vacio={{ titulo: busqueda.trim() ? "Ningún grabador adoptado con esa búsqueda" : "Todavía no hay grabadores adoptados", ayuda: busqueda.trim() ? undefined : "Con «Asociar grabador» se carga uno y OmniAccess te dice qué poner en el equipo. Los que se presenten solos también aparecen acá." }}
+                vacio={{ titulo: busqueda.trim() ? "Ningún grabador adoptado con esa búsqueda" : "Todavía no hay grabadores adoptados", ayuda: busqueda.trim() ? undefined : "Con «Agregar» se carga uno y OmniAccess te dice qué poner en el equipo. Los que se presenten solos aparecen abajo, para adoptarlos." }}
                 pie={<span className="tabular-nums">{filas.length} {filas.length === 1 ? "grabador adoptado" : "grabadores adoptados"}</span>} />
 
             <section className="pt-4">
