@@ -123,6 +123,8 @@ static BOOL alRegistrar(int id, DWORD tipo, void *pOut, DWORD nOut, void *pIn, D
         NET_ECMS_SetDeviceSessionKey(&k);
         if (ALARMA_PUERTO) NET_EALARM_SetDeviceSessionKey(&k);
     }
+    /* 7 = el equipo pregunta si tiene que registrarse de nuevo. Lo que se contesta se elige por entorno, para medirlo. */
+    if (tipo == 7) return getenv("HIK_ISUP_REREG") ? atoi(getenv("HIK_ISUP_REREG")) : 1;
     return 1;
 }
 
