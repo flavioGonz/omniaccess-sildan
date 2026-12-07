@@ -17,6 +17,8 @@ import { AsociarP2P } from "./AsociarP2P";
  */
 export type DatosP2P = {
     ajuste: { activo: boolean; puerto: number }; host?: string;
+    /** Una por protocolo P2P: quién escucha, en qué puerto y cómo está. */
+    escuchas?: { marca: string; protocolo: string; puerto: number | null; estado: "escuchando" | "apagado" | "error" | "caido" }[];
     servicio: { corre: boolean; escuchando: boolean; puerto: number | null; error: string | null };
     grabadores: { id: string; nombre: string; idRegistro: string; conectado: boolean; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; suscrito: boolean; rechazo: boolean; ultimoContacto?: string | null; cortes?: number; soloP2P?: boolean; tipo?: "grabador" | "camara"; cliente?: { id: string; nombre: string; color: string } | null }[];
     clientes?: { id: string; nombre: string }[];
@@ -80,7 +82,6 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar, pedidoAsociar = 
         { clave: "accion", titulo: "", ancho: 140, auxiliar: true, celda: (d) => <Button size="sm" onClick={(e) => { e.stopPropagation(); alDarDeAlta(d.id); }}><Plus size={14} /> Adoptar</Button> },
     ], [alDarDeAlta]);
 
-    const s = datos?.servicio;
     return (
         <div className="space-y-3">
             {/* 7/12, Mauricio: la franja con «Puerto e IDs» y un segundo «Asociar» quedaba rara. Queda sólo
@@ -88,7 +89,17 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar, pedidoAsociar = 
             <div className="flex items-center gap-2 px-0.5 text-[12.5px] text-muted-foreground">
                 <Radio size={14} className="shrink-0" />
                 <span className="min-w-0 flex-1 truncate">Grabadores y cámaras que llaman al centro: sin abrir puertos en el sitio.</span>
-                {datos && (!s?.corre ? <Chip tono="mal">El servicio no corre</Chip> : !datos.ajuste.activo ? <Chip tono="neutro">Apagado</Chip> : s.error ? <Chip tono="mal">No abrió el puerto</Chip> : <Chip tono="bien" className="tabular-nums">Escuchando en el {s.puerto || datos.ajuste.puerto}</Chip>)}
+                {/* Las escuchas, una por protocolo (7/12): un punto de estado, la marca y su puerto. Sin chip. */}
+                {(datos?.escuchas || []).map((e) => (
+                    <span key={e.marca} title={`${e.marca} · ${e.protocolo}${e.estado === "escuchando" ? "" : e.estado === "apagado" ? " · apagado" : e.estado === "error" ? " · no abrió el puerto" : " · el servicio no corre"}`} className="inline-flex shrink-0 items-center gap-1.5 text-[12px]">
+                        <span className="relative flex h-1.5 w-1.5">
+                            {e.estado === "escuchando" && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--bien)] opacity-60 [animation-duration:2.2s]" />}
+                            <span className={`relative inline-flex h-1.5 w-1.5 rounded-full ${e.estado === "escuchando" ? "bg-[var(--bien)]" : e.estado === "apagado" ? "bg-muted-foreground/50" : "bg-[var(--mal)]"}`} />
+                        </span>
+                        <span className="font-semibold text-foreground">{e.marca}</span>
+                        <span className="font-mono tabular-nums text-muted-foreground">{e.puerto ?? "—"}</span>
+                    </span>
+                ))}
             </div>
             <Tabla<Fila> id="equipos-p2p" seleccionCeldas={false} cargando={!datos} filas={filas} clave={(f) => f.clave} columnas={columnas}
                 alClickFila={(f) => { if (f.deviceId) alAbrir(f.deviceId); }}
@@ -102,7 +113,7 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar, pedidoAsociar = 
                             <RadioTower size={15} className="text-muted-foreground" /> Aparecidos sin adoptar
                             {aparecidos.length > 0 && <Chip tono="aviso" className="tabular-nums">{aparecidos.length}</Chip>}
                         </h3>
-                        <p className="mt-0.5 text-[12px] text-muted-foreground">Llamaron al puerto {datos?.ajuste.puerto || 7000} con un ID que ningún equipo tiene. Adoptalo para que entren sus eventos y su video.</p>
+                        <p className="mt-0.5 text-[12px] text-muted-foreground">Llamaron al centro con un ID que ningún equipo tiene. Adoptalo para que entren sus eventos y su video.</p>
                     </div>
                 </div>
                 {datos && !aparecidos.length ? (
@@ -113,7 +124,7 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar, pedidoAsociar = 
                         </span>
                         <div className="min-w-0 text-[12.5px] leading-snug">
                             <div className="font-semibold">{busqueda.trim() ? "Ningún aparecido con esa búsqueda" : "Escuchando. No hay equipos esperando."}</div>
-                            <div className="text-muted-foreground">Cuando un grabador o una cámara tenga cargado <span className="font-medium text-foreground">{datos.host || "este servidor"}</span> y el puerto {datos.ajuste.puerto}, aparece acá solo, con su ID, para adoptarlo.</div>
+                            <div className="text-muted-foreground">Cuando un grabador o una cámara tenga cargado <span className="font-medium text-foreground">{datos.host || "este servidor"}</span> y el puerto de su marca, aparece acá solo, con su ID, para adoptarlo.</div>
                         </div>
                     </div>
                 ) : (

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import net from "net";
 import { verifyApiAuth, unauthorizedResponse, forbiddenResponse } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { leerClientes } from "@/lib/bandeja";
@@ -44,8 +45,18 @@ export async function GET(req: NextRequest) {
     for (const c of clientes) for (const g of c.grabadores) clienteDe.set(g, { id: c.id, nombre: c.nombre, color: c.color });
     const vivos = new Map<string, any>((estado?.equipos || []).map((e: any) => [e.deviceId, e]));
     const host = String(req.headers.get("x-forwarded-host") || req.headers.get("host") || "").split(":")[0];
+    /*
+     * Las escuchas P2P (7/12, Mauricio: «podemos incorporar todos los puertos P2P»): una por protocolo.
+     * La de Hikvision (ISUP) por ahora es el servicio de prueba: «está» si su puerto contesta.
+     */
+    const puertoIsup = Number(process.env.HIK_ISUP_PUERTO) || 7660;
+    const isupArriba = await new Promise<boolean>((ok) => { const c = net.connect({ host: "127.0.0.1", port: puertoIsup }); const fin = (v: boolean) => { c.destroy(); ok(v); }; c.setTimeout(400, () => fin(false)); c.once("connect", () => fin(true)); c.once("error", () => fin(false)); });
+    const escuchas = [
+        { marca: "Dahua", protocolo: "Registro automático", puerto: estado?.puerto || ajuste.puerto, estado: !estado ? "caido" : !ajuste.activo ? "apagado" : estado.error ? "error" : "escuchando" },
+        ...(isupArriba ? [{ marca: "Hikvision", protocolo: "ISUP · en prueba", puerto: puertoIsup, estado: "escuchando" }] : []),
+    ];
     return NextResponse.json({
-        ajuste, host, servicio: estado ? { corre: true, escuchando: !!estado.escuchando, puerto: estado.puerto, error: estado.error || null, subidas: estado.subidas?.total || 0 } : { corre: false, escuchando: false, puerto: null, error: null, subidas: 0 },
+        ajuste, host, escuchas, servicio: estado ? { corre: true, escuchando: !!estado.escuchando, puerto: estado.puerto, error: estado.error || null, subidas: estado.subidas?.total || 0 } : { corre: false, escuchando: false, puerto: null, error: null, subidas: 0 },
         grabadores: grabadores.map((g) => { const v = vivos.get(g.id); return { id: g.id, nombre: g.name, idRegistro: ajuste.equipos[g.id] || "", sugerido: idSugerido(g.id), conectado: !!v?.conectado, ip: v?.ip || null, desde: v?.desde || null, eventos: v?.eventos || 0, ultimoEvento: v?.ultimoEvento || null, suscrito: !!v?.suscrito, rechazo: !!v?.rechazo,
             // El último contacto: el del canal si el servicio lo tiene; si no, el que quedó en la ficha del equipo.
             ultimoContacto: v?.ultimoContacto || (ajuste.equipos[g.id] && g.lastOnlinePush ? g.lastOnlinePush.toISOString() : null), cortes: v?.cortes || 0, paraVideo: v?.paraVideo || 0,

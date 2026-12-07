@@ -46,6 +46,16 @@ BOOL NET_ECMS_SetLogToFile(DWORD nivel, const char *dir, BOOL autoDel);
 int NET_ECMS_StartListen(LISTEN_PARAM *p); BOOL NET_ECMS_StopListen(int h);
 BOOL NET_ECMS_SetDeviceSessionKey(SESSIONKEY *p); BOOL NET_ECMS_ISAPIPassThrough(int lUserID, PTXML *p);
 
+/* ── Alarmas (libHCISUPAlarm.so). Las estructuras no vienen en el paquete: son las de la cabecera HCEHomeAlarm.h del SDK. ── */
+typedef struct { DWORD dwAlarmType; void *pAlarmInfo; DWORD dwAlarmInfoLen; void *pXmlBuf; DWORD dwXmlBufLen; char sSerialNumber[12]; void *pHttpUrl; DWORD dwHttpUrlLen; BYTE byRes[12]; } ALARM_MSG;
+typedef BOOL (*ALARM_CB)(int iHandle, ALARM_MSG *pMsg, void *pUser);
+typedef struct { IPADDR struAddress; ALARM_CB fnMsgCb; void *pUserData; BYTE byProtocolType; BYTE byUseCmsPort; BYTE byUseThreadPool; BYTE byRes1; DWORD dwKeepAliveSec; DWORD dwTimeOutCount; BYTE byRes[20]; } ALARM_LISTEN;
+typedef struct { DWORD dwSize; BYTE byEnable; BYTE byRes1[3]; IPADDR struAddress; BYTE byRes2[32]; } AMS_ADDRESS;
+typedef struct { char *pAlarmData; DWORD dwAlarmDataLen; BYTE byDataType; BYTE byPicturesNumber; BYTE byRes[2]; void *pPicPackData; BYTE byRes2[32]; } ALARM_ISAPI;
+BOOL NET_EALARM_Init(void); DWORD NET_EALARM_GetLastError(void); int NET_EALARM_StartListen(ALARM_LISTEN *p); BOOL NET_EALARM_SetDeviceSessionKey(void *p);
+BOOL NET_EALARM_SetSDKInitCfg(int tipo, void *p);
+static int ALARMA_PUERTO = 0, TIPO_ALARMA = 1; /* el puerto local de alarmas; los equipos mandan por el mismo puerto del registro */
+
 static char CLAVE[33] = "";
 static char DIRECCION[128] = "127.0.0.1"; static int PUERTO = 7660; /* la dirección PÚBLICA del centro, para la redirección */
 static pthread_mutex_t M = PTHREAD_MUTEX_INITIALIZER;
@@ -57,6 +67,18 @@ static void decir(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void decir(const char *fmt, ...) {
     char t[32]; time_t a = time(NULL); struct tm g; gmtime_r(&a, &g); strftime(t, sizeof t, "%Y-%m-%dT%H:%M:%SZ", &g);
     pthread_mutex_lock(&M); printf("{\"t\":\"%s\",", t); va_list ap; va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); printf("}\n"); fflush(stdout); pthread_mutex_unlock(&M);
+}
+
+/* Una alarma: se anota qué tipo es, cuánto trae y el principio de su texto (para aprender el formato). */
+static BOOL alAlarma(int h, ALARM_MSG *m, void *u) {
+    (void)h; (void)u; if (!m) return 1;
+    char serie[16], txt[900] = "", url[300] = ""; const char *src = NULL; DWORD n = 0; int fotos = -1, tipoDato = -1;
+    if (m->dwAlarmType == 13 && m->pAlarmInfo && m->dwAlarmInfoLen >= sizeof(ALARM_ISAPI)) { ALARM_ISAPI *i = (ALARM_ISAPI *)m->pAlarmInfo; src = i->pAlarmData; n = i->dwAlarmDataLen; fotos = i->byPicturesNumber; tipoDato = i->byDataType; }
+    else if (m->pXmlBuf && m->dwXmlBufLen) { src = (const char *)m->pXmlBuf; n = m->dwXmlBufLen; }
+    if (src) { int j = 0; for (DWORD k = 0; k < n && j < 880; k++) { BYTE c = (BYTE)src[k]; if (c == '"') { txt[j++] = '\\'; txt[j++] = '"'; } else if (c == '\\') { txt[j++] = '/'; } else if (c >= 32 && c < 127) txt[j++] = (char)c; else if (c == '\n' || c == '\r' || c == '\t') txt[j++] = ' '; } txt[j] = 0; }
+    if (m->pHttpUrl && m->dwHttpUrlLen) limpio((const BYTE *)m->pHttpUrl, m->dwHttpUrlLen < 290 ? (int)m->dwHttpUrlLen : 290, url);
+    decir("\"que\":\"alarma\",\"tipo\":%u,\"serie\":\"%s\",\"info\":%u,\"xml\":%u,\"fotos\":%d,\"dato\":%d,\"url\":\"%s\",\"texto\":\"%s\"", m->dwAlarmType, limpio((const BYTE *)m->sSerialNumber, 12, serie), m->dwAlarmInfoLen, m->dwXmlBufLen, fotos, tipoDato, url, txt);
+    return 1;
 }
 
 /* Entró: a los 3 s se le pide su ficha por el túnel ISAPI. */
@@ -85,7 +107,9 @@ static BOOL alRegistrar(int id, DWORD tipo, void *pOut, DWORD nOut, void *pIn, D
     else decir("\"que\":\"%s\",\"sesion\":%d", tipo < 8 ? N[tipo] : "?", id);
 
     if (tipo == 0) {            /* entra: cada cuánto late y cuándo se lo da por caído */
-        if (pIn && nIn >= sizeof(SERVER_INFO_V50)) { SERVER_INFO_V50 *s = (SERVER_INFO_V50 *)pIn; s->dwKeepAliveSec = 15; s->dwTimeOutCount = 6; s->dwNTPInterval = 3600; }
+        if (pIn && nIn >= sizeof(SERVER_INFO_V50)) { SERVER_INFO_V50 *s = (SERVER_INFO_V50 *)pIn; s->dwKeepAliveSec = 15; s->dwTimeOutCount = 6; s->dwNTPInterval = 3600;
+            /* Las alarmas, a esta misma dirección y puerto (se comparte el puerto del registro). */
+            if (ALARMA_PUERTO) { strncpy(s->struTCPAlarmSever.szIP, DIRECCION, 127); s->struTCPAlarmSever.wPort = (WORD)PUERTO; strncpy(s->struUDPAlarmSever.szIP, DIRECCION, 127); s->struUDPAlarmSever.wPort = (WORD)PUERTO; s->dwAlarmServerType = (DWORD)TIPO_ALARMA; } }
         pthread_t h; if (!pthread_create(&h, NULL, pedirFicha, (void *)(long)id)) pthread_detach(h);
     } else if (tipo == 3) {     /* ISUP 5.0: el equipo se identifica; se le contesta con la clave que debe tener */
         if (pIn && nIn >= 32) { memset(pIn, 0, 32); memcpy(pIn, CLAVE, strlen(CLAVE)); }
@@ -97,6 +121,7 @@ static BOOL alRegistrar(int id, DWORD tipo, void *pOut, DWORD nOut, void *pIn, D
     } else if (tipo == 4 && r) { /* ISUP 5.0: la clave de sesión, para descifrar lo que siga */
         SESSIONKEY k; memset(&k, 0, sizeof k); memcpy(k.sDeviceID, r->struRegInfo.byDeviceID, 256); memcpy(k.sSessionKey, r->struRegInfo.bySessionKey, 16);
         NET_ECMS_SetDeviceSessionKey(&k);
+        if (ALARMA_PUERTO) NET_EALARM_SetDeviceSessionKey(&k);
     }
     return 1;
 }
@@ -115,6 +140,21 @@ int main(void) {
     DWORD v = NET_ECMS_GetBuildVersion();
     ACCESS_SECURITY s; memset(&s, 0, sizeof s); s.dwSize = sizeof s; s.byAccessSecurity = 0; /* 0: admite cualquier versión del protocolo */
     NET_ECMS_SetSDKLocalCfg(0, &s);
+    /* Alarmas por el puerto del registro: el módulo de alarmas escucha en un puerto local y el de registro le pasa lo que llega. */
+    if (getenv("HIK_ISUP_ALARMAS")) {
+        int pa = atoi(getenv("HIK_ISUP_ALARMAS")); if (getenv("HIK_ISUP_TIPO_ALARMA")) TIPO_ALARMA = atoi(getenv("HIK_ISUP_TIPO_ALARMA"));
+        snprintf(ruta, sizeof ruta, "%s/libcrypto.so", libs); NET_EALARM_SetSDKInitCfg(0, ruta);
+        snprintf(ruta, sizeof ruta, "%s/libssl.so", libs); NET_EALARM_SetSDKInitCfg(1, ruta);
+        if (!NET_EALARM_Init()) decir("\"que\":\"alarmas\",\"ok\":false,\"paso\":\"init\",\"error\":%u", NET_EALARM_GetLastError());
+        else {
+            AMS_ADDRESS am; memset(&am, 0, sizeof am); am.dwSize = sizeof am; am.byEnable = 1; strcpy(am.struAddress.szIP, "127.0.0.1"); am.struAddress.wPort = (WORD)pa;
+            BOOL okAms = NET_ECMS_SetSDKLocalCfg(1, &am);
+            ALARM_LISTEN al; memset(&al, 0, sizeof al); strcpy(al.struAddress.szIP, "127.0.0.1"); al.struAddress.wPort = (WORD)pa; al.fnMsgCb = alAlarma; al.byProtocolType = (BYTE)(TIPO_ALARMA == 2 ? 2 : 0); al.byUseCmsPort = 1; al.byUseThreadPool = 0;
+            int ha = NET_EALARM_StartListen(&al);
+            if (ha < 0) decir("\"que\":\"alarmas\",\"ok\":false,\"paso\":\"escucha\",\"error\":%u,\"ams\":%d", NET_EALARM_GetLastError(), okAms);
+            else { ALARMA_PUERTO = pa; decir("\"que\":\"alarmas\",\"ok\":true,\"puertoLocal\":%d,\"ams\":%d,\"tipo\":%d", pa, okAms, TIPO_ALARMA); }
+        }
+    }
     LISTEN_PARAM p; memset(&p, 0, sizeof p); strcpy(p.struAddress.szIP, "0.0.0.0"); p.struAddress.wPort = (WORD)puerto; p.fnCB = alRegistrar;
     int h = NET_ECMS_StartListen(&p);
     if (h < 0) { decir("\"que\":\"escucha\",\"ok\":false,\"puerto\":%d,\"error\":%u", puerto, NET_ECMS_GetLastError()); NET_ECMS_Fini(); return 1; }

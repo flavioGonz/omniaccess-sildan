@@ -14,7 +14,7 @@ distribuidor). **No se versionan en este repositorio.**
 # en /opt/hik-isup, como usuario sin privilegios
 curl -sSL -o n.nupkg https://api.nuget.org/v3-flatcontainer/quicknv.hikvisionisupsdk.native/1.0.3/quicknv.hikvisionisupsdk.native.1.0.3.nupkg
 unzip -qo n.nupkg 'runtimes/linux-x64/native/*' && mv runtimes/linux-x64/native libs
-gcc -O1 -o prueba prueba.c -Llibs -lHCISUPCMS -lhpr -lpthread -Wl,-rpath,'$ORIGIN/libs'
+gcc -O1 -o prueba prueba.c -Llibs -lHCISUPCMS -lHCISUPAlarm -lhpr -lpthread -Wl,-rpath,'$ORIGIN/libs'
 HIK_ISUP_PUERTO=7660 HIK_ISUP_CLAVE=<clave ISUP> HIK_ISUP_LIBS=$PWD/libs ./prueba
 ```
 
