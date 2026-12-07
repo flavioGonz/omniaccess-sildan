@@ -7,7 +7,7 @@ import { BotonWebEquipo } from "@/components/devices/WebEquipo";
 import { ChevronRight, Folder, FolderOpen, Eye, Settings2, Crosshair, Wand2, Inbox, Layers, GripVertical, Activity, PowerOff, BellRing } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { esLprDeAcceso } from "@/lib/modo-camara";
-import { IconoTipo, ICONO_TIPO, arrastrarEquipos, SIN_AREA } from "@/components/devices/ArbolAreas";
+import { IconoTipo, ICONO_TIPO, arrastrarEquipos, SIN_AREA, TODAS } from "@/components/devices/ArbolAreas";
 import { AlertasFila, type AlertaEquipo } from "@/components/devices/AlertasFila";
 import { AvisosArea } from "@/components/devices/avisos/AvisosEquipo";
 import { CeldaGrabacion } from "@/components/devices/CeldaGrabacion";
@@ -38,8 +38,13 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
     const hijas = (p: string | null) => estado.areas.filter((a) => a.padre === p).sort((a, b) => a.orden - b.orden || a.nombre.localeCompare(b.nombre));
     const q = busqueda.trim().toLowerCase();
     const pasa = (d: any) => (tipo === "todos" || d.deviceType === tipo) && (!q || d.name.toLowerCase().includes(q) || (d.ip || "").includes(q) || (d.location || "").toLowerCase().includes(q));
+    /*
+     * `areaId === TODAS`: todo el parque instalado (7/12, Mauricio: «un tipo "Todos" para mostrar
+     * todo el parque sin filtros»). Se agrupa por las áreas de arriba, más un grupo «Sin área».
+     */
+    const global = areaId === TODAS;
     const directos = (id: string) => devices.filter((d) => (id === SIN_AREA ? !estado.equipos[d.id] || !estado.areas.some((a) => a.id === estado.equipos[d.id]) : estado.equipos[d.id] === id)).filter(pasa).sort((a, b) => a.name.localeCompare(b.name));
-    const todos = (id: string): any[] => [...directos(id), ...(id === SIN_AREA ? [] : hijas(id).flatMap((h) => todos(h.id)))];
+    const todos = (id: string): any[] => id === TODAS ? [...hijas(null).flatMap((h) => todos(h.id)), ...directos(SIN_AREA)] : [...directos(id), ...(id === SIN_AREA ? [] : hijas(id).flatMap((h) => todos(h.id)))];
 
     // Camino (migas) hasta el área
     const camino: Area[] = [];
@@ -53,6 +58,7 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
             const dir = devices.filter((d) => (id === SIN_AREA ? !estado.equipos[d.id] || !estado.areas.some((a) => a.id === estado.equipos[d.id]) : estado.equipos[d.id] === id));
             return [...dir, ...(id === SIN_AREA ? [] : hijas(id).flatMap((h) => sinFiltro(h.id)))];
         })(areaId);
+        if (global) base.splice(0, base.length, ...devices);
         const m: Record<string, number> = {};
         for (const d of base) m[d.deviceType] = (m[d.deviceType] || 0) + 1;
         return { m, total: base.length, alertas: base.filter((d) => alertasDe[d.id]?.length).length, off: base.filter((d) => health[d.id]?.reachable === false).length };
@@ -156,6 +162,7 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
             {/* Encabezado del área */}
             <div className="px-4 py-3 border-b border-border/60 bg-card/50 space-y-2.5">
                 <div className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground flex-wrap">
+                    {global ? <span className="inline-flex items-center gap-1.5 font-bold text-foreground"><Layers size={12} /> Todo el parque instalado <span className="font-normal text-muted-foreground">· todas las áreas y todos los tipos</span></span> : <>
                     <button onClick={() => onElegirArea("__todas__")} className="inline-flex items-center gap-1 hover:text-foreground"><Layers size={12} /> Todas</button>
                     {sinArea ? <><ChevronRight size={12} /><span className="font-bold text-foreground inline-flex items-center gap-1"><Inbox size={12} /> Sin área</span></> :
                         camino.map((c, i) => (
@@ -166,6 +173,7 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
                                 </button>
                             </span>
                         ))}
+                    </>}
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                     {[["todos", "Todos", porTipo.total], ...Object.entries(porTipo.m).map(([t, n]) => [t, ICONO_TIPO[t]?.t || t, n])].map(([t, rot, n]: any) => (
@@ -178,7 +186,7 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
                     <div className="ml-auto flex items-center gap-2 text-[11px]">
                         {porTipo.alertas > 0 && <span className="px-2 py-1 rounded-full bg-red-500/10 text-red-500 font-bold">{porTipo.alertas} con alertas</span>}
                         {porTipo.off > 0 && <span className="px-2 py-1 rounded-full bg-red-500/10 text-red-500 font-bold">{porTipo.off} sin respuesta</span>}
-                        {!sinArea && (
+                        {!sinArea && !global && (
                             <button onClick={() => setAvisosAbierto(true)} className="h-7 px-2.5 rounded-md border border-border/60 font-semibold hover:bg-accent inline-flex items-center gap-1.5" data-tooltip-id="tt-grab" data-tooltip-content="Prender o apagar los avisos (imagen tapada, movida, sin respuesta…) y Telegram de todos los equipos de esta área"><BellRing size={12} /> Avisos</button>
                         )}
                         {lista.some((d) => d.deviceType !== "NVR") && (
@@ -194,11 +202,16 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
             {lista.length === 0 ? (
                 <div className="py-16 text-center text-[12.5px] text-muted-foreground space-y-2 border-t border-border/50">
                     <FolderOpen size={26} className="mx-auto opacity-40" />
-                    <p>{q || tipo !== "todos" ? "Ningún equipo de esta área coincide con el filtro." : "Esta área está vacía. Arrastrá equipos desde el árbol o desde la tabla de cada tipo."}</p>
+                    <p>{q || tipo !== "todos" ? (global ? "Ningún equipo coincide con el filtro." : "Ningún equipo de esta área coincide con el filtro.") : global ? "Todavía no hay equipos cargados." : "Esta área está vacía. Arrastrá equipos desde el árbol o desde la tabla de cada tipo."}</p>
                 </div>
             ) : (<>
-                {directos(areaId).map(fila)}
-                {!sinArea && hijas(areaId).map((h) => grupo(h, 0))}
+                {global ? (<>
+                    {hijas(null).map((h) => grupo(h, 0))}
+                    {grupo({ id: SIN_AREA, nombre: "Sin área", color: "var(--muted-foreground)", padre: null, orden: 9999 } as unknown as Area, 0)}
+                </>) : (<>
+                    {directos(areaId).map(fila)}
+                    {!sinArea && hijas(areaId).map((h) => grupo(h, 0))}
+                </>)}
             </>)}
         </div>
     </>);

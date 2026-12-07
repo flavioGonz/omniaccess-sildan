@@ -101,11 +101,13 @@ type Zona = "antes" | "dentro" | "despues";
  * anda mal, un punto rojo. El interruptor y las acciones aparecen al pasar el mouse, y un área
  * apagada lo dice con un ícono chico, que es lo único que distingue su estado.
  */
-export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActual, seleccion, onSeleccion, onAbrirEquipo, health = {}, alertasDe = {}, tipos = [], onTipo, colapsado = false, onColapsar, alBorrarEquipos }: {
+export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActual, seleccion, onSeleccion, onAbrirEquipo, health = {}, alertasDe = {}, tipos = [], onTipo, colapsado = false, onColapsar, alBorrarEquipos, todos }: {
     estado: EstadoAreas; setEstado: (e: EstadoAreas) => void; devices: any[]; tiposVisibles: string[]; tipoActual: string;
     seleccion: string; onSeleccion: (id: string) => void; onAbrirEquipo?: (d: any) => void; health?: Record<string, any>; alertasDe?: Record<string, any[]>;
     /** Filtros por tipo de equipo (debajo de las áreas). */
     tipos?: { tipo: string; rotulo: string; cuenta: number; alertas?: number }[]; onTipo?: (t: string) => void;
+    /** El filtro «Todos» arriba de los tipos (7/12): todo el parque instalado. `activo` si es el que se está mirando. */
+    todos?: { cuenta: number; alertas?: number; activo: boolean; alElegir: () => void };
     colapsado?: boolean; onColapsar?: (v: boolean) => void;
     /** Se borraron equipos desde el árbol: la pantalla vuelve a traer la lista. */
     alBorrarEquipos?: () => void;
@@ -380,6 +382,18 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
     const filtros = tipos.length > 0 && (
         <div className="p-2 border-t border-border/60 space-y-0.5">
             <div className="px-2.5 pt-1 pb-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Tipo de equipo</div>
+            {todos && (
+                <div role="button" tabIndex={0} onClick={todos.alElegir} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); todos.alElegir(); } }}
+                    className={cn("w-full flex items-center gap-2.5 h-8 px-2.5 rounded-lg transition-colors text-left cursor-pointer",
+                        todos.activo ? "bg-[color-mix(in_oklab,var(--accion)_14%,transparent)]" : "hover:bg-accent/70")}>
+                    <Layers size={14} className="shrink-0 text-muted-foreground" />
+                    <span className={cn("flex-1 text-[12.5px] font-semibold", !todos.activo && "text-foreground/85")}>Todos</span>
+                    <span className="flex items-center gap-1.5">
+                        {!!todos.alertas && <Punto titulo={`${todos.alertas} con alertas o sin respuesta`} />}
+                        <Cuenta n={todos.cuenta} activo={todos.activo} />
+                    </span>
+                </div>
+            )}
             {tipos.map((t) => {
                 const activo = t.tipo === tipoActual; const m = ICONO_TIPO[t.tipo];
                 return (

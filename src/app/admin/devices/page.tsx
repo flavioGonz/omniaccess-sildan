@@ -420,7 +420,9 @@ export default function DevicesPage() {
     // P2P: si el registro está prendido o hay algún equipo con ID o que se presentó.
     if (p2p && (p2p.ajuste.activo || cuentaP2P(p2p) > 0)) allowedTypes.push("P2P");
     const pedido = searchParams.get('type');
-    const typeFilter = pedido && allowedTypes.includes(pedido) ? pedido : (allowedTypes[0] || "LPR_CAMERA");
+    // «TODOS» (7/12): todo el parque instalado, sin filtro de tipo.
+    const typeFilter = pedido && (allowedTypes.includes(pedido) || pedido === "TODOS") ? pedido : (allowedTypes[0] || "LPR_CAMERA");
+    const verTodos = typeFilter === "TODOS";
     // Alta: un solo botón que pregunta qué se agrega (LPR, intrusión o NVR) e importar canales de un NVR.
     const [alta, setAlta] = useState<null | "lpr" | "intrusion" | "nvr" | "otro">(null);
     /** El barrido de red, y con qué datos arranca el alta de lo que se encontró (17/11). */
@@ -449,7 +451,7 @@ export default function DevicesPage() {
     const filteredDevices = devices.filter(d => {
         // Only show devices whose type belongs to an active module
         if (!allowedTypes.includes(vistaDe(d))) return false;
-        const matchesType = vistaDe(d) === typeFilter;
+        const matchesType = verTodos || vistaDe(d) === typeFilter;
         const matchesSearch = d.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
             d.ip.toLowerCase().includes(searchTerm.toLowerCase()) ||
             (d.location && d.location.toLowerCase().includes(searchTerm.toLowerCase()));
@@ -458,9 +460,9 @@ export default function DevicesPage() {
     });
 
     // La grilla muestra lo mismo que se está mirando en la lista: el área elegida entera, o el tipo con sus filtros.
-    const enVistaDeArea = areaSel !== TODAS && !tipoFijo;
+    const enVistaDeArea = (areaSel !== TODAS && !tipoFijo) || verTodos;
     const equiposDeGrilla = enVistaDeArea
-        ? devices.filter((d) => { const q = searchTerm.toLowerCase(); return allowedTypes.includes(vistaDe(d)) && enArea(areas, d.id, areaSel) && (!q || d.name.toLowerCase().includes(q) || (d.ip || "").toLowerCase().includes(q) || (d.location || "").toLowerCase().includes(q)); })
+        ? devices.filter((d) => { const q = searchTerm.toLowerCase(); return allowedTypes.includes(vistaDe(d)) && (areaSel === TODAS || enArea(areas, d.id, areaSel)) && (!q || d.name.toLowerCase().includes(q) || (d.ip || "").toLowerCase().includes(q) || (d.location || "").toLowerCase().includes(q)); })
         : filteredDevices;
     // Centrales y GPS tienen su propia vista (no salen de la lista de equipos): ahí no hay grilla.
     const grillaDisponible = enVistaDeArea || !["GPS", "ALARM_HUB", "P2P"].includes(typeFilter);
@@ -655,7 +657,7 @@ export default function DevicesPage() {
                     <div>
                         <h1 className="text-2xl font-bold text-foreground leading-tight">Dispositivos</h1>
                         <p className="text-[11px] text-muted-foreground">
-                            {filteredDevices.length} {TYPE_META[typeFilter]?.label || typeFilter}{areaSel !== TODAS ? ` · ${areaSel === "__sin__" ? "sin área" : areas.areas.find((a) => a.id === areaSel)?.nombre || "área"}` : ""}{searchTerm ? ` · «${searchTerm}»` : ""}
+                            {filteredDevices.length} {verTodos ? "equipos en total" : TYPE_META[typeFilter]?.label || typeFilter}{areaSel !== TODAS ? ` · ${areaSel === "__sin__" ? "sin área" : areas.areas.find((a) => a.id === areaSel)?.nombre || "área"}` : ""}{searchTerm ? ` · «${searchTerm}»` : ""}
                         </p>
                     </div>
                 </div>
@@ -720,7 +722,8 @@ export default function DevicesPage() {
             </header>
 
             <div className="flex gap-4 items-start">
-                <ArbolAreas estado={areas} setEstado={setAreas} devices={devices} tiposVisibles={allowedTypes} tipoActual={tipoFijo || areaSel === TODAS ? typeFilter : TODOS_LOS_TIPOS}
+                <ArbolAreas estado={areas} setEstado={setAreas} devices={devices} tiposVisibles={allowedTypes} tipoActual={verTodos ? TODOS_LOS_TIPOS : tipoFijo || areaSel === TODAS ? typeFilter : TODOS_LOS_TIPOS}
+                    todos={{ cuenta: devices.filter((d) => allowedTypes.includes(vistaDe(d))).length, alertas: devices.filter((d) => allowedTypes.includes(vistaDe(d)) && alertasDe[d.id]?.length).length, activo: verTodos, alElegir: () => { setTipoFijo(true); setFilter("TODOS"); } }}
                     seleccion={areaSel} onSeleccion={setAreaSel} onAbrirEquipo={abrir} health={health} alertasDe={alertasDe} alBorrarEquipos={loadData}
                     colapsado={panelCerrado} onColapsar={colapsarPanel} onTipo={(t) => { if (t === typeFilter && tipoFijo && areaSel !== TODAS) { setTipoFijo(false); return; } setTipoFijo(true); setFilter(t); }}
                     tipos={allowedTypes.map((t) => ({ tipo: t, rotulo: TYPE_META[t]?.label || t, cuenta: t === "P2P" ? cuentaP2P(p2p) : t === "GPS" ? Math.max(cuantosGps, devices.filter((d) => vistaDe(d) === t).length) : devices.filter((d) => vistaDe(d) === t).length, alertas: devices.filter((d) => vistaDe(d) === t && alertasDe[d.id]?.length).length }))} />
@@ -729,7 +732,7 @@ export default function DevicesPage() {
                 <GrillaEquipos devices={equiposDeGrilla} areas={areas} health={health} alertasDe={alertasDe} alAbrir={abrir}
                     // Con un área elegida ya se sabe de dónde son; con todas, se separan por área.
                     agrupar={areaSel === TODAS} />
-            ) : areaSel !== TODAS && !tipoFijo ? (
+            ) : (areaSel !== TODAS && !tipoFijo) || verTodos ? (
                 <VistaArea estado={areas} areaId={areaSel} busqueda={searchTerm}
                     // vistaDe y no deviceType: con todas las LPR_INTERIOR mirando un acceso, LPR_INTERIOR no está
                     // en allowedTypes y las cámaras de lectura OmniVision desaparecían de la vista del área.
