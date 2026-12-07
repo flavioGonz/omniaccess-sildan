@@ -11,6 +11,18 @@ import { spawn } from "child_process";
 export async function GET(req: NextRequest) {
     const ch = req.nextUrl.searchParams.get("ch");
     if (!ch || !/^\d+$/.test(ch)) return new Response("bad ch", { status: 400 });
+    // Un grabador Hikvision por ISUP no tiene dirección: la foto la da el servicio de ISUP, sacada del video del canal.
+    {
+        const { prisma } = await import("@/lib/prisma"); const { ISUP } = await import("@/lib/hik-isup");
+        const n = await prisma.device.findUnique({ where: { id: req.nextUrl.searchParams.get("nvr") || "" }, select: { id: true, ip: true, brand: true } }).catch(() => null);
+        if (n && String(n.brand).toUpperCase() === "HIKVISION" && String(n.ip || "").startsWith("p2p:")) {
+            try {
+                const r = await fetch(`${ISUP}/foto?deviceId=${encodeURIComponent(n.id)}&canal=${ch}`, { signal: AbortSignal.timeout(20000) });
+                if (r.ok) return new Response(Buffer.from(await r.arrayBuffer()), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store" } });
+            } catch { /* cae al error */ }
+            return new Response("err", { status: 502 });
+        }
+    }
     const conn = await resolveNvrById(req.nextUrl.searchParams.get("nvr"));
     if (!conn) return new Response("no nvr", { status: 404 });
     if (conn.brand === "DAHUA") {

@@ -59,5 +59,11 @@ export async function asegurarCanalesIsup(deviceId: string): Promise<{ canales: 
         if (cambioArea) await prisma.setting.update({ where: { key: AREAS }, data: { value: JSON.stringify(area) } }).catch(() => { });
     }
     if (cambio) { const value = JSON.stringify(mapa); await prisma.setting.upsert({ where: { key: MAPA }, update: { value }, create: { key: MAPA, value } }); }
+    // Que cada cámara tenga su vivo anotado en el servidor de video (no abre nada hasta que alguien mira).
+    try {
+        const { syncLprStream } = await import("@/lib/go2rtc-sync");
+        const cams = await prisma.device.findMany({ where: eq.deviceType === "CAMERA" ? { id: eq.id } : { ip: { startsWith: `${eq.ip}#` } } });
+        for (const d of cams) await syncLprStream(d as any).catch(() => { });
+    } catch { /* se anota al abrir Monitor CCTV */ }
     return { canales, nuevas };
 }

@@ -326,6 +326,9 @@ export async function GET() {
         if (faltan.length) {
             const sueltas = await prisma.device.findMany({ where: { id: { in: faltan }, deviceType: "CAMERA", brand: "DAHUA", ip: { startsWith: "p2p:" }, NOT: { ip: { contains: "#" } } }, select: { id: true } }).catch(() => []);
             if (sueltas.length) { const { asegurarCamaraP2P } = await import("@/lib/camara-p2p"); for (const d of sueltas) await asegurarCamaraP2P(d.id).catch(() => null); }
+            // Lo mismo para las cámaras de un equipo Hikvision por ISUP.
+            const deIsup = await prisma.device.findMany({ where: { id: { in: faltan }, deviceType: "CAMERA", brand: "HIKVISION", ip: { startsWith: "p2p:" } } }).catch(() => []);
+            if (deIsup.length) { const { syncLprStream } = await import("@/lib/go2rtc-sync"); for (const d of deIsup) await syncLprStream(d as any).catch(() => null); }
         }
     }
     marcar("go2rtc", tReg);

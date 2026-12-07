@@ -273,6 +273,14 @@ export async function syncLprStream(dev: Dev): Promise<void> {
          * canal es el 1 de sí misma. El vivo sale del servicio de registro, igual que el de un grabador.
          */
         if (String(dev.ip).startsWith("p2p:")) {
+            // Hikvision por ISUP (7/12): el vivo lo entrega hik-registro.js, ya en MPEG-TS; 0 es el flujo principal y 1 el subflujo.
+            if (String(dev.brand || "").toUpperCase() === "HIKVISION" && dev.deviceType !== "NVR") {
+                const e = (await getChannelMap().catch(() => ({} as any)))[dev.ip];
+                const { ISUP } = await import("@/lib/hik-isup");
+                const de = e?.nvrId || dev.id, ch = Number(e?.ch) || 1;
+                await writeStreams(name, nameHd, `${ISUP}/vivo/${de}/${ch}/1`, `${ISUP}/vivo/${de}/${ch}/0`);
+                return;
+            }
             if (String(dev.brand || "").toUpperCase() !== "DAHUA" || dev.deviceType === "NVR") return;
             // Va por el mapa de canales (ella misma, o el lente N de otra: lib/camara-p2p); sin entrada, canal 1 de sí misma.
             const e = (await getChannelMap().catch(() => ({} as any)))[dev.ip];
