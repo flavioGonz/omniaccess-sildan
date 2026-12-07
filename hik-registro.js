@@ -208,12 +208,13 @@ async function abrirVivo(idIsup, canal, flujo) {
     });
 }
 /** Lo mismo, pasado a MPEG-TS (lo que go2rtc sabe leer de una dirección HTTP) o a una foto. */
-function conFfmpeg(args) { return spawn("ffmpeg", ["-v", "error", "-fflags", "nobuffer", "-probesize", "400000", "-analyzeduration", "1000000", "-f", "mpeg", "-i", "pipe:0", ...args, "pipe:1"], { stdio: ["pipe", "pipe", "ignore"] }); }
+function conFfmpeg(args, antes = []) { return spawn("ffmpeg", ["-v", "error", "-fflags", "nobuffer", "-probesize", "400000", "-analyzeduration", "1000000", ...antes, "-f", "mpeg", "-i", "pipe:0", ...args, "pipe:1"], { stdio: ["pipe", "pipe", "ignore"] }); }
 async function fotoDelVideo(idIsup, canal) {
     let v = null;
     try { v = await abrirVivo(idIsup, canal, 0); } catch { v = await abrirVivo(idIsup, canal, 1); }
     return await new Promise((ok, no) => {
-        const f = conFfmpeg(["-frames:v", "1", "-f", "image2", "-vcodec", "mjpeg", "-q:v", "3"]); const partes = [];
+        // Sólo cuadros completos (7/12): el video se toma empezado, y el primer cuadro que sale antes de uno completo es una imagen gris.
+        const f = conFfmpeg(["-frames:v", "1", "-f", "image2", "-vcodec", "mjpeg", "-q:v", "3"], ["-skip_frame", "nokey"]); const partes = [];
         const fin = (e) => { clearTimeout(t); v.cortar(); try { f.kill("SIGKILL"); } catch { /* ya terminó */ } const b = Buffer.concat(partes); if (!e && b.length > 1000) ok(b); else no(e || new Error("No se pudo sacar un cuadro del video")); };
         const t = setTimeout(() => fin(new Error("El video no trajo un cuadro a tiempo")), 12000);
         f.stdout.on("data", (d) => partes.push(d)); f.on("close", () => fin(null)); f.on("error", fin);
