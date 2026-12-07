@@ -120,6 +120,7 @@ async function conocer(idIsup) {
         s.canales = canales;
     } catch { s.canales = s.canales || []; }
     const deviceId = deviceDe(idIsup);
+    if (deviceId && s.ficha?.modelo) prisma.device.updateMany({ where: { id: deviceId, OR: [{ deviceModel: null }, { deviceModel: "" }] }, data: { deviceModel: s.ficha.modelo } }).catch(() => { });
     if (deviceId && s.ficha?.mac) prisma.device.updateMany({ where: { id: deviceId, OR: [{ mac: null }, { mac: "" }] }, data: { mac: s.ficha.mac } }).catch(() => { });
 }
 

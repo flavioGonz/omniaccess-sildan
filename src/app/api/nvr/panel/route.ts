@@ -19,6 +19,34 @@ export async function GET(req: NextRequest) {
     const nvr = await prisma.device.findUnique({ where: { id } });
     if (!nvr || String(nvr.deviceType) !== "NVR") return NextResponse.json({ ok: false, error: "NVR no encontrado" }, { status: 404 });
 
+    /*
+     * Un grabador Hikvision que entra por ISUP (7/12): no tiene dirección a la que ir a preguntarle. Sus canales
+     * los da el servicio de ISUP (los leyó por el túnel) y los discos se le piden por ahí mismo.
+     */
+    if (String(nvr.brand).toUpperCase() === "HIKVISION" && String(nvr.ip || "").startsWith("p2p:")) {
+        const { estadoIsup, ISUP } = await import("@/lib/hik-isup");
+        const v = ((await estadoIsup())?.equipos || []).find((e: any) => e.deviceId === nvr.id);
+        const lista: { ch: number; nombre: string; enLinea?: boolean }[] = v?.canales || [];
+        const propias = await prisma.device.findMany({ where: { ip: { startsWith: `${nvr.ip}#` } }, select: { id: true, name: true, deviceType: true, ip: true } });
+        const porIp = new Map(propias.map((e) => [e.ip, e]));
+        let discos: any[] | null = null; const t0 = Date.now(); let latenciaMs: number | null = null;
+        if (v?.conectado) {
+            try {
+                const r = await fetch(`${ISUP}/isapi`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deviceId: nvr.id, pedido: "GET /ISAPI/ContentMgmt/Storage" }), signal: AbortSignal.timeout(8000) });
+                const x = String((await r.json())?.texto || ""); if (r.ok) latenciaMs = Date.now() - t0;
+                const et = (b: string, e: string) => (new RegExp(`<${e}[^>]*>([^<]*)</${e}>`).exec(b)?.[1] || "").trim();
+                discos = (x.match(/<hdd[\s>][\s\S]*?<\/hdd>/g) || []).map((b) => { const cap = Number(et(b, "capacity")) || 0, libre = Number(et(b, "freeSpace")) || 0; return { nombre: et(b, "hddName") || `Disco ${et(b, "id")}`, estado: et(b, "status") || "", capacidadGB: cap ? Math.round(cap / 1024) : null, usadoPct: cap ? Math.round(((cap - libre) / cap) * 100) : null, modelo: et(b, "hddType") || null }; });
+            } catch { discos = null; }
+        }
+        const max = lista.reduce((m, c) => Math.max(m, c.ch), 0);
+        return NextResponse.json({
+            ok: true, error: v?.conectado ? null : "El grabador no está conectado por ISUP en este momento",
+            capacidad: capacidadNvr(nvr.deviceModel || v?.modelo || null, max),
+            canales: lista.map((c) => { const ip = `${nvr.ip}#${c.ch}`; const e = porIp.get(ip); return { ch: c.ch, nombre: c.nombre || null, ip: null, modelo: null, online: c.enLinea ?? null, sensorDe: null, equipo: e ? { id: e.id, nombre: e.name, tipo: String(e.deviceType) } : null }; }),
+            salud: { alcanzable: !!v?.conectado, latenciaMs, uptimeSec: null, memoriaPct: null, discos },
+        });
+    }
+
     const [canalesR, salud] = await Promise.all([
         getNvrChannels({ ip: nvr.ip, username: nvr.username || undefined, password: nvr.password || undefined, authType: nvr.authType || undefined }).catch((e: any) => ({ ok: false, error: e?.message, channels: [] as any[] })),
         saludNvr(nvr as any),
