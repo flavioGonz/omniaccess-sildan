@@ -1,0 +1,115 @@
+/*
+ * Prueba mínima del registro ISUP (EHome) de Hikvision — 7/12/2026.
+ *
+ * Carga la librería de registro del SDK de ISUP (libHCISUPCMS.so), escucha en un puerto y escribe
+ * un renglón JSON por cada cosa que pasa: un equipo que se presenta, que autentica, que entra, que
+ * se va. Cuando uno entra, le pide por el túnel su ficha (GET /ISAPI/System/deviceInfo): si eso
+ * contesta, todo el driver Hikvision que ya existe puede hablarle sin llegar al equipo por red.
+ *
+ * No toca la base ni nada de OmniAccess: es para saber si esto anda antes de construir el servicio.
+ * Las librerías son las de Hikvision tal como las redistribuye el paquete público
+ * QuickNV.HikvisionISUPSDK.Native (ver LEEME.md: sin licencia clara — sólo laboratorio).
+ *
+ *   HIK_ISUP_PUERTO (7660) · HIK_ISUP_CLAVE (la «clave ISUP» que se carga en el equipo) · HIK_ISUP_LIBS (carpeta de las .so)
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <time.h>
+#include <pthread.h>
+
+typedef int BOOL; typedef unsigned int DWORD; typedef unsigned short WORD; typedef unsigned char BYTE;
+
+typedef struct { char szIP[128]; WORD wPort; BYTE byRes[2]; } IPADDR;
+typedef struct {
+    DWORD dwSize; DWORD dwNetUnitType; BYTE byDeviceID[256]; BYTE byFirmwareVersion[24]; IPADDR struDevAdd;
+    DWORD dwDevType; DWORD dwManufacture; BYTE byPassWord[32]; BYTE sDeviceSerial[12];
+    BYTE byReliableTransmission, byWebSocketTransmission, bySupportRedirect; BYTE byDevProtocolVersion[6]; BYTE bySessionKey[16]; BYTE byRes[27];
+} REG_INFO;
+typedef struct { REG_INFO struRegInfo; IPADDR struRegAddr; BYTE sDevName[32]; BYTE byRes[224]; } REG_INFO_V12;
+typedef struct { IPADDR struAdd; BYTE byServerName[32], byUserName[32], byPassWord[32], byRes[64]; } LISTA_NEGRA;
+typedef struct {
+    DWORD dwSize, dwKeepAliveSec, dwTimeOutCount; IPADDR struTCPAlarmSever, struUDPAlarmSever; DWORD dwAlarmServerType;
+    IPADDR struNTPSever; DWORD dwNTPInterval; IPADDR struPictureSever; DWORD dwPicServerType; LISTA_NEGRA struBlackListServer;
+    IPADDR struRedirectSever; BYTE byClouldAccessKey[64], byClouldSecretKey[64]; BYTE byClouldHttps; BYTE byRes[383];
+} SERVER_INFO_V50;
+typedef BOOL (*REGISTER_CB)(int lUserID, DWORD dwDataType, void *pOutBuffer, DWORD dwOutLen, void *pInBuffer, DWORD dwInLen, void *pUser);
+typedef struct { IPADDR struAddress; REGISTER_CB fnCB; void *pUserData; BYTE byRes[32]; } LISTEN_PARAM;
+typedef struct { BYTE sDeviceID[256]; BYTE sSessionKey[16]; } SESSIONKEY;
+typedef struct { DWORD dwSize; BYTE byAccessSecurity; BYTE byRes[127]; } ACCESS_SECURITY;
+typedef struct { void *pRequestUrl; DWORD dwRequestUrlLen; void *pCondBuffer; DWORD dwCondSize; void *pInBuffer; DWORD dwInSize; void *pOutBuffer; DWORD dwOutSize; DWORD dwReturnedXMLLen; BYTE byRes[32]; } PTXML;
+
+BOOL NET_ECMS_Init(void); BOOL NET_ECMS_Fini(void); DWORD NET_ECMS_GetLastError(void); DWORD NET_ECMS_GetBuildVersion(void);
+BOOL NET_ECMS_SetSDKInitCfg(int tipo, void *p); BOOL NET_ECMS_SetSDKLocalCfg(int tipo, void *p);
+BOOL NET_ECMS_SetLogToFile(DWORD nivel, const char *dir, BOOL autoDel);
+int NET_ECMS_StartListen(LISTEN_PARAM *p); BOOL NET_ECMS_StopListen(int h);
+BOOL NET_ECMS_SetDeviceSessionKey(SESSIONKEY *p); BOOL NET_ECMS_ISAPIPassThrough(int lUserID, PTXML *p);
+
+static char CLAVE[33] = "";
+static pthread_mutex_t M = PTHREAD_MUTEX_INITIALIZER;
+
+/* Un texto del equipo, limpio para ir dentro de un JSON. */
+static const char *limpio(const BYTE *s, int n, char *out) { int j = 0; for (int i = 0; i < n && s[i]; i++) { BYTE c = s[i]; if (c >= 32 && c < 127 && c != '"' && c != '\\') out[j++] = (char)c; } out[j] = 0; return out; }
+static void decir(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+#include <stdarg.h>
+static void decir(const char *fmt, ...) {
+    char t[32]; time_t a = time(NULL); struct tm g; gmtime_r(&a, &g); strftime(t, sizeof t, "%Y-%m-%dT%H:%M:%SZ", &g);
+    pthread_mutex_lock(&M); printf("{\"t\":\"%s\",", t); va_list ap; va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); printf("}\n"); fflush(stdout); pthread_mutex_unlock(&M);
+}
+
+/* Entró: a los 3 s se le pide su ficha por el túnel ISAPI. */
+static void *pedirFicha(void *arg) {
+    int id = (int)(long)arg; sleep(3);
+    char url[] = "GET /ISAPI/System/deviceInfo"; static __thread char out[16384]; memset(out, 0, sizeof out);
+    PTXML p; memset(&p, 0, sizeof p); p.pRequestUrl = url; p.dwRequestUrlLen = (DWORD)strlen(url); p.pOutBuffer = out; p.dwOutSize = sizeof out - 1;
+    if (!NET_ECMS_ISAPIPassThrough(id, &p)) { decir("\"que\":\"tunel\",\"sesion\":%d,\"ok\":false,\"error\":%u", id, NET_ECMS_GetLastError()); return NULL; }
+    char modelo[80] = "", serie[80] = "", fw[80] = ""; const char *q;
+    if ((q = strstr(out, "<model>"))) sscanf(q + 7, "%79[^<]", modelo);
+    if ((q = strstr(out, "<serialNumber>"))) sscanf(q + 14, "%79[^<]", serie);
+    if ((q = strstr(out, "<firmwareVersion>"))) sscanf(q + 17, "%79[^<]", fw);
+    char a[90], b[90], c[90];
+    decir("\"que\":\"tunel\",\"sesion\":%d,\"ok\":true,\"bytes\":%u,\"modelo\":\"%s\",\"serie\":\"%s\",\"firmware\":\"%s\"", id, p.dwReturnedXMLLen, limpio((BYTE *)modelo, 79, a), limpio((BYTE *)serie, 79, b), limpio((BYTE *)fw, 79, c));
+    return NULL;
+}
+
+static BOOL alRegistrar(int id, DWORD tipo, void *pOut, DWORD nOut, void *pIn, DWORD nIn, void *u) {
+    (void)u; (void)nOut;
+    static const char *N[] = { "entra", "sale", "cambio-de-direccion", "autentica", "clave-de-sesion", "pide-redireccion", "pide-clave-de-sesion", "se-vuelve-a-registrar" };
+    REG_INFO_V12 *r = (tipo == 0 || tipo == 2 || tipo == 3 || tipo == 4) ? (REG_INFO_V12 *)pOut : NULL;
+    char a[260], b[130], c[30], d[40], e[20];
+    if (r) decir("\"que\":\"%s\",\"sesion\":%d,\"id\":\"%s\",\"desde\":\"%s:%u\",\"firmware\":\"%s\",\"nombre\":\"%s\",\"protocolo\":\"%s\",\"tipo\":%u",
+        tipo < 8 ? N[tipo] : "?", id, limpio(r->struRegInfo.byDeviceID, 256, a), limpio((BYTE *)r->struRegAddr.szIP, 128, b), r->struRegAddr.wPort,
+        limpio(r->struRegInfo.byFirmwareVersion, 24, c), limpio(r->sDevName, 32, d), limpio(r->struRegInfo.byDevProtocolVersion, 6, e), r->struRegInfo.dwDevType);
+    else decir("\"que\":\"%s\",\"sesion\":%d", tipo < 8 ? N[tipo] : "?", id);
+
+    if (tipo == 0) {            /* entra: cada cuánto late y cuándo se lo da por caído */
+        if (pIn && nIn >= sizeof(SERVER_INFO_V50)) { SERVER_INFO_V50 *s = (SERVER_INFO_V50 *)pIn; s->dwKeepAliveSec = 15; s->dwTimeOutCount = 6; s->dwNTPInterval = 3600; }
+        pthread_t h; if (!pthread_create(&h, NULL, pedirFicha, (void *)(long)id)) pthread_detach(h);
+    } else if (tipo == 3) {     /* ISUP 5.0: el equipo se identifica; se le contesta con la clave que debe tener */
+        if (pIn && nIn >= 32) { memset(pIn, 0, 32); memcpy(pIn, CLAVE, strlen(CLAVE)); }
+    } else if (tipo == 4 && r) { /* ISUP 5.0: la clave de sesión, para descifrar lo que siga */
+        SESSIONKEY k; memset(&k, 0, sizeof k); memcpy(k.sDeviceID, r->struRegInfo.byDeviceID, 256); memcpy(k.sSessionKey, r->struRegInfo.bySessionKey, 16);
+        NET_ECMS_SetDeviceSessionKey(&k);
+    }
+    return 1;
+}
+
+int main(void) {
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    int puerto = atoi(getenv("HIK_ISUP_PUERTO") ? getenv("HIK_ISUP_PUERTO") : "7660");
+    const char *libs = getenv("HIK_ISUP_LIBS") ? getenv("HIK_ISUP_LIBS") : ".";
+    if (getenv("HIK_ISUP_CLAVE")) strncpy(CLAVE, getenv("HIK_ISUP_CLAVE"), 32);
+    char ruta[512];
+    snprintf(ruta, sizeof ruta, "%s/libcrypto.so", libs); NET_ECMS_SetSDKInitCfg(0, ruta);
+    snprintf(ruta, sizeof ruta, "%s/libssl.so", libs); NET_ECMS_SetSDKInitCfg(1, ruta);
+    if (!NET_ECMS_Init()) { decir("\"que\":\"arranque\",\"ok\":false,\"error\":%u", NET_ECMS_GetLastError()); return 1; }
+    DWORD v = NET_ECMS_GetBuildVersion();
+    ACCESS_SECURITY s; memset(&s, 0, sizeof s); s.dwSize = sizeof s; s.byAccessSecurity = 0; /* 0: admite cualquier versión del protocolo */
+    NET_ECMS_SetSDKLocalCfg(0, &s);
+    LISTEN_PARAM p; memset(&p, 0, sizeof p); strcpy(p.struAddress.szIP, "0.0.0.0"); p.struAddress.wPort = (WORD)puerto; p.fnCB = alRegistrar;
+    int h = NET_ECMS_StartListen(&p);
+    if (h < 0) { decir("\"que\":\"escucha\",\"ok\":false,\"puerto\":%d,\"error\":%u", puerto, NET_ECMS_GetLastError()); NET_ECMS_Fini(); return 1; }
+    decir("\"que\":\"escucha\",\"ok\":true,\"puerto\":%d,\"sdk\":\"%u.%u.%u.%u\",\"conClave\":%s", puerto, (v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255, CLAVE[0] ? "true" : "false");
+    for (;;) pause();
+}
