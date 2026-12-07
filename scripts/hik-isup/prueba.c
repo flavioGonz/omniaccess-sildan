@@ -18,6 +18,11 @@
 #include <unistd.h>
 #include <time.h>
 #include <pthread.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <arpa/inet.h>
+#include <signal.h>
 
 typedef int BOOL; typedef unsigned int DWORD; typedef unsigned short WORD; typedef unsigned char BYTE;
 
@@ -55,6 +60,23 @@ typedef struct { char *pAlarmData; DWORD dwAlarmDataLen; BYTE byDataType; BYTE b
 BOOL NET_EALARM_Init(void); DWORD NET_EALARM_GetLastError(void); int NET_EALARM_StartListen(ALARM_LISTEN *p); BOOL NET_EALARM_SetDeviceSessionKey(void *p);
 BOOL NET_EALARM_SetSDKInitCfg(int tipo, void *p);
 static int ALARMA_PUERTO = 0, TIPO_ALARMA = 1, APARTE = 0; /* APARTE: las alarmas por su propio puerto público (HIK_ISUP_ALARMAS_APARTE=1) */ /* el puerto local de alarmas; los equipos mandan por el mismo puerto del registro */
+
+/* ── Video (libHCISUPStream.so): el centro le pide al equipo que empuje un canal a un puerto, y por ahí llega en MPEG-PS.
+      Estructuras de la cabecera HCISUPStream.h / HCISUPCMS.h del SDK, escritas de memoria y comprobadas contra el equipo. ── */
+typedef struct { BYTE szDeviceID[256]; int iSessionID; DWORD dwChannelNo; BYTE byStreamType; BYTE byRes1[3]; char sDeviceSerial[12]; BYTE byRes[112]; } ENLACE_MSG;
+typedef BOOL (*ENLACE_CB)(int lLinkHandle, ENLACE_MSG *m, void *u);
+typedef struct { IPADDR struIPAdress; ENLACE_CB fnNewLinkCB; void *pUser; BYTE byLinkMode; BYTE byLinkEncrypt; BYTE byRes[126]; } ESCUCHA_VIVO;
+typedef struct { BYTE byDataType; BYTE byRes1[3]; void *pRecvdata; DWORD dwDataLen; BYTE byRes2[128]; } VIVO_MSG;
+typedef void (*VIVO_CB)(int iHandle, VIVO_MSG *m, void *u);
+typedef struct { VIVO_CB fnPreviewDataCB; void *pUserData; BYTE byRes[128]; } VIVO_PARAM;
+typedef struct { int iChannel; DWORD dwStreamType; DWORD dwLinkMode; IPADDR struStreamSever; BYTE byDelayPreview; BYTE byEncrypt; BYTE byRes[30]; } VIVO_PEDIDO;
+typedef struct { int lSessionID; BYTE byRes[128]; } VIVO_SALIDA;
+typedef struct { DWORD dwSize; int lSessionID; BYTE byRes[128]; } EMPUJE_PEDIDO;
+typedef struct { DWORD dwSize; BYTE byRes[128]; } EMPUJE_SALIDA;
+BOOL NET_ESTREAM_Init(void); DWORD NET_ESTREAM_GetLastError(void); BOOL NET_ESTREAM_SetSDKInitCfg(int tipo, void *p); BOOL NET_ESTREAM_SetLogToFile(DWORD nivel, const char *dir, BOOL autoDel);
+int NET_ESTREAM_StartListenPreview(ESCUCHA_VIVO *p); BOOL NET_ESTREAM_SetPreviewDataCB(int h, VIVO_PARAM *p); BOOL NET_ESTREAM_StopPreview(int h);
+BOOL NET_ECMS_StartGetRealStreamV11(int lUserID, VIVO_PEDIDO *in, VIVO_SALIDA *out); BOOL NET_ECMS_StartPushRealStream(int lUserID, EMPUJE_PEDIDO *in, EMPUJE_SALIDA *out); BOOL NET_ECMS_StopGetRealStream(int lUserID, int lSessionID);
+static int VIDEO_PUERTO = 0, INGESTA = 0; /* el puerto público del video, y el puerto local de hik-registro.js adonde se le pasa lo que llega */
 
 static char CLAVE[33] = "";
 static char DIRECCION[128] = "127.0.0.1"; static int PUERTO = 7660; /* la dirección PÚBLICA del centro, para la redirección */
@@ -97,11 +119,39 @@ static size_t deB64(const char *s, BYTE *o) {
     for (; *s; s++) { const char *p = strchr(B64, *s); if (!p || *s == 0) continue; v = v << 6 | (DWORD)(p - B64); bits += 6; if (bits >= 8) { bits -= 8; o[n++] = (BYTE)(v >> bits); } }
     return n;
 }
+/* Lo que llega de un canal se pasa tal cual (MPEG-PS) a hik-registro.js por una conexión local; el primer renglón dice de qué pedido es. */
+static void alVideo(int h, VIVO_MSG *m, void *u) {
+    int fd = (int)(long)u; if (fd < 0 || !m || m->byDataType != 2 || !m->pRecvdata || !m->dwDataLen) return; /* 1 es la cabecera propia de Hikvision: no va */
+    const BYTE *p = m->pRecvdata; size_t n = m->dwDataLen;
+    while (n) { ssize_t k = send(fd, p, n, MSG_NOSIGNAL); if (k <= 0) { NET_ESTREAM_StopPreview(h); close(fd); return; } p += k; n -= (size_t)k; }
+}
+static BOOL alEnlace(int h, ENLACE_MSG *m, void *u) {
+    (void)u; int fd = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons((unsigned short)INGESTA); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (fd < 0 || connect(fd, (struct sockaddr *)&a, sizeof a) < 0) { decir("\"que\":\"video\",\"ok\":false,\"motivo\":\"no hay a quien pasarle el video\""); if (fd >= 0) close(fd); return 0; }
+    int uno = 1; setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &uno, sizeof uno);
+    char l[64]; int n = snprintf(l, sizeof l, "V %d\n", m->iSessionID); send(fd, l, (size_t)n, MSG_NOSIGNAL);
+    VIVO_PARAM p; memset(&p, 0, sizeof p); p.fnPreviewDataCB = alVideo; p.pUserData = (void *)(long)fd;
+    BOOL ok = NET_ESTREAM_SetPreviewDataCB(h, &p);
+    decir("\"que\":\"video\",\"ok\":%s,\"enlace\":%d,\"pedido\":%d,\"canal\":%u,\"flujo\":%u", ok ? "true" : "false", h, m->iSessionID, m->dwChannelNo, m->byStreamType);
+    if (!ok) close(fd);
+    return ok;
+}
+
 #define TOPE_RESPUESTA (6 * 1024 * 1024)
 static void *atender(void *arg) {
     char *linea = (char *)arg; long id = 0; int sesion = -1; char metodo[12] = "", *url = malloc(2048), *cuerpo64 = malloc(strlen(linea) + 1); url[0] = cuerpo64[0] = 0;
     int campos = sscanf(linea, "%ld %d %11s %2040s %s", &id, &sesion, metodo, url, cuerpo64);
     if (campos < 4) { decir("\"que\":\"respuesta\",\"id\":%ld,\"ok\":false,\"error\":0,\"motivo\":\"pedido mal formado\"", id); goto fin; }
+    if (!strcmp(metodo, "VIVO")) {   /* «VIVO canal/flujo»: el equipo empuja ese canal al puerto de video; contesta el número de pedido */
+        int canal = 1, flujo = 1; sscanf(url, "%d/%d", &canal, &flujo);
+        VIVO_PEDIDO in; VIVO_SALIDA out; memset(&in, 0, sizeof in); memset(&out, 0, sizeof out);
+        in.iChannel = canal; in.dwStreamType = (DWORD)flujo; in.dwLinkMode = 0; strncpy(in.struStreamSever.szIP, DIRECCION, 127); in.struStreamSever.wPort = (WORD)VIDEO_PUERTO;
+        if (!VIDEO_PUERTO || !NET_ECMS_StartGetRealStreamV11(sesion, &in, &out)) { decir("\"que\":\"respuesta\",\"id\":%ld,\"ok\":false,\"error\":%u,\"paso\":\"pedir\"", id, NET_ECMS_GetLastError()); goto fin; }
+        EMPUJE_PEDIDO pi; EMPUJE_SALIDA po; memset(&pi, 0, sizeof pi); memset(&po, 0, sizeof po); pi.dwSize = sizeof pi; pi.lSessionID = out.lSessionID; po.dwSize = sizeof po;
+        if (!NET_ECMS_StartPushRealStream(sesion, &pi, &po)) { decir("\"que\":\"respuesta\",\"id\":%ld,\"ok\":false,\"error\":%u,\"paso\":\"empujar\"", id, NET_ECMS_GetLastError()); NET_ECMS_StopGetRealStream(sesion, out.lSessionID); goto fin; }
+        decir("\"que\":\"respuesta\",\"id\":%ld,\"ok\":true,\"n\":%d,\"b64\":\"\"", id, out.lSessionID); goto fin;
+    }
+    if (!strcmp(metodo, "PARAR")) { BOOL ok = NET_ECMS_StopGetRealStream(sesion, atoi(url)); decir("\"que\":\"respuesta\",\"id\":%ld,\"ok\":%s,\"n\":0,\"b64\":\"\"", id, ok ? "true" : "false"); goto fin; }
     {
         char pedido[2100]; snprintf(pedido, sizeof pedido, "%s %s", metodo, url);
         BYTE *out = calloc(1, TOPE_RESPUESTA), *in = NULL; size_t nIn = 0;
@@ -226,6 +276,20 @@ int main(void) {
             int ha = NET_EALARM_StartListen(&al);
             if (ha < 0) decir("\"que\":\"alarmas\",\"ok\":false,\"paso\":\"escucha\",\"error\":%u,\"ams\":%d", NET_EALARM_GetLastError(), okAms);
             else { ALARMA_PUERTO = pa; decir("\"que\":\"alarmas\",\"ok\":true,\"puertoLocal\":%d,\"ams\":%d,\"tipo\":%d", pa, okAms, TIPO_ALARMA); }
+        }
+    }
+    /* Video: el equipo empuja el canal que se le pide a este puerto (hay que publicarlo en el router, TCP). */
+    if (getenv("HIK_ISUP_VIDEO") && getenv("HIK_ISUP_INGESTA")) {
+        signal(SIGPIPE, SIG_IGN); INGESTA = atoi(getenv("HIK_ISUP_INGESTA")); int pv = atoi(getenv("HIK_ISUP_VIDEO"));
+        snprintf(ruta, sizeof ruta, "%s/libcrypto.so", libs); NET_ESTREAM_SetSDKInitCfg(0, ruta);
+        snprintf(ruta, sizeof ruta, "%s/libssl.so", libs); NET_ESTREAM_SetSDKInitCfg(1, ruta);
+        if (!NET_ESTREAM_Init()) decir("\"que\":\"escucha-video\",\"ok\":false,\"paso\":\"init\",\"error\":%u", NET_ESTREAM_GetLastError());
+        else {
+            if (getenv("HIK_ISUP_LOG")) NET_ESTREAM_SetLogToFile(3, getenv("HIK_ISUP_LOG"), 1);
+            ESCUCHA_VIVO ev; memset(&ev, 0, sizeof ev); strcpy(ev.struIPAdress.szIP, "0.0.0.0"); ev.struIPAdress.wPort = (WORD)pv; ev.fnNewLinkCB = alEnlace; ev.byLinkMode = 0;
+            int hv = NET_ESTREAM_StartListenPreview(&ev);
+            if (hv < 0) decir("\"que\":\"escucha-video\",\"ok\":false,\"paso\":\"escucha\",\"error\":%u", NET_ESTREAM_GetLastError());
+            else { VIDEO_PUERTO = pv; decir("\"que\":\"escucha-video\",\"ok\":true,\"puerto\":%d", pv); }
         }
     }
     LISTEN_PARAM p; memset(&p, 0, sizeof p); strcpy(p.struAddress.szIP, "0.0.0.0"); p.struAddress.wPort = (WORD)puerto; p.fnCB = alRegistrar;
