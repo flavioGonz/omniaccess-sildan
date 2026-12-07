@@ -77,6 +77,8 @@ static BOOL alAlarma(int h, ALARM_MSG *m, void *u) {
     else if (m->pXmlBuf && m->dwXmlBufLen) { src = (const char *)m->pXmlBuf; n = m->dwXmlBufLen; }
     if (src) { int j = 0; for (DWORD k = 0; k < n && j < 7900; k++) { BYTE c = (BYTE)src[k]; if (c == '"') { txt[j++] = '\\'; txt[j++] = '"'; } else if (c == '\\') { txt[j++] = '/'; } else if (c >= 32 && c < 127) txt[j++] = (char)c; else if (c == '\n' || c == '\r' || c == '\t') txt[j++] = ' '; } txt[j] = 0; }
     if (m->pHttpUrl && m->dwHttpUrlLen) limpio((const BYTE *)m->pHttpUrl, m->dwHttpUrlLen < 290 ? (int)m->dwHttpUrlLen : 290, url);
+    /* Si la alarma trae fotos adentro, se anota el principio del paquete en crudo: la forma exacta no viene en el paquete público y hay que medirla. */
+    if (fotos > 0 && m->dwAlarmType == 13) { ALARM_ISAPI *i = (ALARM_ISAPI *)m->pAlarmInfo; if (i->pPicPackData) { char hx[700]; const BYTE *q = (const BYTE *)i->pPicPackData; for (int k = 0; k < 340; k++) sprintf(hx + 2 * k, "%02x", q[k]); decir("\"que\":\"alarma-fotos\",\"n\":%d,\"crudo\":\"%s\"", fotos, hx); } }
     decir("\"que\":\"alarma\",\"tipo\":%u,\"serie\":\"%s\",\"info\":%u,\"xml\":%u,\"fotos\":%d,\"dato\":%d,\"url\":\"%s\",\"texto\":\"%s\"", m->dwAlarmType, limpio((const BYTE *)m->sSerialNumber, 12, serie), m->dwAlarmInfoLen, m->dwXmlBufLen, fotos, tipoDato, url, txt);
     return 1;
 }
