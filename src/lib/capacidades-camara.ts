@@ -72,6 +72,17 @@ export async function capacidadesCamara(e: Equipo): Promise<Capacidades> {
         const base = { anpr: porModelo, cruceLinea: null, zona: null };
         return { ...base, fuente: porModelo ? "modelo" : "nada", error: null, sugerido: sugerir(base) };
     }
+    /*
+     * Una cámara de un grabador que entra por ISUP («p2p:<ID>#<canal>», 7/12): las preguntas generales las contesta
+     * el GRABADOR, y decían que todas sus cámaras leen matrículas («ANPR») porque él sabe. Acá se pregunta por el
+     * canal: si ese canal tiene cruce de línea y zona. El ANPR por este camino no se usa: queda en «no».
+     */
+    if (/^p2p:[A-Za-z0-9]+#\d+$/.test(e.ip)) {
+        const [l, z] = await Promise.all([pedir(e, "/ISAPI/Smart/LineDetection/1/capabilities"), pedir(e, "/ISAPI/Smart/FieldDetection/1/capabilities")]);
+        if (!l && !z) { const base = { anpr: false, cruceLinea: null, zona: null }; return { ...base, fuente: "nada", error: "sin-red", sugerido: sugerir(base) }; }
+        const base = { anpr: false, cruceLinea: !!l && l.status === 200 && /<LineDetection/.test(l.texto), zona: !!z && z.status === 200 && /<FieldDetection/.test(z.texto) };
+        return { ...base, fuente: "camara", error: null, sugerido: sugerir(base) };
+    }
     const smart = await pedir(e, "/ISAPI/Smart/capabilities");
     if (!smart || smart.status === 401 || smart.status === 403 && /lock/i.test(smart.texto)) {
         const base = { anpr: porModelo, cruceLinea: null, zona: null };

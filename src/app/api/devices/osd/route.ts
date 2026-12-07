@@ -31,6 +31,12 @@ async function leer(d: any): Promise<{ texto: string | null; visible: boolean | 
         const m = /ChannelTitle\[0\]\.Name=([^\r\n]*)/.exec(t);
         return { texto: m ? m[1] : null, visible: null };
     }
+    // Cámara de un grabador por ISUP: el nombre del canal lo tiene el grabador en otra dirección (medido el 7/12: la de siempre da 403).
+    if (/^p2p:[A-Za-z0-9]+#\d+$/.test(String(d.ip || ""))) {
+        const x = String(await authenticatedRequest("GET", "/ISAPI/ContentMgmt/InputProxy/channels/1", d, { responseType: "text", timeout: 9000 }));
+        const ov = await authenticatedRequest("GET", `${CANAL}/overlays`, d, { responseType: "text", timeout: 9000 }).then(String).catch(() => "");
+        return { texto: (/<name>([^<]*)<\/name>/.exec(x) || [])[1] ?? null, visible: nombreVisible(ov) };
+    }
     const xml = String(await authenticatedRequest("GET", CANAL, d, { responseType: "text", accept: "application/xml", timeout: 7000 }));
     const ov = await authenticatedRequest("GET", `${CANAL}/overlays`, d, { responseType: "text", accept: "application/xml", timeout: 7000 }).then(String).catch(() => "");
     return { texto: nombreDeCanal(xml), visible: nombreVisible(ov) };
@@ -54,6 +60,7 @@ export async function PUT(req: NextRequest) {
     if (!permisosDeSesion(s).includes("dispositivos.editar")) return NextResponse.json({ ok: false, error: "Hace falta el permiso Editar dispositivos." }, { status: 403 });
     const d = await cargar(req.nextUrl.searchParams.get("deviceId") || "");
     if (!d) return NextResponse.json({ ok: false, error: "El equipo no existe." }, { status: 404 });
+    if (/^p2p:[A-Za-z0-9]+#\d+$/.test(String(d.ip || ""))) return NextResponse.json({ ok: false, error: "Es un canal de un grabador por P2P: el nombre se cambia en el grabador." }, { status: 400 });
     const b = await req.json().catch(() => ({}));
     const texto = String(b?.texto ?? "").trim();
     if (!texto) return NextResponse.json({ ok: false, error: "El OSD no puede quedar vacío." }, { status: 400 });
