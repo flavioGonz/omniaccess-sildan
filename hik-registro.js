@@ -111,6 +111,12 @@ async function conocer(idIsup) {
         const x = (await isapi(idIsup, "GET /ISAPI/ContentMgmt/InputProxy/channels")).toString("utf8");
         const canales = []; const re = /<InputProxyChannel[\s>][\s\S]*?<\/InputProxyChannel>/g; let m;
         while ((m = re.exec(x))) { const ch = Number(etiqueta(m[0], "id")); if (ch > 0) canales.push({ ch, nombre: etiqueta(m[0], "name") || `Canal ${ch}` }); }
+        // Cuáles tienen una cámara conectada ahora: los vacíos no se ofrecen.
+        try {
+            const st = (await isapi(idIsup, "GET /ISAPI/ContentMgmt/InputProxy/channels/status")).toString("utf8");
+            const re2 = /<InputProxyChannelStatus[\s>][\s\S]*?<\/InputProxyChannelStatus>/g; let n;
+            while ((n = re2.exec(st))) { const c = canales.find((k) => k.ch === Number(etiqueta(n[0], "id"))); if (c) c.enLinea = etiqueta(n[0], "online") === "true"; }
+        } catch { /* sin el estado se ofrecen todos */ }
         s.canales = canales;
     } catch { s.canales = s.canales || []; }
     const deviceId = deviceDe(idIsup);

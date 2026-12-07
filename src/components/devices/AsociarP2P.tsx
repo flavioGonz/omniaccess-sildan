@@ -37,6 +37,12 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
     const [f, setF] = useState({ nombre: "", usuario: "admin", clave: "" });
     /** Qué es el que llama (7/12): un grabador con sus canales, o una cámara suelta. */
     const [tipo, setTipo] = useState<"grabador" | "camara">("grabador");
+    /** La marca (7/12): la del que se presentó; si todavía no se presentó ninguno, la que se elija. Hikvision entra por ISUP. */
+    const presentado = presentados.find((d) => d.id === elegido) || null;
+    const [marcaNueva, setMarcaNueva] = useState<"dahua" | "hikvision">("dahua");
+    const marca: "dahua" | "hikvision" = presentado ? (presentado.marca === "Hikvision" ? "hikvision" : "dahua") : marcaNueva;
+    const esHik = marca === "hikvision";
+    useEffect(() => { if (presentado?.tipo) setTipo(presentado.tipo); }, [presentado?.id]); // eslint-disable-line react-hooks/exhaustive-deps
     /** El cliente de Intrusión: ninguno, uno que ya existe (su id) o uno nuevo (con nombre). */
     const [cliente, setCliente] = useState<string>(SIN);
     const [clienteNombre, setClienteNombre] = useState("");
@@ -51,7 +57,7 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
         setGuardando(true); setError(null);
         try {
             const deCliente = cliente === NUEVO ? { clienteNuevo: clienteNombre.trim() } : cliente !== SIN ? { clienteId: cliente } : {};
-            const cuerpo = quien === NUEVO ? { idRegistro: elegido || undefined, tipo, nombre: f.nombre, usuario: f.usuario, clave: f.clave, ...deCliente } : { idRegistro: elegido || undefined, deviceId: quien, ...deCliente };
+            const cuerpo = esHik ? { marca: "hikvision", idRegistro: elegido || undefined, tipo, nombre: f.nombre, ...deCliente } : quien === NUEVO ? { idRegistro: elegido || undefined, tipo, nombre: f.nombre, usuario: f.usuario, clave: f.clave, ...deCliente } : { idRegistro: elegido || undefined, deviceId: quien, ...deCliente };
             const r = await fetch("/api/dahua/registro/alta", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(cuerpo) });
             const j = await r.json().catch(() => null);
             if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
@@ -72,7 +78,7 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
             {copiado === valor ? <Check size={14} className="tono-bien shrink-0" /> : <Copy size={13} className="shrink-0 text-muted-foreground" />}
         </button>
     );
-    const puedeGuardar = (quien !== NUEVO || (!!f.nombre.trim() && !!f.usuario.trim() && !!f.clave)) && (cliente !== NUEVO || !!clienteNombre.trim());
+    const puedeGuardar = (esHik ? !!f.nombre.trim() : quien !== NUEVO || (!!f.nombre.trim() && !!f.usuario.trim() && !!f.clave)) && (cliente !== NUEVO || !!clienteNombre.trim());
 
     return (
         <Cajon open onOpenChange={(o) => { if (!o && !guardando) alCerrar(); }}>
@@ -97,7 +103,7 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
                         </ol>
                     </div>
 
-                    <CajonSeccion titulo={`Se presentaron en el puerto ${datos.ajuste.puerto}`} icono={Radio} ayuda="Los equipos que llamaron al centro y todavía nadie adoptó. Elegí el que estás adoptando.">
+                    <CajonSeccion titulo="Se presentaron" icono={Radio} ayuda="Los equipos que llamaron al centro y todavía nadie adoptó. Elegí el que estás adoptando.">
                         <div role="radiogroup" aria-label="Equipo a asociar" className="flex flex-col gap-1.5">
                             {presentados.map((d) => {
                                 const sel = elegido === d.id;
@@ -107,7 +113,7 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
                                         <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-[8px] bg-muted text-foreground"><HardDrive size={17} /><Circle size={8} className="absolute -right-0.5 -top-0.5 fill-current tono-bien animate-pulse" /></span>
                                         <span className="min-w-0 flex-1">
                                             <span className="block truncate font-mono text-[13px] font-semibold">{d.id}</span>
-                                            <span className="block truncate text-[11.5px] text-muted-foreground">Llama desde {d.ip} · {hace(d.visto)}</span>
+                                            <span className="block truncate text-[11.5px] text-muted-foreground">{d.marca || "Dahua"}{d.modelo ? ` · ${d.modelo}` : ""}{d.ip ? ` · llama desde ${d.ip}` : ""} · {hace(d.visto)}</span>
                                         </span>
                                         <span className={cn("grid h-5 w-5 shrink-0 place-items-center rounded-full border", sel ? "border-[var(--accion)] bg-[var(--accion)] text-[var(--accion-texto)]" : "border-border")}>{sel && <Check size={12} />}</span>
                                     </button>
@@ -116,7 +122,7 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
                             {!presentados.length && (
                                 <div role="status" className="flex items-center gap-3 rounded-[10px] border border-dashed border-border px-3 py-3">
                                     <IsotipoAnimado size={26} titulo="Escuchando el puerto" />
-                                    <p className="text-[12.5px] leading-snug text-muted-foreground"><b className="text-foreground">Escuchando. Todavía no se presentó ninguno.</b><br />Si el grabador ya tiene cargado el servidor <span className="font-mono text-foreground">{host}</span> y el puerto <span className="font-mono text-foreground">{datos.ajuste.puerto}</span>, aparece acá solo, con el ID que tenga.</p>
+                                    <p className="text-[12.5px] leading-snug text-muted-foreground"><b className="text-foreground">Escuchando. Todavía no se presentó ninguno.</b><br />Si el equipo ya tiene cargado el servidor <span className="font-mono text-foreground">{host}</span> y el puerto de su marca (Dahua <span className="font-mono text-foreground">{datos.ajuste.puerto}</span>{datos.isup ? <>, Hikvision <span className="font-mono text-foreground">{datos.isup.puerto}</span></> : null}), aparece acá solo, con el ID que tenga.</p>
                                 </div>
                             )}
                             <button type="button" role="radio" aria-checked={elegido === null} onClick={() => setElegido(null)}
@@ -132,7 +138,18 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
                     </CajonSeccion>
 
                     <CajonSeccion titulo="Qué equipo es" icono={HardDrive}>
-                        {quien === NUEVO && (
+                        {!presentado && (
+                            <div role="radiogroup" aria-label="Marca" className="grid grid-cols-2 gap-2">
+                                {([["dahua", "Dahua", "Registro automático"], ["hikvision", "Hikvision", "ISUP 5.0"]] as const).map(([v, t, d]) => (
+                                    <button key={v} type="button" role="radio" aria-checked={marcaNueva === v} onClick={() => setMarcaNueva(v)}
+                                        className={cn("flex items-center gap-2.5 rounded-[10px] border px-3 py-2.5 text-left transition-colors", marcaNueva === v ? "border-[var(--accion)] bg-[color-mix(in_oklab,var(--accion)_8%,transparent)]" : "border-border hover:bg-muted/50")}>
+                                        <RadioTower size={17} className={marcaNueva === v ? "text-[var(--accion)]" : "text-muted-foreground"} />
+                                        <span className="min-w-0"><span className="block text-[13px] font-semibold">{t}</span><span className="block text-[11.5px] text-muted-foreground">{d}</span></span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                        {(quien === NUEVO || esHik) && (
                             <div role="radiogroup" aria-label="Tipo de equipo" className="grid grid-cols-2 gap-2">
                                 {([["grabador", "Grabador (NVR)", "Con sus canales", HardDrive], ["camara", "Cámara suelta", "Llama ella sola", Cctv]] as const).map(([v, t, d, Icono]) => (
                                     <button key={v} type="button" role="radio" aria-checked={tipo === v} onClick={() => setTipo(v)}
@@ -143,7 +160,7 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
                                 ))}
                             </div>
                         )}
-                        {libres.length > 0 && (
+                        {!esHik && libres.length > 0 && (
                             <CajonCampo etiqueta="Equipo">
                                 <Select value={quien} onValueChange={setQuien}>
                                     <SelectTrigger aria-label="Equipo"><SelectValue /></SelectTrigger>
@@ -154,7 +171,10 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
                                 </Select>
                             </CajonCampo>
                         )}
-                        {quien === NUEVO ? (<>
+                        {esHik ? (<>
+                            <CajonCampo etiqueta="Nombre" ayuda="Como se va a ver en OmniAccess."><Input value={f.nombre} maxLength={80} autoFocus placeholder={tipo === "camara" ? "Cámara del portón" : "NVR de la planta"} onChange={(e) => setF({ ...f, nombre: e.target.value })} /></CajonCampo>
+                            <p className="text-[11.5px] leading-snug text-muted-foreground">No hace falta el usuario ni la clave del equipo: lo autoriza la clave ISUP del centro, que el equipo tiene cargada.{tipo === "grabador" ? " Sus canales con cámara se crean solos al adoptarlo." : ""}</p>
+                        </>) : quien === NUEVO ? (<>
                             <CajonCampo etiqueta="Nombre" ayuda="Como se va a ver en OmniAccess."><Input value={f.nombre} maxLength={80} autoFocus placeholder={tipo === "camara" ? "Cámara del portón" : "NVR del depósito"} onChange={(e) => setF({ ...f, nombre: e.target.value })} /></CajonCampo>
                             <div className="grid grid-cols-2 gap-3">
                                 <CajonCampo etiqueta="Usuario del equipo">
@@ -181,18 +201,20 @@ export function AsociarP2P({ idPresentado, datos, host, alCerrar, alCambiar }: {
                         {cliente === NUEVO && <CajonCampo etiqueta="Nombre del cliente" ayuda="La dirección, los contactos y las directivas se completan en Intrusión → Clientes."><Input value={clienteNombre} maxLength={80} onChange={(e) => setClienteNombre(e.target.value)} /></CajonCampo>}
                     </CajonSeccion>
                 </>) : (<>
-                    <CajonSeccion titulo="Cargá esto en el grabador" icono={PlugZap} ayuda="Red → Registro automático (Auto Register). Tocá un dato para copiarlo.">
+                    <CajonSeccion titulo="Cargá esto en el equipo" icono={PlugZap} ayuda={esHik ? "Red → Avanzado → Acceso a plataforma → ISUP. Tocá un dato para copiarlo." : "Red → Registro automático (Auto Register). Tocá un dato para copiarlo."}>
                         <div className="flex flex-col gap-1.5">
                             <Dato rotulo="Servidor" valor={host} />
-                            <Dato rotulo="Puerto" valor={String(datos.ajuste.puerto)} />
+                            <Dato rotulo="Puerto" valor={String(esHik ? datos.isup?.puerto || 7660 : datos.ajuste.puerto)} />
                             <Dato rotulo="ID del dispositivo" valor={hecho.idRegistro} />
+                            {esHik && <Dato rotulo="Versión" valor="ISUP 5.0" />}
+                            {esHik && datos.isup?.clave && <Dato rotulo="Clave ISUP" valor={datos.isup.clave} />}
                         </div>
                     </CajonSeccion>
                     {avisoCliente && <p role="alert" className="chip-aviso rounded-md px-2.5 py-1.5 text-[12px]">El grabador quedó asociado, pero el cliente no: {avisoCliente}</p>}
                     <div role="status" className={cn("flex items-center gap-3 rounded-[10px] px-3 py-3", estado === "conectado" ? "chip-bien" : estado === "rechazo" ? "chip-mal" : "bg-muted/40")}>
                         {estado === "conectado" ? <Check size={18} className="shrink-0" /> : estado === "rechazo" ? <PlugZap size={18} className="shrink-0" /> : <IsotipoAnimado size={26} titulo="Esperando al grabador" />}
                         <div className="text-[13px] leading-snug">
-                            {estado === "conectado" ? <><b>Conectado.</b> El grabador llamó desde {suyo?.ip} y ya se reciben sus eventos.</>
+                            {estado === "conectado" ? <><b>Conectado.</b> El equipo llamó{suyo?.ip ? ` desde ${suyo.ip}` : ""} y ya se reciben sus eventos.</>
                                 : estado === "rechazo" ? <><b>El grabador rechazó el usuario o la clave.</b> Corregilos en su ficha (Dispositivos → NVR) y vuelve a intentar solo.</>
                                     : <><b>Esperando que el grabador llame…</b><span className="block text-[12px] text-muted-foreground">{elegido ? "Reintenta solo cada pocos segundos." : "Aparece acá en cuanto tenga cargados los tres datos."}</span></>}
                         </div>

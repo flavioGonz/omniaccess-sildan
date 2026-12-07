@@ -31,8 +31,40 @@ export async function POST(req: NextRequest) {
     if (idRegistro && !/^[A-Za-z0-9_.-]{3,32}$/.test(idRegistro)) return error("Ese ID no sirve: de 3 a 32 letras, números, guion, punto o guion bajo.");
     if (!idRegistro) { do { idRegistro = `OMNI-${randomBytes(4).toString("hex").toUpperCase()}`; } while (Object.values(equipos).includes(idRegistro)); }
 
-    let deviceId = String(b?.deviceId ?? "").trim();
     const esCamara = b?.tipo === "camara";
+    /** El cliente de Intrusión, en el mismo paso: uno que ya existe, o uno nuevo con ese nombre. */
+    const asignarCliente = async (id: string): Promise<string | null> => {
+        const clienteId = String(b?.clienteId ?? "").trim(), clienteNuevo = String(b?.clienteNuevo ?? "").trim().slice(0, 80);
+        if (!clienteId && !clienteNuevo) return null;
+        try {
+            const previo = clienteId ? (await leerClientes()).find((c) => c.id === clienteId) : null;
+            const r = previo ? await guardarCliente({ ...previo, grabadores: [...new Set([...previo.grabadores, id])] }) : clienteNuevo ? await guardarCliente({ nombre: clienteNuevo, grabadores: [id] }) : { ok: false, motivo: "Ese cliente ya no existe." };
+            return (r as any).ok ? null : (r as any).motivo || "No se pudo asignar el cliente.";
+        } catch { return "No se pudo asignar el cliente."; }
+    };
+
+    /*
+     * Hikvision por ISUP (7/12). No lleva usuario ni clave del equipo: lo que lo autoriza es la clave ISUP
+     * del centro, que el equipo tiene cargada. Queda como grabador (o cámara) sin dirección propia, y sus
+     * canales se crean solos cuando está conectado.
+     */
+    if (b?.marca === "hikvision") {
+        const { leerAjusteIsup, guardarAjusteIsup, asegurarCanalesIsup } = await import("@/lib/hik-isup");
+        const isup = await leerAjusteIsup();
+        if (!String(b?.idRegistro ?? "").trim()) { do { idRegistro = `OMNI${randomBytes(4).toString("hex").toUpperCase()}`; } while (Object.values(isup.equipos).includes(idRegistro)); }
+        if (!/^[A-Za-z0-9]{3,32}$/.test(idRegistro)) return error("El ID de un equipo Hikvision lleva sólo letras y números (de 3 a 32).");
+        if (Object.values(isup.equipos).includes(idRegistro)) return error("Ese ID ya es de otro equipo.");
+        const nombre = String(b?.nombre ?? "").trim().slice(0, 80);
+        if (!nombre) return error("Falta el nombre del equipo.");
+        const d = await prisma.device.create({ data: { name: nombre, deviceType: esCamara ? "CAMERA" : "NVR", brand: "HIKVISION", ip: `p2p:${idRegistro}`, authType: "DIGEST" }, select: { id: true } });
+        isup.equipos[d.id] = idRegistro;
+        await guardarAjusteIsup(isup);
+        const avisoCliente = await asignarCliente(d.id);
+        let canales = 0; try { await new Promise((ok) => setTimeout(ok, 600)); canales = (await asegurarCanalesIsup(d.id)).canales; } catch { /* se crean al conectarse */ }
+        return NextResponse.json({ ok: true, deviceId: d.id, idRegistro, avisoCliente, canales });
+    }
+
+    let deviceId = String(b?.deviceId ?? "").trim();
     const duenio = Object.entries(equipos).find(([, id]) => id === idRegistro)?.[0];
     if (duenio && duenio !== deviceId) return error("Ese ID ya es de otro equipo.");
 
@@ -61,15 +93,6 @@ export async function POST(req: NextRequest) {
     await fetch(`${CONTROL}/releer`, { method: "POST", signal: AbortSignal.timeout(4000) }).catch(() => null);
     // Una cámara suelta: al mapa de canales apuntando a sí misma, sus lentes de más como cámaras, y el vivo registrado.
     try { const { asegurarCamaraP2P } = await import("@/lib/camara-p2p"); await asegurarCamaraP2P(deviceId); } catch { /* se completa al abrir Monitor CCTV */ }
-    // El cliente de Intrusión, en el mismo paso: uno que ya existe, o uno nuevo con ese nombre.
-    let avisoCliente: string | null = null;
-    const clienteId = String(b?.clienteId ?? "").trim(), clienteNuevo = String(b?.clienteNuevo ?? "").trim().slice(0, 80);
-    if (clienteId || clienteNuevo) {
-        try {
-            const previo = clienteId ? (await leerClientes()).find((c) => c.id === clienteId) : null;
-            const r = previo ? await guardarCliente({ ...previo, grabadores: [...new Set([...previo.grabadores, deviceId])] }) : clienteNuevo ? await guardarCliente({ nombre: clienteNuevo, grabadores: [deviceId] }) : { ok: false, motivo: "Ese cliente ya no existe." };
-            if (!(r as any).ok) avisoCliente = (r as any).motivo || "No se pudo asignar el cliente.";
-        } catch { avisoCliente = "No se pudo asignar el cliente."; }
-    }
+    const avisoCliente = await asignarCliente(deviceId);
     return NextResponse.json({ ok: true, deviceId, idRegistro, avisoCliente });
 }

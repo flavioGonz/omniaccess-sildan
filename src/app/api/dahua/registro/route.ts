@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import net from "net";
 import { verifyApiAuth, unauthorizedResponse, forbiddenResponse } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { leerClientes } from "@/lib/bandeja";
+import { leerAjusteIsup, estadoIsup } from "@/lib/hik-isup";
 
 export const dynamic = "force-dynamic";
 const SIN_CACHE = { "Cache-Control": "no-store" } as const;
@@ -61,20 +61,31 @@ export async function GET(req: NextRequest) {
      * Las escuchas P2P (7/12, Mauricio: «podemos incorporar todos los puertos P2P»): una por protocolo.
      * La de Hikvision (ISUP) por ahora es el servicio de prueba: «está» si su puerto contesta.
      */
-    const puertoIsup = Number(process.env.HIK_ISUP_PUERTO) || 7660;
-    const isupArriba = await new Promise<boolean>((ok) => { const c = net.connect({ host: "127.0.0.1", port: puertoIsup }); const fin = (v: boolean) => { c.destroy(); ok(v); }; c.setTimeout(400, () => fin(false)); c.once("connect", () => fin(true)); c.once("error", () => fin(false)); });
+    const [ajIsup, estIsup] = await Promise.all([leerAjusteIsup(), estadoIsup()]);
+    const idsIsup = Object.keys(ajIsup.equipos);
+    const deIsup = idsIsup.length ? await prisma.device.findMany({ where: { id: { in: idsIsup }, brand: "HIKVISION" }, select: { id: true, name: true, ip: true, deviceType: true, lastOnlinePush: true }, orderBy: { name: "asc" } }) : [];
+    const vivosIsup = new Map<string, any>((estIsup?.equipos || []).map((e: any) => [e.deviceId, e]));
+    // Un grabador ISUP conectado: que tenga sus canales como cámaras (una vez por conexión; no demora la respuesta).
+    for (const g of deIsup) {
+        const v = vivosIsup.get(g.id);
+        if (v?.conectado && (v.canales?.length || g.deviceType === "CAMERA")) { const k = `isup|${g.id}|${v.desde}`; if (!aseguradas.has(k)) { aseguradas.add(k); void import("@/lib/hik-isup").then((m) => m.asegurarCanalesIsup(g.id)).catch(() => aseguradas.delete(k)); } }
+    }
     const escuchas = [
         { marca: "Dahua", protocolo: "Registro automático", puerto: estado?.puerto || ajuste.puerto, estado: !estado ? "caido" : !ajuste.activo ? "apagado" : estado.error ? "error" : "escuchando" },
-        ...(isupArriba ? [{ marca: "Hikvision", protocolo: "ISUP · en prueba", puerto: puertoIsup, estado: "escuchando" }] : []),
+        { marca: "Hikvision", protocolo: `ISUP 5.0 · eventos por el ${ajIsup.puertoAlarmas}${estIsup?.error ? " · " + estIsup.error : ""}`, puerto: ajIsup.puerto, estado: !estIsup ? "caido" : !ajIsup.activo ? "apagado" : estIsup.escuchando ? "escuchando" : "error" },
     ];
+    const filasIsup = deIsup.map((g) => { const v = vivosIsup.get(g.id); return { id: g.id, nombre: g.name, idRegistro: ajIsup.equipos[g.id] || "", sugerido: "", conectado: !!v?.conectado, ip: null, desde: v?.desde || null, eventos: v?.eventos || 0, ultimoEvento: v?.ultimoEvento || null, suscrito: !!v?.suscrito, rechazo: false,
+        ultimoContacto: v?.ultimoContacto || (g.lastOnlinePush ? g.lastOnlinePush.toISOString() : null), cortes: v?.cortes || 0, paraVideo: 0, tipo: g.deviceType === "CAMERA" ? "camara" : "grabador", soloP2P: true, marca: "Hikvision", modelo: v?.modelo || null, cliente: clienteDe.get(g.id) || null }; });
     return NextResponse.json({
         ajuste, host, escuchas, servicio: estado ? { corre: true, escuchando: !!estado.escuchando, puerto: estado.puerto, error: estado.error || null, subidas: estado.subidas?.total || 0 } : { corre: false, escuchando: false, puerto: null, error: null, subidas: 0 },
         grabadores: grabadores.map((g) => { const v = vivos.get(g.id); return { id: g.id, nombre: g.name, idRegistro: ajuste.equipos[g.id] || "", sugerido: idSugerido(g.id), conectado: !!v?.conectado, ip: v?.ip || null, desde: v?.desde || null, eventos: v?.eventos || 0, ultimoEvento: v?.ultimoEvento || null, suscrito: !!v?.suscrito, rechazo: !!v?.rechazo,
             // El último contacto: el del canal si el servicio lo tiene; si no, el que quedó en la ficha del equipo.
             ultimoContacto: v?.ultimoContacto || (ajuste.equipos[g.id] && g.lastOnlinePush ? g.lastOnlinePush.toISOString() : null), cortes: v?.cortes || 0, paraVideo: v?.paraVideo || 0,
-            tipo: g.deviceType === "CAMERA" ? "camara" : "grabador", soloP2P: String(g.ip || "").startsWith("p2p:"), cliente: clienteDe.get(g.id) || null }; }),
+            tipo: g.deviceType === "CAMERA" ? "camara" : "grabador", soloP2P: String(g.ip || "").startsWith("p2p:"), marca: "Dahua", cliente: clienteDe.get(g.id) || null }; }).concat(filasIsup as any),
         clientes: clientes.map((c) => ({ id: c.id, nombre: c.nombre })),
-        desconocidos: estado?.desconocidos || [],
+        desconocidos: [...(estado?.desconocidos || []).map((d: any) => ({ ...d, marca: "Dahua" })), ...(estIsup?.desconocidos || [])],
+        // Lo que hay que cargar en un equipo Hikvision. La clave del centro sólo la ve quien puede dar de alta equipos.
+        isup: { puerto: ajIsup.puerto, puertoAlarmas: ajIsup.puertoAlarmas, clave: auth.role === "OPERATOR" ? null : ajIsup.clave || null },
         seguridad: { rechazadas: estado?.seguridad?.rechazadas || 0, bloqueadas: estado?.seguridad?.bloqueadas || [] },
     }, { headers: SIN_CACHE });
 }

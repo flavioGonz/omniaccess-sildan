@@ -20,11 +20,13 @@ export type DatosP2P = {
     /** Una por protocolo P2P: quién escucha, en qué puerto y cómo está. */
     escuchas?: { marca: string; protocolo: string; puerto: number | null; estado: "escuchando" | "apagado" | "error" | "caido" }[];
     servicio: { corre: boolean; escuchando: boolean; puerto: number | null; error: string | null };
-    grabadores: { id: string; nombre: string; idRegistro: string; conectado: boolean; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; suscrito: boolean; rechazo: boolean; ultimoContacto?: string | null; cortes?: number; soloP2P?: boolean; tipo?: "grabador" | "camara"; cliente?: { id: string; nombre: string; color: string } | null }[];
+    grabadores: { id: string; nombre: string; idRegistro: string; conectado: boolean; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; suscrito: boolean; rechazo: boolean; ultimoContacto?: string | null; cortes?: number; soloP2P?: boolean; tipo?: "grabador" | "camara"; marca?: string; modelo?: string | null; cliente?: { id: string; nombre: string; color: string } | null }[];
     clientes?: { id: string; nombre: string }[];
-    desconocidos: { id: string; ip: string; visto: string }[];
+    desconocidos: { id: string; ip: string; visto: string; marca?: string; modelo?: string | null; serie?: string | null; tipo?: "grabador" | "camara" | null; nombre?: string | null }[];
+    /** Lo que se carga en un equipo Hikvision (ISUP). La clave sólo llega a quien puede dar de alta. */
+    isup?: { puerto: number; puertoAlarmas: number; clave: string | null };
 };
-type Fila = { clave: string; nombre: string; idRegistro: string; estado: "conectado" | "sin-conectar" | "rechazo" | "sin-alta"; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; deviceId: string | null; contacto: string | null; cortes: number; cliente: { nombre: string; color: string } | null; soloP2P: boolean ; camara?: boolean };
+type Fila = { clave: string; nombre: string; idRegistro: string; estado: "conectado" | "sin-conectar" | "rechazo" | "sin-alta"; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; deviceId: string | null; contacto: string | null; cortes: number; cliente: { nombre: string; color: string } | null; soloP2P: boolean ; camara?: boolean; marca?: string; modelo?: string | null };
 
 /** Cuántos equipos tiene la vista: los que tienen ID de registro más los que se presentaron sin alta. */
 export const cuentaP2P = (d: DatosP2P | null) => (d ? d.grabadores.filter((g) => g.idRegistro).length + d.desconocidos.length : 0);
@@ -40,14 +42,14 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar, pedidoAsociar = 
         const suyas: Fila[] = datos.grabadores.filter((g) => g.idRegistro).map((g) => ({
             clave: g.id, nombre: g.nombre, idRegistro: g.idRegistro, estado: g.rechazo ? "rechazo" : g.conectado ? "conectado" : "sin-conectar",
             ip: g.ip, desde: g.desde, eventos: g.eventos, ultimoEvento: g.ultimoEvento, deviceId: g.id,
-            contacto: g.ultimoContacto || null, cortes: g.cortes || 0, cliente: g.cliente || null, soloP2P: !!g.soloP2P, camara: g.tipo === "camara",
+            contacto: g.ultimoContacto || null, cortes: g.cortes || 0, cliente: g.cliente || null, soloP2P: !!g.soloP2P, camara: g.tipo === "camara", marca: g.marca, modelo: g.modelo,
         }));
         return suyas.filter((f) => !t || `${f.nombre} ${f.idRegistro} ${f.ip || ""}`.toLowerCase().includes(t));
     }, [datos, busqueda]);
 
     const columnas = useMemo<ColumnaTabla<Fila>[]>(() => [
         { clave: "equipo", titulo: "Equipo", icono: HardDrive, valor: (f) => f.nombre, celda: (f) => (
-            <div className="min-w-0"><div className={f.deviceId ? "truncate font-semibold" : "truncate text-muted-foreground"}>{f.nombre}</div><div className="text-[11px] text-muted-foreground">{f.camara ? "Cámara suelta" : "Grabador"}{f.soloP2P ? " · sólo P2P, sin dirección propia" : ""}</div></div>
+            <div className="min-w-0"><div className={f.deviceId ? "truncate font-semibold" : "truncate text-muted-foreground"}>{f.nombre}</div><div className="text-[11px] text-muted-foreground">{f.marca ? `${f.marca} · ` : ""}{f.camara ? "Cámara suelta" : "Grabador"}{f.modelo ? ` ${f.modelo}` : ""}{f.soloP2P && !f.modelo ? " · sólo P2P, sin dirección propia" : ""}</div></div>
         ) },
         { clave: "cliente", titulo: "Cliente", ancho: 170, valor: (f) => f.cliente?.nombre || "", celda: (f) => (f.cliente ? <span className="inline-flex items-center gap-2 min-w-0"><span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: f.cliente.color }} /><span className="truncate">{f.cliente.nombre}</span></span> : f.deviceId ? <span className="tono-aviso text-[12.5px]">Sin cliente</span> : <Nada />) },
         { clave: "id", titulo: "ID de registro", ancho: 190, valor: (f) => f.idRegistro, celda: (f) => <span className="font-mono text-[12.5px]">{f.idRegistro}</span> },
@@ -64,10 +66,10 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar, pedidoAsociar = 
      * adoptar»). Antes iban mezclados con los adoptados como «Sin dar de alta». Ahora tienen su
      * propia tabla debajo, y cada fila se adopta con un botón que abre el cajón con ese equipo elegido.
      */
-    type Aparecido = { id: string; ip: string; visto: string };
+    type Aparecido = DatosP2P["desconocidos"][number];
     const aparecidos = useMemo<Aparecido[]>(() => {
         const t = busqueda.trim().toLowerCase();
-        return (datos?.desconocidos || []).filter((d) => !t || `${d.id} ${d.ip}`.toLowerCase().includes(t));
+        return (datos?.desconocidos || []).filter((d) => !t || `${d.id} ${d.ip} ${d.marca || ""} ${d.modelo || ""}`.toLowerCase().includes(t));
     }, [datos, busqueda]);
     const columnasAparecidos = useMemo<ColumnaTabla<Aparecido>[]>(() => [
         { clave: "id", titulo: "Se presentó como", icono: Radio, valor: (d) => d.id, celda: (d) => (
@@ -76,7 +78,10 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar, pedidoAsociar = 
                 <span className="font-mono text-[12.5px] font-semibold truncate">{d.id}</span>
             </span>
         ) },
-        { clave: "ip", titulo: "Llama desde", ancho: 170, valor: (d) => d.ip, celda: (d) => <span className="tabular-nums">{d.ip}</span> },
+        { clave: "que", titulo: "Qué es", ancho: 260, valor: (d) => `${d.marca || ""} ${d.modelo || ""}`, celda: (d) => (
+            <div className="min-w-0"><div className="truncate font-medium">{d.marca || "Dahua"}{d.modelo ? ` · ${d.modelo}` : ""}</div>{(d.tipo || d.nombre) && <div className="truncate text-[11px] text-muted-foreground">{d.tipo === "camara" ? "Cámara" : d.tipo === "grabador" ? "Grabador" : ""}{d.nombre ? `${d.tipo ? " · " : ""}${d.nombre}` : ""}</div>}</div>
+        ) },
+        { clave: "ip", titulo: "Llama desde", ancho: 150, valor: (d) => d.ip, celda: (d) => (d.ip ? <span className="tabular-nums">{d.ip}</span> : <Nada />) },
         { clave: "visto", titulo: "Último llamado", ancho: 170, valor: (d) => d.visto, celda: (d) => <Momento t={d.visto} /> },
         { clave: "estado", titulo: "Estado", ancho: 150, valor: () => "", celda: () => <Chip tono="aviso">Sin adoptar</Chip> },
         { clave: "accion", titulo: "", ancho: 140, auxiliar: true, celda: (d) => <Button size="sm" onClick={(e) => { e.stopPropagation(); alDarDeAlta(d.id); }}><Plus size={14} /> Adoptar</Button> },
