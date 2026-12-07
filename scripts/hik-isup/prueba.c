@@ -81,6 +81,20 @@ static BOOL alAlarma(int h, ALARM_MSG *m, void *u) {
     return 1;
 }
 
+/* Depuración: apenas entra, pide por el túnel las direcciones de HIK_ISUP_VER (separadas por |) y anota lo que contestan. */
+static void *verAlEntrar(void *arg) {
+    int id = (int)(long)arg; const char *lista = getenv("HIK_ISUP_VER"); if (!lista) return NULL;
+    char copia[600]; strncpy(copia, lista, sizeof copia - 1); copia[sizeof copia - 1] = 0; usleep(120000);
+    for (char *u = strtok(copia, "|"); u; u = strtok(NULL, "|")) {
+        char url[300]; snprintf(url, sizeof url, "GET %s", u); static __thread char out[32768]; memset(out, 0, sizeof out);
+        PTXML p; memset(&p, 0, sizeof p); p.pRequestUrl = url; p.dwRequestUrlLen = (DWORD)strlen(url); p.pOutBuffer = out; p.dwOutSize = sizeof out - 1;
+        if (!NET_ECMS_ISAPIPassThrough(id, &p)) { decir("\"que\":\"ver\",\"url\":\"%s\",\"ok\":false,\"error\":%u", u, NET_ECMS_GetLastError()); continue; }
+        char t[2600]; int j = 0; for (int k = 0; out[k] && j < 2500; k++) { BYTE c = (BYTE)out[k]; if (c == '"') { t[j++] = '\''; } else if (c == '\\') t[j++] = '/'; else if (c >= 32 && c < 127) t[j++] = (char)c; } t[j] = 0;
+        decir("\"que\":\"ver\",\"url\":\"%s\",\"ok\":true,\"texto\":\"%s\"", u, t);
+    }
+    return NULL;
+}
+
 /* Entró: a los 3 s se le pide su ficha por el túnel ISAPI. */
 static void *pedirFicha(void *arg) {
     int id = (int)(long)arg; sleep(3);
@@ -117,6 +131,7 @@ static BOOL alRegistrar(int id, DWORD tipo, void *pOut, DWORD nOut, void *pIn, D
     }
     if (tipo == 0) {
         pthread_t h; if (!pthread_create(&h, NULL, pedirFicha, (void *)(long)id)) pthread_detach(h);
+        if (getenv("HIK_ISUP_VER")) { pthread_t v; if (!pthread_create(&v, NULL, verAlEntrar, (void *)(long)id)) pthread_detach(v); }
     } else if (tipo == 3) {     /* ISUP 5.0: el equipo se identifica; se le contesta con la clave que debe tener */
         if (pIn && nIn >= 32) { memset(pIn, 0, 32); memcpy(pIn, CLAVE, strlen(CLAVE)); }
     } else if (tipo == 5) {     /* ISUP 5.0: pregunta a qué servidor seguir conectado (redirección). Se le dice: a este mismo. */
