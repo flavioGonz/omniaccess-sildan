@@ -198,6 +198,13 @@ function alConectar(s) {
         if (previo && !previo.s.destroyed) {
             paso = "quieto"; subDe = previo; s.setKeepAlive(true, 30_000);
             (previo.ociosas = previo.ociosas || []).push(sub); atarSub(previo, sub);
+            /*
+             * Latido propio de cada conexión de video (7/12): una cámara suelta cierra las tres a los 61 s justos de
+             * abrirlas, estén en uso o no, si por ellas no le llega nada. El grabador no lo exige, pero no le molesta.
+             * Es el paquete de 32 bytes que empieza en 0xA1 del protocolo binario de Dahua.
+             */
+            const pulso = setInterval(() => { if (s.destroyed) return clearInterval(pulso); const h = Buffer.alloc(32); h[0] = 0xa1; try { s.write(h); } catch { /* se cerró */ } }, 20_000);
+            pulso.unref(); s.once("close", () => clearInterval(pulso));
             s.once("close", () => {
                 previo.ociosas = (previo.ociosas || []).filter((x) => x !== sub);
                 // En un equipo de pocas conexiones (una cámara suelta trae 3) cada una que se va importa: queda anotado cuándo y cómo.
