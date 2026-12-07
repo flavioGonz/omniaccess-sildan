@@ -176,6 +176,37 @@ async function porAltavoz(a) {
         return { ok: r.status < 500, detalle: `contesta (HTTP ${r.status})` };
     } catch (e) { return { ok: false, detalle: `no contesta en ${a.ip}` }; }
 }
+/*
+ * WhatsApp (7/12, SST: tras un corte de luz el contenedor de OpenWA volvió con la sesión
+ * desconectada —tenía apagado el arranque automático— y no salió ningún aviso durante 2 días y
+ * medio). Se mira la sesión en OpenWA; si no está lista, se la arranca (no pide QR mientras siga
+ * vinculada). Si pide QR, avisar es lo único posible: hay que escanear desde el panel.
+ */
+async function openwa() {
+    const filas = await prisma.setting.findMany({ where: { key: { in: ["OPENWA_URL", "OPENWA_API_KEY", "OPENWA_SESSION"] } } }).catch(() => []);
+    const v = (k) => (filas.find((f) => f.key === k) || {}).value || "";
+    return { url: v("OPENWA_URL").replace(/\/+$/, ""), key: v("OPENWA_API_KEY"), nombre: v("OPENWA_SESSION") || "omniaccess" };
+}
+async function sesionWa() {
+    const c = await openwa(); if (!c.url) return null;
+    const r = await fetch(`${c.url}/api/sessions`, { headers: { "X-Api-Key": c.key }, signal: AbortSignal.timeout(8000) });
+    const j = await r.json(); const l = Array.isArray(j) ? j : (j && j.data) || [];
+    return { c, s: l.find((x) => x.name === c.nombre) || l[0] || null };
+}
+async function porWhatsapp() {
+    try {
+        const x = await sesionWa(); if (!x) return { ok: true, detalle: "sin OpenWA configurado" };
+        if (!x.s) return { ok: false, detalle: "OpenWA no tiene ninguna sesión" };
+        const st = String(x.s.status || "").toLowerCase();
+        return { ok: st === "ready" || st === "connected" || st === "working", detalle: st === "ready" ? `conectado (${x.s.phone || "sin número"})` : `sesión ${st || "desconocida"}${/qr|scan/.test(st) ? ": hay que escanear el QR en Ajustes → WhatsApp" : ""}` };
+    } catch (e) { return { ok: false, detalle: `OpenWA no contesta: ${e.message}` }; }
+}
+async function arrancarWhatsapp() {
+    const x = await sesionWa(); if (!x || !x.s) throw new Error("no hay sesión que arrancar");
+    if (/qr|scan/.test(String(x.s.status || "").toLowerCase())) throw new Error("pide QR: no se puede arrancar sola");
+    const r = await fetch(`${x.c.url}/api/sessions/${encodeURIComponent(x.s.id)}/start`, { method: "POST", headers: { "X-Api-Key": x.c.key }, signal: AbortSignal.timeout(30_000) });
+    return `sesión de WhatsApp arrancada (HTTP ${r.status})`;
+}
 async function hayGps() {
     try { const { stdout } = await correr("pm2 jlist", { timeout: 15_000, maxBuffer: 16 * 1024 * 1024 }); return JSON.parse(stdout).some((a) => a.name === "gps-receiver"); }
     catch { return false; }
@@ -519,6 +550,7 @@ async function vuelta() {
        no suena. Se le pregunta a su página, sin credencial y sin hacer ruido; no hay nada que
        «levantar» desde acá, sólo avisar. */
     for (const a of await altavoces()) await atender(`altavoz:${a.id}`, `el altavoz «${a.name}»`, () => porAltavoz(a), null);
+    if ((await openwa()).url) await atender("whatsapp", "WhatsApp (OpenWA)", porWhatsapp, arrancarWhatsapp);
     if (await hayDahua()) await atender("dahua:escucha", "la escucha de eventos del grabador Dahua", porDahua, null);
 
     const pausa = await visionEnPausa();
