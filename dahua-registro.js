@@ -311,6 +311,9 @@ function alConectar(s) {
     s.on("close", () => {
         clearTimeout(presentacion);
         for (const f of espera.values()) f({ result: false, error: { message: "se cortó el canal" } });
+        // Sus conexiones de video se cierran con él (7/12): una cámara suelta ofrece sólo 3, y si quedaban abiertas de
+        // este lado, al volver a entrar no abría ninguna («Sin foto del canal», y un corte cada tres minutos sin arreglo).
+        if (canal) for (const x of canal.ociosas || []) { try { x.s.destroy(); } catch { } }
         if (canal && canales.get(canal.deviceId) === canal) { canales.delete(canal.deviceId); if (canal.desde) { anotarContacto(canal.deviceId, 1); dice(`${canal.nombre}: se cortó el canal`); } }
     });
     s.on("error", () => { });
@@ -818,7 +821,9 @@ http.createServer((q, r) => {
                  * mano). El equipo sólo abre conexiones al entrar, así que se lo hace entrar de nuevo:
                  * 12 s de corte y vuelve con las 65. No más de una vez cada tres minutos.
                  */
-                if (/no se pudo reusar|no le quedan conexiones/.test(e.message) && Date.now() - (cortePorVideo.get(c.deviceId) || 0) > 180_000) {
+                // Sólo si no tiene NINGUNA: con todas ocupadas (una cámara de dos lentes vista en dos pantallas) cortarla tira lo que sí anda.
+                const ninguna = !(c.ociosas || []).some((x) => !x.s.destroyed && x.conexion);
+                if ((/no se pudo reusar/.test(e.message) || (/no le quedan conexiones/.test(e.message) && ninguna)) && Date.now() - (cortePorVideo.get(c.deviceId) || 0) > 180_000) {
                     cortePorVideo.set(c.deviceId, Date.now());
                     dice(`${c.nombre || c.deviceId}: sin conexiones útiles para el video (${e.message}), se corta para que entre de nuevo`);
                     try { c.s.destroy(); } catch { }
