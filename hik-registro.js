@@ -79,9 +79,11 @@ async function lanzar() {
     arranque = Date.now(); error = null; escuchando = false; conAlarmas = false; conVideo = false;
     const este = hijo; let resto = "";
     este.stdout.on("data", (d) => { resto += d.toString("latin1"); let i; while ((i = resto.indexOf("\n")) >= 0) { const l = resto.slice(0, i); resto = resto.slice(i + 1); if (l.startsWith("{")) { let j = null; try { j = JSON.parse(l); } catch { j = null; } if (j) alRenglon(j).catch((e) => log("renglón:", e.message)); } } });
-    este.stderr.on("data", (d) => { const t = d.toString().trim(); if (t) log("sdk:", t.slice(0, 300)); });
+    este.stderr.on("data", (d) => { const t = d.toString().trim(); if (t && !/\]\[(DBG|INF|ERR)\]|HCCoreBase|version:/.test(t)) log("sdk:", t.slice(0, 300)); });
     este.on("error", (e) => { error = "No arrancó: " + e.message; });
-    este.on("exit", (c) => {
+    este.stdin.on("error", () => { }); // si el programa se fue, escribirle no tiene que tirar este servicio
+    este.on("exit", (c, senial) => {
+        log(`el programa de ISUP terminó (código ${c}, señal ${senial || "ninguna"})`);
         if (hijo === este) hijo = null;
         escuchando = false; for (const s of sesiones.values()) { if (s.sesion != null) s.cortes++; s.sesion = null; }
         for (const p of pendientes.values()) p.no(new Error("el servicio de ISUP se reinició")); pendientes.clear();
@@ -195,7 +197,7 @@ async function abrirVivo(idIsup, canal, flujo) {
     const pedido = Number((await isapi(idIsup, `VIVO ${canal}/${flujo ? 1 : 0}`, null, 10000)).toString());
     return await new Promise((ok, no) => {
         let cortado = false;
-        const cortar = () => { if (cortado) return; cortado = true; esperandoVideo.delete(pedido); if (hijo && sesiones.get(idIsup)?.sesion === sesion) { const id = nPedido++; pendientes.set(id, { ok() { }, no() { } }); setTimeout(() => pendientes.delete(id), 8000).unref(); hijo.stdin.write(`${id} ${sesion} PARAR ${pedido}\n`); } };
+        const cortar = () => { if (cortado) return; cortado = true; esperandoVideo.delete(pedido); if (hijo && sesiones.get(idIsup)?.sesion === sesion) { const id = nPedido++; pendientes.set(id, { ok() { }, no() { } }); setTimeout(() => pendientes.delete(id), 8000).unref(); try { hijo.stdin.write(`${id} ${sesion} PARAR ${pedido}\n`); } catch { /* ya no está */ } } };
         const t = setTimeout(() => { cortar(); no(new Error("El equipo no mandó el video (¿el puerto de video está publicado?)")); }, 12000);
         esperandoVideo.set(pedido, (c, resto) => { clearTimeout(t); c.on("close", cortar); if (resto.length) c.unshift(resto); ok({ datos: c, cortar: () => { cortar(); c.destroy(); } }); });
     });
@@ -270,4 +272,5 @@ servidor.listen(CONTROL, "127.0.0.1", () => log(`control en 127.0.0.1:${CONTROL}
 lanzar().catch((e) => { error = e.message; });
 // El nombre del centro puede cambiar de dirección (IP dinámica): si cambió, la escucha se reinicia con la nueva.
 setInterval(async () => { try { await leerAjuste(); const ip = await resolver(); if (hijo && ip && JSON.stringify([ajuste.activo, ajuste.puerto, ajuste.puertoAlarmas, ajuste.puertoVideo, ip, ajuste.clave]) !== firma) { log(`cambió la dirección o el ajuste (${ip}): se reinicia la escucha`); parar(); } } catch { /* se reintenta */ } }, 5 * 60_000).unref();
+process.on("uncaughtException", (e) => log("error sin atender:", e?.message || e));
 for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => { parar(); setTimeout(() => process.exit(0), 300); });

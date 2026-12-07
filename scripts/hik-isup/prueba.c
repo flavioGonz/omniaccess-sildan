@@ -120,20 +120,30 @@ static size_t deB64(const char *s, BYTE *o) {
     return n;
 }
 /* Lo que llega de un canal se pasa tal cual (MPEG-PS) a hik-registro.js por una conexión local; el primer renglón dice de qué pedido es. */
+typedef struct { int fd; int enlace; } PASE;
+static void *soltarEnlace(void *arg) { NET_ESTREAM_StopPreview((int)(long)arg); return NULL; }
 static void alVideo(int h, VIVO_MSG *m, void *u) {
-    int fd = (int)(long)u; if (fd < 0 || !m || m->byDataType != 2 || !m->pRecvdata || !m->dwDataLen) return; /* 1 es la cabecera propia de Hikvision: no va */
+    PASE *q = (PASE *)u; if (!q || q->fd < 0 || !m || m->byDataType != 2 || !m->pRecvdata || !m->dwDataLen) return; /* 1 es la cabecera propia de Hikvision: no va */
     const BYTE *p = m->pRecvdata; size_t n = m->dwDataLen;
-    while (n) { ssize_t k = send(fd, p, n, MSG_NOSIGNAL); if (k <= 0) { NET_ESTREAM_StopPreview(h); close(fd); return; } p += k; n -= (size_t)k; }
+    while (n) {
+        ssize_t k = send(q->fd, p, n, MSG_NOSIGNAL);
+        if (k <= 0) {   /* ya nadie mira: se suelta el enlace, pero NO desde adentro de su propio aviso (el SDK se cae) */
+            close(q->fd); q->fd = -1; pthread_t t; if (!pthread_create(&t, NULL, soltarEnlace, (void *)(long)h)) pthread_detach(t);
+            return;
+        }
+        p += k; n -= (size_t)k;
+    }
 }
 static BOOL alEnlace(int h, ENLACE_MSG *m, void *u) {
     (void)u; int fd = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons((unsigned short)INGESTA); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (fd < 0 || connect(fd, (struct sockaddr *)&a, sizeof a) < 0) { decir("\"que\":\"video\",\"ok\":false,\"motivo\":\"no hay a quien pasarle el video\""); if (fd >= 0) close(fd); return 0; }
     int uno = 1; setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &uno, sizeof uno);
+    struct timeval tv = { 4, 0 }; setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv); /* si quien mira se traba, no se traba el SDK */
     char l[64]; int n = snprintf(l, sizeof l, "V %d\n", m->iSessionID); send(fd, l, (size_t)n, MSG_NOSIGNAL);
-    VIVO_PARAM p; memset(&p, 0, sizeof p); p.fnPreviewDataCB = alVideo; p.pUserData = (void *)(long)fd;
+    PASE *q = malloc(sizeof *q); q->fd = fd; q->enlace = h; /* queda para siempre: son 8 bytes por vivo abierto, y liberarlo con el aviso en curso es peor */
+    VIVO_PARAM p; memset(&p, 0, sizeof p); p.fnPreviewDataCB = alVideo; p.pUserData = q;
     BOOL ok = NET_ESTREAM_SetPreviewDataCB(h, &p);
-    decir("\"que\":\"video\",\"ok\":%s,\"enlace\":%d,\"pedido\":%d,\"canal\":%u,\"flujo\":%u", ok ? "true" : "false", h, m->iSessionID, m->dwChannelNo, m->byStreamType);
-    if (!ok) close(fd);
+    if (!ok) { decir("\"que\":\"video\",\"ok\":false,\"enlace\":%d,\"pedido\":%d,\"error\":%u", h, m->iSessionID, NET_ESTREAM_GetLastError()); close(fd); q->fd = -1; }
     return ok;
 }
 
