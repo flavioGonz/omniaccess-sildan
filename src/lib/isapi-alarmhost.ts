@@ -34,7 +34,20 @@ function parseHosts(xml: string): AlarmHost[] {
     return out;
 }
 
+/**
+ * Un equipo Hikvision por ISUP (dirección «p2p:…») ya le manda sus eventos al centro por su propio canal: no usa
+ * este «servidor de alarmas» HTTP y no hay nada que escribirle. Vale como configurado mientras esté conectado.
+ */
+async function porIsup(d: CamDev): Promise<boolean | null> {
+    if (!String(d.ip || "").startsWith("p2p:")) return null;
+    const { estadoIsup } = await import("@/lib/hik-isup");
+    const id = String(d.ip).slice(4).split("#")[0]; const e = await estadoIsup();
+    return !!(e?.alarmas && (e.equipos || []).some((x: any) => x.idRegistro === id && x.conectado));
+}
+
 export async function readAlarmHosts(d: CamDev): Promise<{ ok: boolean; hosts: AlarmHost[]; hasOmni: boolean; error?: string }> {
+    const isup = await porIsup(d);
+    if (isup != null) return isup ? { ok: true, hosts: [], hasOmni: true } : { ok: false, hosts: [], hasOmni: false, error: "El equipo no está conectado por ISUP en este momento." };
     try {
         const xml: string = await authenticatedRequest("GET", LIST, dev(d), { responseType: "text", accept: "application/xml", timeout: 8000 });
         const hosts = parseHosts(String(xml || ""));
@@ -56,6 +69,8 @@ function hostBody(id: string, ip: string, port: string, path: string): string {
 
 /** Asegura que OmniAccess sea servidor de alarma del equipo (lo agrega si falta). */
 export async function ensureAlarmHost(d: CamDev): Promise<{ ok: boolean; already?: boolean; slot?: string; error?: string }> {
+    const isup = await porIsup(d);
+    if (isup != null) return isup ? { ok: true, already: true } : { ok: false, error: "El equipo no está conectado por ISUP en este momento." };
     const t = await getEventTarget();
     if (!t) return { ok: false, sinDestino: true, error: "Falta decir a qué IP le mandan los eventos las cámaras (destino de eventos)." } as any;
     const cur = await readAlarmHosts(d);
@@ -90,6 +105,8 @@ function errorIsapi(e: any, porDefecto: string): string {
 
 /** Dispara el test de notificación del equipo hacia el host OmniAccess (ISAPI .../test). */
 export async function testAlarmHost(d: CamDev): Promise<{ ok: boolean; reporting?: boolean; error?: string }> {
+    const isup = await porIsup(d);
+    if (isup != null) return isup ? { ok: true, reporting: true } : { ok: false, error: "El equipo no está conectado por ISUP en este momento." };
     const t = await getEventTarget();
     if (!t) return { ok: false, error: "Falta EVENT_HOST_IP" };
     const cur = await readAlarmHosts(d);
