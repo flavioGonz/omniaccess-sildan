@@ -212,6 +212,17 @@
             "out_file": "./logs/dahua-registro-out.log",
             "log_date_format": "YYYY-MM-DD HH:mm:ss Z",
             "merge_logs": true
+        },
+        {
+            "name": "hik-registro",
+            "script": "hik-registro.js",
+            "cwd": "./",
+            "autorestart": true,
+            "max_memory_restart": "400M",
+            "error_file": "./logs/hik-registro-error.log",
+            "out_file": "./logs/hik-registro-out.log",
+            "log_date_format": "YYYY-MM-DD HH:mm:ss Z",
+            "merge_logs": true
         }
     ]
 }

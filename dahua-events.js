@@ -19,7 +19,7 @@ const { PrismaClient } = require("@prisma/client");
 // Claves de los equipos cifradas en la base: se leen descifradas (lib-cifrado-datos, punto 5).
 const prisma = require("./lib-cifrado-datos").enPrisma(new PrismaClient());
 const { disuadirSolo } = require("./lib-disuasion-auto");
-const { captureForDevice, captureViaNvr, captureViaGo2rtc, captureViaRegistro, guardarFotoDe, guardarFichaEvento, capturarEntorno } = require("./lib-intrusion-capture");
+const { captureForDevice, captureViaNvr, captureViaGo2rtc, captureViaRegistro, captureViaIsup, guardarFotoDe, guardarFichaEvento, capturarEntorno } = require("./lib-intrusion-capture");
 const retencion = require("./lib-retencion-intrusion");
 
 const md5 = (s) => crypto.createHash("md5").update(s).digest("hex");
@@ -176,7 +176,7 @@ async function channelMap() {
     return CH_MAP_CACHE;
 }
 
-async function onEvent(nvr, code, gtype, idx, data) {
+async function onEvent(nvr, code, gtype, idx, data, origen = "dahua") {
     const ch = idx + 1; // Dahua index 0-based -> canal
     const key = `${nvr.id}:${ch}:${gtype}`;
     const now = Date.now();
@@ -197,7 +197,7 @@ async function onEvent(nvr, code, gtype, idx, data) {
     const deviceId = camId || nvr.id;
     if (await deps.estaApagado(deviceId).catch(() => false)) return;
     const clase = claseDe(data);
-    const detalles = { origen: "dahua", nvr: nvr.name, nvrId: nvr.id, canal: ch, regla: (data && data.Name) || null, accion: (data && data.Action) || null, sentido: (data && data.Direction) || null };
+    const detalles = { origen, nvr: nvr.name, nvrId: nvr.id, canal: ch, regla: (data && data.Name) || null, accion: (data && data.Action) || null, sentido: (data && data.Direction) || null };
     // Lo que la analítica vio, para dibujarlo sobre la foto: zona o línea de la regla y el recuadro
     // del objeto. El equipo da las coordenadas de 0 a 8191; se guardan de 0 a 1.
     try {
@@ -217,7 +217,7 @@ async function onEvent(nvr, code, gtype, idx, data) {
         const det = await prisma.detection.create({ data: { deviceId, type: gtype, eventType: code, label: camId ? clase : (clase || `canal ${ch} sin mapear`), details: JSON.stringify(detalles), timestamp: new Date(),
             ...(arm.armado ? {} : { acknowledged: true, ackKind: "desarmado", ackAt: new Date() }) } });
         prisma.device.updateMany({ where: { id: { in: [deviceId, nvr.id] } }, data: { lastOnlinePush: new Date() } }).catch(() => { });
-        if (global.io && arm.armado) global.io.emit("general_detection", { id: det.id, deviceId: det.deviceId, deviceName: camName || nvr.name, type: gtype, eventType: code, label: clase, timestamp: det.timestamp, source: "dahua", nvr: nvr.name, channel: ch });
+        if (global.io && arm.armado) global.io.emit("general_detection", { id: det.id, deviceId: det.deviceId, deviceName: camName || nvr.name, type: gtype, eventType: code, label: clase, timestamp: det.timestamp, source: origen, nvr: nvr.name, channel: ch });
         console.log(`[dahua-events] ${gtype} ${code} nvr=${nvr.name} ch=${ch} cam=${camName || "?"}${clase ? " " + clase : ""}${detalles.regla ? " regla=" + detalles.regla : ""}${arm.armado ? "" : " (desarmado: no avisa)"}`);
         const avisar = (foto) => !arm.armado ? Promise.resolve() : deps.notificarPorReglas({
             modulo: "INTRUSION", evento: gtype, deviceId, deviceName: camName || nvr.name, nvrId: nvr.id,
@@ -235,6 +235,9 @@ async function onEvent(nvr, code, gtype, idx, data) {
         recientes.push({ id: det.id, nvrId: nvr.id, ch, gtype, t: Date.now() }); if (recientes.length > 200) recientes.shift();
         const nativa = (p) => p || (fotosNativas.has(det.id) ? fotosNativas.get(det.id) : null);
         captureViaGo2rtc(camId, det.id)
+            // Un equipo Hikvision por ISUP (7/12): la foto se le pide por su propio túnel, en el momento.
+            .then((p) => nativa(p) || (origen === "hikvision" ? captureViaIsup(nvr, ch, det.id) : null))
+            .then((p) => (origen === "hikvision" && !p ? Promise.reject(new Error("sin foto")) : p))
             // Por su dirección sólo si esa dirección está contestando: con el grabador entrando sólo por
             // P2P (2/12, el nombre del sitio dejó de resolver) cada foto esperaba ahí en vano.
             .then((p) => nativa(p) || (direccionViva(nvr.id) ? captureViaNvr(nvr, ch, det.id) : null))
@@ -269,7 +272,7 @@ function retry(nvr) {
     }, espera);
 }
 
-const SELECCION = { id: true, ip: true, name: true, username: true, password: true, httpPort: true };
+const SELECCION = { id: true, ip: true, name: true, username: true, password: true, httpPort: true, brand: true };
 
 /** El almacén de los eventos: que tenga su regla de días y no pase su tope (lib-retencion-intrusion). */
 async function cuidarAlmacen() {
@@ -337,6 +340,7 @@ function direccionViva(nvrId) {
  * esperando: a los 45 s y a los 2 minutos y medio. Si entretanto llegó la foto del grabador, no se toca.
  */
 function fotoTardia(nvr, ch, det) {
+    if (String(nvr.brand || "").toUpperCase() === "HIKVISION") return; // eso es del canal de Dahua
     for (const espera of [45_000, 150_000]) setTimeout(async () => {
         try {
             if (fotosNativas.has(det.id)) return;
@@ -351,6 +355,7 @@ function fotoTardia(nvr, ch, det) {
 }
 
 function mejorarFoto(nvr, ch, det) {
+    if (String(nvr.brand || "").toUpperCase() === "HIKVISION") return; // eso es del canal de Dahua
     setTimeout(async () => {
         try {
             if (fotosNativas.has(det.id)) return;
@@ -389,7 +394,7 @@ async function recibirFoto({ nvrId, canal, code }, jpg) {
     return false;
 }
 const porRegistro = {}; // por NVR: { eventos, ultimo }
-async function recibirDeRegistro({ nvrId, code, action, index, data }) {
+async function recibirDeRegistro({ nvrId, code, action, index, data, origen }) {
     if (!nvrId || action === "Stop") return false;
     const gtype = CODE_MAP[code]; if (!gtype) return false;
     let nvr = estado[nvrId] && estado[nvrId].nvr;
@@ -397,7 +402,7 @@ async function recibirDeRegistro({ nvrId, code, action, index, data }) {
     if (!nvr) return false;
     const c = porRegistro[nvrId] = porRegistro[nvrId] || { eventos: 0, ultimo: null };
     c.eventos++; c.ultimo = Date.now();
-    await onEvent(nvr, code, gtype, parseInt(index, 10) || 0, data || null);
+    await onEvent(nvr, code, gtype, parseInt(index, 10) || 0, data || null, origen === "hikvision" ? "hikvision" : "dahua");
     return true;
 }
 

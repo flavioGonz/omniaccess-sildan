@@ -126,6 +126,21 @@ async function captureViaRegistro(nvr, canal, detId, instanteMs, sufijo = "") {
     } catch (e) { return null; }
 }
 
+/** La foto de un canal de un equipo Hikvision que entra por ISUP (hik-registro.js): se la pide al equipo por su túnel. */
+const ISUP = `http://127.0.0.1:${process.env.HIK_ISUP_CONTROL || 8558}`;
+async function captureViaIsup(nvr, canal, detId) {
+    try {
+        if (!nvr || !nvr.id || !(canal > 0)) return null;
+        const r = await fetch(`${ISUP}/foto?deviceId=${encodeURIComponent(nvr.id)}&canal=${canal}`, { signal: AbortSignal.timeout(15000) });
+        if (!r.ok) { const j = await r.json().catch(() => null); console.log(`[captura] ${nvr.name || nvr.id} canal ${canal} por ISUP: ${(j && j.error) || r.status}`); return null; }
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (!(buf.length >= 1000 && buf[0] === 0xff && buf[1] === 0xd8)) return null;
+        const p = await uploadToS3(buf, claveDe(detId, "jpg"), "image/jpeg", "intrusion");
+        await prisma.detection.update({ where: { id: detId }, data: { snapshotPath: p } }).catch(() => {});
+        return p;
+    } catch (e) { return null; }
+}
+
 /*
  * La foto sacada del vivo que go2rtc ya tiene armado para la cámara (`lpr_<id>`, el subflujo): es
  * lo que usa /api/snapshot y contesta en uno o dos segundos. Va primero porque el grabador, pedido
@@ -189,4 +204,4 @@ async function guardarFotoDe(detId, buf) {
     return p;
 }
 
-module.exports = { capturarEntorno, vecinasDe, captureForDevice, captureViaNvr, captureViaGo2rtc, captureViaRegistro, guardarFotoDe, guardarFichaEvento, claveDe };
+module.exports = { capturarEntorno, vecinasDe, captureForDevice, captureViaNvr, captureViaGo2rtc, captureViaRegistro, captureViaIsup, guardarFotoDe, guardarFichaEvento, claveDe };

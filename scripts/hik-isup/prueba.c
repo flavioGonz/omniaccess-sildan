@@ -72,13 +72,59 @@ static void decir(const char *fmt, ...) {
 /* Una alarma: se anota qué tipo es, cuánto trae y el principio de su texto (para aprender el formato). */
 static BOOL alAlarma(int h, ALARM_MSG *m, void *u) {
     (void)h; (void)u; if (!m) return 1;
-    char serie[16], txt[900] = "", url[300] = ""; const char *src = NULL; DWORD n = 0; int fotos = -1, tipoDato = -1;
+    char serie[16], txt[8000] = "", url[300] = ""; const char *src = NULL; DWORD n = 0; int fotos = -1, tipoDato = -1;
     if (m->dwAlarmType == 13 && m->pAlarmInfo && m->dwAlarmInfoLen >= sizeof(ALARM_ISAPI)) { ALARM_ISAPI *i = (ALARM_ISAPI *)m->pAlarmInfo; src = i->pAlarmData; n = i->dwAlarmDataLen; fotos = i->byPicturesNumber; tipoDato = i->byDataType; }
     else if (m->pXmlBuf && m->dwXmlBufLen) { src = (const char *)m->pXmlBuf; n = m->dwXmlBufLen; }
-    if (src) { int j = 0; for (DWORD k = 0; k < n && j < 880; k++) { BYTE c = (BYTE)src[k]; if (c == '"') { txt[j++] = '\\'; txt[j++] = '"'; } else if (c == '\\') { txt[j++] = '/'; } else if (c >= 32 && c < 127) txt[j++] = (char)c; else if (c == '\n' || c == '\r' || c == '\t') txt[j++] = ' '; } txt[j] = 0; }
+    if (src) { int j = 0; for (DWORD k = 0; k < n && j < 7900; k++) { BYTE c = (BYTE)src[k]; if (c == '"') { txt[j++] = '\\'; txt[j++] = '"'; } else if (c == '\\') { txt[j++] = '/'; } else if (c >= 32 && c < 127) txt[j++] = (char)c; else if (c == '\n' || c == '\r' || c == '\t') txt[j++] = ' '; } txt[j] = 0; }
     if (m->pHttpUrl && m->dwHttpUrlLen) limpio((const BYTE *)m->pHttpUrl, m->dwHttpUrlLen < 290 ? (int)m->dwHttpUrlLen : 290, url);
     decir("\"que\":\"alarma\",\"tipo\":%u,\"serie\":\"%s\",\"info\":%u,\"xml\":%u,\"fotos\":%d,\"dato\":%d,\"url\":\"%s\",\"texto\":\"%s\"", m->dwAlarmType, limpio((const BYTE *)m->sSerialNumber, 12, serie), m->dwAlarmInfoLen, m->dwXmlBufLen, fotos, tipoDato, url, txt);
     return 1;
+}
+
+/* ── Pedidos por la entrada estándar (los manda hik-registro.js): «id sesion METODO /url [cuerpo en base64]» por renglón.
+      Contesta un renglón {"que":"respuesta","id":…,"ok":…,"n":bytes,"b64":"…"}. La respuesta puede ser binaria (una foto). ── */
+static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+static char *aB64(const BYTE *d, size_t n) {
+    char *o = malloc(4 * ((n + 2) / 3) + 1), *q = o; if (!o) return NULL;
+    for (size_t i = 0; i < n; i += 3) { DWORD v = (DWORD)d[i] << 16 | (i + 1 < n ? (DWORD)d[i + 1] << 8 : 0) | (i + 2 < n ? d[i + 2] : 0);
+        *q++ = B64[v >> 18]; *q++ = B64[(v >> 12) & 63]; *q++ = i + 1 < n ? B64[(v >> 6) & 63] : '='; *q++ = i + 2 < n ? B64[v & 63] : '='; }
+    *q = 0; return o;
+}
+static size_t deB64(const char *s, BYTE *o) {
+    size_t n = 0; DWORD v = 0; int bits = 0;
+    for (; *s; s++) { const char *p = strchr(B64, *s); if (!p || *s == 0) continue; v = v << 6 | (DWORD)(p - B64); bits += 6; if (bits >= 8) { bits -= 8; o[n++] = (BYTE)(v >> bits); } }
+    return n;
+}
+#define TOPE_RESPUESTA (6 * 1024 * 1024)
+static void *atender(void *arg) {
+    char *linea = (char *)arg; long id = 0; int sesion = -1; char metodo[12] = "", *url = malloc(2048), *cuerpo64 = malloc(strlen(linea) + 1); url[0] = cuerpo64[0] = 0;
+    int campos = sscanf(linea, "%ld %d %11s %2040s %s", &id, &sesion, metodo, url, cuerpo64);
+    if (campos < 4) { decir("\"que\":\"respuesta\",\"id\":%ld,\"ok\":false,\"error\":0,\"motivo\":\"pedido mal formado\"", id); goto fin; }
+    {
+        char pedido[2100]; snprintf(pedido, sizeof pedido, "%s %s", metodo, url);
+        BYTE *out = calloc(1, TOPE_RESPUESTA), *in = NULL; size_t nIn = 0;
+        if (campos == 5 && cuerpo64[0]) { in = malloc(strlen(cuerpo64)); nIn = deB64(cuerpo64, in); }
+        PTXML p; memset(&p, 0, sizeof p); p.pRequestUrl = pedido; p.dwRequestUrlLen = (DWORD)strlen(pedido); p.pInBuffer = in; p.dwInSize = (DWORD)nIn; p.pOutBuffer = out; p.dwOutSize = TOPE_RESPUESTA - 1;
+        if (!out || !NET_ECMS_ISAPIPassThrough(sesion, &p)) decir("\"que\":\"respuesta\",\"id\":%ld,\"ok\":false,\"error\":%u", id, out ? NET_ECMS_GetLastError() : 0);
+        else {
+            size_t n = p.dwReturnedXMLLen; if (!n || n >= TOPE_RESPUESTA) { n = TOPE_RESPUESTA - 1; while (n > 0 && !out[n - 1]) n--; } /* el SDK no siempre dice cuánto devolvió */
+            char *b = aB64(out, n);
+            pthread_mutex_lock(&M); printf("{\"que\":\"respuesta\",\"id\":%ld,\"ok\":true,\"n\":%zu,\"b64\":\"", id, n); if (b) fputs(b, stdout); printf("\"}\n"); fflush(stdout); pthread_mutex_unlock(&M);
+            free(b);
+        }
+        free(out); free(in);
+    }
+fin: free(url); free(cuerpo64); free(linea); return NULL;
+}
+static void *leerPedidos(void *arg) {
+    (void)arg; char *linea = NULL; size_t cap = 0; ssize_t n;
+    while ((n = getline(&linea, &cap, stdin)) > 0) {
+        if (n < 4) continue;
+        if (linea[n - 1] == '\n') linea[n - 1] = 0;
+        pthread_t h; char *copia = strdup(linea); if (copia && !pthread_create(&h, NULL, atender, copia)) pthread_detach(h); else free(copia);
+    }
+    if (getenv("HIK_ISUP_CON_PEDIDOS")) _exit(0); /* se cerró la entrada: el servicio que lo lanzó ya no está */
+    return NULL;
 }
 
 /* Depuración: apenas entra, pide por el túnel las direcciones de HIK_ISUP_VER (separadas por |) y anota lo que contestan. */
@@ -130,7 +176,7 @@ static BOOL alRegistrar(int id, DWORD tipo, void *pOut, DWORD nOut, void *pIn, D
         strncpy(s->struUDPAlarmSever.szIP, DIRECCION, 127); s->struUDPAlarmSever.wPort = (WORD)pa; s->dwAlarmServerType = (DWORD)TIPO_ALARMA;
     }
     if (tipo == 0) {
-        pthread_t h; if (!pthread_create(&h, NULL, pedirFicha, (void *)(long)id)) pthread_detach(h);
+        if (!getenv("HIK_ISUP_CON_PEDIDOS")) { pthread_t h; if (!pthread_create(&h, NULL, pedirFicha, (void *)(long)id)) pthread_detach(h); }
         if (getenv("HIK_ISUP_VER")) { pthread_t v; if (!pthread_create(&v, NULL, verAlEntrar, (void *)(long)id)) pthread_detach(v); }
     } else if (tipo == 3) {     /* ISUP 5.0: el equipo se identifica; se le contesta con la clave que debe tener */
         if (pIn && nIn >= 32) { memset(pIn, 0, 32); memcpy(pIn, CLAVE, strlen(CLAVE)); }
@@ -184,5 +230,6 @@ int main(void) {
     int h = NET_ECMS_StartListen(&p);
     if (h < 0) { decir("\"que\":\"escucha\",\"ok\":false,\"puerto\":%d,\"error\":%u", puerto, NET_ECMS_GetLastError()); NET_ECMS_Fini(); return 1; }
     decir("\"que\":\"escucha\",\"ok\":true,\"puerto\":%d,\"sdk\":\"%u.%u.%u.%u\",\"conClave\":%s", puerto, (v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255, CLAVE[0] ? "true" : "false");
+    { pthread_t h; if (!pthread_create(&h, NULL, leerPedidos, NULL)) pthread_detach(h); }
     for (;;) pause();
 }

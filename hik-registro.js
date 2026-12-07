@@ -1,0 +1,202 @@
+/**
+ * hik-registro.js — el P2P de Hikvision (ISUP / EHome 5.0). 7/12/2026, sólo SST.
+ *
+ * El equipo llama al centro (puerto de registro) y por esa conexión se le habla por ISAPI; sus eventos
+ * llegan por un segundo puerto (el de alarmas). El protocolo lo habla el SDK de ISUP de Hikvision, que
+ * corre en un proceso aparte (scripts/hik-isup/prueba.c, sin privilegios): este servicio lo lanza, lee
+ * lo que anota (un renglón JSON por cosa) y le manda pedidos por su entrada estándar.
+ *
+ *   · Ajuste: Setting HIK_ISUP { activo, puerto, puertoAlarmas, direccion, clave, equipos: { <deviceId>: <ID ISUP> } }.
+ *   · Control (sólo local, 127.0.0.1:8558): GET /estado · POST /releer · POST /isapi · GET /foto?deviceId=&canal=
+ *   · Un evento de un equipo adoptado entra por el mismo camino que los de Dahua (server.js → dahua-events.js):
+ *     mismo armado, mismo cliente, misma bandeja. El movimiento común (VMD) no entra.
+ *
+ * Las librerías del SDK NO están en el repositorio (scripts/hik-isup/LEEME.md): si faltan, el servicio
+ * queda arriba diciendo por qué no escucha.
+ */
+try { require("dotenv").config({ quiet: true }); } catch { /* sin dotenv se usa el entorno */ }
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const dns = require("dns").promises;
+const { spawn } = require("child_process");
+const { PrismaClient } = require("@prisma/client");
+const prisma = require("./lib-cifrado-datos").enPrisma(new PrismaClient());
+
+const CLAVE = "HIK_ISUP";
+const CONTROL = Number(process.env.HIK_ISUP_CONTROL) || 8558;
+const DIR = process.env.HIK_ISUP_DIR || "/opt/hik-isup";
+const USUARIO = process.env.HIK_ISUP_USUARIO || "hikisup";
+const WEBHOOKS = `http://127.0.0.1:${process.env.WEBHOOK_PORT || 10000}`;
+const log = (...a) => console.log("[hik-registro]", ...a);
+
+/** Lo que Hikvision llama al evento → el código con el que la bandeja ya trabaja. Lo que no está acá no entra. */
+const EVENTOS = { linedetection: "CrossLineDetection", fielddetection: "CrossRegionDetection", regionentrance: "CrossRegionDetection", regionexiting: "CrossRegionDetection" };
+
+let ajuste = { activo: true, puerto: 7660, puertoAlarmas: 7661, direccion: "", clave: "", equipos: {} };
+let hijo = null, arranque = null, error = null, escuchando = false, conAlarmas = false, direccionIp = null, firma = "";
+const sesiones = new Map();   // ID ISUP → { sesion, desde, ficha, canales, eventos, ultimoEvento, ultimoContacto, cortes }
+const pendientes = new Map(); // id de pedido → { ok, no, t }
+let nPedido = 1;
+
+async function leerAjuste() {
+    try {
+        const fila = await prisma.setting.findUnique({ where: { key: CLAVE } });
+        const j = fila ? JSON.parse(fila.value) : {};
+        const n = (v, d) => (Number(v) >= 1024 && Number(v) <= 65535 ? Number(v) : d);
+        ajuste = { activo: j.activo !== false, puerto: n(j.puerto, 7660), puertoAlarmas: n(j.puertoAlarmas, 7661), direccion: String(j.direccion || process.env.HIK_ISUP_DIRECCION || "").trim(), clave: String(j.clave || ""), equipos: j.equipos && typeof j.equipos === "object" ? j.equipos : {} };
+    } catch (e) { log("no se pudo leer el ajuste:", e.message); }
+    return ajuste;
+}
+const deviceDe = (idIsup) => Object.entries(ajuste.equipos).find(([, id]) => id === idIsup)?.[0] || null;
+
+/** La dirección pública que se le da al equipo: si es un nombre se resuelve acá (el SDK la escribe tal cual en el equipo). */
+async function resolver() {
+    const d = ajuste.direccion; if (!d) return null;
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(d)) return d;
+    try { return (await dns.lookup(d, 4)).address; } catch { return direccionIp; }
+}
+
+function parar() { if (hijo) { try { hijo.stdin.end(); hijo.kill("SIGTERM"); } catch { /* ya no está */ } } }
+
+async function lanzar() {
+    await leerAjuste();
+    const binario = path.join(DIR, "prueba"), libs = path.join(DIR, "libs");
+    if (!ajuste.activo) { error = null; escuchando = false; return; }
+    if (!fs.existsSync(binario) || !fs.existsSync(libs)) { error = "Faltan el programa o las librerías de ISUP en " + DIR; escuchando = false; return; }
+    if (!ajuste.clave) { error = "Falta la clave ISUP del centro"; escuchando = false; return; }
+    direccionIp = await resolver();
+    if (!direccionIp) { error = "Falta la dirección pública del centro (o su nombre no resuelve)"; escuchando = false; return; }
+    firma = JSON.stringify([ajuste.activo, ajuste.puerto, ajuste.puertoAlarmas, direccionIp, ajuste.clave]);
+    const env = { PATH: process.env.PATH, LD_LIBRARY_PATH: libs, HIK_ISUP_LIBS: libs, HIK_ISUP_PUERTO: String(ajuste.puerto), HIK_ISUP_DIRECCION: direccionIp, HIK_ISUP_CLAVE: ajuste.clave,
+        HIK_ISUP_ALARMAS: String(ajuste.puertoAlarmas), HIK_ISUP_ALARMAS_APARTE: "1", HIK_ISUP_TIPO_ALARMA: "2", HIK_ISUP_REREG: "1", HIK_ISUP_CON_PEDIDOS: "1" };
+    const comoRoot = typeof process.getuid === "function" && process.getuid() === 0;
+    hijo = comoRoot ? spawn("runuser", ["-u", USUARIO, "--", binario], { cwd: DIR, env, stdio: ["pipe", "pipe", "pipe"] }) : spawn(binario, [], { cwd: DIR, env, stdio: ["pipe", "pipe", "pipe"] });
+    arranque = Date.now(); error = null; escuchando = false; conAlarmas = false;
+    const este = hijo; let resto = "";
+    este.stdout.on("data", (d) => { resto += d.toString("latin1"); let i; while ((i = resto.indexOf("\n")) >= 0) { const l = resto.slice(0, i); resto = resto.slice(i + 1); if (l.startsWith("{")) { let j = null; try { j = JSON.parse(l); } catch { j = null; } if (j) alRenglon(j).catch((e) => log("renglón:", e.message)); } } });
+    este.stderr.on("data", (d) => { const t = d.toString().trim(); if (t) log("sdk:", t.slice(0, 300)); });
+    este.on("error", (e) => { error = "No arrancó: " + e.message; });
+    este.on("exit", (c) => {
+        if (hijo === este) hijo = null;
+        escuchando = false; for (const s of sesiones.values()) { if (s.sesion != null) s.cortes++; s.sesion = null; }
+        for (const p of pendientes.values()) p.no(new Error("el servicio de ISUP se reinició")); pendientes.clear();
+        if (c) error = error || `El programa de ISUP terminó (código ${c})`;
+        setTimeout(() => { if (!hijo) lanzar().catch(() => { }); }, 8000).unref();
+    });
+}
+
+/** Un pedido ISAPI por el túnel de ese equipo. Devuelve un Buffer (texto o binario). */
+function isapi(idIsup, pedido, cuerpo, esperaMs = 15000) {
+    return new Promise((ok, no) => {
+        const s = sesiones.get(idIsup);
+        if (!hijo || !s || s.sesion == null) return no(new Error("El equipo no está conectado"));
+        if (!/^(GET|PUT|POST|DELETE) \/\S+$/.test(pedido) || pedido.length > 2000) return no(new Error("Pedido mal formado"));
+        const id = nPedido++; const t = setTimeout(() => { pendientes.delete(id); no(new Error("El equipo no contestó a tiempo")); }, esperaMs);
+        pendientes.set(id, { ok: (b) => { clearTimeout(t); ok(b); }, no: (e) => { clearTimeout(t); no(e); } });
+        hijo.stdin.write(`${id} ${s.sesion} ${pedido}${cuerpo ? " " + Buffer.from(cuerpo).toString("base64") : ""}\n`);
+    });
+}
+const etiqueta = (x, e) => { const m = new RegExp(`<${e}[^>]*>([^<]*)</${e}>`).exec(x); return m ? m[1].trim() : ""; };
+
+/** La ficha del equipo y sus canales, apenas entra. Con eso se lo muestra en «Aparecidos» con modelo y serie. */
+async function conocer(idIsup) {
+    const s = sesiones.get(idIsup); if (!s) return;
+    try {
+        const x = (await isapi(idIsup, "GET /ISAPI/System/deviceInfo")).toString("utf8");
+        s.ficha = { modelo: etiqueta(x, "model"), serie: etiqueta(x, "serialNumber"), firmware: etiqueta(x, "firmwareVersion"), nombre: etiqueta(x, "deviceName"), mac: etiqueta(x, "macAddress"), tipo: /NVR|DVR/i.test(etiqueta(x, "deviceType")) ? "grabador" : "camara" };
+    } catch (e) { log(`ficha de ${idIsup}:`, e.message); }
+    try {
+        // Un grabador: sus canales IP. Una cámara no tiene esa lista y queda con su único canal.
+        const x = (await isapi(idIsup, "GET /ISAPI/ContentMgmt/InputProxy/channels")).toString("utf8");
+        const canales = []; const re = /<InputProxyChannel[\s>][\s\S]*?<\/InputProxyChannel>/g; let m;
+        while ((m = re.exec(x))) { const ch = Number(etiqueta(m[0], "id")); if (ch > 0) canales.push({ ch, nombre: etiqueta(m[0], "name") || `Canal ${ch}` }); }
+        s.canales = canales;
+    } catch { s.canales = s.canales || []; }
+    const deviceId = deviceDe(idIsup);
+    if (deviceId && s.ficha?.mac) prisma.device.updateMany({ where: { id: deviceId, OR: [{ mac: null }, { mac: "" }] }, data: { mac: s.ficha.mac } }).catch(() => { });
+}
+
+async function alRenglon(j) {
+    if (j.que === "escucha") { escuchando = !!j.ok; if (!j.ok) error = `No se pudo abrir el puerto ${ajuste.puerto} (error ${j.error})`; else log(`escuchando en ${ajuste.puerto} (alarmas en ${ajuste.puertoAlarmas}) · SDK ${j.sdk} · centro ${direccionIp}`); return; }
+    if (j.que === "alarmas") { conAlarmas = !!j.ok; if (!j.ok) log("las alarmas no abrieron:", JSON.stringify(j)); return; }
+    if (j.que === "respuesta") { const p = pendientes.get(j.id); if (!p) return; pendientes.delete(j.id); if (j.ok) p.ok(Buffer.from(j.b64 || "", "base64")); else p.no(new Error(j.error === 10 ? "El equipo no contestó a tiempo" : j.error === 8 ? "El equipo se desconectó" : `El equipo rechazó el pedido (error ${j.error})`)); return; }
+    if (j.que === "autentica" && j.id) { const s = sesiones.get(j.id) || nueva(j.id); s.nombre = j.nombre || s.nombre; s.visto = Date.now(); return; }
+    if (j.que === "entra" && j.id) {
+        const s = sesiones.get(j.id) || nueva(j.id);
+        s.sesion = j.sesion; s.desde = Date.now(); s.ultimoContacto = Date.now(); s.visto = Date.now(); s.protocolo = j.protocolo || null;
+        log(`entró ${j.id} (sesión ${j.sesion})${deviceDe(j.id) ? "" : " · sin adoptar"}`);
+        const deviceId = deviceDe(j.id); if (deviceId) prisma.device.updateMany({ where: { id: deviceId }, data: { lastOnlinePush: new Date() } }).catch(() => { });
+        setTimeout(() => conocer(j.id), 400);
+        return;
+    }
+    if (j.que === "sale") { for (const [id, s] of sesiones) if (s.sesion === j.sesion) { s.sesion = null; s.cortes++; log(`salió ${id}`); } return; }
+    if (j.que === "alarma") return alAlarma(j);
+}
+const nueva = (id) => { const s = { sesion: null, desde: null, ficha: null, canales: [], eventos: 0, ultimoEvento: null, ultimoContacto: null, cortes: 0, visto: Date.now(), nombre: "" }; sesiones.set(id, s); return s; };
+
+/** Una alarma: se cuenta siempre; entra a la bandeja sólo si es una analítica de un equipo adoptado. */
+async function alAlarma(j) {
+    const x = String(j.texto || ""); if (!x.includes("EventNotificationAlert")) return;
+    const idIsup = etiqueta(x, "deviceID"), tipo = etiqueta(x, "eventType"), estado = etiqueta(x, "eventState");
+    const s = sesiones.get(idIsup); if (!s) return;
+    s.ultimoContacto = Date.now();
+    const code = EVENTOS[tipo.toLowerCase()];
+    if (!code) { s.ruido = (s.ruido || 0) + 1; return; }       // movimiento común, pérdida de video, etc.
+    if (estado && estado !== "active") return;
+    s.eventos++; s.ultimoEvento = Date.now();
+    const deviceId = deviceDe(idIsup); if (!deviceId) return;
+    const canal = Number(etiqueta(x, "dynChannelID") || etiqueta(x, "channelID")) || 1;
+    const blanco = etiqueta(x, "detectionTarget") || etiqueta(x, "targetType");
+    const data = { Name: etiqueta(x, "ruleName") || etiqueta(x, "regionID") || null, Object: blanco ? { ObjectType: blanco } : null, canalNombre: etiqueta(x, "channelName") || null, tipoHik: tipo };
+    prisma.device.updateMany({ where: { id: deviceId }, data: { lastOnlinePush: new Date() } }).catch(() => { });
+    try {
+        await fetch(`${WEBHOOKS}/internal/dahua-evento`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nvrId: deviceId, code, action: "Start", index: canal - 1, data, origen: "hikvision" }), signal: AbortSignal.timeout(5000) });
+    } catch (e) { log("el evento no entró:", e.message); }
+}
+
+/** La foto de un canal, pedida al equipo por el túnel. Canal 1 → 101 (flujo principal del canal 1). */
+async function foto(idIsup, canal) {
+    const b = await isapi(idIsup, `GET /ISAPI/Streaming/channels/${canal}01/picture`, null, 12000);
+    const i = b.indexOf(Buffer.from([0xff, 0xd8])); const f = b.lastIndexOf(Buffer.from([0xff, 0xd9]));
+    if (i < 0 || f < i) throw new Error("El equipo no devolvió una foto");
+    return b.subarray(i, f + 2);
+}
+
+function estado() {
+    const equipos = [], desconocidos = [];
+    for (const [id, s] of sesiones) {
+        const deviceId = deviceDe(id); const conectado = s.sesion != null;
+        const comun = { idRegistro: id, conectado, desde: s.desde ? new Date(s.desde).toISOString() : null, modelo: s.ficha?.modelo || null, serie: s.ficha?.serie || null, firmware: s.ficha?.firmware || null, tipo: s.ficha?.tipo || null, canales: s.canales || [] };
+        if (deviceId) equipos.push({ deviceId, ...comun, ip: null, eventos: s.eventos, ultimoEvento: s.ultimoEvento ? new Date(s.ultimoEvento).toISOString() : null, ultimoContacto: s.ultimoContacto ? new Date(s.ultimoContacto).toISOString() : null, cortes: s.cortes, suscrito: conectado && conAlarmas });
+        else if (conectado || Date.now() - s.visto < 10 * 60_000) desconocidos.push({ id, ip: "", visto: new Date(s.visto).toISOString(), marca: "Hikvision", modelo: comun.modelo, serie: comun.serie, tipo: comun.tipo, nombre: s.ficha?.nombre || s.nombre || null, conectado });
+    }
+    return { corre: !!hijo, escuchando, puerto: ajuste.puerto, puertoAlarmas: ajuste.puertoAlarmas, alarmas: conAlarmas, direccion: ajuste.direccion, direccionIp, activo: ajuste.activo, error, desde: arranque ? new Date(arranque).toISOString() : null, equipos, desconocidos };
+}
+
+const servidor = http.createServer(async (req, res) => {
+    const u = new URL(req.url, "http://x");
+    const json = (c, o) => { res.writeHead(c, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
+    try {
+        if (req.method === "GET" && u.pathname === "/estado") return json(200, estado());
+        if (req.method === "POST" && u.pathname === "/releer") { await leerAjuste(); const ip = await resolver(); if (JSON.stringify([ajuste.activo, ajuste.puerto, ajuste.puertoAlarmas, ip, ajuste.clave]) !== firma) { log("cambió el ajuste: se reinicia la escucha"); if (hijo) parar(); else lanzar().catch(() => { }); } return json(200, { ok: true }); }
+        if (req.method === "GET" && u.pathname === "/foto") {
+            const id = ajuste.equipos[u.searchParams.get("deviceId") || ""]; if (!id) return json(404, { error: "Ese equipo no está adoptado por ISUP" });
+            const b = await foto(id, Number(u.searchParams.get("canal")) || 1);
+            res.writeHead(200, { "content-type": "image/jpeg", "content-length": b.length }); return res.end(b);
+        }
+        if (req.method === "POST" && u.pathname === "/isapi") {
+            let c = ""; for await (const d of req) { c += d; if (c.length > 2e6) throw new Error("Pedido demasiado grande"); }
+            const b = JSON.parse(c || "{}"); const id = b.idRegistro || ajuste.equipos[b.deviceId || ""]; if (!id) return json(404, { error: "Ese equipo no está adoptado por ISUP" });
+            const r = await isapi(id, String(b.pedido || ""), b.cuerpo ? String(b.cuerpo) : null);
+            return json(200, b.binario ? { ok: true, b64: r.toString("base64") } : { ok: true, texto: r.toString("utf8") });
+        }
+        json(404, { error: "No existe" });
+    } catch (e) { json(502, { error: e.message || "Falló" }); }
+});
+
+servidor.listen(CONTROL, "127.0.0.1", () => log(`control en 127.0.0.1:${CONTROL}`));
+lanzar().catch((e) => { error = e.message; });
+// El nombre del centro puede cambiar de dirección (IP dinámica): si cambió, la escucha se reinicia con la nueva.
+setInterval(async () => { try { await leerAjuste(); const ip = await resolver(); if (hijo && ip && JSON.stringify([ajuste.activo, ajuste.puerto, ajuste.puertoAlarmas, ip, ajuste.clave]) !== firma) { log(`cambió la dirección o el ajuste (${ip}): se reinicia la escucha`); parar(); } } catch { /* se reintenta */ } }, 5 * 60_000).unref();
+for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => { parar(); setTimeout(() => process.exit(0), 300); });
