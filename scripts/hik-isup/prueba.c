@@ -106,10 +106,16 @@ static BOOL alRegistrar(int id, DWORD tipo, void *pOut, DWORD nOut, void *pIn, D
         limpio(r->struRegInfo.byFirmwareVersion, 24, c), limpio(r->sDevName, 32, d), limpio(r->struRegInfo.byDevProtocolVersion, 6, e), r->struRegInfo.dwDevType);
     else decir("\"que\":\"%s\",\"sesion\":%d,\"n\":%u,\"sale\":%u,\"entra\":%u", tipo < 8 ? N[tipo] : "?", id, tipo, nOut, nIn);
 
-    if (tipo == 0) {            /* entra: cada cuánto late y cuándo se lo da por caído */
-        if (pIn && nIn >= sizeof(SERVER_INFO_V50)) { SERVER_INFO_V50 *s = (SERVER_INFO_V50 *)pIn; s->dwKeepAliveSec = 15; s->dwTimeOutCount = 6; s->dwNTPInterval = 3600;
-            /* Las alarmas, a esta misma dirección y puerto (se comparte el puerto del registro). */
-            if (ALARMA_PUERTO) { strncpy(s->struTCPAlarmSever.szIP, DIRECCION, 127); s->struTCPAlarmSever.wPort = (WORD)(APARTE ? ALARMA_PUERTO : PUERTO); strncpy(s->struUDPAlarmSever.szIP, DIRECCION, 127); s->struUDPAlarmSever.wPort = (WORD)(APARTE ? ALARMA_PUERTO : PUERTO); s->dwAlarmServerType = (DWORD)TIPO_ALARMA; } }
+    /* Entra (0) o se vuelve a registrar estando en línea (7): en los dos casos el SDK espera los datos del centro.
+       Con ISUP 5 el SDK los ESCRIBE en el equipo (PUT /ISAPI/Event/notification/httpHosts): si la dirección de alarmas va vacía,
+       el equipo queda con un destino vacío, reinicia su conexión y no termina nunca de registrarse (7/12: se caía cada 2 s). */
+    if ((tipo == 0 || tipo == 7) && pIn && nIn >= sizeof(SERVER_INFO_V50)) {
+        SERVER_INFO_V50 *s = (SERVER_INFO_V50 *)pIn; s->dwKeepAliveSec = 15; s->dwTimeOutCount = 6; s->dwNTPInterval = 3600;
+        int pa = (APARTE && ALARMA_PUERTO) ? ALARMA_PUERTO : PUERTO;
+        strncpy(s->struTCPAlarmSever.szIP, DIRECCION, 127); s->struTCPAlarmSever.wPort = (WORD)pa;
+        strncpy(s->struUDPAlarmSever.szIP, DIRECCION, 127); s->struUDPAlarmSever.wPort = (WORD)pa; s->dwAlarmServerType = (DWORD)TIPO_ALARMA;
+    }
+    if (tipo == 0) {
         pthread_t h; if (!pthread_create(&h, NULL, pedirFicha, (void *)(long)id)) pthread_detach(h);
     } else if (tipo == 3) {     /* ISUP 5.0: el equipo se identifica; se le contesta con la clave que debe tener */
         if (pIn && nIn >= 32) { memset(pIn, 0, 32); memcpy(pIn, CLAVE, strlen(CLAVE)); }
