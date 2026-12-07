@@ -108,6 +108,8 @@ export async function authenticatedRequest(
 ): Promise<any> {
     // Equipos de sólo lectura para este servidor (lib/solo-lectura): un pedido que cambie algo no sale.
     exigirEscritura(device.ip || "", String(method), url);
+    // Un equipo Hikvision que entra por ISUP no tiene dirección: el pedido viaja por su túnel (lib abajo).
+    if (String(device.ip || "").startsWith("p2p:")) return porTunelIsup(method, url, String(device.ip), options);
     const username = device.username || "admin";
     const password = device.password || "";
     const host = await hostHttp(device.ip || "", device.httpPort);
@@ -188,6 +190,47 @@ export async function authenticatedRequest(
         if (aviso) { anotarRechazo(host, aviso, `El equipo ${device.ip}`, Date.now()); throw new Error(frenado(host) || "el equipo rechazó la clave"); }
         throw error;
     }
+}
+
+/*
+ * ── ISAPI por el túnel de ISUP (7/12, sólo SST) ──
+ * La dirección de estos equipos es «p2p:<ID>» (el grabador o una cámara suelta) o «p2p:<ID>#<canal>» (una
+ * cámara de ese grabador). Para un canal, el pedido se le hace al GRABADOR cambiando el canal 1 por el suyo:
+ * el resto del driver sigue pidiendo «el canal 1 de la cámara» como siempre.
+ * El túnel no trae el código HTTP: un «ResponseStatus» con error se convierte acá en un error, como haría axios.
+ */
+export function rutaDeCanalIsup(url: string, ch: number): string {
+    return url
+        .replace(/(\/ISAPI\/Smart\/[A-Za-z]+\/)1(?=$|[/?])/, `$1${ch}`)
+        .replace(/(\/channels\/)1(?=$|[/?])/, `$1${ch}`)
+        .replace(/(\/channels\/)10([1-4])(?=$|[/?])/, `$1${ch}0$2`)
+        .replace(/((?:detection|detections|VMD|motion)[A-Za-z]*-)1(?=$|[/?])/, `$1${ch}`);
+}
+async function porTunelIsup(method: Method, url: string, ip: string, options: { data?: any; responseType?: "json" | "text" | "arraybuffer"; timeout?: number }): Promise<any> {
+    const m = /^p2p:([A-Za-z0-9]+)(?:#(\d+))?$/.exec(ip);
+    if (!m) throw new Error("Ese equipo entra por P2P y no admite este pedido");
+    const ruta = m[2] ? rutaDeCanalIsup(url, Number(m[2])) : url;
+    const cuerpo = options.data == null ? undefined : typeof options.data === "string" ? options.data : Buffer.isBuffer(options.data) ? options.data.toString("utf8") : JSON.stringify(options.data);
+    const base = `http://127.0.0.1:${process.env.HIK_ISUP_CONTROL || 8558}`;
+    let j: any = null, r: Response;
+    try {
+        r = await fetch(`${base}/isapi`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ idRegistro: m[1], pedido: `${String(method).toUpperCase()} ${ruta}`, cuerpo, binario: true }), signal: AbortSignal.timeout((options.timeout || 15000) + 3000) });
+        j = await r.json().catch(() => null);
+    } catch { throw new Error("El servicio de ISUP no contesta"); }
+    if (!r.ok || !j?.ok) throw new Error(j?.error || "El equipo no contestó por ISUP");
+    const buf = Buffer.from(j.b64 || "", "base64");
+    if (options.responseType === "arraybuffer") {
+        if (buf.subarray(0, 300).toString("latin1").includes("<ResponseStatus")) throw new Error("El equipo no entrega eso por ISUP");
+        return buf;
+    }
+    const texto = buf.toString("utf8");
+    if (texto.includes("<ResponseStatus")) {
+        const cod = Number((/<statusCode>(\d+)<\/statusCode>/.exec(texto) || [])[1]);
+        if (cod > 1) { const e: any = new Error(`${(/<statusString>([^<]*)</.exec(texto) || [])[1] || "El equipo rechazó el pedido"} (${(/<subStatusCode>([^<]*)</.exec(texto) || [])[1] || cod})`); e.response = { status: cod === 4 ? 403 : 400, data: texto }; throw e; }
+    }
+    if (options.responseType === "text") return texto;
+    const t = texto.trim(); if (t.startsWith("{") || t.startsWith("[")) { try { return JSON.parse(t); } catch { /* era texto */ } }
+    return texto;
 }
 
 /**

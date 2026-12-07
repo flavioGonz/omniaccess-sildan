@@ -88,6 +88,19 @@ export async function GET(
         if (!device) {
             return NextResponse.json({ error: "Device not found" }, { status: 404 });
         }
+        // Una cámara de un equipo Hikvision por ISUP: la foto sale de su video, pedida al servicio de ISUP.
+        if (String(device.ip || "").startsWith("p2p:") && String(device.brand).toUpperCase() === "HIKVISION") {
+            const m = /^p2p:([A-Za-z0-9]+)(?:#(\d+))?$/.exec(String(device.ip));
+            const { leerAjusteIsup, ISUP } = await import("@/lib/hik-isup");
+            const dueno = m ? Object.entries((await leerAjusteIsup()).equipos).find(([, id]) => id === m[1])?.[0] : null;
+            if (dueno) {
+                try {
+                    const r = await fetch(`${ISUP}/foto?deviceId=${encodeURIComponent(dueno)}&canal=${m![2] || 1}`, { signal: AbortSignal.timeout(20000) });
+                    if (r.ok) return new NextResponse(Buffer.from(await r.arrayBuffer()), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store" } });
+                } catch { /* cae al error */ }
+            }
+            return NextResponse.json({ error: "El equipo no entregó la foto por ISUP" }, { status: 502 });
+        }
 
         // NVR sin canal concreto (evento atribuido al NVR): no hay snapshot único -> 204 (evita 502 en consola)
         if ((device as any).deviceType === "NVR") {

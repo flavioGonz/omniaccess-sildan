@@ -76,6 +76,15 @@ export async function GET(req: NextRequest) {
     if (!id) return NextResponse.json({ ok: false, error: "deviceId requerido" }, { status: 400 });
     const d = await load(id);
     if (!d) return NextResponse.json({ ok: false, error: "device no existe" }, { status: 404 });
+    // Un equipo Hikvision por ISUP ya manda sus eventos al centro por su propio canal: no hay nada que configurarle (y no se le escribe nada).
+    if (String(d.ip || "").startsWith("p2p:") && String(d.brand).toUpperCase() === "HIKVISION") {
+        const { estadoIsup } = await import("@/lib/hik-isup");
+        const id = String(d.ip).slice(4).split("#")[0]; const e = await estadoIsup();
+        const v = (e?.equipos || []).find((x: any) => x.idRegistro === id);
+        const ok = !!v?.conectado && !!e?.alarmas;
+        await markAlarm(d.ip, ok);
+        return NextResponse.json({ ok, isup: true, hosts: [], hasOmni: ok, reporting: ok, already: ok, error: ok ? undefined : "El equipo no está conectado por ISUP en este momento." }, { headers: { "Cache-Control": "no-store" } });
+    }
     if (String(d.brand).toUpperCase() === "DAHUA") {
         const r = await dahuaStatus(d);
         await markAlarm(d.ip, !!(r as any).ok);
@@ -93,6 +102,15 @@ export async function POST(req: NextRequest) {
     if (!id) return NextResponse.json({ ok: false, error: "deviceId requerido" }, { status: 400 });
     const d = await load(id);
     if (!d) return NextResponse.json({ ok: false, error: "device no existe" }, { status: 404 });
+    // Un equipo Hikvision por ISUP ya manda sus eventos al centro por su propio canal: no hay nada que configurarle (y no se le escribe nada).
+    if (String(d.ip || "").startsWith("p2p:") && String(d.brand).toUpperCase() === "HIKVISION") {
+        const { estadoIsup } = await import("@/lib/hik-isup");
+        const id = String(d.ip).slice(4).split("#")[0]; const e = await estadoIsup();
+        const v = (e?.equipos || []).find((x: any) => x.idRegistro === id);
+        const ok = !!v?.conectado && !!e?.alarmas;
+        await markAlarm(d.ip, ok);
+        return NextResponse.json({ ok, isup: true, hosts: [], hasOmni: ok, reporting: ok, already: ok, error: ok ? undefined : "El equipo no está conectado por ISUP en este momento." }, { headers: { "Cache-Control": "no-store" } });
+    }
     if (String(d.brand).toUpperCase() === "DAHUA") {
         const r: any = await dahuaStatus(d);
         await markAlarm(d.ip, !!r.ok);
