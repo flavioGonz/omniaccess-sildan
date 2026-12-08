@@ -51,6 +51,38 @@ export async function GET(req: NextRequest) {
         getNvrChannels({ ip: nvr.ip, username: nvr.username || undefined, password: nvr.password || undefined, authType: nvr.authType || undefined }).catch((e: any) => ({ ok: false, error: e?.message, channels: [] as any[] })),
         saludNvr(nvr as any),
     ]);
+    /*
+     * Un grabador Dahua al que no se llega por su dirección pero que está conectado por P2P (8/12: el de Nicolás,
+     * con su nombre de red caído, mostraba «No contesta» y 0 canales teniendo el canal de registro abierto). Lo
+     * mismo se le pregunta por ese canal: nombres de los canales, cuáles tienen cámara conectada y los discos.
+     */
+    if (!(canalesR as any).ok && String(nvr.brand).toUpperCase() === "DAHUA") {
+        const { REGISTRO } = await import("@/lib/registro-video");
+        const t0 = Date.now();
+        const rpc = async (method: string, params: any): Promise<any | null> => {
+            try { const r = await fetch(`${REGISTRO}/rpc`, { method: "POST", body: JSON.stringify({ deviceId: nvr.id, method, params }), cache: "no-store", signal: AbortSignal.timeout(9000) }); const j: any = r.ok ? await r.json() : null; return j?.result ? j.params : null; } catch { return null; }
+        };
+        const [titulos, estados, discosR] = await Promise.all([rpc("configManager.getConfig", { name: "ChannelTitle" }), rpc("LogicDeviceManager.getCameraState", { uniqueChannels: [-1] }), rpc("storage.getDeviceAllInfo", {})]);
+        if (titulos?.table || estados?.states) {
+            const latenciaMs = Date.now() - t0;
+            const nombres: any[] = Array.isArray(titulos?.table) ? titulos.table : [];
+            const est = new Map<number, string>((estados?.states || []).map((x: any) => [Number(x.channel) + 1, String(x.connectionState || "")]));
+            const { getChannelMap } = await import("@/lib/nvr-resolve");
+            const mapa = await getChannelMap();
+            const ipDe = new Map<number, string>(); for (const [ip, v] of Object.entries(mapa)) if (v?.nvrId === nvr.id) ipDe.set(Number(v.ch), ip);
+            const propias = ipDe.size ? await prisma.device.findMany({ where: { ip: { in: [...ipDe.values()] }, deviceType: { not: "NVR" as any } }, select: { id: true, name: true, deviceType: true, ip: true } }) : [];
+            const porIp2 = new Map(propias.map((e) => [e.ip, e]));
+            const total = Math.max(nombres.length, ...[...est.keys()], 0);
+            const lista: any[] = [];
+            for (let ch = 1; ch <= total; ch++) {
+                const e0 = est.get(ch); if (!e0 || /^empty$/i.test(e0)) continue; // sin cámara en ese canal
+                const ip = ipDe.get(ch) || null; const e = ip ? porIp2.get(ip) : null;
+                lista.push({ ch, nombre: nombres[ch - 1]?.Name || null, ip, modelo: null, online: /^connected$/i.test(e0), sensorDe: null, equipo: e ? { id: e.id, nombre: e.name, tipo: String(e.deviceType) } : null });
+            }
+            const discos = Array.isArray(discosR?.info) ? discosR.info.map((d: any, i: number) => { const tot = (d.Detail || []).reduce((n: number, x: any) => n + (Number(x.TotalBytes) || 0), 0), us = (d.Detail || []).reduce((n: number, x: any) => n + (Number(x.UsedBytes) || 0), 0); return { nombre: d.Name || `Disco ${i + 1}`, estado: (d.Detail || []).some((x: any) => x.IsError) ? "error" : String(d.State || "ok"), capacidadGB: tot ? Math.round(tot / 1073741824) : null, usadoPct: tot ? Math.round((us / tot) * 100) : null, modelo: null }; }) : null;
+            return NextResponse.json({ ok: true, error: null, porP2P: true, capacidad: capacidadNvr(nvr.deviceModel, total), canales: lista, salud: { alcanzable: true, latenciaMs, uptimeSec: null, memoriaPct: null, discos } });
+        }
+    }
     const canales: any[] = (canalesR as any).channels || [];
     const ips = canales.map((c) => c.ip).filter(Boolean);
     const equipos = ips.length ? await prisma.device.findMany({ where: { ip: { in: ips }, deviceType: { not: "NVR" as any } }, select: { id: true, name: true, deviceType: true, ip: true } }) : [];
