@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { HardDrive, Radio, RadioTower, Plus } from "lucide-react";
+import { HardDrive, Radio, RadioTower, Plus, Cctv, Megaphone, Fingerprint, DoorOpen, Box } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabla, type ColumnaTabla } from "@/components/ui/tabla";
 import { Chip } from "@/components/ui/estados";
@@ -15,18 +15,25 @@ import { AsociarP2P } from "./AsociarP2P";
  * sigue siendo un grabador y sigue estando en su área y en «NVR». Acá se ve cómo está su canal, y
  * los que se presentaron sin estar cargados, para darlos de alta.
  */
+/** La clase de equipo, en palabras: sale del tipo con que está dado de alta. */
+const CLASES: Record<string, { rotulo: string; icono: typeof HardDrive }> = {
+    NVR: { rotulo: "Grabador (NVR)", icono: HardDrive }, CAMERA: { rotulo: "Cámara", icono: Cctv }, LPR_CAMERA: { rotulo: "Cámara LPR", icono: Cctv }, LPR_INTERIOR: { rotulo: "Cámara LPR", icono: Cctv },
+    SPEAKER: { rotulo: "Altavoz", icono: Megaphone }, FACE_TERMINAL: { rotulo: "Terminal facial", icono: Fingerprint }, ACCESS_CONTROL: { rotulo: "Control de acceso", icono: DoorOpen }, DOOR_INTERCOM: { rotulo: "Portero", icono: DoorOpen },
+};
+const claseDe = (f: { clase?: string; camara?: boolean }) => CLASES[String(f.clase || "")] || (f.clase ? { rotulo: f.clase.replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase()), icono: Box } : f.camara ? CLASES.CAMERA : CLASES.NVR);
+
 export type DatosP2P = {
     ajuste: { activo: boolean; puerto: number }; host?: string;
     /** Una por protocolo P2P: quién escucha, en qué puerto y cómo está. */
     escuchas?: { marca: string; protocolo: string; puerto: number | null; estado: "escuchando" | "apagado" | "error" | "caido" }[];
     servicio: { corre: boolean; escuchando: boolean; puerto: number | null; error: string | null };
-    grabadores: { id: string; nombre: string; idRegistro: string; conectado: boolean; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; suscrito: boolean; rechazo: boolean; ultimoContacto?: string | null; cortes?: number; soloP2P?: boolean; tipo?: "grabador" | "camara"; marca?: string; modelo?: string | null; cliente?: { id: string; nombre: string; color: string } | null }[];
+    grabadores: { id: string; nombre: string; idRegistro: string; conectado: boolean; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; suscrito: boolean; rechazo: boolean; ultimoContacto?: string | null; cortes?: number; soloP2P?: boolean; tipo?: "grabador" | "camara"; marca?: string; modelo?: string | null; clase?: string; cliente?: { id: string; nombre: string; color: string } | null }[];
     clientes?: { id: string; nombre: string }[];
     desconocidos: { id: string; ip: string; visto: string; marca?: string; modelo?: string | null; serie?: string | null; tipo?: "grabador" | "camara" | null; nombre?: string | null }[];
     /** Lo que se carga en un equipo Hikvision (ISUP). La clave sólo llega a quien puede dar de alta. */
     isup?: { puerto: number; puertoAlarmas: number; clave: string | null };
 };
-type Fila = { clave: string; nombre: string; idRegistro: string; estado: "conectado" | "sin-conectar" | "rechazo" | "sin-alta"; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; deviceId: string | null; contacto: string | null; cortes: number; cliente: { nombre: string; color: string } | null; soloP2P: boolean ; camara?: boolean; marca?: string; modelo?: string | null };
+type Fila = { clave: string; nombre: string; idRegistro: string; estado: "conectado" | "sin-conectar" | "rechazo" | "sin-alta"; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; deviceId: string | null; contacto: string | null; cortes: number; cliente: { nombre: string; color: string } | null; soloP2P: boolean ; camara?: boolean; marca?: string; modelo?: string | null; clase?: string };
 
 /** Cuántos equipos tiene la vista: los que tienen ID de registro más los que se presentaron sin alta. */
 export const cuentaP2P = (d: DatosP2P | null) => (d ? d.grabadores.filter((g) => g.idRegistro).length + d.desconocidos.length : 0);
@@ -42,15 +49,17 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar, pedidoAsociar = 
         const suyas: Fila[] = datos.grabadores.filter((g) => g.idRegistro).map((g) => ({
             clave: g.id, nombre: g.nombre, idRegistro: g.idRegistro, estado: g.rechazo ? "rechazo" : g.conectado ? "conectado" : "sin-conectar",
             ip: g.ip, desde: g.desde, eventos: g.eventos, ultimoEvento: g.ultimoEvento, deviceId: g.id,
-            contacto: g.ultimoContacto || null, cortes: g.cortes || 0, cliente: g.cliente || null, soloP2P: !!g.soloP2P, camara: g.tipo === "camara", marca: g.marca, modelo: g.modelo,
+            contacto: g.ultimoContacto || null, cortes: g.cortes || 0, cliente: g.cliente || null, soloP2P: !!g.soloP2P, camara: g.tipo === "camara", marca: g.marca, modelo: g.modelo, clase: g.clase,
         }));
         return suyas.filter((f) => !t || `${f.nombre} ${f.idRegistro} ${f.ip || ""}`.toLowerCase().includes(t));
     }, [datos, busqueda]);
 
     const columnas = useMemo<ColumnaTabla<Fila>[]>(() => [
         { clave: "equipo", titulo: "Equipo", icono: HardDrive, valor: (f) => f.nombre, celda: (f) => (
-            <div className="min-w-0"><div className={f.deviceId ? "truncate font-semibold" : "truncate text-muted-foreground"}>{f.nombre}</div><div className="text-[11px] text-muted-foreground">{f.marca ? `${f.marca} · ` : ""}{f.camara ? "Cámara suelta" : "Grabador"}{f.modelo ? ` ${f.modelo}` : ""}{f.soloP2P && !f.modelo ? " · sólo P2P, sin dirección propia" : ""}</div></div>
+            <div className="min-w-0"><div className={f.deviceId ? "truncate font-semibold" : "truncate text-muted-foreground"}>{f.nombre}</div><div className="truncate text-[11px] text-muted-foreground">{[f.marca, f.modelo].filter(Boolean).join(" · ") || (f.soloP2P ? "Sólo P2P, sin dirección propia" : "")}</div></div>
         ) },
+        // Qué clase de equipo es (8/12): cámara, grabador, altavoz o lo que sea, a la vista y ordenable.
+        { clave: "clase", titulo: "Dispositivo", ancho: 150, valor: (f) => claseDe(f).rotulo, celda: (f) => { const c = claseDe(f); return f.deviceId ? <span className="inline-flex items-center gap-2"><c.icono size={15} className="shrink-0 text-muted-foreground" /><span className="truncate">{c.rotulo}</span></span> : <Nada />; } },
         { clave: "cliente", titulo: "Cliente", ancho: 170, valor: (f) => f.cliente?.nombre || "", celda: (f) => (f.cliente ? <span className="inline-flex items-center gap-2 min-w-0"><span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: f.cliente.color }} /><span className="truncate">{f.cliente.nombre}</span></span> : f.deviceId ? <span className="tono-aviso text-[12.5px]">Sin cliente</span> : <Nada />) },
         { clave: "id", titulo: "ID de registro", ancho: 190, valor: (f) => f.idRegistro, celda: (f) => <span className="font-mono text-[12.5px]">{f.idRegistro}</span> },
         { clave: "estado", titulo: "Canal", ancho: 150, valor: (f) => f.estado, celda: (f) => f.estado === "conectado" ? <Chip tono="bien">Conectado</Chip> : f.estado === "rechazo" ? <Chip tono="mal">Rechazó la clave</Chip> : f.estado === "sin-alta" ? <Chip tono="info">Se presentó</Chip> : <Chip tono="aviso">Sin conectar</Chip> },

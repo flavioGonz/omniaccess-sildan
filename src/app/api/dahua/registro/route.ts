@@ -75,13 +75,13 @@ export async function GET(req: NextRequest) {
         { marca: "Hikvision", protocolo: `ISUP 5.0 · eventos por el ${ajIsup.puertoAlarmas}${estIsup?.error ? " · " + estIsup.error : ""}`, puerto: ajIsup.puerto, estado: !estIsup ? "caido" : !ajIsup.activo ? "apagado" : estIsup.escuchando ? "escuchando" : "error" },
     ];
     const filasIsup = deIsup.map((g) => { const v = vivosIsup.get(g.id); return { id: g.id, nombre: g.name, idRegistro: ajIsup.equipos[g.id] || "", sugerido: "", conectado: !!v?.conectado, ip: v?.ip || null, desde: v?.desde || null, eventos: v?.eventos || 0, ultimoEvento: v?.ultimoEvento || null, suscrito: !!v?.suscrito, rechazo: false,
-        ultimoContacto: v?.ultimoContacto || (g.lastOnlinePush ? g.lastOnlinePush.toISOString() : null), cortes: v?.cortes || 0, paraVideo: 0, tipo: g.deviceType === "CAMERA" ? "camara" : "grabador", soloP2P: true, marca: "Hikvision", modelo: v?.modelo || null, cliente: clienteDe.get(g.id) || null }; });
+        ultimoContacto: v?.ultimoContacto || (g.lastOnlinePush ? g.lastOnlinePush.toISOString() : null), cortes: v?.cortes || 0, paraVideo: 0, tipo: g.deviceType === "CAMERA" ? "camara" : "grabador", soloP2P: true, marca: "Hikvision", clase: String(g.deviceType), modelo: v?.modelo || null, cliente: clienteDe.get(g.id) || null }; });
     return NextResponse.json({
         ajuste, host, escuchas, servicio: estado ? { corre: true, escuchando: !!estado.escuchando, puerto: estado.puerto, error: estado.error || null, subidas: estado.subidas?.total || 0 } : { corre: false, escuchando: false, puerto: null, error: null, subidas: 0 },
         grabadores: grabadores.map((g) => { const v = vivos.get(g.id); return { id: g.id, nombre: g.name, idRegistro: ajuste.equipos[g.id] || "", sugerido: idSugerido(g.id), conectado: !!v?.conectado, ip: v?.ip || null, desde: v?.desde || null, eventos: v?.eventos || 0, ultimoEvento: v?.ultimoEvento || null, suscrito: !!v?.suscrito, rechazo: !!v?.rechazo,
             // El último contacto: el del canal si el servicio lo tiene; si no, el que quedó en la ficha del equipo.
             ultimoContacto: v?.ultimoContacto || (ajuste.equipos[g.id] && g.lastOnlinePush ? g.lastOnlinePush.toISOString() : null), cortes: v?.cortes || 0, paraVideo: v?.paraVideo || 0,
-            tipo: g.deviceType === "CAMERA" ? "camara" : "grabador", soloP2P: String(g.ip || "").startsWith("p2p:"), marca: "Dahua", cliente: clienteDe.get(g.id) || null }; }).concat(filasIsup as any),
+            tipo: g.deviceType === "CAMERA" ? "camara" : "grabador", soloP2P: String(g.ip || "").startsWith("p2p:"), marca: "Dahua", clase: String((g as any).deviceType || "NVR"), cliente: clienteDe.get(g.id) || null }; }).concat(filasIsup as any),
         clientes: clientes.map((c) => ({ id: c.id, nombre: c.nombre })),
         desconocidos: [...(estado?.desconocidos || []).map((d: any) => ({ ...d, marca: "Dahua" })), ...(estIsup?.desconocidos || [])],
         // Lo que hay que cargar en un equipo Hikvision. La clave del centro sólo la ve quien puede dar de alta equipos.
