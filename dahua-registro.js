@@ -952,7 +952,7 @@ http.createServer((q, r) => {
             if (!cabeza) {
                 // El códec va en la cabecera (se mira el primer cuadro): quien arma el MP4 sabe si puede pasarlo tal cual.
                 cabeza = true; const i = b.indexOf(Buffer.from([0, 0, 0, 1])); const n = i >= 0 && i < 400 ? b[i + 4] : -1;
-                const codec = n < 0 ? "" : ((n >> 1) & 0x3f) >= 32 && ((n >> 1) & 0x3f) <= 34 ? "hevc" : (n & 0x1f) === 7 || (n & 0x1f) === 9 ? "h264" : "";
+                const codec = n < 0 ? "" : (((n >> 1) & 0x3f) >= 32 && ((n >> 1) & 0x3f) <= 34) || ((((n >> 1) & 0x3f) === 39 || ((n >> 1) & 0x3f) === 40) && b[i + 5] === 1) ? "hevc" : (n & 0x1f) === 7 || (n & 0x1f) === 9 ? "h264" : "";
                 // Y la hora del primer cuadro (el envoltorio la trae, al segundo): el corte arranca en un cuadro clave, no donde se pidió.
                 let inicio = "";
                 if (b.length >= 24 && b.toString("latin1", 0, 4) === "DHAV" && c.desfase) {
