@@ -373,7 +373,7 @@ function fotoDeGrabacionIsup(nvr, ch, det, esperas, mejora) {
 }
 
 function mejorarFoto(nvr, ch, det) {
-    if (String(nvr.brand || "").toUpperCase() === "HIKVISION") return fotoDeGrabacionIsup(nvr, ch, det, [8_000, 30_000], true);
+    if (String(nvr.brand || "").toUpperCase() === "HIKVISION") return fotoDeGrabacionIsup(nvr, ch, det, [12_000, 40_000], true);
     setTimeout(async () => {
         try {
             if (fotosNativas.has(det.id)) return;

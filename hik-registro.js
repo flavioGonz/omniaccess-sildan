@@ -269,7 +269,7 @@ async function desfaseDe(idIsup) {
     desfases.set(idIsup, { ms, al: Date.now() });
     return ms;
 }
-async function abrirGrabacion(idIsup, canal, desdeMs, hastaMs) {
+async function abrirGrabacion(idIsup, canal, desdeMs, hastaMs, esperaMs = 12000, callado = false) {
     if (!conGrabacion) throw new Error("La grabación por ISUP no está escuchando");
     const s = sesiones.get(idIsup); const sesion = s?.sesion;
     const corr = await desfaseDe(idIsup);
@@ -278,7 +278,7 @@ async function abrirGrabacion(idIsup, canal, desdeMs, hastaMs) {
     return await new Promise((ok, no) => {
         let cortado = false;
         const cortar = () => { if (cortado) return; cortado = true; esperandoVideo.delete(pedido); if (hijo && sesiones.get(idIsup)?.sesion === sesion) { const id = nPedido++; pendientes.set(id, { ok() { }, no() { } }); setTimeout(() => pendientes.delete(id), 8000).unref(); try { hijo.stdin.write(`${id} ${sesion} PARARG ${pedido}\n`); } catch { /* ya no está */ } } };
-        const t = setTimeout(() => { cortar(); log(`grabación: ${idIsup} canal ${canal} (pedido ${pedido}) no llegó`); no(new Error("El equipo no mandó la grabación (¿el puerto de grabación está publicado?)")); }, 12000);
+        const t = setTimeout(() => { cortar(); if (!callado) log(`grabación: ${idIsup} canal ${canal} (pedido ${pedido}) no llegó`); no(new Error("El equipo no mandó la grabación (¿el puerto de grabación está publicado?)")); }, esperaMs);
         const toma = (c, resto) => { clearTimeout(t); c.on("close", cortar); if (resto.length) c.unshift(resto); ok({ datos: c, cortar: () => { cortar(); c.destroy(); } }); };
         const ya = llegados.get(pedido); if (ya) { llegados.delete(pedido); toma(ya.c, ya.resto); } else esperandoVideo.set(pedido, toma);
     });
@@ -323,7 +323,8 @@ function fotoDelInstante(idIsup, canal, instanteMs) {
     if (c.n >= 4) return Promise.reject(new Error("Hay demasiadas fotos de la grabación en espera"));
     c.n++; colaInstante.set(idIsup, c);
     const esta = c.fin.catch(() => { }).then(async () => {
-        const v = await abrirGrabacion(idIsup, canal, instanteMs - 3000, instanteMs + 2000);
+        // Si a esa hora todavía no hay nada grabado, el equipo acepta el pedido y no manda nada: es «todavía no llega», no una falla.
+        const v = await abrirGrabacion(idIsup, canal, instanteMs - 3000, instanteMs + 2000, 6000, true).catch((e) => { throw new Error(/no mandó/.test(e.message) ? "La grabación todavía no llega a ese instante" : e.message); });
         const partes = []; let total = 0;
         await new Promise((ok) => {
             let ocio = setTimeout(ok, 6000); const tope = setTimeout(ok, 15000);

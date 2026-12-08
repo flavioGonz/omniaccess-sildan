@@ -35,3 +35,17 @@ centro, un ID de equipo y la misma clave.
 - Los datos del centro hay que devolverlos también en el aviso 7 (re-registro), no sólo en el 0.
 - Para mirar: `HIK_ISUP_LOG=<carpeta>` deja el registro propio del SDK, que es muy detallado. `HIK_ISUP_VER` y `HIK_ISUP_DEPURAR`
   son sólo de laboratorio (el segundo anota la clave de sesión: no dejarlo puesto).
+
+## Grabación por ISUP (8/12)
+
+- Escucha aparte de la del vivo: `NET_ESTREAM_StartListenPlayBack` en su propio puerto (7663 público). Sin ese puerto
+  el equipo acepta el pedido y no llega nada.
+- Pedido: `NET_ECMS_StartPlayBack` (por tiempo) + `NET_ECMS_StartPushPlayBack`. Las horas van en la hora LOCAL del
+  equipo: marcadas como UTC el equipo acepta y no manda nada. Tampoco manda nada si a esa hora no hay grabación.
+- Llega MPEG-PS, mucho más rápido que el tiempo real (30 s en menos de 1 s). El equipo no siempre avisa el final
+  (tipo 3): 2 s sin datos se toma como final. El corte no es exacto: arranca en el cuadro completo anterior y puede
+  terminar antes.
+- La hora de cada cuadro completo viene en el mapa del flujo (00 00 01 BC), descriptor `40 0E 'HK'`: año (8 bits,
+  desde 2000) y, apretados, mes(4) día(5) hora(5) minuto(6) segundo(6) milésimas(10). Con eso se saca el cuadro de
+  un instante. Es la hora del GRABADOR; la sobreimpresa en la imagen es la de la cámara y puede diferir (acá, 1,5 s).
+- El programa cierra el enlace y la conexión de cada video que nadie mira (antes se quedaba sin archivos abiertos).

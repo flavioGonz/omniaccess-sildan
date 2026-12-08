@@ -85,7 +85,7 @@ export const SOPORTE: Soporte[] = [
         // «p2p» acá es ISUP 5.0 (hik-registro), medido el 7 y 8/12 contra un DS-7732NXI-K4.
         porVia: [
             { que: "Eventos de cruce de línea e intrusión", directa: "si", p2p: "si", nota: "Por ISUP: cruce de línea, intrusión, entrada y salida de región. El movimiento básico se descarta." },
-            { que: "Foto del evento", directa: "si", p2p: "si", nota: "Por ISUP se toma del video del canal: el grabador rechaza la foto a pedido por el túnel." },
+            { que: "Foto del evento", directa: "si", p2p: "si", nota: "Por ISUP: primero una del vivo y después el cuadro del instante sacado de la grabación (8/12). El grabador rechaza la foto a pedido por el túnel." },
             { que: "Línea o zona dibujada sobre el evento", directa: "si", p2p: "si" },
             { que: "Recuadro de la persona o el vehículo", directa: "parcial", p2p: "no", nota: "Por ISUP el evento no trae la posición del objeto." },
             { que: "Video en vivo", directa: "si", p2p: "si", nota: "Por ISUP: primer cuadro en 2 a 4 s; 12 canales a la vez probados." },
