@@ -43,6 +43,7 @@ export async function POST(req: NextRequest) {
     const b = await req.json().catch(() => ({}));
     const acceso = await accesoWebDe(String(b?.deviceId || ""));
     if (!acceso) return no(404, "El equipo no existe o no tiene dirección cargada.");
+    if (String(acceso.equipo?.ip || "").startsWith("p2p:")) return no(400, "Este equipo entra por P2P: no tiene una dirección a la que abrirle la web. Se configura desde su ficha y desde el calibrador.");
     if (acceso.marca !== "HIKVISION") return no(400, "Por ahora la web embebida es para equipos Hikvision.");
     const d = acceso.equipo;
     // A mano: la clave la escribe la persona en la web del propio equipo; el intermediario no toca el ingreso.
