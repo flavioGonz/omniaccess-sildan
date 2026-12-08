@@ -556,7 +556,8 @@ export function CajonDispositivo({ device, groups = [], onSuccess, open, onOpenC
     const clave = pasos[Math.min(paso, pasos.length - 1)]?.clave || "tipo";
     const ultimo = paso >= pasos.length - 1;
     const ir = (i: number) => { setHacia(i > paso ? 1 : -1); setPaso(i); };
-    const ipValida = ipOk(f.ip);
+    // Un equipo P2P no tiene IP: su dirección es «p2p:<ID>» (o «…#canal») y no se toca desde acá (8/12: no dejaba guardar nada de esas cámaras).
+    const ipValida = ipOk(f.ip) || /^p2p:[A-Za-z0-9_-]+(#\d+)?$/.test(String(f.ip || ""));
     /**
      * A qué se le habla por HTTP mientras el equipo no está guardado: la IP con su puerto web si no
      * es el 80 (lib/host-http lo respeta tal cual). Una vez guardado, el puerto sale de la base.

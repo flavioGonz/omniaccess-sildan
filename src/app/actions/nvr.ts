@@ -438,6 +438,13 @@ export async function canalesParaImportar(nvrDeviceId: string): Promise<{ ok: bo
     if (!nvr || String(nvr.deviceType) !== "NVR") return { ok: false, error: "El NVR no existe", canales: [] };
     const r: any = await getNvrChannels({ ip: nvr.ip, username: nvr.username || undefined, password: nvr.password || undefined, authType: (nvr.authType as any) || undefined });
     if (!r?.ok) return { ok: false, error: r?.error || "No se pudieron leer los canales del NVR", canales: [] };
+    /*
+     * Un grabador que entra por P2P sin dirección propia («p2p:<ID>», Hikvision por ISUP): sus cámaras no se
+     * importan por la IP que tienen en la red del cliente —a la que no se llega, y que se repite entre sitios
+     * (8/12: importó 26 duplicadas y le sacó 4 cámaras a otro grabador que usa las mismas IP)—. Cada canal es
+     * la cámara «p2p:<ID>#<canal>», que ya se crea sola al adoptarlo.
+     */
+    if (String(nvr.ip || "").startsWith("p2p:")) for (const c of r.channels || []) { c.ipReal = c.ip; c.ip = `${nvr.ip}#${c.channel}`; }
     const ips = (r.channels || []).map((c: any) => c.ip).filter(Boolean);
     const existentes = await prisma.device.findMany({ where: { ip: { in: ips } }, select: { id: true, name: true, ip: true, deviceType: true, brand: true, username: true, password: true, authType: true } });
     const porIp = new Map(existentes.map((e) => [e.ip, e]));
