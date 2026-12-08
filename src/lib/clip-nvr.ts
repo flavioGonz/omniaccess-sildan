@@ -158,7 +158,8 @@ export const CORTE_TOPE_MS = 45_000;
  * quedó un archivo; no inventa nada si el NVR no tiene ese tramo.
  */
 export async function cortarDesdeNvr(conn: NvrConn, ch: string, startMs: number, durSeg: number, destino: string, opciones: { forceTx?: boolean; cfg?: ConfigClip; topeMs?: number; marcaAgua?: string | null; hevcOk?: boolean } = {}): Promise<boolean> {
-    if (await soloHttpDahua(conn)) return cortarPorHttpDahua(conn, ch, startMs, durSeg, destino, opciones.cfg || await configClips(), opciones.topeMs ?? CORTE_TOPE_MS * 2, { hevcOk: !!(opciones as any).hevcOk && !opciones.marcaAgua && !opciones.forceTx, marcaAgua: opciones.marcaAgua || null });
+    // Un equipo Hikvision por ISUP («p2p:<ID>») no tiene dirección: lo grabado lo empuja él al centro (8/12). Mismo camino que el Dahua por P2P.
+    if ((String(conn.brand).toUpperCase() === "HIKVISION" && String(conn.ip).startsWith("p2p:")) || await soloHttpDahua(conn)) return cortarPorHttpDahua(conn, ch, startMs, durSeg, destino, opciones.cfg || await configClips(), opciones.topeMs ?? CORTE_TOPE_MS * 2, { hevcOk: !!(opciones as any).hevcOk && !opciones.marcaAgua && !opciones.forceTx, marcaAgua: opciones.marcaAgua || null });
     const r = await cortarUnaVez(conn, ch, startMs, durSeg, destino, opciones);
     if (r.ok || r.corregido || !esSdpCambiado(r.salida)) return r.ok;
     // El SDP del canal mentía (anuncia H.265, manda H.264): se aprende y se corta otra vez por el pasamanos.
@@ -261,10 +262,14 @@ async function cortarPorHttpDahua(conn: NvrConn, ch: string, startMs: number, du
         // Por P2P si el grabador lo tiene (1/12): se lee de su disco por el canal que él abrió, sin llegar
         // al sitio. `startMs` ya viene corrido a la hora del grabador y el servicio de registro hace su
         // propia cuenta: se le pasa el instante sin correr.
-        let listo = false, sobra = 0;
+        let listo = false, sobra = 0, formato = "dhav", codec = "hevc";
         const { videoPorRegistro, grabacionPorRegistro } = await import("@/lib/registro-video");
         const soloP2P = String(conn.ip).startsWith("p2p:");
-        if (conn.nvrId && await videoPorRegistro(conn.nvrId, soloP2P)) {
+        if (conn.nvrId && soloP2P && String(conn.brand).toUpperCase() === "HIKVISION") {
+            const { grabacionPorIsup } = await import("@/lib/hik-isup");
+            const g = await grabacionPorIsup(conn.nvrId, ch, startMs, startMs + durSeg * 1000, AbortSignal.timeout(Math.max(30000, topeMs)));
+            if ("cuerpo" in g) { const b = Buffer.from(await new Response(g.cuerpo).arrayBuffer()); if (b.length >= 2000) { fs.writeFileSync(tmp, b); listo = true; formato = "mpeg"; codec = g.codec; } }
+        } else if (conn.nvrId && await videoPorRegistro(conn.nvrId, soloP2P)) {
             const { relojDelGrabador } = await import("@/lib/reloj-grabador");
             const nuestro = startMs - (await relojDelGrabador(conn.nvrId).catch(() => 0)) * 1000;
             const g = await grabacionPorRegistro(conn.nvrId, ch, nuestro, nuestro + durSeg * 1000, AbortSignal.timeout(Math.max(30000, topeMs)));
@@ -283,14 +288,14 @@ async function cortarPorHttpDahua(conn: NvrConn, ch: string, startMs: number, du
         if (o.marcaAgua) {
             const ancho = Math.round(alto * 16 / 9);
             const logoAncho = Math.round(ancho * MARCA_AGUA_ANCHO / 2) * 2, margen = Math.round(ancho * MARCA_AGUA_MARGEN);
-            args = [...rapido, "-i", tmp, "-i", o.marcaAgua, "-t", String(durSeg), "-filter_complex",
+            args = [...rapido, "-f", formato, "-i", tmp, "-i", o.marcaAgua, "-t", String(durSeg), "-filter_complex",
                 `[1:v]scale=${logoAncho}:-1[m];[0:v]scale=-2:${alto}:flags=fast_bilinear,format=yuv420p[v];[v][m]overlay=x=W-w-${margen}:y=H-h-${margen},format=yuv420p`,
                 "-an", ...x264, "-movflags", "+faststart", "-y", cache];
-        } else if (o.hevcOk) {
-            args = ["-f", "dhav", "-i", tmp, "-t", String(durSeg), "-an", "-c:v", "copy", "-tag:v", "hvc1", "-movflags", "+faststart", "-y", cache];
+        } else if (o.hevcOk && codec) {
+            args = ["-f", formato, "-i", tmp, "-t", String(durSeg), "-an", "-c:v", "copy", ...(codec === "hevc" ? ["-tag:v", "hvc1"] : []), "-movflags", "+faststart", "-y", cache];
         } else {
             // Lo que el corte trajo de más al principio se descarta: el clip arranca donde se pidió y el instante del evento cae donde se espera.
-            args = [...rapido, "-i", tmp, ...(sobra ? ["-ss", sobra.toFixed(2)] : []), "-t", String(durSeg), "-an", "-vf", `scale=-2:${alto}:flags=fast_bilinear`, ...x264, "-movflags", "+faststart", "-y", cache];
+            args = [...rapido, "-f", formato, "-i", tmp, ...(sobra ? ["-ss", sobra.toFixed(2)] : []), "-t", String(durSeg), "-an", "-vf", `scale=-2:${alto}:flags=fast_bilinear`, ...x264, "-movflags", "+faststart", "-y", cache];
         }
         const ok = await new Promise<boolean>((resolve) => {
             const ff = spawn("ffmpeg", ["-v", "error", ...args], { stdio: ["ignore", "ignore", "ignore"] });
