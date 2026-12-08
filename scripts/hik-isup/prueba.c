@@ -228,14 +228,14 @@ static void *atender(void *arg) {
         if (!NET_ECMS_StartPushRealStream(sesion, &pi, &po)) { decir("\"que\":\"respuesta\",\"id\":%ld,\"ok\":false,\"error\":%u,\"paso\":\"empujar\"", id, NET_ECMS_GetLastError()); NET_ECMS_StopGetRealStream(sesion, out.lSessionID); goto fin; }
         decir("\"que\":\"respuesta\",\"id\":%ld,\"ok\":true,\"n\":%d,\"b64\":\"\"", id, out.lSessionID); goto fin;
     }
-    if (!strcmp(metodo, "GRABA")) {   /* «GRABA canal/AAAAMMDDhhmmss/AAAAMMDDhhmmss» (UTC): el equipo empuja lo grabado entre esas horas; contesta el número de pedido */
+    if (!strcmp(metodo, "GRABA")) {   /* «GRABA canal/AAAAMMDDhhmmss/AAAAMMDDhhmmss» (hora DEL EQUIPO: marcado como UTC no manda nada, 8/12): el equipo empuja lo grabado entre esas horas; contesta el número de pedido */
         int canal = 1; char a[20] = "", z[20] = ""; sscanf(url, "%d/%14[0-9]/%14[0-9]", &canal, a, z);
         REP_PEDIDO in; REP_SALIDA out; memset(&in, 0, sizeof in); memset(&out, 0, sizeof out);
         in.dwSize = sizeof in; in.dwChannel = (DWORD)canal; in.byPlayBackMode = 1; in.byStreamPackage = 0;
         int y, mo, d, h, mi, se;
         if (sscanf(a, "%4d%2d%2d%2d%2d%2d", &y, &mo, &d, &h, &mi, &se) == 6) { in.u.t.ini.wYear = (WORD)y; in.u.t.ini.byMonth = (BYTE)mo; in.u.t.ini.byDay = (BYTE)d; in.u.t.ini.byHour = (BYTE)h; in.u.t.ini.byMinute = (BYTE)mi; in.u.t.ini.bySecond = (BYTE)se; }
         if (sscanf(z, "%4d%2d%2d%2d%2d%2d", &y, &mo, &d, &h, &mi, &se) == 6) { in.u.t.fin.wYear = (WORD)y; in.u.t.fin.byMonth = (BYTE)mo; in.u.t.fin.byDay = (BYTE)d; in.u.t.fin.byHour = (BYTE)h; in.u.t.fin.byMinute = (BYTE)mi; in.u.t.fin.bySecond = (BYTE)se; }
-        in.u.t.byLocalOrUTC = getenv("HIK_ISUP_GRABA_LOCAL") ? 0 : 1;
+        in.u.t.byLocalOrUTC = 0;
         strncpy(in.struStreamSever.szIP, DIRECCION, 127); in.struStreamSever.wPort = (WORD)GRABACION_PUERTO;
         if (!GRABACION_PUERTO || !NET_ECMS_StartPlayBack(sesion, &in, &out)) { decir("\"que\":\"respuesta\",\"id\":%ld,\"ok\":false,\"error\":%u,\"paso\":\"pedir grabacion\"", id, NET_ECMS_GetLastError()); goto fin; }
         REP_EMPUJE pi; REP_EMPUJE_S po; memset(&pi, 0, sizeof pi); memset(&po, 0, sizeof po); pi.dwSize = sizeof pi; pi.lSessionID = out.lSessionID; po.dwSize = sizeof po;

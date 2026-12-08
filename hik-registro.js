@@ -253,12 +253,27 @@ async function abrirVivo(idIsup, canal, flujo) {
 }
 /**
  * La GRABACIÓN de un canal entre dos instantes (8/12): igual que el vivo, pero el equipo empuja lo grabado a la
- * escucha de grabación (otro puerto público). Llega en MPEG-PS, tan rápido como dé el enlace. Las horas van en UTC.
+ * escucha de grabación (otro puerto público). Llega en MPEG-PS. Las horas se le dan en SU hora local: pedidas
+ * en UTC el equipo acepta el pedido y no manda nada (medido el 8/12 con un DS-7732NXI-K4).
  */
+const desfases = new Map(); // idIsup → { ms, al }: cuánto hay que sumarle a la hora universal para tener la del equipo
+async function desfaseDe(idIsup) {
+    const d = desfases.get(idIsup); if (d && Date.now() - d.al < 10 * 60_000) return d.ms;
+    let ms = -3 * 3600_000;
+    try {
+        const x = (await isapi(idIsup, "GET /ISAPI/System/time", null, 8000)).toString("utf8");
+        const m = /<localTime>\s*(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\s*(Z|[+-]\d\d:?\d\d)?/.exec(x);
+        // La hora que el equipo cree que es, leída como si fuera universal, menos la universal de verdad: sirve aunque su reloj esté corrido.
+        if (m) ms = Math.round((Date.parse(m[1] + "Z") - Date.now()) / 1000) * 1000;
+    } catch { /* se usa la de Uruguay */ }
+    desfases.set(idIsup, { ms, al: Date.now() });
+    return ms;
+}
 async function abrirGrabacion(idIsup, canal, desdeMs, hastaMs) {
     if (!conGrabacion) throw new Error("La grabación por ISUP no está escuchando");
     const s = sesiones.get(idIsup); const sesion = s?.sesion;
-    const h = (ms) => new Date(ms).toISOString().replace(/[-:T]/g, "").slice(0, 14);
+    const corr = await desfaseDe(idIsup);
+    const h = (ms) => new Date(ms + corr).toISOString().replace(/[-:T]/g, "").slice(0, 14);
     const pedido = Number((await isapi(idIsup, `GRABA ${canal}/${h(desdeMs)}/${h(hastaMs)}`, null, 10000)).toString());
     return await new Promise((ok, no) => {
         let cortado = false;
@@ -343,6 +358,9 @@ const servidor = http.createServer(async (req, res) => {
                 res.write(junto); junto = null; v.datos.pipe(res);
             };
             const espera = setTimeout(largar, 4000);
+            // El equipo no avisa siempre que terminó: 4 s sin que llegue nada, habiendo llegado algo, es el final.
+            let ocio = null; const tocar = () => { clearTimeout(ocio); ocio = setTimeout(cerrar, 4000); };
+            v.datos.on("data", tocar); res.on("close", () => clearTimeout(ocio));
             v.datos.on("data", (d) => { if (mandado) return; junto = Buffer.concat([junto, d]); if (junto.length > 65536 || junto.indexOf(Buffer.from([0, 0, 1, 0xbc])) >= 0 && junto.length > 4096) { clearTimeout(espera); largar(); } });
             v.datos.resume();
             v.datos.on("close", () => { clearTimeout(espera); if (!mandado && junto && junto.length) largar(); cerrar(); }); req.on("close", cerrar); res.on("close", cerrar);
