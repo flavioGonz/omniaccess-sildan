@@ -100,7 +100,7 @@ const CAPTURA_EN_BALDOSA_MS = 15_000;
 
 type Datos = {
     /** OmniVision: carga medida contra su tope, cuántas cámaras analiza, y si quien mira puede cambiarlo. */
-    vision?: { total: number; tope: number; medido: boolean; cuantas: number; puedeCambiar: boolean };
+    vision?: { total: number; tope: number; medido: boolean; cuantas: number; puedeCambiar: boolean; /** false: OmniVision no contesta en esta instalación (no se ofrece buscar parecidos). */ viva?: boolean };
     canales: Canal[]; errores: { nvr: string; error: string }[]; go2rtc: boolean;
     /** Las áreas de Dispositivos, en el orden del árbol. */
     /** Chapas de la lista negra a la vista y sin atender (api/monitor/camaras). */
@@ -1104,9 +1104,9 @@ export function VistaCamaras() {
                             </>)}
                             <span className={CORTE_BARRA} />
                         </>)}
-                        <BotonBarra onClick={() => setBuscar({ canal: null })} activo={!!buscar} className="px-2.5" titulo="Buscar parecidos: una persona, un vehículo, un objeto o un animal, desde un canal o una foto del celular">
+                        {datos?.vision?.viva !== false && <BotonBarra onClick={() => setBuscar({ canal: null })} activo={!!buscar} className="px-2.5" titulo="Buscar parecidos: una persona, un vehículo, un objeto o un animal, desde un canal o una foto del celular">
                             <ScanSearch size={16} className="text-[var(--accion)]" />
-                        </BotonBarra>
+                        </BotonBarra>}
                         <div className="relative shrink-0">
                             <BotonBarra onClick={() => alternar("recursos")} activo={menu === "recursos"} titulo={recursos.titulo} className="px-2.5">
                                 <Cpu size={15} className="opacity-60" /> <span className="tabular-nums">{recursos.cpu}</span>
@@ -1290,7 +1290,7 @@ export function VistaCamaras() {
                 alSoltarOrigen={() => setOrigenClave(null)}
                 alVision={datos?.vision?.puedeCambiar && abierta ? () => ponerEnVision(abierta) : undefined}
                 pasoVision={abierta ? pasosVision[abierta.clave] || null : null} alCerrarPaso={abierta ? () => ponerPaso(abierta.clave, null) : undefined}
-                alBuscar={abierta ? (de) => setBuscar({ canal: abierta, clase: de?.clase, caja: de?.caja }) : undefined}
+                alBuscar={abierta && datos?.vision?.viva !== false ? (de) => setBuscar({ canal: abierta, clase: de?.clase, caja: de?.caja }) : undefined}
                 alVentana={!movil && abierta ? () => { if (!abrirVentana({ canal: abierta.clave }, `canal-${abierta.clave}`, null)) setAviso("El navegador bloqueó la ventana: permití las ventanas emergentes para este sitio."); } : undefined} />
 
             <BuscarEnPared abierto={!!buscar} canalInicial={buscar?.canal || null} claseInicial={buscar?.clase || null} cajaInicial={buscar?.caja || null} rutas={rutasBuscar} alCerrar={() => setBuscar(null)}

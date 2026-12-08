@@ -539,7 +539,7 @@ export function Grabacion({ c, h265, hls, desdeMs, visibles, alVivo, deviceIdEnv
                 <div className="absolute inset-x-0 top-0 bottom-[210px] grid place-items-center pointer-events-none px-6">
                     {estado === "sin" ? (
                         <span className="flex flex-col items-center gap-3 pointer-events-auto">
-                            <RotuloVisor Icono={VideoOff} texto="Sin grabación a esta hora" />
+                            <RotuloVisor Icono={VideoOff} texto={hayEn(cargaT) === true ? "Hay grabación, pero no se pudo traer el video" : "Sin grabación a esta hora"} />
                             {proximoTramo != null && (
                                 <button type="button" onClick={() => saltar(proximoTramo, ahora)} className="h-10 px-4 rounded-full bg-white/15 hover:bg-white/25 text-white text-[14px] font-semibold">
                                     Ir a la próxima grabación · {horaCorta(proximoTramo)}

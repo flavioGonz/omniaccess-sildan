@@ -98,7 +98,9 @@ export async function buscarConFoto(req: NextRequest): Promise<NextResponse> {
         if (!r.ok) throw new Error(j?.error || `omni-vision respondió ${r.status}`);
         return comparar(normalizar(Float32Array.from(j.vector as number[])), null, null, rango(sp), null, "foto", t0);
     } catch (e: any) {
-        return NextResponse.json({ error: e?.message || "omni-vision no contestó" }, { status: 502 });
+        // «fetch failed» no le dice nada a nadie: es que OmniVision no está instalado o no está andando.
+        const caido = /fetch failed|ECONNREFUSED|timeout|aborted/i.test(String(e?.message || ""));
+        return NextResponse.json({ error: caido ? "OmniVision no está andando en esta instalación: la búsqueda de parecidos lo necesita." : e?.message || "omni-vision no contestó" }, { status: caido ? 503 : 502 });
     }
 }
 

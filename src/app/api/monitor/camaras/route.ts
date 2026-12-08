@@ -210,6 +210,20 @@ async function listaALaVista(): Promise<{ clave: string; deviceId: string | null
     });
 }
 
+/**
+ * ¿Contesta OmniVision? Una instalación puede no tenerlo (SST: sin GPU ni contenedor), y ahí «Buscar parecidos»
+ * no puede andar con ninguna cámara: la pared no lo ofrece, en vez de abrir una pantalla que dice «fetch failed»
+ * (8/12, Mauricio). Se pregunta a lo sumo cada 30 s.
+ */
+let visionVista: { al: number; viva: boolean } | null = null;
+async function visionViva(): Promise<boolean> {
+    if (visionVista && Date.now() - visionVista.al < 30_000) return visionVista.viva;
+    let viva = false;
+    try { const { VISION_URL } = await import("@/lib/vision"); viva = (await fetch(`${VISION_URL()}/salud`, { cache: "no-store", signal: AbortSignal.timeout(1500) })).ok; } catch { viva = false; }
+    visionVista = { al: Date.now(), viva };
+    return viva;
+}
+
 export async function GET() {
     const p = await autorizarMonitor("/api/monitor/camaras");
     if (p.error) return p.error;
@@ -390,7 +404,7 @@ export async function GET() {
         // Las áreas de Dispositivos (21/10, Nico: «filtrar las cámaras por áreas también acá»).
         areas: arbol.areas,
         clientes,
-        vision: { ...carga, cuantas: enVision.ids.size, puedeCambiar: !!sesion && permisosDeSesion(sesion as any).includes("vision.config") },
+        vision: { ...carga, viva: await visionViva(), cuantas: enVision.ids.size, puedeCambiar: !!sesion && permisosDeSesion(sesion as any).includes("vision.config") },
         errores,
         vistas: leerVistas(filasAjustes.find((f) => f.key === AJUSTE_VISTAS_CAMARAS)?.value),
         // Las páginas web que se pueden poner en una casilla (openspec pared-vms).
