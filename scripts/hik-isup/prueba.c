@@ -12,7 +12,10 @@
  *
  *   HIK_ISUP_DIRECCION (IP pública del centro) · HIK_ISUP_PUERTO (7660) · HIK_ISUP_CLAVE (la «clave ISUP» que se carga en el equipo) · HIK_ISUP_LIBS (carpeta de las .so)
  */
+#define _GNU_SOURCE
 #include <stdio.h>
+#include <poll.h>
+#include <sys/resource.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -120,17 +123,43 @@ static size_t deB64(const char *s, BYTE *o) {
     return n;
 }
 /* Lo que llega de un canal se pasa tal cual (MPEG-PS) a hik-registro.js por una conexión local; el primer renglón dice de qué pedido es. */
-typedef struct { int fd; int enlace; } PASE;
-static void *soltarEnlace(void *arg) { NET_ESTREAM_StopPreview((int)(long)arg); return NULL; }
+/*
+ * 8/12: cada vivo dejaba abiertos para siempre su conexión local y el enlace del SDK (con su hilo). Si quien miraba
+ * se iba y el equipo dejaba de mandar, nadie se enteraba: a las tres horas de pared de cámaras el programa llegó a
+ * su tope de 1024 archivos abiertos y ya no pudo pasar ningún video («no hay a quien pasarle el video»). Ahora los
+ * pases quedan en una lista y un hilo los repasa: al que se le fue quien miraba se le cierra todo. El enlace se
+ * suelta desde ese hilo, nunca desde adentro de su propio aviso (el SDK se cae).
+ */
+typedef struct PASE { int fd; int enlace; volatile int muerto; int soltado; struct PASE *sig; } PASE;
+static PASE *pases = NULL; static pthread_mutex_t candadoPases = PTHREAD_MUTEX_INITIALIZER;
+static void *repasarPases(void *arg) {
+    (void)arg;
+    for (;;) {
+        sleep(2);
+        pthread_mutex_lock(&candadoPases);
+        PASE **pp = &pases; int vivos = 0;
+        while (*pp) {
+            PASE *q = *pp;
+            if (!q->soltado) {
+                int ido = q->muerto;
+                if (!ido) { struct pollfd f = { q->fd, POLLRDHUP, 0 }; if (poll(&f, 1, 0) > 0 && (f.revents & (POLLRDHUP | POLLHUP | POLLERR | POLLNVAL))) ido = 1; }
+                if (ido) { q->muerto = 1; pthread_mutex_unlock(&candadoPases); NET_ESTREAM_StopPreview(q->enlace); pthread_mutex_lock(&candadoPases); close(q->fd); q->fd = -1; q->soltado = (int)time(NULL); }
+                else vivos++;
+                pp = &q->sig;
+            } else if ((int)time(NULL) - q->soltado > 30) { *pp = q->sig; free(q); }   /* medio minuto después, cuando ya no puede quedar un aviso en curso */
+            else pp = &q->sig;
+        }
+        pthread_mutex_unlock(&candadoPases);
+        (void)vivos;
+    }
+    return NULL;
+}
 static void alVideo(int h, VIVO_MSG *m, void *u) {
-    PASE *q = (PASE *)u; if (!q || q->fd < 0 || !m || m->byDataType != 2 || !m->pRecvdata || !m->dwDataLen) return; /* 1 es la cabecera propia de Hikvision: no va */
+    PASE *q = (PASE *)u; (void)h; if (!q || q->muerto || q->fd < 0 || !m || m->byDataType != 2 || !m->pRecvdata || !m->dwDataLen) return; /* 1 es la cabecera propia de Hikvision: no va */
     const BYTE *p = m->pRecvdata; size_t n = m->dwDataLen;
     while (n) {
         ssize_t k = send(q->fd, p, n, MSG_NOSIGNAL);
-        if (k <= 0) {   /* ya nadie mira: se suelta el enlace, pero NO desde adentro de su propio aviso (el SDK se cae) */
-            close(q->fd); q->fd = -1; pthread_t t; if (!pthread_create(&t, NULL, soltarEnlace, (void *)(long)h)) pthread_detach(t);
-            return;
-        }
+        if (k <= 0) { q->muerto = 1; return; }   /* ya nadie mira: lo cierra el hilo que repasa */
         p += k; n -= (size_t)k;
     }
 }
@@ -140,10 +169,11 @@ static BOOL alEnlace(int h, ENLACE_MSG *m, void *u) {
     int uno = 1; setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &uno, sizeof uno);
     struct timeval tv = { 4, 0 }; setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv); /* si quien mira se traba, no se traba el SDK */
     char l[64]; int n = snprintf(l, sizeof l, "V %d\n", m->iSessionID); send(fd, l, (size_t)n, MSG_NOSIGNAL);
-    PASE *q = malloc(sizeof *q); q->fd = fd; q->enlace = h; /* queda para siempre: son 8 bytes por vivo abierto, y liberarlo con el aviso en curso es peor */
+    PASE *q = calloc(1, sizeof *q); q->fd = fd; q->enlace = h;
     VIVO_PARAM p; memset(&p, 0, sizeof p); p.fnPreviewDataCB = alVideo; p.pUserData = q;
     BOOL ok = NET_ESTREAM_SetPreviewDataCB(h, &p);
-    if (!ok) { decir("\"que\":\"video\",\"ok\":false,\"enlace\":%d,\"pedido\":%d,\"error\":%u", h, m->iSessionID, NET_ESTREAM_GetLastError()); close(fd); q->fd = -1; }
+    if (!ok) { decir("\"que\":\"video\",\"ok\":false,\"enlace\":%d,\"pedido\":%d,\"error\":%u", h, m->iSessionID, NET_ESTREAM_GetLastError()); close(fd); free(q); return ok; }
+    pthread_mutex_lock(&candadoPases); q->sig = pases; pases = q; pthread_mutex_unlock(&candadoPases);
     return ok;
 }
 
@@ -259,6 +289,7 @@ static BOOL alRegistrar(int id, DWORD tipo, void *pOut, DWORD nOut, void *pIn, D
 }
 
 int main(void) {
+    { struct rlimit r; if (!getrlimit(RLIMIT_NOFILE, &r)) { r.rlim_cur = r.rlim_max < 65536 ? r.rlim_max : 65536; setrlimit(RLIMIT_NOFILE, &r); } }   /* el tope de fábrica (1024) es poco para una pared de cámaras */
     setvbuf(stdout, NULL, _IOLBF, 0);
     int puerto = atoi(getenv("HIK_ISUP_PUERTO") ? getenv("HIK_ISUP_PUERTO") : "7660");
     const char *libs = getenv("HIK_ISUP_LIBS") ? getenv("HIK_ISUP_LIBS") : ".";
@@ -307,5 +338,6 @@ int main(void) {
     if (h < 0) { decir("\"que\":\"escucha\",\"ok\":false,\"puerto\":%d,\"error\":%u", puerto, NET_ECMS_GetLastError()); NET_ECMS_Fini(); return 1; }
     decir("\"que\":\"escucha\",\"ok\":true,\"puerto\":%d,\"sdk\":\"%u.%u.%u.%u\",\"conClave\":%s", puerto, (v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255, CLAVE[0] ? "true" : "false");
     { pthread_t h; if (!pthread_create(&h, NULL, leerPedidos, NULL)) pthread_detach(h); }
+    { pthread_t h; if (!pthread_create(&h, NULL, repasarPases, NULL)) pthread_detach(h); }
     for (;;) pause();
 }
