@@ -8,6 +8,7 @@ import { claseDeApi, METODOS_DE_ESCRITURA } from '@/lib/permisos-api'
 import { esVista, alcanceCubre, enlaceAbre, COOKIE_PANTALLA, PARAM_PANTALLA, type ClaveVista } from '@/lib/monitor/vistas'
 import { accionPermitidaSinSesion, nombreDeAccion } from '@/lib/acciones-publicas'
 import { firmaDeMedioValida, PARAM_FIRMA } from '@/lib/firma-medios'
+import { etiquetarUa, pantallaDeReferer, type Espectador } from '@/lib/vivo-etiqueta'
 
 /**
  * Lo único de go2rtc que pide un navegador: el vivo en MP4 (las 23 llamadas del cliente) y,
@@ -76,6 +77,31 @@ async function sesionDelPanel(request: NextRequest): Promise<Record<string, unkn
     const t = request.cookies.get('session')?.value
     if (!t || !key) return null
     try { return (await jwtVerify(t, key, { algorithms: ['HS256'] })).payload as Record<string, unknown> } catch { return null }
+}
+/**
+ * El pedido de vivo sigue a go2rtc con una etiqueta en el User-Agent que dice quién mira y desde
+ * qué pantalla (8/12, CCTV Flow; el porqué entero en lib/vivo-etiqueta). No decide nada: el vivo
+ * pasa igual con sesión o sin ella, como antes. Si algo falla al armarla, pasa sin etiqueta.
+ */
+async function vivoEtiquetado(request: NextRequest): Promise<NextResponse> {
+    try {
+        const e: Espectador = {
+            tipo: 'anonimo', usuario: null, rol: null,
+            pantalla: pantallaDeReferer(request.headers.get('referer')),
+            ip: (request.headers.get('x-real-ip') || (request.headers.get('x-forwarded-for') || '').split(',')[0] || '').trim() || null,
+        }
+        const s = await sesionDelPanel(request)
+        if (s) { e.tipo = 'panel'; e.usuario = String(s.name || s.sub || '') || null; e.rol = String(s.rolApp || s.role || '') || null }
+        else {
+            const g = request.cookies.get('guardia')?.value
+            const pg = g && key ? await jwtVerify(g, key, { algorithms: ['HS256'] }).then((r) => r.payload, () => null) : null
+            if (pg && pg.tipo === 'guardia') { e.tipo = 'guardia'; e.usuario = String(pg.nombre || '') || null }
+            else if (await firmaValida(request.cookies.get(COOKIE_PANTALLA)?.value, 'pantalla')) e.tipo = 'pantalla'
+        }
+        const headers = new Headers(request.headers)
+        headers.set('user-agent', etiquetarUa(e, request.headers.get('user-agent')))
+        return NextResponse.next({ request: { headers } })
+    } catch { return NextResponse.next() }
 }
 /** El rechazo por permiso (o null en modo «sólo avisar»), con su línea en el registro. */
 function porPermiso(s: Record<string, unknown>, que: string, claves: readonly string[] | null): NextResponse | null {
@@ -153,7 +179,7 @@ export async function middleware(request: NextRequest) {
         if (lee && GO2RTC_HLS.includes(sub) && GO2RTC_ID_HLS.test(q.get('id') || '') && !q.has('src') && !q.has('name')) return NextResponse.next()
         const src = request.nextUrl.searchParams.getAll('src')
         const pide = (request.method === 'GET' || request.method === 'HEAD') && GO2RTC_REPRODUCIR.includes(sub)
-        if (pide && src.length === 1 && GO2RTC_NOMBRE_STREAM.test(src[0]) && !request.nextUrl.searchParams.has('name')) return NextResponse.next()
+        if (pide && src.length === 1 && GO2RTC_NOMBRE_STREAM.test(src[0]) && !request.nextUrl.searchParams.has('name')) return vivoEtiquetado(request)
         return new NextResponse('No disponible', { status: 403 })
     }
 

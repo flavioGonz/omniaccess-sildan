@@ -107,6 +107,11 @@ const SECCIONES: Seccion[] = [
     { modulo: "video", seccion: "video", nombre: "Monitor CCTV y vivo", permisos: [
         ["video", "ver", "Monitor CCTV", "El monitor CCTV y el vivo de las cámaras, con PTZ.", ["/admin/monitor-cctv"]],
     ] },
+    // CCTV Flow (5/12) es de supervisión: dice quién está mirando cada cámara, así que va con su permiso
+    // y no con el de mirar video. Se registró el 8/12: había salido al menú sin permiso propio.
+    { modulo: "video", seccion: "flujos", nombre: "CCTV Flow", permisos: [
+        ["flujos", "ver", "CCTV Flow", "Qué flujos de video están abiertos, con qué calidad, y quién los está mirando (usuario y pantalla).", ["/admin/cctv-flow"]],
+    ] },
     { modulo: "video", seccion: "grabaciones", nombre: "Grabaciones y clips", permisos: [
         ["grabaciones", "operar", "Grabaciones y clips", "Mirar la grabación de un evento, buscar en el grabador, exportar clips, compartirlos por WhatsApp o Telegram y abrir Evidencias (lo grabado y lo mandado).", ["/admin/evidencias"]],
     ] },
