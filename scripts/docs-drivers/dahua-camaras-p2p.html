@@ -1,0 +1,51 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><title>OmniAccess · Driver Dahua · Cámaras sueltas por P2P y su tarjeta</title>
+<link rel="stylesheet" href="estilo.css">
+<style>
+@page :first{margin:15mm 17mm 14mm 17mm}
+.cej2{font-size:8pt;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--accion);margin:0 0 3mm}
+</style></head><body>
+
+<section>
+<p class="cej2">Anexo · 8 de diciembre de 2026</p>
+<h2><span class="n">11</span>Cámaras sueltas por P2P</h2>
+<p>El registro P2P no es sólo para grabadores. Una <b>cámara Dahua sin grabador</b> también puede llamar al centro con su registro automático, y se adopta desde <b>Dispositivos → P2P</b> igual que un grabador. OmniAccess la trata como <b>su propio grabador</b>: con eso el vivo, la foto, el clip del evento y la grabación le sirven sin nada especial.</p>
+<div class="kpis"><div class="kpi"><b>1</b><span>cámara por lente: una de dos lentes queda como dos cámaras</span></div><div class="kpi"><b>61 s</b><span>es lo que la cámara tarda en cerrar una conexión de video sin latido</span></div><div class="kpi"><b>46 s</b><span>tarda en llegar un clip de 46 s de la tarjeta: ritmo de reproducción</span></div><div class="kpi"><b>7 s</b><span>una foto de un instante ya grabado, sacada de la tarjeta</span></div></div>
+<table><tr><th>Función</th><th style="width:28mm">Estado</th><th>Detalle</th></tr>
+<tr><td>Adoptar una cámara suelta</td><td><span class="chip si">Sí</span></td><td style="font-weight:400">Con su usuario y su clave, como un grabador. La columna «Dispositivo» dice qué es cada equipo.</td></tr>
+<tr><td>Eventos, foto y vivo</td><td><span class="chip si">Sí</span></td><td style="font-weight:400">Por el mismo canal. Los eventos de cada lente caen en su cámara.</td></tr>
+<tr><td>Buscar lo grabado en la tarjeta</td><td><span class="chip si">Sí</span></td><td style="font-weight:400">Qué tramos hay, de cuándo a cuándo y qué los disparó. En los dos lentes.</td></tr>
+<tr><td>Reproducir y bajar un clip de la tarjeta</td><td><span class="chip si">Sí</span></td><td style="font-weight:400">Sirve al visor de grabación, al clip del evento y a la foto del instante.</td></tr>
+<tr><td>Lista de clips en la ficha de la cámara</td><td><span class="chip no">No</span></td><td style="font-weight:400">Hoy se llega a lo grabado desde un evento o desde el visor, no desde una lista.</td></tr>
+<tr><td>Recuperar eventos tras un corte</td><td><span class="chip no">No</span></td><td style="font-weight:400">La tarjeta los tiene; OmniAccess todavía no los va a buscar al reconectar.</td></tr>
+<tr><td>Bajar más rápido que el ritmo real</td><td><span class="chip no">No</span></td><td style="font-weight:400">La cámara anuncia control de velocidad; no se probó.</td></tr>
+</table>
+<p>Medido con una sola cámara, una <b>DH-P3D-3F-PV</b> de dos lentes con microSD de 64 GB que graba por evento. Otros modelos no se probaron.</p>
+</section>
+
+<section><h2><span class="n">12</span>Cómo entrega una cámara lo que grabó</h2>
+<p>Un grabador deja leer sus archivos de a pedazos, y por eso OmniAccess baja 60 segundos de grabación en menos de 4. Una cámara <b>no tiene esa función</b>: contesta que la interfaz no existe. Lo grabado se le pide como el vivo.</p>
+<ol class="pasos">
+<li><b>Se busca el tramo</b> con el mismo pedido que a un grabador. La respuesta trae la ruta del archivo en la tarjeta, sus horas y el evento que lo disparó.</li>
+<li><b>Se prepara una conexión de video</b>: se le pide a la cámara un número de conexión y se lo ata a una de las conexiones de más que deja abiertas.</li>
+<li><b>Se ordena la descarga</b> por el canal principal, con la ruta del archivo, el canal y la hora de inicio y de fin dentro de ese archivo.</li>
+<li><b>El video llega</b> por la conexión de video, tal cual está en la tarjeta. Una última trama vacía avisa que terminó.</li>
+<li><b>Se libera</b> la conexión, que queda para el próximo vivo o la próxima descarga.</li>
+</ol>
+<div class="nota"><b>Cómo se averiguó.</b> El pedido no está documentado. Se obtuvo observando al SDK oficial de Dahua bajar un clip de esa cámara, y se programó en el servicio de registro. El SDK no forma parte de OmniAccess. El detalle del intercambio está en <code>scripts/LEEME-dahua-tarjeta.md</code>.</div>
+<div class="nota av"><b>Las conexiones de video de una cámara se cierran solas.</b> Un grabador las deja abiertas; una cámara cierra cada una a los 61 segundos si no recibe un latido. Sin eso el vivo se cortaba cada minuto. El servicio manda un latido cada 20 segundos por cada conexión.</div>
+</section>
+
+<section><h2><span class="n">13</span>Un grabador cuya dirección no contesta</h2>
+<p>Un grabador puede tener cargada una dirección (IP o nombre) y además estar por P2P. Si la dirección deja de contestar, OmniAccess ya no se queda sin datos: lo que antes sólo iba por la dirección ahora <b>cae al canal P2P</b>.</p>
+<table><tr><th style="width:62mm">Qué</th><th>Por P2P cuando la dirección falla</th></tr>
+<tr><td>Canales y su estado</td><td style="font-weight:400">Nombres, cuáles tienen señal y los datos de cada cámara. Unos 5 segundos para 39 canales.</td></tr>
+<tr><td>Discos</td><td style="font-weight:400">Capacidad, uso y estado.</td></tr>
+<tr><td>Salud en Dispositivos</td><td style="font-weight:400">En línea, modelo, versión y hora del equipo.</td></tr>
+<tr><td>Importar y clasificar cámaras</td><td style="font-weight:400">La lista de canales para importar.</td></tr>
+<tr><td>Foto de un canal</td><td style="font-weight:400">Primero por P2P; la dirección queda como respaldo.</td></tr>
+<tr><td>Nombre de un canal en la ficha de la cámara</td><td style="font-weight:400">Se lee por el canal.</td></tr>
+</table>
+<p>Siguen yendo <b>sólo por la dirección</b>: «Usuarios del equipo» y el botón «Comprobar» de la ficha. Y el vigía avisa por WhatsApp cuando un grabador se queda sin ningún camino para sus eventos: si sólo tiene el P2P y ese canal se corta, hay un hueco hasta que el equipo vuelve a llamar.</p>
+<div class="cierre"><span>OmniAccess · Drivers &amp; protocolos · Dahua · Anexo de cámaras por P2P</span><span>Medido contra una DH-P3D-3F-PV y un NVR5464-EI · 8 de diciembre de 2026</span></div>
+</section>
+</body></html>

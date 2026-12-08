@@ -80,8 +80,22 @@ export type Alcance = "si" | "parcial" | "no" | "sin probar";
 export const SOPORTE: Soporte[] = [
     {
         marca: "HIKVISION", rotulo: "Hikvision", estado: "andando",
-        documento: { titulo: "Driver Hikvision", archivo: "/drivers/docs/hikvision.pdf", fecha: "1/12/2026", paginas: 4 },
+        documento: { titulo: "Driver Hikvision y registro P2P por ISUP", archivo: "/drivers/docs/hikvision.pdf", fecha: "8/12/2026", paginas: 6 },
         hace: ["lpr", "rostro", "rfid", "bitacora", "relé", "video", "usuarios", "sesiones"],
+        // «p2p» acá es ISUP 5.0 (hik-registro), medido el 7 y 8/12 contra un DS-7732NXI-K4.
+        porVia: [
+            { que: "Eventos de cruce de línea e intrusión", directa: "si", p2p: "si", nota: "Por ISUP: cruce de línea, intrusión, entrada y salida de región. El movimiento básico se descarta." },
+            { que: "Foto del evento", directa: "si", p2p: "si", nota: "Por ISUP se toma del video del canal: el grabador rechaza la foto a pedido por el túnel." },
+            { que: "Línea o zona dibujada sobre el evento", directa: "si", p2p: "si" },
+            { que: "Recuadro de la persona o el vehículo", directa: "parcial", p2p: "no", nota: "Por ISUP el evento no trae la posición del objeto." },
+            { que: "Video en vivo", directa: "si", p2p: "si", nota: "Por ISUP: primer cuadro en 2 a 4 s; 12 canales a la vez probados." },
+            { que: "Reproducción de lo grabado y clip del evento", directa: "si", p2p: "no", nota: "Por ISUP está sin hacer." },
+            { que: "Leer canales, discos y salud del grabador", directa: "si", p2p: "si" },
+            { que: "Leer las reglas de la cámara (calibrador)", directa: "si", p2p: "si", nota: "Por ISUP el pedido se reescribe al canal de la cámara." },
+            { que: "Cambiar líneas y zonas desde el calibrador", directa: "si", p2p: "sin probar" },
+            { que: "Adoptar sin usuario ni clave", directa: "no", p2p: "si", nota: "Entra con su ID y la clave ISUP del centro, la misma para todos los equipos." },
+            { que: "Matrículas, rostros, tarjetas y abrir puertas", directa: "si", p2p: "no", nota: "Por ISUP sólo se hizo lo de intrusión y video." },
+        ],
         hook: { ruta: "POST /api/webhooks/hikvision", como: "En el equipo: Red › Servicios avanzados › HTTP listening (o Event › Notificación por HTTP). Es lo que hay que apuntar a OmniAccess para que sus pasadas lleguen solas." },
         nota: "Es la marca sobre la que se construyó el sistema y la que más cosas tiene probadas. Hoy es la única que sabe cargarle matrículas a un equipo. Sus controles de acceso y porteros (medidos el 18/11 contra un DS-K1T343MFWX y un DS-KV9503-WBE1) manejan tarjetas y rostros por ISAPI, y la bitácora del terminal se trae al historial. El portero NO tiene bitácora para consultar: avisa en el momento y hay que escucharlo.",
     },
@@ -142,7 +156,7 @@ export const SOPORTE: Soporte[] = [
         // «altavoz» desde el 3/12: el DH-VCS-SH30 por su API web (lib/altavoz-terminal), medido en SST.
         hace: ["video", "analiticas", "altavoz"],
         hook: null,
-        documento: { titulo: "Driver Dahua, registro P2P y altavoces", archivo: "/drivers/docs/dahua.pdf", fecha: "3/12/2026", paginas: 8 },
+        documento: { titulo: "Driver Dahua, registro P2P, altavoces y cámaras por P2P", archivo: "/drivers/docs/dahua.pdf", fecha: "8/12/2026", paginas: 10 },
         porVia: [
             { que: "Eventos de cruce de línea e intrusión", directa: "si", p2p: "si", nota: "Si llegan por las dos vías queda una sola detección." },
             { que: "Persona o vehículo, y qué regla disparó", directa: "si", p2p: "si" },
@@ -151,6 +165,9 @@ export const SOPORTE: Soporte[] = [
             { que: "Clip y foto del evento en calidad de cámara", directa: "si", p2p: "si", nota: "Salen de la grabación. Un canal que no grabó ese instante queda con la foto chica." },
             { que: "Foto que sube el propio grabador", directa: "no", p2p: "parcial", nota: "Llega en una parte de los eventos y a veces tarde." },
             { que: "Línea de tiempo de lo grabado", directa: "no", p2p: "si" },
+            { que: "Cámara suelta (sin grabador): eventos, foto y vivo", directa: "sin probar", p2p: "si", nota: "Adoptada por P2P el 7/12 (DH-P3D-3F-PV, dos lentes: una cámara por lente)." },
+            { que: "Cámara suelta: grabación de su tarjeta microSD", directa: "sin probar", p2p: "si", nota: "Buscar, reproducir, clip y foto del instante (8/12). Llega a ritmo de reproducción: 46 s tardan 46 s." },
+            { que: "Canales, discos y salud cuando la dirección del grabador no contesta", directa: "no", p2p: "si", nota: "Desde el 8/12 caen al canal P2P. «Usuarios del equipo» y «Comprobar» siguen yendo directo." },
             { que: "Leer las reglas de la cámara (líneas y zonas)", directa: "parcial", p2p: "si", nota: "Por la vía directa sólo se ven las reglas del grabador, no las de la cámara." },
             { que: "Cambiar líneas y zonas desde el calibrador", directa: "parcial", p2p: "sin probar", nota: "Escrito el 1/12 contra las reglas de la cámara; falta probar un guardado." },
             { que: "Leer y escribir la configuración del equipo", directa: "si", p2p: "si" },

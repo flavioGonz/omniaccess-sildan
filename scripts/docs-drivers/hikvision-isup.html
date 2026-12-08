@@ -1,0 +1,62 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><title>OmniAccess · Driver Hikvision · Registro P2P por ISUP</title>
+<link rel="stylesheet" href="estilo.css">
+<style>
+@page :first{margin:15mm 17mm 14mm 17mm}
+.cej2{font-size:8pt;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--accion);margin:0 0 3mm}
+</style></head><body>
+
+<section>
+<p class="cej2">Anexo · 8 de diciembre de 2026</p>
+<h2><span class="n">A1</span>Registro P2P por ISUP: el equipo llama al centro</h2>
+<p>Un grabador o una cámara Hikvision con <b>ISUP 5.0</b> (antes EHome) abre él la conexión hacia OmniAccess. En el sitio del cliente no hay puertos que abrir ni VPN: alcanza con que el equipo salga a internet. Por esa conexión llegan sus <b>eventos</b>, su <b>video en vivo</b> y se le lee la <b>configuración</b>, con las mismas llamadas ISAPI que por la red local.</p>
+<div class="kpis"><div class="kpi"><b>3</b><span>puertos TCP en el centro: registro, alarmas y video</span></div><div class="kpi"><b>2–4 s</b><span>al primer cuadro del vivo; 12 canales a la vez probados</span></div><div class="kpi"><b>0</b><span>cortes del registro en la primera noche, con más de 1.300 eventos</span></div><div class="kpi"><b>0</b><span>credenciales del equipo: entra con su ID y la clave ISUP</span></div></div>
+<div class="nota av"><b>Usa las librerías ISUP de Hikvision.</b> A diferencia del P2P de Dahua, que se habla con código propio, ISUP va cifrado y se atiende con el SDK del fabricante, desde un servicio aparte (<code>hik-registro</code>). La instalación de prueba usa librerías redistribuidas por terceros: para producción hace falta el SDK oficial, que Hikvision entrega a sus integradores.</div>
+</section>
+
+<section><h2><span class="n">A2</span>Qué se puede y qué no</h2>
+<p>«Sí» es lo que se vio funcionar contra un grabador <b>DS-7732NXI-K4</b> de 32 canales. «Sin confirmar» está escrito y desplegado, pero no se probó. Otros modelos y firmwares no se probaron.</p>
+<table><tr><th>Función</th><th style="width:28mm">Estado</th><th>Detalle</th></tr>
+<tr><td>Registro del equipo</td><td><span class="chip si">Sí</span></td><td style="font-weight:400">El equipo se presenta con su ID y queda en «Aparecidos sin adoptar». Se muestra su IP pública.</td></tr>
+<tr><td>Adopción desde Dispositivos → P2P</td><td><span class="chip si">Sí</span></td><td style="font-weight:400">Sin usuario ni clave. Cada canal con cámara queda como una cámara propia, rotulada «vía P2P».</td></tr>
+<tr><td>Eventos de cruce de línea e intrusión</td><td><span class="chip si">Sí</span></td><td style="font-weight:400">Cruce de línea, intrusión en zona, entrada y salida de región. Entran a la bandeja en la cámara del canal que disparó.</td></tr>
+<tr><td>Foto del evento</td><td><span class="chip si">Sí</span></td><td style="font-weight:400">Se toma del video del canal, en un cuadro completo. Llega uno o dos segundos después del evento.</td></tr>
+<tr><td>Línea o zona dibujada sobre el evento</td><td><span class="chip si">Sí</span></td><td style="font-weight:400">Se lee la regla del canal y se dibuja sobre la foto, en la bandeja y en el monitor.</td></tr>
+<tr><td>Video en vivo</td><td><span class="chip si">Sí</span></td><td style="font-weight:400">Principal y subflujo, en el Monitor CCTV, la bandeja y la ficha.</td></tr>
+<tr><td>Leer canales, discos y estado</td><td><span class="chip si">Sí</span></td><td style="font-weight:400">La ficha del grabador, la salud en Dispositivos y el nombre de cada canal.</td></tr>
+<tr><td>Calibrador: leer las reglas de un canal</td><td><span class="chip si">Sí</span></td><td style="font-weight:400">Líneas y zonas del canal, y qué analíticas tiene cada cámara (no hereda las del grabador).</td></tr>
+<tr><td>Calibrador: guardar reglas</td><td><span class="chip pa">Sin confirmar</span></td><td style="font-weight:400">El pedido viaja por el mismo túnel; no se escribió todavía en un equipo.</td></tr>
+<tr><td>Foto a pedido por ISAPI</td><td><span class="chip no">No</span></td><td style="font-weight:400">El grabador la rechaza por el túnel. Por eso la foto sale del video.</td></tr>
+<tr><td>Grabaciones y reproducción</td><td><span class="chip no">No</span></td><td style="font-weight:400">Sin hacer. El visor de grabación y el clip del evento no funcionan para estos canales.</td></tr>
+<tr><td>Recuadro de la persona o el vehículo</td><td><span class="chip no">No</span></td><td style="font-weight:400">El evento no trae la posición del objeto por este camino.</td></tr>
+<tr><td>Una clave ISUP distinta por equipo</td><td><span class="chip no">No</span></td><td style="font-weight:400">Hoy hay una sola clave para todos los equipos del centro.</td></tr>
+</table>
+<p>El movimiento básico (detección de movimiento sin analítica) se descarta al llegar: en un sitio con actividad genera cientos de avisos que no son intrusión.</p>
+</section>
+
+<section><h2><span class="n">A3</span>Cómo funciona</h2>
+<p>ISUP 5.0 viaja sobre MQTT. El equipo abre primero una conexión corta para autenticarse y, con lo que le contesta el centro, abre las demás. Son tres puertos, y los tres tienen que estar publicados en el router del centro.</p>
+<table><tr><th style="width:40mm">Puerto (TCP)</th><th style="width:30mm">Para qué</th><th>Qué pasa ahí</th></tr>
+<tr><td><code>7660</code> · registro</td><td style="font-weight:400">Sesión</td><td style="font-weight:400">El equipo se presenta, queda en línea y por acá van los pedidos ISAPI hacia él (el «túnel»).</td></tr>
+<tr><td><code>7661</code> · alarmas</td><td style="font-weight:400">Eventos</td><td style="font-weight:400">Una segunda conexión que el equipo abre sólo para sus eventos.</td></tr>
+<tr><td><code>7662</code> · video</td><td style="font-weight:400">Vivo</td><td style="font-weight:400">Cuando se pide un canal, el equipo empuja el video a este puerto. Se convierte para el navegador sin recodificar.</td></tr>
+</table>
+<div class="nota av"><b>Las alarmas no pueden ir al puerto del registro.</b> Al quedar en línea, el equipo recibe la dirección adonde mandar sus eventos y abre otra conexión hacia ahí. Si es el mismo puerto del registro, el centro la toma como un registro nuevo y tira la sesión: el equipo entra y sale cada pocos segundos. Con las alarmas en su propio puerto el registro queda firme.</div>
+<h3>El túnel ISAPI</h3>
+<p>Cualquier pedido que OmniAccess le haría al equipo por la red (leer canales, discos, reglas, capacidades) se manda por la sesión de registro. Para una cámara del grabador, el pedido se reescribe a <b>su canal</b>: así el calibrador y la ficha de la cámara leen lo de esa cámara y no lo del grabador.</p>
+<h3>Cómo se nombra cada equipo</h3>
+<p>Un equipo por ISUP no tiene dirección propia. El grabador figura como <code>p2p:&lt;ID&gt;</code> y cada una de sus cámaras como <code>p2p:&lt;ID&gt;#&lt;canal&gt;</code>. Son las que reciben los eventos y el video; no se importan cámaras por la IP que tienen en la red del cliente, que no se alcanza y se repite entre sitios.</p>
+<p>Las reglas llegan de 0 a 1000 con el origen <b>abajo a la izquierda</b>; OmniAccess las pasa a su sistema antes de dibujarlas. El nombre de un canal se lee, pero no se escribe por este camino.</p>
+</section>
+
+<section><h2><span class="n">A4</span>Cómo darlo de alta</h2>
+<ol class="pasos">
+<li>En el <b>router del centro</b>, publicar hacia el servidor de OmniAccess los tres puertos TCP: registro, alarmas y video.</li>
+<li>En <b>Ajustes → Drivers &amp; protocolos → Hikvision</b>, activar el registro por ISUP y definir la clave. La dirección pública del centro es la que el equipo va a usar para sus alarmas y su video.</li>
+<li>En el <b>equipo</b> (Red → Acceso a plataforma): modo <b>ISUP</b>, versión <b>5.0</b>, la dirección del centro, el puerto de registro, un <b>ID de dispositivo</b> a elección y la <b>clave</b> definida en el paso anterior.</li>
+<li>En <b>Dispositivos → P2P</b> el equipo aparece en «Aparecidos sin adoptar» con su ID y su IP pública. Tocar <b>Adoptar</b>, ponerle nombre y elegir el cliente. No pide usuario ni clave.</li>
+<li>OmniAccess lee sus canales y crea una cámara por cada canal con señal. En cada regla de analítica del equipo tiene que estar marcado <b>notificar al centro de vigilancia</b>, o el evento no sale.</li>
+</ol>
+<div class="nota"><b>Si el equipo entra y sale del registro:</b> revisar que el puerto de alarmas esté publicado y sea distinto del de registro. Si el vivo no abre y los eventos sí llegan, falta publicar el puerto de video.</div>
+<div class="cierre"><span>OmniAccess · Drivers &amp; protocolos · Hikvision · Anexo ISUP</span><span>Medido contra un DS-7732NXI-K4 · 8 de diciembre de 2026</span></div>
+</section>
+</body></html>
