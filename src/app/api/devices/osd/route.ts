@@ -27,6 +27,13 @@ async function cargar(id: string) {
 
 async function leer(d: any): Promise<{ texto: string | null; visible: boolean | null }> {
     if (String(d.brand).toUpperCase() === "DAHUA") {
+        // Cámara de un grabador conectado por P2P: su nombre lo tiene el grabador, y se le pregunta por ese canal (a la cámara, en la red del cliente, no se llega).
+        const { getChannelMap } = await import("@/lib/nvr-resolve"); const { videoPorRegistro, tablaPorRegistro } = await import("@/lib/registro-video");
+        const e = (await getChannelMap())[d.ip];
+        if (e?.nvrId && e.ch && await videoPorRegistro(e.nvrId, true)) {
+            const tabla = await tablaPorRegistro(e.nvrId, "ChannelTitle");
+            if (Array.isArray(tabla)) return { texto: tabla[e.ch - 1]?.Name ?? null, visible: null };
+        }
         const t = String(await authenticatedRequest("GET", "/cgi-bin/configManager.cgi?action=getConfig&name=ChannelTitle", d, { responseType: "text", timeout: 7000 }));
         const m = /ChannelTitle\[0\]\.Name=([^\r\n]*)/.exec(t);
         return { texto: m ? m[1] : null, visible: null };

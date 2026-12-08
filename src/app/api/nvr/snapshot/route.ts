@@ -26,6 +26,18 @@ export async function GET(req: NextRequest) {
     const conn = await resolveNvrById(req.nextUrl.searchParams.get("nvr"));
     if (!conn) return new Response("no nvr", { status: 404 });
     if (conn.brand === "DAHUA") {
+        // Conectado por P2P (8/12): la foto sale primero de su video por ese canal. Ir a su dirección, si está caída, son 24 s de espera para nada.
+        const nvrId = req.nextUrl.searchParams.get("nvr") || "";
+        const { videoPorRegistro, vivoPorRegistro } = await import("@/lib/registro-video");
+        if (await videoPorRegistro(nvrId, true)) {
+            const { prisma } = await import("@/lib/prisma"); const { getChannelMap } = await import("@/lib/nvr-resolve");
+            const ipCam = Object.entries(await getChannelMap()).find(([, v]) => v?.nvrId === nvrId && Number(v.ch) === Number(ch))?.[0];
+            const cam = ipCam ? await prisma.device.findFirst({ where: { ip: ipCam }, select: { id: true } }).catch(() => null) : null;
+            let b: Buffer | null = null;
+            if (cam) { try { const r = await fetch(`http://127.0.0.1:1984/api/frame.jpeg?src=lpr_${cam.id}`, { cache: "no-store", signal: AbortSignal.timeout(7000) }); if (r.ok) { const x = Buffer.from(await r.arrayBuffer()); if (x.length > 1000) b = x; } } catch { /* sigue */ } }
+            if (!b) b = await cuadroRtsp(vivoPorRegistro(nvrId, Number(ch), false));
+            if (b) return new Response(new Uint8Array(b), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store" } });
+        }
         for (const a of ["DIGEST", "BASIC"]) {
             try {
                 const dev: any = { ip: conn.ip, username: conn.user, password: conn.pass, authType: a };
@@ -56,7 +68,7 @@ function cuadroRtsp(url: string): Promise<Buffer | null> {
         const partes: Buffer[] = [];
         let listo = false;
         const fin = (b: Buffer | null) => { if (listo) return; listo = true; try { p.kill("SIGKILL"); } catch { } resolve(b); };
-        const p = spawn("ffmpeg", ["-v", "error", "-rtsp_transport", "tcp", "-i", url, "-frames:v", "1", "-vf", "scale='min(960,iw)':-2", "-f", "image2", "-vcodec", "mjpeg", "pipe:1"], { stdio: ["ignore", "pipe", "ignore"] });
+        const p = spawn("ffmpeg", ["-v", "error", ...(url.startsWith("rtsp") ? ["-rtsp_transport", "tcp"] : ["-skip_frame", "nokey"]), "-i", url, "-frames:v", "1", "-vf", "scale='min(960,iw)':-2", "-f", "image2", "-vcodec", "mjpeg", "pipe:1"], { stdio: ["ignore", "pipe", "ignore"] });
         const t = setTimeout(() => fin(null), CUADRO_MS);
         p.stdout.on("data", (d: Buffer) => partes.push(d));
         p.on("close", () => { clearTimeout(t); const b = Buffer.concat(partes); fin(b.length > 1000 ? b : null); });

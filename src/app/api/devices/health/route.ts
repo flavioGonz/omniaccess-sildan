@@ -119,7 +119,7 @@ async function probeDahua(d: any, streams: Record<string, { consumers: number; p
     const base: any = { id: d.id, reachable: false, latencyMs: null, viewers: st?.consumers ?? 0, streamConfigured: !!st?.configured, streamProducers: st?.producers ?? 0 };
     const { saludDahua } = await import("@/lib/salud-dahua");
     if (d.deviceType === "NVR") {
-        const s = await saludDahua(d);
+        const s = await saludDahua({ ...d, nvrId: d.id });
         return { ...base, reachable: s.reachable, latencyMs: s.latencyMs, memPct: s.memPct, memUsedMB: s.memUsedMB, memTotalMB: s.memTotalMB, cpuPct: s.cpuPct, uptimeSec: s.uptimeSec ?? undefined, localTime: s.localTime, driftSec: s.driftSec, disks: s.disks ?? [] };
     }
     const { getChannelMap, resolveNvrById } = await import("@/lib/nvr-resolve");
@@ -127,9 +127,21 @@ async function probeDahua(d: any, streams: Record<string, { consumers: number; p
     if (!e?.ch) return base;
     const nvr = await resolveNvrById(e.nvrId);
     if (!nvr) return base;
-    const s = await saludDahua({ ip: nvr.ip, username: nvr.user, password: nvr.pass });
+    const s = await saludDahua({ ip: nvr.ip, username: nvr.user, password: nvr.pass, nvrId: e.nvrId });
     const estado = s.canales?.[e.ch] || null;
     return { ...base, reachable: s.reachable && estado === "Connected", latencyMs: s.latencyMs, viaNvr: true, estadoCanal: estado, localTime: s.localTime, driftSec: s.driftSec };
+}
+
+/** Hikvision por ISUP («p2p:…»): no hay a dónde ir a preguntar; el estado lo tiene el servicio de ISUP. */
+async function probeIsup(d: any, streams: Record<string, { consumers: number; producers: number; configured: boolean }>, estado: any) {
+    const st = streams[`lpr_${d.id}`];
+    const base: any = { id: d.id, reachable: false, latencyMs: null, viewers: st?.consumers ?? 0, streamConfigured: !!st?.configured, streamProducers: st?.producers ?? 0 };
+    const m = /^p2p:([A-Za-z0-9]+)(?:#(\d+))?$/.exec(String(d.ip)); if (!m) return base;
+    const v = (estado?.equipos || []).find((x: any) => x.idRegistro === m[1]);
+    if (!v?.conectado) return base;
+    if (!m[2]) return { ...base, reachable: true };
+    const c = (v.canales || []).find((x: any) => x.ch === Number(m[2]));
+    return { ...base, reachable: c ? c.enLinea !== false : true, viaNvr: true, estadoCanal: c?.enLinea === false ? "Disconnected" : "Connected" };
 }
 
 export async function GET() {
@@ -139,10 +151,11 @@ export async function GET() {
             select: { id: true, ip: true, username: true, password: true, authType: true, deviceType: true, brand: true },
         });
         const streams = await go2rtcStreams();
+        const isup = await (await import("@/lib/hik-isup")).estadoIsup();
         // Un equipo de un área apagada no se consulta: se informa como apagado (lib/apagado).
         const { equiposApagados } = await import("@/lib/apagado");
         const apagados = await equiposApagados();
-        const results = await Promise.all(devices.map((d) => apagados.has(d.id) ? Promise.resolve({ id: d.id, reachable: null, apagado: true } as any) : (String(d.brand) === "DAHUA" ? probeDahua(d, streams) : probe(d, streams)).catch(() => ({ id: d.id, reachable: false }))));
+        const results = await Promise.all(devices.map((d) => apagados.has(d.id) ? Promise.resolve({ id: d.id, reachable: null, apagado: true } as any) : (String(d.brand) === "DAHUA" ? probeDahua(d, streams) : String(d.ip || "").startsWith("p2p:") ? probeIsup(d, streams, isup) : probe(d, streams)).catch(() => ({ id: d.id, reachable: false }))));
         const map: Record<string, any> = {};
         for (const r of results) map[r.id] = r;
         return NextResponse.json({ ok: true, ts: Date.now(), devices: map });

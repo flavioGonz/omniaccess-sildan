@@ -35,14 +35,30 @@ function epochDeLocal(s: string): number | null {
     return base - off;
 }
 
-export function saludDahua(c: { ip: string; username?: string | null; password?: string | null }): Promise<SaludDahua> {
+export function saludDahua(c: { ip: string; username?: string | null; password?: string | null; nvrId?: string | null }): Promise<SaludDahua> {
     const k = `${c.ip}|${c.username || "admin"}`;
     const ya = cache.get(k);
     if (ya && Date.now() - ya.t < VIGENCIA_MS) return ya.p;
-    const p = consultar(c);
+    // Si por su dirección no contesta pero está conectado por P2P (8/12: el nombre de red del grabador caído y todas
+    // sus cámaras en rojo), lo mismo se le pregunta por el canal de registro.
+    const p = consultar(c).catch((): SaludDahua => ({ reachable: false, latencyMs: null, cpuPct: null, memPct: null, memUsedMB: null, memTotalMB: null, uptimeSec: null, localTime: null, driftSec: null, disks: null, disksOk: null, canales: null, modelo: null, firmware: null }))
+        .then(async (o) => (!o.reachable && c.nvrId ? (await porP2P(c.nvrId)) || o : o));
     cache.set(k, { t: Date.now(), p });
     p.catch(() => cache.delete(k));
     return p;
+}
+
+async function porP2P(nvrId: string): Promise<SaludDahua | null> {
+    const base = `http://127.0.0.1:${process.env.DAHUA_REGISTRO_CONTROL || 8557}`;
+    const rpc = async (method: string, params: any): Promise<any | null> => {
+        try { const r = await fetch(`${base}/rpc`, { method: "POST", body: JSON.stringify({ deviceId: nvrId, method, params }), cache: "no-store", signal: AbortSignal.timeout(8000) }); const j: any = r.ok ? await r.json() : null; return j?.result ? j.params : null; } catch { return null; }
+    };
+    const t0 = Date.now();
+    const [cams, discos] = await Promise.all([rpc("LogicDeviceManager.getCameraState", { uniqueChannels: [-1] }), rpc("storage.getDeviceAllInfo", {})]);
+    if (!cams?.states) return null;
+    const canales: Record<number, string> = {}; for (const x of cams.states) if (typeof x?.channel === "number") canales[x.channel + 1] = String(x.connectionState || "");
+    const disks: DiscoDahua[] | null = Array.isArray(discos?.info) ? discos.info.map((d: any) => { const total = (d.Detail || []).reduce((n: number, x: any) => n + (Number(x.TotalBytes) || 0), 0), usado = (d.Detail || []).reduce((n: number, x: any) => n + (Number(x.UsedBytes) || 0), 0); const error = (d.Detail || []).some((x: any) => x.IsError); return { name: String(d.Name || "").replace("/dev/", "") || "HDD", status: error ? "error" : "ok", capacityGB: Math.round(total / 1e9), usedPct: total ? Math.round((usado / total) * 100) : 0, model: null, serial: null }; }) : null;
+    return { reachable: true, latencyMs: Date.now() - t0, cpuPct: null, memPct: null, memUsedMB: null, memTotalMB: null, uptimeSec: null, localTime: null, driftSec: null, disks, disksOk: disks ? disks.every((d) => d.status === "ok") : null, canales, modelo: null, firmware: null };
 }
 
 async function consultar(c: { ip: string; username?: string | null; password?: string | null }): Promise<SaludDahua> {
