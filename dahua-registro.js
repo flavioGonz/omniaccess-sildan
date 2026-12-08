@@ -461,6 +461,50 @@ async function horaDelEquipo(c, instanteMs) {
     const d = new Date(instanteMs + c.desfase.ms);
     return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
 }
+/**
+ * La grabación de una CÁMARA con tarjeta (8/12). Un grabador deja leer sus archivos de a pedazos
+ * («mediaFile»); una cámara no tiene eso («InterfaceNotFound») y entrega lo grabado como lo hace con
+ * el vivo: se le ordena por el canal principal («PlayBack.download») que lo mande por una de sus
+ * conexiones de video, y llega en tramas 0xBB con los cuadros DHAV tal cual están en la tarjeta. La
+ * última trama viene vacía, con 0x12 en el byte 15. Lo manda a ritmo de reproducción: 40 s de
+ * grabación tardan 40 s. (Visto en el intercambio del SDK oficial de Dahua con una DH-P3D-3F-PV.)
+ * `ini` y `fin`, en la hora del equipo («AAAA-MM-DD HH:MM:SS»), dentro del archivo `info`.
+ */
+const noLeeArchivos = (r) => !(r && r.result) && /InterfaceNotFound/i.test(JSON.stringify((r && r.error) || ""));
+async function porReproduccion(c, canal, info, ini, fin, alPedazo, sigue = () => true, bytesMax = Infinity) {
+    const libres = (c.ociosas || []).filter((x) => !x.s.destroyed && !x.ocupada && x.conexion);
+    const su = libres.find((x) => !x.lleva) || libres.sort((a, b) => (a.usada || 0) - (b.usada || 0))[0];
+    if (!su) throw new Error("no le quedan conexiones libres para el video");
+    su.ocupada = true; su.usada = Date.now();
+    const aTexto = (t) => { const m = /^(\d+)-(\d+)-(\d+) (\d+):(\d+):(\d+)/.exec(String(t)); return m ? m.slice(1).map(Number).join("&") : ""; };
+    const tipo = (info.Events || []).some((e) => /Motion/i.test(e)) ? 2 : (info.Flags || []).some((f) => /Event|Alarm/i.test(f)) ? 1 : 0;
+    let id = null, total = 0;
+    try {
+        // Siempre con un número de conexión nuevo: la conexión queda con lo último que llevó.
+        const r = await c.f4(PASIVA); id = (r.match(/ConnectionID:(\d+)/) || [])[1];
+        const a = id ? await su.f4(`Method:GetParameterNames\r\nParameterName:Dahua.Device.Network.ControlConnection.AckSubChannel\r\nSessionID:${c.sesion}\r\nConnectionID:${id}\r\n`) : "";
+        if (!/FaultCode:OK/.test(a)) throw new Error("la conexión de video no se pudo preparar");
+        su.conexion = id; su.lleva = "grabacion";
+        let termino = false, ultimo = Date.now(), cola = Promise.resolve(), avisar = () => { };
+        su.alOtro = (t, h, cuerpo) => {
+            if (t !== 0xbb) return;
+            ultimo = Date.now();
+            if (!cuerpo.length) { if (h[15] === 0x12) { termino = true; avisar(); } return; }
+            total += cuerpo.length; const b = Buffer.from(cuerpo);
+            cola = cola.then(() => alPedazo(b)).catch(() => { termino = true; });
+            if (total >= bytesMax) { termino = true; avisar(); }
+        };
+        const o = await c.f4(`Method:GetParameterNames\r\nParameterName:Dahua.Device.Network.PlayBack.download\r\nchannel:${canal}\r\nConnectionID:${id}\r\nStartTime:${aTexto(ini)}\r\nEndTime:${aTexto(fin)}\r\nDriveNo:${Number(info.Disk) || 0}\r\nClusterNo:${Number(info.Cluster) || 0}\r\nHint:0\r\nType:${tipo}\r\nIsTime:1\r\nOffLength:0\r\nRecordStream:0\r\nUkey:\r\nFileDir:${info.FilePath}\r\n`);
+        if (!/FaultCode:OK/.test(o)) throw new Error("el equipo no entrega esa grabación");
+        // Hasta la trama de cierre; o 8 s sin que llegue nada (20 s si todavía no empezó), o que quien mira se vaya.
+        while (!termino && sigue() && !su.s.destroyed && !c.s.destroyed && Date.now() - ultimo < (total ? 8000 : 20000)) await new Promise((ok) => { avisar = ok; setTimeout(ok, 500); });
+        await cola;
+        return total;
+    } finally {
+        su.alOtro = null;
+        if (id) c.f4(`Method:GetParameterNames\r\nParameterName:Dahua.Device.Network.PlayBack.Stop\r\nchannel:${canal}\r\nConnectionID:${id}\r\n`).then(() => { su.ocupada = false; }); else su.ocupada = false;
+    }
+}
 async function leerGrabacion(c, canal, instanteMs, bytesMax) {
     const cuando = await horaDelEquipo(c, instanteMs);
     const b = await c.llamar("mediaFileFind.factory.create"); const buscador = b && b.result; if (!buscador) throw new Error("el equipo no deja buscar grabaciones");
@@ -474,7 +518,15 @@ async function leerGrabacion(c, canal, instanteMs, bytesMax) {
     // El subflujo, si se graba, pesa mucho menos y alcanza para una foto.
     // El flujo principal: de acá salen la foto y el clip del evento, y tienen que verse bien.
     const info = cubre.find((i) => !/extra/i.test(i.VideoStream || "")) || cubre[0];
-    const a = await c.llamar("mediaFile.factory.create"); const archivo = a && a.result; if (!archivo) throw new Error("el equipo no deja leer archivos");
+    const a = c.sinArchivos ? null : await c.llamar("mediaFile.factory.create"); const archivo = a && a.result;
+    if (!archivo && (c.sinArchivos || noLeeArchivos(a))) {
+        c.sinArchivos = true; const partes = [];
+        const hasta = await horaDelEquipo(c, instanteMs + 4000);
+        const n = await porReproduccion(c, canal, info, cuando, hasta < info.EndTime ? hasta : info.EndTime, (t) => { partes.push(t); }, () => true, bytesMax);
+        if (!n) throw new Error("la grabación todavía no llega a ese instante");
+        return Buffer.concat(partes);
+    }
+    if (!archivo) throw new Error("el equipo no deja leer archivos");
     try {
         const ab = await c.llamar("mediaFile.open", { filename: info.FilePath }, archivo); if (!ab.result) throw new Error("no se pudo abrir la grabación");
         const sk = await c.llamar("mediaFile.seekByTime", { time: cuando }, archivo); if (!sk.result) throw new Error("la grabación todavía no llega a ese instante");
@@ -567,7 +619,14 @@ async function tramoDeGrabacion(c, canal, desdeMs, hastaMs) {
     const info = cubre.find((i) => !/extra/i.test(i.VideoStream || "")) || cubre[0];
     // Si el archivo termina antes (grabación por evento, o el corte de la hora), se entrega hasta donde hay.
     const finReal = info.EndTime < fin ? info.EndTime : fin;
-    const a = await c.llamar("mediaFile.factory.create"); const archivo = a && a.result; if (!archivo) throw new Error("el equipo no deja leer archivos");
+    const a = c.sinArchivos ? null : await c.llamar("mediaFile.factory.create"); const archivo = a && a.result;
+    if (!archivo && (c.sinArchivos || noLeeArchivos(a))) {
+        c.sinArchivos = true; const partes = [];
+        const n = await porReproduccion(c, canal, info, ini, finReal, (t) => { partes.push(t); }, () => true, TRAMO_MAX_BYTES);
+        if (!n) throw new Error("no se pudo leer la grabación");
+        return { dav: Buffer.concat(partes), flujo: info.VideoStream || "Main" };
+    }
+    if (!archivo) throw new Error("el equipo no deja leer archivos");
     try {
         const ab = await c.llamar("mediaFile.open", { filename: info.FilePath }, archivo); if (!ab.result) throw new Error("no se pudo abrir la grabación");
         const posDe = async (t) => { const s = await c.llamar("mediaFile.seekByTime", { time: t }, archivo); if (!s.result) return null; const p = await c.llamar("mediaFile.getPosition", null, archivo); return p.params && Number.isFinite(p.params.position) ? p.params.position : null; };
@@ -694,7 +753,13 @@ async function grabacionSeguida(c, canal, desdeMs, hastaMs, alPedazo, sigue) {
     let total = 0;
     for (const info of sirven) {
         if (!sigue()) break;
-        const a = await c.llamar("mediaFile.factory.create"); const archivo = a && a.result; if (!archivo) throw new Error("el equipo no deja leer archivos");
+        const a = c.sinArchivos ? null : await c.llamar("mediaFile.factory.create"); const archivo = a && a.result;
+        if (!archivo && (c.sinArchivos || noLeeArchivos(a))) {
+            c.sinArchivos = true;
+            total += await porReproduccion(c, canal, info, info.StartTime >= ini ? info.StartTime : ini, info.EndTime <= fin ? info.EndTime : fin, alPedazo, sigue);
+            continue;
+        }
+        if (!archivo) throw new Error("el equipo no deja leer archivos");
         try {
             const ab = await c.llamar("mediaFile.open", { filename: info.FilePath }, archivo); if (!ab.result) continue;
             const posDe = async (t) => { const s = await c.llamar("mediaFile.seekByTime", { time: t }, archivo); if (!s.result) return null; const p = await c.llamar("mediaFile.getPosition", null, archivo); return p.params && Number.isFinite(p.params.position) ? p.params.position : null; };
