@@ -299,6 +299,53 @@ async function fotoDelVideo(idIsup, canal) {
 }
 
 /** La foto de un canal, pedida al equipo por el túnel. Canal 1 → 101 (flujo principal del canal 1). */
+/**
+ * La hora del primer cuadro de una grabación, en la hora del equipo leída como universal (ms), o null. Hikvision la
+ * pone en el mapa del flujo (trama 00 00 01 BC, descriptor 40 0E «HK»): año (8 bits desde 2000) y después, apretados,
+ * mes (4), día (5), hora (5), minuto (6), segundo (6) y milésimas (10). Comprobado contra la hora sobreimpresa (8/12).
+ */
+function horaDelPrimerCuadro(b) {
+    const i = b.indexOf(Buffer.from([0, 0, 1, 0xbc])); if (i < 0) return null;
+    const j = b.indexOf(Buffer.from([0x40, 0x0e, 0x48, 0x4b]), i); if (j < 0 || j > i + 64 || b.length < j + 12) return null;
+    const a = b[j + 6]; const v = b[j + 7] * 2 ** 32 + b.readUInt32BE(j + 8);
+    const de = (corrido, ancho) => Math.floor(v / 2 ** corrido) % 2 ** ancho;
+    const t = Date.UTC(2000 + a, de(36, 4) - 1, de(31, 5), de(26, 5), de(20, 6), de(14, 6), de(4, 10));
+    return Number.isFinite(t) ? t : null;
+}
+/**
+ * El cuadro del INSTANTE de un evento, sacado de la grabación (8/12): la foto que se toma del vivo llega uno o dos
+ * segundos tarde. Se piden unos segundos alrededor, se mira a qué hora empieza lo que llegó (el corte arranca en un
+ * cuadro completo anterior) y se saca el cuadro que cae en el instante. De a una por equipo.
+ */
+const colaInstante = new Map();
+function fotoDelInstante(idIsup, canal, instanteMs) {
+    const c = colaInstante.get(idIsup) || { fin: Promise.resolve(), n: 0 };
+    if (c.n >= 4) return Promise.reject(new Error("Hay demasiadas fotos de la grabación en espera"));
+    c.n++; colaInstante.set(idIsup, c);
+    const esta = c.fin.catch(() => { }).then(async () => {
+        const v = await abrirGrabacion(idIsup, canal, instanteMs - 3000, instanteMs + 2000);
+        const partes = []; let total = 0;
+        await new Promise((ok) => {
+            let ocio = setTimeout(ok, 6000); const tope = setTimeout(ok, 15000);
+            v.datos.on("data", (d) => { partes.push(d); total += d.length; clearTimeout(ocio); ocio = setTimeout(ok, 1500); if (total > 40e6) ok(); });
+            v.datos.on("close", () => { clearTimeout(ocio); clearTimeout(tope); ok(); }); v.datos.resume();
+        });
+        v.cortar();
+        const ps = Buffer.concat(partes); if (ps.length < 2000) throw new Error("La grabación todavía no llega a ese instante");
+        const t0 = horaDelPrimerCuadro(ps); const corr = await desfaseDe(idIsup);
+        const salto = t0 == null ? 3 : (instanteMs + corr - t0) / 1000;
+        if (salto < -0.5) throw new Error("La grabación que llegó empieza después de ese instante");
+        return await new Promise((ok, no) => {
+            const f = spawn("ffmpeg", ["-v", "error", "-f", "mpeg", "-i", "pipe:0", "-ss", Math.max(0, salto).toFixed(3), "-frames:v", "1", "-f", "image2", "-vcodec", "mjpeg", "-q:v", "3", "pipe:1"], { stdio: ["pipe", "pipe", "ignore"] });
+            const sale = []; const t = setTimeout(() => { try { f.kill("SIGKILL"); } catch { /* ya terminó */ } }, 20000);
+            f.stdout.on("data", (d) => sale.push(d)); f.stdin.on("error", () => { }); f.on("error", () => { });
+            f.on("close", () => { clearTimeout(t); const b = Buffer.concat(sale); if (b.length > 1000) ok(b); else no(new Error("La grabación todavía no llega a ese instante")); });
+            f.stdin.end(ps);
+        });
+    });
+    c.fin = esta; esta.catch(() => { }).then(() => { c.n--; });
+    return esta;
+}
 async function foto(idIsup, canal) {
     if (conVideo) return fotoDelVideo(idIsup, canal); // el grabador no da la captura por el túnel (7/12): se saca del video
     const b = await isapi(idIsup, `GET /ISAPI/Streaming/channels/${canal}01/picture`, null, 12000);
@@ -326,7 +373,8 @@ const servidor = http.createServer(async (req, res) => {
         if (req.method === "POST" && u.pathname === "/releer") { await leerAjuste(); const ip = await resolver(); if (JSON.stringify([ajuste.activo, ajuste.puerto, ajuste.puertoAlarmas, ajuste.puertoVideo, ip, ajuste.clave]) !== firma) { log("cambió el ajuste: se reinicia la escucha"); if (hijo) parar(); else lanzar().catch(() => { }); } return json(200, { ok: true }); }
         if (req.method === "GET" && u.pathname === "/foto") {
             const id = ajuste.equipos[u.searchParams.get("deviceId") || ""]; if (!id) return json(404, { error: "Ese equipo no está adoptado por ISUP" });
-            const b = await foto(id, Number(u.searchParams.get("canal")) || 1);
+            const inst = Number(u.searchParams.get("instante"));
+            const b = inst > 0 && conGrabacion ? await fotoDelInstante(id, Number(u.searchParams.get("canal")) || 1, inst) : await foto(id, Number(u.searchParams.get("canal")) || 1);
             res.writeHead(200, { "content-type": "image/jpeg", "content-length": b.length }); return res.end(b);
         }
         const mv = /^\/vivo\/([^/]+)\/(\d+)\/([01])$/.exec(u.pathname);
@@ -358,8 +406,8 @@ const servidor = http.createServer(async (req, res) => {
                 res.write(junto); junto = null; v.datos.pipe(res);
             };
             const espera = setTimeout(largar, 4000);
-            // El equipo no avisa siempre que terminó: 4 s sin que llegue nada, habiendo llegado algo, es el final.
-            let ocio = null; const tocar = () => { clearTimeout(ocio); ocio = setTimeout(() => { clearTimeout(espera); if (!mandado && junto && junto.length) largar(); cerrar(); }, 4000); };
+            // El equipo no avisa siempre que terminó: 2 s sin que llegue nada, habiendo llegado algo, es el final (30 s de grabación llegan en menos de un segundo).
+            let ocio = null; const tocar = () => { clearTimeout(ocio); ocio = setTimeout(() => { clearTimeout(espera); if (!mandado && junto && junto.length) largar(); cerrar(); }, 2000); };
             v.datos.on("data", tocar); res.on("close", () => clearTimeout(ocio));
             v.datos.on("data", (d) => { if (mandado) return; junto = Buffer.concat([junto, d]); if (junto.length > 65536 || junto.indexOf(Buffer.from([0, 0, 1, 0xbc])) >= 0 && junto.length > 4096) { clearTimeout(espera); largar(); } });
             v.datos.resume();

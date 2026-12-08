@@ -340,7 +340,7 @@ function direccionViva(nvrId) {
  * esperando: a los 45 s y a los 2 minutos y medio. Si entretanto llegó la foto del grabador, no se toca.
  */
 function fotoTardia(nvr, ch, det) {
-    if (String(nvr.brand || "").toUpperCase() === "HIKVISION") return; // eso es del canal de Dahua
+    if (String(nvr.brand || "").toUpperCase() === "HIKVISION") return fotoDeGrabacionIsup(nvr, ch, det, [15_000, 60_000], false);
     for (const espera of [45_000, 150_000]) setTimeout(async () => {
         try {
             if (fotosNativas.has(det.id)) return;
@@ -354,8 +354,26 @@ function fotoTardia(nvr, ch, det) {
     }, espera).unref();
 }
 
+/*
+ * Un equipo Hikvision por ISUP (8/12): la primera foto sale del vivo y llega uno o dos segundos tarde. Cuando la
+ * grabación ya tiene ese instante se la cambia por el cuadro exacto. `mejora`: ya había foto (se cambia) o no había (se pone).
+ */
+function fotoDeGrabacionIsup(nvr, ch, det, esperas, mejora) {
+    let hecho = false;
+    for (const espera of esperas) setTimeout(async () => {
+        try {
+            if (hecho) return;
+            if (!mejora) { const ya = await prisma.detection.findUnique({ where: { id: det.id }, select: { snapshotPath: true } }).catch(() => null); if (!ya || ya.snapshotPath) return; }
+            const p = await captureViaIsup(nvr, ch, det.id, det.timestamp.getTime(), "-hd");
+            if (!p) return;
+            hecho = true;
+            if (global.io) global.io.emit("detection_snapshot", { id: det.id, snapshotPath: p });
+        } catch { /* queda la foto que había */ }
+    }, espera).unref();
+}
+
 function mejorarFoto(nvr, ch, det) {
-    if (String(nvr.brand || "").toUpperCase() === "HIKVISION") return; // eso es del canal de Dahua
+    if (String(nvr.brand || "").toUpperCase() === "HIKVISION") return fotoDeGrabacionIsup(nvr, ch, det, [8_000, 30_000], true);
     setTimeout(async () => {
         try {
             if (fotosNativas.has(det.id)) return;

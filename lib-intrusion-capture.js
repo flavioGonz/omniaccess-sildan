@@ -128,14 +128,15 @@ async function captureViaRegistro(nvr, canal, detId, instanteMs, sufijo = "") {
 
 /** La foto de un canal de un equipo Hikvision que entra por ISUP (hik-registro.js): se la pide al equipo por su túnel. */
 const ISUP = `http://127.0.0.1:${process.env.HIK_ISUP_CONTROL || 8558}`;
-async function captureViaIsup(nvr, canal, detId) {
+async function captureViaIsup(nvr, canal, detId, instanteMs = 0, sufijo = "") {
     try {
         if (!nvr || !nvr.id || !(canal > 0)) return null;
-        const r = await fetch(`${ISUP}/foto?deviceId=${encodeURIComponent(nvr.id)}&canal=${canal}`, { signal: AbortSignal.timeout(15000) });
-        if (!r.ok) { const j = await r.json().catch(() => null); console.log(`[captura] ${nvr.name || nvr.id} canal ${canal} por ISUP: ${(j && j.error) || r.status}`); return null; }
+        // Con `instanteMs`, el cuadro de ese instante sacado de la grabación (8/12); sin él, uno del vivo.
+        const r = await fetch(`${ISUP}/foto?deviceId=${encodeURIComponent(nvr.id)}&canal=${canal}${instanteMs ? `&instante=${Math.floor(instanteMs)}` : ""}`, { signal: AbortSignal.timeout(instanteMs ? 45000 : 15000) });
+        if (!r.ok) { const j = await r.json().catch(() => null); if (!instanteMs || !/todavía no llega|en espera/.test((j && j.error) || "")) console.log(`[captura] ${nvr.name || nvr.id} canal ${canal} por ISUP: ${(j && j.error) || r.status}`); return null; }
         const buf = Buffer.from(await r.arrayBuffer());
         if (!(buf.length >= 1000 && buf[0] === 0xff && buf[1] === 0xd8)) return null;
-        const p = await uploadToS3(buf, claveDe(detId, "jpg"), "image/jpeg", "intrusion");
+        const p = await uploadToS3(buf, claveDe(`${detId}${sufijo}`, "jpg"), "image/jpeg", "intrusion");
         await prisma.detection.update({ where: { id: detId }, data: { snapshotPath: p } }).catch(() => {});
         return p;
     } catch (e) { return null; }
