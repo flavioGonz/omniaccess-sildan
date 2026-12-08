@@ -79,6 +79,21 @@ typedef struct { DWORD dwSize; BYTE byRes[128]; } EMPUJE_SALIDA;
 BOOL NET_ESTREAM_Init(void); DWORD NET_ESTREAM_GetLastError(void); BOOL NET_ESTREAM_SetSDKInitCfg(int tipo, void *p); BOOL NET_ESTREAM_SetLogToFile(DWORD nivel, const char *dir, BOOL autoDel);
 int NET_ESTREAM_StartListenPreview(ESCUCHA_VIVO *p); BOOL NET_ESTREAM_SetPreviewDataCB(int h, VIVO_PARAM *p); BOOL NET_ESTREAM_StopPreview(int h);
 BOOL NET_ECMS_StartGetRealStreamV11(int lUserID, VIVO_PEDIDO *in, VIVO_SALIDA *out); BOOL NET_ECMS_StartPushRealStream(int lUserID, EMPUJE_PEDIDO *in, EMPUJE_SALIDA *out); BOOL NET_ECMS_StopGetRealStream(int lUserID, int lSessionID);
+/* ── Grabación: igual que el vivo, pero por su propia escucha (otro puerto). El equipo empuja lo grabado entre dos horas. ── */
+typedef struct { WORD wYear; BYTE byMonth, byDay, byHour, byMinute, bySecond, byRes1; WORD wMSecond; BYTE byRes2[2]; } HORA_E;
+typedef struct { DWORD dwSize; DWORD dwChannel; BYTE byPlayBackMode; BYTE byStreamPackage; BYTE byRes[2]; union { BYTE byLen[512]; struct { HORA_E ini, fin; BYTE byLocalOrUTC; BYTE byDuplicateSegment; } t; } u; IPADDR struStreamSever; } REP_PEDIDO;
+typedef struct { int lSessionID; int lHandle; BYTE byRes[124]; } REP_SALIDA;
+typedef struct { DWORD dwSize; int lSessionID; BYTE byKeyMD5[32]; BYTE byRes[96]; } REP_EMPUJE;
+typedef struct { DWORD dwSize; int lHandle; BYTE byRes[124]; } REP_EMPUJE_S;
+typedef struct { DWORD dwType; BYTE *pData; DWORD dwDataLen; BYTE byRes[128]; } REP_MSG;
+typedef BOOL (*REP_CB)(int h, REP_MSG *m, void *u);
+typedef struct { REP_CB fn; void *pUserData; BYTE byStreamFormat; BYTE byRes[127]; } REP_PARAM;
+typedef BOOL (*REP_ENLACE_CB)(int h, ENLACE_MSG *m, void *u);
+typedef struct { IPADDR struIPAdress; REP_ENLACE_CB fnNewLinkCB; void *pUser; BYTE byLinkMode; BYTE byLinkEncrypt; BYTE byRes[126]; } ESCUCHA_REP;
+int NET_ESTREAM_StartListenPlayBack(ESCUCHA_REP *p); BOOL NET_ESTREAM_SetPlayBackDataCB(int h, REP_PARAM *p); BOOL NET_ESTREAM_StopPlayBack(int h);
+BOOL NET_ECMS_StartPlayBack(int lUserID, REP_PEDIDO *in, REP_SALIDA *out); BOOL NET_ECMS_StartPushPlayBack(int lUserID, REP_EMPUJE *in, REP_EMPUJE_S *out); BOOL NET_ECMS_StopPlayBack(int lUserID, int lSessionID);
+#define BASE_REP 1000000000   /* los pedidos de grabación se le anuncian a hik-registro.js con este corrimiento: no se cruzan con los del vivo */
+static int GRABACION_PUERTO = 0;
 static int VIDEO_PUERTO = 0, INGESTA = 0; /* el puerto público del video, y el puerto local de hik-registro.js adonde se le pasa lo que llega */
 
 static char CLAVE[33] = "";
@@ -130,7 +145,7 @@ static size_t deB64(const char *s, BYTE *o) {
  * pases quedan en una lista y un hilo los repasa: al que se le fue quien miraba se le cierra todo. El enlace se
  * suelta desde ese hilo, nunca desde adentro de su propio aviso (el SDK se cae).
  */
-typedef struct PASE { int fd; int enlace; volatile int muerto; int soltado; struct PASE *sig; } PASE;
+typedef struct PASE { int fd; int enlace; volatile int muerto; int soltado; int rep; struct PASE *sig; } PASE;
 static PASE *pases = NULL; static pthread_mutex_t candadoPases = PTHREAD_MUTEX_INITIALIZER;
 static void *repasarPases(void *arg) {
     (void)arg;
@@ -143,7 +158,7 @@ static void *repasarPases(void *arg) {
             if (!q->soltado) {
                 int ido = q->muerto;
                 if (!ido) { struct pollfd f = { q->fd, POLLRDHUP, 0 }; if (poll(&f, 1, 0) > 0 && (f.revents & (POLLRDHUP | POLLHUP | POLLERR | POLLNVAL))) ido = 1; }
-                if (ido) { q->muerto = 1; pthread_mutex_unlock(&candadoPases); NET_ESTREAM_StopPreview(q->enlace); pthread_mutex_lock(&candadoPases); close(q->fd); q->fd = -1; q->soltado = (int)time(NULL); }
+                if (ido) { q->muerto = 1; pthread_mutex_unlock(&candadoPases); if (q->rep) NET_ESTREAM_StopPlayBack(q->enlace); else NET_ESTREAM_StopPreview(q->enlace); pthread_mutex_lock(&candadoPases); close(q->fd); q->fd = -1; q->soltado = (int)time(NULL); }
                 else vivos++;
                 pp = &q->sig;
             } else if ((int)time(NULL) - q->soltado > 30) { *pp = q->sig; free(q); }   /* medio minuto después, cuando ya no puede quedar un aviso en curso */
@@ -176,6 +191,28 @@ static BOOL alEnlace(int h, ENLACE_MSG *m, void *u) {
     pthread_mutex_lock(&candadoPases); q->sig = pases; pases = q; pthread_mutex_unlock(&candadoPases);
     return ok;
 }
+/* La grabación que llega: tipo 1 es la cabecera propia de Hikvision (no va), 2 el video, 3 el final. */
+static BOOL alGrabado(int h, REP_MSG *m, void *u) {
+    PASE *q = (PASE *)u; (void)h; if (!q || q->muerto || q->fd < 0 || !m) return 1;
+    if (m->dwType == 3) { q->muerto = 1; return 1; }
+    if (m->dwType != 2 || !m->pData || !m->dwDataLen) return 1;
+    const BYTE *p = m->pData; size_t n = m->dwDataLen;
+    while (n) { ssize_t k = send(q->fd, p, n, MSG_NOSIGNAL); if (k <= 0) { q->muerto = 1; return 1; } p += k; n -= (size_t)k; }
+    return 1;
+}
+static BOOL alEnlaceGrabado(int h, ENLACE_MSG *m, void *u) {
+    (void)u; int fd = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons((unsigned short)INGESTA); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (fd < 0 || connect(fd, (struct sockaddr *)&a, sizeof a) < 0) { decir("\"que\":\"video\",\"ok\":false,\"motivo\":\"no hay a quien pasarle la grabacion\""); if (fd >= 0) close(fd); return 0; }
+    int uno = 1; setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &uno, sizeof uno);
+    struct timeval tv = { 20, 0 }; setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv); /* la grabación llega más rápido de lo que se mira: se espera a quien la lee */
+    char l[64]; int n = snprintf(l, sizeof l, "V %d\n", BASE_REP + m->iSessionID); send(fd, l, (size_t)n, MSG_NOSIGNAL);
+    PASE *q = calloc(1, sizeof *q); q->fd = fd; q->enlace = h; q->rep = 1;
+    REP_PARAM p; memset(&p, 0, sizeof p); p.fn = alGrabado; p.pUserData = q;
+    BOOL ok = NET_ESTREAM_SetPlayBackDataCB(h, &p);
+    if (!ok) { decir("\"que\":\"video\",\"ok\":false,\"enlace\":%d,\"pedido\":%d,\"error\":%u,\"paso\":\"grabacion\"", h, m->iSessionID, NET_ESTREAM_GetLastError()); close(fd); free(q); return ok; }
+    pthread_mutex_lock(&candadoPases); q->sig = pases; pases = q; pthread_mutex_unlock(&candadoPases);
+    return ok;
+}
 
 #define TOPE_RESPUESTA (6 * 1024 * 1024)
 static void *atender(void *arg) {
@@ -191,6 +228,21 @@ static void *atender(void *arg) {
         if (!NET_ECMS_StartPushRealStream(sesion, &pi, &po)) { decir("\"que\":\"respuesta\",\"id\":%ld,\"ok\":false,\"error\":%u,\"paso\":\"empujar\"", id, NET_ECMS_GetLastError()); NET_ECMS_StopGetRealStream(sesion, out.lSessionID); goto fin; }
         decir("\"que\":\"respuesta\",\"id\":%ld,\"ok\":true,\"n\":%d,\"b64\":\"\"", id, out.lSessionID); goto fin;
     }
+    if (!strcmp(metodo, "GRABA")) {   /* «GRABA canal/AAAAMMDDhhmmss/AAAAMMDDhhmmss» (UTC): el equipo empuja lo grabado entre esas horas; contesta el número de pedido */
+        int canal = 1; char a[20] = "", z[20] = ""; sscanf(url, "%d/%14[0-9]/%14[0-9]", &canal, a, z);
+        REP_PEDIDO in; REP_SALIDA out; memset(&in, 0, sizeof in); memset(&out, 0, sizeof out);
+        in.dwSize = sizeof in; in.dwChannel = (DWORD)canal; in.byPlayBackMode = 1; in.byStreamPackage = 0;
+        int y, mo, d, h, mi, se;
+        if (sscanf(a, "%4d%2d%2d%2d%2d%2d", &y, &mo, &d, &h, &mi, &se) == 6) { in.u.t.ini.wYear = (WORD)y; in.u.t.ini.byMonth = (BYTE)mo; in.u.t.ini.byDay = (BYTE)d; in.u.t.ini.byHour = (BYTE)h; in.u.t.ini.byMinute = (BYTE)mi; in.u.t.ini.bySecond = (BYTE)se; }
+        if (sscanf(z, "%4d%2d%2d%2d%2d%2d", &y, &mo, &d, &h, &mi, &se) == 6) { in.u.t.fin.wYear = (WORD)y; in.u.t.fin.byMonth = (BYTE)mo; in.u.t.fin.byDay = (BYTE)d; in.u.t.fin.byHour = (BYTE)h; in.u.t.fin.byMinute = (BYTE)mi; in.u.t.fin.bySecond = (BYTE)se; }
+        in.u.t.byLocalOrUTC = getenv("HIK_ISUP_GRABA_LOCAL") ? 0 : 1;
+        strncpy(in.struStreamSever.szIP, DIRECCION, 127); in.struStreamSever.wPort = (WORD)GRABACION_PUERTO;
+        if (!GRABACION_PUERTO || !NET_ECMS_StartPlayBack(sesion, &in, &out)) { decir("\"que\":\"respuesta\",\"id\":%ld,\"ok\":false,\"error\":%u,\"paso\":\"pedir grabacion\"", id, NET_ECMS_GetLastError()); goto fin; }
+        REP_EMPUJE pi; REP_EMPUJE_S po; memset(&pi, 0, sizeof pi); memset(&po, 0, sizeof po); pi.dwSize = sizeof pi; pi.lSessionID = out.lSessionID; po.dwSize = sizeof po;
+        if (!NET_ECMS_StartPushPlayBack(sesion, &pi, &po)) { decir("\"que\":\"respuesta\",\"id\":%ld,\"ok\":false,\"error\":%u,\"paso\":\"empujar grabacion\"", id, NET_ECMS_GetLastError()); NET_ECMS_StopPlayBack(sesion, out.lSessionID); goto fin; }
+        decir("\"que\":\"respuesta\",\"id\":%ld,\"ok\":true,\"n\":%d,\"b64\":\"\"", id, BASE_REP + out.lSessionID); goto fin;
+    }
+    if (!strcmp(metodo, "PARARG")) { BOOL ok = NET_ECMS_StopPlayBack(sesion, atoi(url) - BASE_REP); decir("\"que\":\"respuesta\",\"id\":%ld,\"ok\":%s,\"n\":0,\"b64\":\"\"", id, ok ? "true" : "false"); goto fin; }
     if (!strcmp(metodo, "PARAR")) { BOOL ok = NET_ECMS_StopGetRealStream(sesion, atoi(url)); decir("\"que\":\"respuesta\",\"id\":%ld,\"ok\":%s,\"n\":0,\"b64\":\"\"", id, ok ? "true" : "false"); goto fin; }
     {
         char pedido[2100]; snprintf(pedido, sizeof pedido, "%s %s", metodo, url);
@@ -331,6 +383,13 @@ int main(void) {
             int hv = NET_ESTREAM_StartListenPreview(&ev);
             if (hv < 0) decir("\"que\":\"escucha-video\",\"ok\":false,\"paso\":\"escucha\",\"error\":%u", NET_ESTREAM_GetLastError());
             else { VIDEO_PUERTO = pv; decir("\"que\":\"escucha-video\",\"ok\":true,\"puerto\":%d", pv); }
+            int pg = getenv("HIK_ISUP_GRABACION") ? atoi(getenv("HIK_ISUP_GRABACION")) : 0;
+            if (pg > 0) {
+                ESCUCHA_REP eg; memset(&eg, 0, sizeof eg); strcpy(eg.struIPAdress.szIP, "0.0.0.0"); eg.struIPAdress.wPort = (WORD)pg; eg.fnNewLinkCB = alEnlaceGrabado; eg.byLinkMode = 0;
+                int hg = NET_ESTREAM_StartListenPlayBack(&eg);
+                if (hg < 0) decir("\"que\":\"escucha-grabacion\",\"ok\":false,\"error\":%u", NET_ESTREAM_GetLastError());
+                else { GRABACION_PUERTO = pg; decir("\"que\":\"escucha-grabacion\",\"ok\":true,\"puerto\":%d", pg); }
+            }
         }
     }
     LISTEN_PARAM p; memset(&p, 0, sizeof p); strcpy(p.struAddress.szIP, "0.0.0.0"); p.struAddress.wPort = (WORD)puerto; p.fnCB = alRegistrar;

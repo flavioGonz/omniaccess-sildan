@@ -36,7 +36,7 @@ const log = (...a) => console.log("[hik-registro]", ...a);
 const EVENTOS = { linedetection: "CrossLineDetection", fielddetection: "CrossRegionDetection", regionentrance: "CrossRegionDetection", regionexiting: "CrossRegionDetection" };
 
 let ajuste = { activo: true, puerto: 7660, puertoAlarmas: 7661, puertoVideo: 7662, direccion: "", clave: "", equipos: {} };
-let conVideo = false;
+let conVideo = false, conGrabacion = false;
 let hijo = null, arranque = null, error = null, escuchando = false, conAlarmas = false, direccionIp = null, firma = "";
 const sesiones = new Map();   // ID ISUP → { sesion, desde, ficha, canales, eventos, ultimoEvento, ultimoContacto, cortes }
 const pendientes = new Map(); // id de pedido → { ok, no, t }
@@ -47,7 +47,7 @@ async function leerAjuste() {
         const fila = await prisma.setting.findUnique({ where: { key: CLAVE } });
         const j = fila ? JSON.parse(fila.value) : {};
         const n = (v, d) => (Number(v) >= 1024 && Number(v) <= 65535 ? Number(v) : d);
-        ajuste = { activo: j.activo !== false, puerto: n(j.puerto, 7660), puertoAlarmas: n(j.puertoAlarmas, 7661), puertoVideo: n(j.puertoVideo, 7662), direccion: String(j.direccion || process.env.HIK_ISUP_DIRECCION || "").trim(), clave: String(j.clave || ""), equipos: j.equipos && typeof j.equipos === "object" ? j.equipos : {} };
+        ajuste = { activo: j.activo !== false, puerto: n(j.puerto, 7660), puertoAlarmas: n(j.puertoAlarmas, 7661), puertoVideo: n(j.puertoVideo, 7662), puertoGrabacion: n(j.puertoGrabacion, 7663), direccion: String(j.direccion || process.env.HIK_ISUP_DIRECCION || "").trim(), clave: String(j.clave || ""), equipos: j.equipos && typeof j.equipos === "object" ? j.equipos : {} };
     } catch (e) { log("no se pudo leer el ajuste:", e.message); }
     return ajuste;
 }
@@ -72,11 +72,11 @@ async function lanzar() {
     if (!direccionIp) { error = "Falta la dirección pública del centro (o su nombre no resuelve)"; escuchando = false; return; }
     firma = JSON.stringify([ajuste.activo, ajuste.puerto, ajuste.puertoAlarmas, ajuste.puertoVideo, direccionIp, ajuste.clave]);
     const env = { PATH: process.env.PATH, LD_LIBRARY_PATH: libs, HIK_ISUP_LIBS: libs, HIK_ISUP_PUERTO: String(ajuste.puerto), HIK_ISUP_DIRECCION: direccionIp, HIK_ISUP_CLAVE: ajuste.clave,
-        HIK_ISUP_ALARMAS: String(ajuste.puertoAlarmas), HIK_ISUP_ALARMAS_APARTE: "1", HIK_ISUP_TIPO_ALARMA: "2", HIK_ISUP_REREG: "1", HIK_ISUP_CON_PEDIDOS: "1", HIK_ISUP_VIDEO: String(ajuste.puertoVideo), HIK_ISUP_INGESTA: String(INGESTA) };
+        HIK_ISUP_ALARMAS: String(ajuste.puertoAlarmas), HIK_ISUP_ALARMAS_APARTE: "1", HIK_ISUP_TIPO_ALARMA: "2", HIK_ISUP_REREG: "1", HIK_ISUP_CON_PEDIDOS: "1", HIK_ISUP_VIDEO: String(ajuste.puertoVideo), HIK_ISUP_GRABACION: String(ajuste.puertoGrabacion || 7663), HIK_ISUP_INGESTA: String(INGESTA) };
     if (process.env.HIK_ISUP_LOG) env.HIK_ISUP_LOG = process.env.HIK_ISUP_LOG;
     const comoRoot = typeof process.getuid === "function" && process.getuid() === 0;
     hijo = comoRoot ? spawn("runuser", ["-u", USUARIO, "--", binario], { cwd: DIR, env, stdio: ["pipe", "pipe", "pipe"] }) : spawn(binario, [], { cwd: DIR, env, stdio: ["pipe", "pipe", "pipe"] });
-    arranque = Date.now(); error = null; escuchando = false; conAlarmas = false; conVideo = false;
+    arranque = Date.now(); error = null; escuchando = false; conAlarmas = false; conVideo = false; conGrabacion = false;
     const este = hijo; let resto = "";
     este.stdout.on("data", (d) => { resto += d.toString("latin1"); let i; while ((i = resto.indexOf("\n")) >= 0) { const l = resto.slice(0, i); resto = resto.slice(i + 1); if (l.startsWith("{")) { let j = null; try { j = JSON.parse(l); } catch { j = null; } if (j) alRenglon(j).catch((e) => log("renglón:", e.message)); } } });
     este.stderr.on("data", (d) => { const t = d.toString().trim(); if (t && !/\]\[(DBG|INF|ERR)\]|HCCoreBase|version:/.test(t)) log("sdk:", t.slice(0, 300)); });
@@ -97,7 +97,7 @@ function isapi(idIsup, pedido, cuerpo, esperaMs = 15000) {
     return new Promise((ok, no) => {
         const s = sesiones.get(idIsup);
         if (!hijo || !s || s.sesion == null) return no(new Error("El equipo no está conectado"));
-        if (!/^((GET|PUT|POST|DELETE) \/\S+|VIVO \d+\/\d|PARAR \d+)$/.test(pedido) || pedido.length > 2000) return no(new Error("Pedido mal formado"));
+        if (!/^((GET|PUT|POST|DELETE) \/\S+|VIVO \d+\/\d|PARAR \d+|GRABA \d+\/\d{14}\/\d{14}|PARARG \d+)$/.test(pedido) || pedido.length > 2000) return no(new Error("Pedido mal formado"));
         const id = nPedido++; const t = setTimeout(() => { pendientes.delete(id); no(new Error("El equipo no contestó a tiempo")); }, esperaMs);
         pendientes.set(id, { ok: (b) => { clearTimeout(t); ok(b); }, no: (e) => { clearTimeout(t); no(e); } });
         hijo.stdin.write(`${id} ${s.sesion} ${pedido}${cuerpo ? " " + Buffer.from(cuerpo).toString("base64") : ""}\n`);
@@ -132,6 +132,7 @@ async function conocer(idIsup) {
 
 async function alRenglon(j) {
     if (j.que === "escucha") { escuchando = !!j.ok; if (!j.ok) error = `No se pudo abrir el puerto ${ajuste.puerto} (error ${j.error})`; else log(`escuchando en ${ajuste.puerto} (alarmas en ${ajuste.puertoAlarmas}) · SDK ${j.sdk} · centro ${direccionIp}`); return; }
+    if (j.que === "escucha-grabacion") { conGrabacion = !!j.ok; if (!j.ok) log("la escucha de grabación no abrió:", JSON.stringify(j)); return; }
     if (j.que === "escucha-video") { conVideo = !!j.ok; if (!j.ok) log("el video no abrió:", JSON.stringify(j)); return; }
     if (j.que === "video") { if (!j.ok) log("video:", JSON.stringify(j)); return; }
     if (j.que === "alarmas") { conAlarmas = !!j.ok; if (!j.ok) log("las alarmas no abrieron:", JSON.stringify(j)); return; }
@@ -250,6 +251,23 @@ async function abrirVivo(idIsup, canal, flujo) {
         const ya = llegados.get(pedido); if (ya) { llegados.delete(pedido); toma(ya.c, ya.resto); } else esperandoVideo.set(pedido, toma);
     });
 }
+/**
+ * La GRABACIÓN de un canal entre dos instantes (8/12): igual que el vivo, pero el equipo empuja lo grabado a la
+ * escucha de grabación (otro puerto público). Llega en MPEG-PS, tan rápido como dé el enlace. Las horas van en UTC.
+ */
+async function abrirGrabacion(idIsup, canal, desdeMs, hastaMs) {
+    if (!conGrabacion) throw new Error("La grabación por ISUP no está escuchando");
+    const s = sesiones.get(idIsup); const sesion = s?.sesion;
+    const h = (ms) => new Date(ms).toISOString().replace(/[-:T]/g, "").slice(0, 14);
+    const pedido = Number((await isapi(idIsup, `GRABA ${canal}/${h(desdeMs)}/${h(hastaMs)}`, null, 10000)).toString());
+    return await new Promise((ok, no) => {
+        let cortado = false;
+        const cortar = () => { if (cortado) return; cortado = true; esperandoVideo.delete(pedido); if (hijo && sesiones.get(idIsup)?.sesion === sesion) { const id = nPedido++; pendientes.set(id, { ok() { }, no() { } }); setTimeout(() => pendientes.delete(id), 8000).unref(); try { hijo.stdin.write(`${id} ${sesion} PARARG ${pedido}\n`); } catch { /* ya no está */ } } };
+        const t = setTimeout(() => { cortar(); log(`grabación: ${idIsup} canal ${canal} (pedido ${pedido}) no llegó`); no(new Error("El equipo no mandó la grabación (¿el puerto de grabación está publicado?)")); }, 12000);
+        const toma = (c, resto) => { clearTimeout(t); c.on("close", cortar); if (resto.length) c.unshift(resto); ok({ datos: c, cortar: () => { cortar(); c.destroy(); } }); };
+        const ya = llegados.get(pedido); if (ya) { llegados.delete(pedido); toma(ya.c, ya.resto); } else esperandoVideo.set(pedido, toma);
+    });
+}
 /** Lo mismo, pasado a MPEG-TS (lo que go2rtc sabe leer de una dirección HTTP) o a una foto. */
 function conFfmpeg(args, antes = []) { return spawn("ffmpeg", ["-v", "error", "-fflags", "nobuffer", "-probesize", "400000", "-analyzeduration", "1000000", ...antes, "-f", "mpeg", "-i", "pipe:0", ...args, "pipe:1"], { stdio: ["pipe", "pipe", "ignore"] }); }
 async function fotoDelVideo(idIsup, canal) {
@@ -282,7 +300,7 @@ function estado() {
         if (deviceId) equipos.push({ deviceId, ...comun, ip: conectado ? s.ip || null : null, eventos: s.eventos, ultimoEvento: s.ultimoEvento ? new Date(s.ultimoEvento).toISOString() : null, ultimoContacto: s.ultimoContacto ? new Date(s.ultimoContacto).toISOString() : null, cortes: s.cortes, suscrito: conectado && conAlarmas });
         else if (conectado || Date.now() - s.visto < 10 * 60_000) desconocidos.push({ id, ip: s.ip || "", visto: new Date(s.visto).toISOString(), marca: "Hikvision", modelo: comun.modelo, serie: comun.serie, tipo: comun.tipo, nombre: s.ficha?.nombre || s.nombre || null, conectado });
     }
-    return { corre: !!hijo, escuchando, puerto: ajuste.puerto, puertoAlarmas: ajuste.puertoAlarmas, alarmas: conAlarmas, puertoVideo: ajuste.puertoVideo, video: conVideo, direccion: ajuste.direccion, direccionIp, activo: ajuste.activo, error, desde: arranque ? new Date(arranque).toISOString() : null, equipos, desconocidos };
+    return { corre: !!hijo, escuchando, puerto: ajuste.puerto, puertoAlarmas: ajuste.puertoAlarmas, alarmas: conAlarmas, puertoVideo: ajuste.puertoVideo, video: conVideo, puertoGrabacion: ajuste.puertoGrabacion, grabacion: conGrabacion, direccion: ajuste.direccion, direccionIp, activo: ajuste.activo, error, desde: arranque ? new Date(arranque).toISOString() : null, equipos, desconocidos };
 }
 
 const servidor = http.createServer(async (req, res) => {
@@ -305,6 +323,19 @@ const servidor = http.createServer(async (req, res) => {
             res.writeHead(200, { "content-type": "video/mp2t", "cache-control": "no-store" });
             f.stdin.on("error", () => { }); v.datos.pipe(f.stdin); v.datos.resume(); f.stdout.pipe(res);
             v.datos.on("close", cerrar); f.on("close", cerrar); f.on("error", cerrar); req.on("close", cerrar); res.on("close", cerrar);
+            return;
+        }
+        // La grabación de un canal: GET /grabacion/<equipo>/<canal>?desde=<ms>&hasta=<ms>. Sale el MPEG-PS tal cual llega.
+        const mg = /^\/grabacion\/([^/]+)\/(\d+)$/.exec(u.pathname);
+        if (req.method === "GET" && mg) {
+            const id = ajuste.equipos[mg[1]]; if (!id) return json(404, { error: "Ese equipo no está adoptado por ISUP" });
+            const desde = Number(u.searchParams.get("desde")), hasta = Number(u.searchParams.get("hasta"));
+            if (!(hasta > desde) || hasta - desde > 3600_000) return json(400, { error: "desde y hasta, a lo sumo una hora" });
+            const v = await abrirGrabacion(id, Number(mg[2]), desde, hasta);
+            const cerrar = () => { v.cortar(); if (!res.writableEnded) res.end(); };
+            res.writeHead(200, { "content-type": "video/MP2P", "cache-control": "no-store" });
+            v.datos.pipe(res); v.datos.resume();
+            v.datos.on("close", cerrar); req.on("close", cerrar); res.on("close", cerrar);
             return;
         }
         if (req.method === "POST" && u.pathname === "/isapi") {
