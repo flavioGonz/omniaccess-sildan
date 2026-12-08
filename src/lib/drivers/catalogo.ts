@@ -80,7 +80,7 @@ export type Alcance = "si" | "parcial" | "no" | "sin probar";
 export const SOPORTE: Soporte[] = [
     {
         marca: "HIKVISION", rotulo: "Hikvision", estado: "andando",
-        documento: { titulo: "Driver Hikvision y registro P2P por ISUP", archivo: "/drivers/docs/hikvision.pdf", fecha: "8/12/2026", paginas: 6 },
+        documento: { titulo: "Driver Hikvision y registro P2P por ISUP", archivo: "/drivers/docs/hikvision.pdf", fecha: "8/12/2026", paginas: 7 },
         hace: ["lpr", "rostro", "rfid", "bitacora", "relé", "video", "usuarios", "sesiones"],
         // «p2p» acá es ISUP 5.0 (hik-registro), medido el 7 y 8/12 contra un DS-7732NXI-K4.
         porVia: [
