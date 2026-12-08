@@ -38,6 +38,7 @@ import { EstadoIntrusion, ReglasSobreVideo, useEstadoIntrusion } from "@/compone
 import { OsdCamara } from "@/components/devices/OsdCamara";
 import { cn } from "@/lib/utils";
 import { sileo as toast } from "sileo";
+import { useConfirmar } from "@/components/ui/use-confirmar";
 import { ElegirModoIntrusion, ElegirModoLpr, ModoEnFila, OPCIONES_INTRUSION_FILA, OPCIONES_LPR_FILA } from "@/components/devices/ModoCamara";
 import { ponerModoCamara } from "@/app/actions/modo-camara";
 import { rolesDeCamaras } from "@/app/actions/roles-camaras";
@@ -1507,7 +1508,27 @@ function CabeceraVideo({ device, titulo, subtitulo, tipo, f, actual, nvrNombre, 
         return () => { vivo = false; };
     }, [device?.id, tipo]);
     /* El diagnóstico de imagen (lib/diagnostico-imagen): tapada, borrosa o movida, contra lo habitual de esta cámara. */
-    const [imagen, setImagen] = useState<{ problema: string | null; aprendido: boolean; ultima: number | null } | null>(null);
+    const [imagen, setImagen] = useState<{ problema: string | null; aprendido: boolean; ultima: number | null; aprendidas?: number; franjas?: number; maduro?: boolean } | null>(null);
+    /*
+     * Aceptar el encuadre (8/12): una «cámara movida» de verdad no se cierra sola, porque lo aprendido
+     * es el encuadre de antes. Si el de ahora es el que vale (se la reubicó, o quedó corrida y así se
+     * deja), se acepta acá: la cámara olvida lo aprendido, aprende de cero y la alerta se cierra.
+     */
+    const { confirmar, elemento: confirmacion } = useConfirmar();
+    const [aceptando, setAceptando] = useState(false);
+    const aceptarEncuadre = async () => {
+        if (!device?.id || aceptando) return;
+        if (!(await confirmar({ titulo: "Aceptar este encuadre", descripcion: "La cámara olvida el encuadre anterior y aprende el de ahora como el habitual. La alerta de «cámara movida» se cierra. Mientras aprende (un día) no avisa si queda apuntando a otro lado.", accion: "Aceptar el encuadre", variante: "accion" }))) return;
+        setAceptando(true);
+        try {
+            const r = await fetch(`/api/devices/diagnostico-imagen?deviceId=${encodeURIComponent(device.id)}&accion=aceptar`, { method: "POST" });
+            const j = await r.json().catch(() => null);
+            if (!r.ok || !j || j.error) throw new Error(j?.error || (r.status === 403 ? "Tu rol no tiene permiso para esto." : "No se pudo aceptar el encuadre."));
+            setImagen(j);
+            toast.success({ title: "Encuadre aceptado", description: "La cámara aprende el encuadre nuevo desde ahora." });
+        } catch (e) { toast.error({ title: "No se pudo aceptar el encuadre", description: e instanceof Error ? e.message : undefined }); }
+        finally { setAceptando(false); }
+    };
     useEffect(() => {
         if (!device?.id || tipo === "NVR") return;
         let vivo = true;
@@ -1579,7 +1600,19 @@ function CabeceraVideo({ device, titulo, subtitulo, tipo, f, actual, nvrNombre, 
             {f.mac && <span className="font-mono">{f.mac}</span>}
             {tipo !== "NVR" && <span className="inline-flex items-center gap-1"><HardDrive size={11} /> {actual ? `${nvrNombre || "NVR"} · CH ${actual.ch}` : "Sin grabación"}</span>}
             {tipo !== "NVR" && ultimo && <span className="inline-flex items-center gap-1" title={`Último ${ultimo.fuente === "deteccion" ? "evento de analítica" : "evento"}: ${new Date(ultimo.ts).toLocaleString("es-UY", { hour12: false })}`}><Activity size={11} /> evento {haceCorto(ultimo.ts)}</span>}
-            {tipo !== "NVR" && imagen?.ultima && !imagen.problema && <span className="inline-flex items-center gap-1"><ImageIcon size={11} /> {imagen.aprendido ? "Imagen OK" : "Imagen: aprendiendo"}</span>}
+            {tipo !== "NVR" && imagen?.ultima && !imagen.problema && (
+                <span className="inline-flex items-center gap-1" title={imagen.maduro === false ? "La cámara está aprendiendo cómo se ve a cada hora del día. Ya avisa si se corre, se tapa o se desenfoca; «apuntando a otro lado» lo avisa cuando conoce el día entero." : undefined}>
+                    <ImageIcon size={11} /> {imagen.maduro === false ? `Imagen: aprendiendo su día (${imagen.aprendidas ?? 0} de ${imagen.franjas ?? 12})` : imagen.aprendido ? "Imagen OK" : "Imagen: aprendiendo"}
+                </span>
+            )}
+            {tipo !== "NVR" && imagen?.problema === "movida" && (
+                <button type="button" onClick={aceptarEncuadre} disabled={aceptando}
+                    title="Si el encuadre de ahora es el que vale, aceptalo: la cámara lo aprende como el habitual y la alerta se cierra."
+                    className="inline-flex items-center gap-1 h-6 px-2 rounded-[6px] border border-border bg-background text-foreground font-semibold hover:bg-accent disabled:opacity-60">
+                    {aceptando ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} />} Aceptar este encuadre
+                </button>
+            )}
+            {confirmacion}
             {info && (info.ok
                 ? <span title={info.nota || undefined} className={cn("inline-flex items-center gap-1", info.viaNvr ? "tono-aviso" : "tono-bien")}><Check size={11} /> {info.viaNvr ? "Según el NVR · " : ""}{info.firmwareVersion || info.model || "Responde"}</span>
                 : <span className="inline-flex items-center gap-1 tono-mal"><AlertTriangle size={11} /> {info.error || "No respondió"}</span>)}

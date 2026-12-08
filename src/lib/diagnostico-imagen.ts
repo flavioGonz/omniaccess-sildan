@@ -5,6 +5,15 @@ import { prisma } from "@/lib/prisma";
 import { ensureAlert, resolveAlert } from "@/lib/device-health";
 import { hora as horaDe } from "@/lib/fechas";
 import { cuadroGo2rtc } from "@/lib/go2rtc-cuadros";
+import {
+    RW, RH, FRANJA_HORAS, NFRANJAS, APRENDER_MIN, RSANO, PISO_ESCENA, MADURA_FRANJAS,
+    gradiente, coincidencia, calceG, veredictoEscena, esAmbiente, modoRaro,
+    type Calce, type Cand, type MotivoAbstencion,
+} from "@/lib/diagnostico-escena";
+
+// El veredicto vive en lib/diagnostico-escena (sólo números, con sus pruebas). Se vuelve a exportar
+// desde acá porque es por donde lo conocía el resto.
+export { veredictoEscena, calce, type Cand } from "@/lib/diagnostico-escena";
 
 /**
  * Diagnóstico de imagen de las cámaras (21/10, Nico: «detectar imagen borrosa, tapada, girada o
@@ -50,6 +59,16 @@ import { cuadroGo2rtc } from "@/lib/go2rtc-cuadros";
  * La referencia de cada franja se va mezclando con los cuadros sanos que calzan sin correr: acompaña la
  * luz y las estaciones, y un golpe sigue saltando. El aprendizaje NO se congela por estar en «movida»
  * (se aprende la franja cuando el cuadro es sano para su franja), así una referencia mala no se cronifica.
+ *
+ * 8/12 (Nico: «debe ser inteligente; hay alertas por luces puntuales y por día/noche»). Medido en el
+ * lab y contado entero en lib/diagnostico-escena. Lo que cambió acá:
+ *  · el cuadro se compara con TODAS las franjas aprendidas, no sólo la de la hora y sus vecinas;
+ *  · «girada» sólo se dice cuando la cámara ya conoce su día; una hora nueva se aprende, no se juzga;
+ *  · abstenerse no es estar sano: no cierra una alerta abierta ni corta una racha;
+ *  · «girada» pide una hora seguida (VECES_DISTINTA); «corrida» sigue en tres cuadros;
+ *  · si muchas cámaras «se giran» a la vez es el ambiente (niebla, corte de luz), y no se avisa una por una;
+ *  · con una «movida» abierta no se aprende nada nuevo: lo aprendido es el encuadre aceptado. Si el
+ *    encuadre nuevo es el que vale, se acepta a mano (aceptarEncuadre) y la cámara aprende de cero.
  */
 const DIR = path.join(process.cwd(), "data", "diagnostico-imagen");
 
@@ -57,27 +76,18 @@ const CADA_MS = 15 * 60_000;
 const POR_VUELTA = 4;
 const DESVIO_TAPADA = 6;
 const NITIDEZ_FRACCION = 0.35;
-const APRENDER_MIN = 3;
 const VECES = 2;
 /** «Movida» pide más persistencia: es permanente, no urge, y así una luz pasajera no alerta. */
 const VECES_MOVIDA = 3;
-/** Tamaño de la imagen con la que se busca el corrimiento. */
-const RW = 128, RH = 72;
-/** Hasta dónde se busca: ±12 px de 128 y ±8 de 72, ≈ ±10 % del cuadro. */
-const RANGO_X = 12, RANGO_Y = 8;
-/** Un calce a 1 px es ruido de la compresión; desde 2 px (≈ 1,6 % del ancho) es un corrimiento. */
-const DESPLAZA_MIN = 2;
-/** Lo que tiene que ganar el calce corrido sobre el calce sin correr. */
-const GANANCIA_MIN = 0.08;
+/**
+ * «Girada» (no se parece a nada conocido) pide más que «corrida»: cuatro cuadros seguidos, una hora.
+ * Un corrimiento es geometría y no dio falsos; un «no se parece» puede ser una luz que dura un rato.
+ */
+const VECES_DISTINTA = 4;
+/** Cuánto para atrás se mira para saber si es el ambiente (lib/diagnostico-escena: esAmbiente). */
+const AMBIENTE_MS = 60 * 60_000;
 /** Cuánto pesa cada cuadro sano en la referencia y en el parecido habitual una vez aprendidos. */
 const MEZCLA = 0.15;
-/** Franjas horarias del día en que se parte lo habitual (2 h cada una → 12). */
-const FRANJA_HORAS = 2;
-const NFRANJAS = Math.round(24 / FRANJA_HORAS);
-/** Sano: el parecido llega al menos a esta fracción de lo habitual de su franja. */
-const RSANO = 0.65;
-/** Distinta: el parecido cae por debajo de esta fracción de lo habitual. Entre medio no se alerta. */
-const RDISTINTA = 0.45;
 /** Reflejo/sol quemando el cuadro: con más de este % de píxeles saturados no se juzga la escena. */
 const SAT_MAX = 55;
 
@@ -87,10 +97,19 @@ export type Medida = { media: number; desvio: number; nitidez: number; color: nu
  * Lo habitual de una cámara para una franja horaria. `ref` es la imagen de referencia en grises
  * (RW×RH) y `habitual` cuánto se parecen a ella sus cuadros sanos. `nr` es cuántos cuadros la formaron.
  */
-type Base = { nitidez: number; n: number; ref?: number[]; nr?: number; habitual?: number };
-/** El calce con una referencia: sin correr (`cero`) y el mejor corriendo (`mejor`, en dx/dy). */
-type Calce = { cero: number; mejor: number; dx: number; dy: number };
-type Estado = { id: string; ultima: number; franjas: Record<string, Base>; racha: { problema: Problema | null; veces: number }; medida?: Medida; problema: Problema | null };
+type Base = {
+    nitidez: number; n: number; ref?: number[]; nr?: number; habitual?: number;
+    /** Qué parte de los cuadros sanos de esta franja eran infrarrojo (0..1). Lo aprendido antes del 8/12 no lo trae. */
+    ir?: number;
+};
+type Estado = {
+    id: string; ultima: number; franjas: Record<string, Base>;
+    /** `clase`: de una racha de «movida», si viene siendo corrida o girada. */
+    racha: { problema: Problema | null; veces: number; clase?: "corrida" | "distinta" };
+    medida?: Medida; problema: Problema | null;
+    /** Por qué no se opinó del encuadre la última vez (si no se opinó). Para la ficha de la cámara. */
+    nota?: MotivoAbstencion;
+};
 
 const archivo = (id: string) => path.join(DIR, `${id.replace(/[^\w-]/g, "_")}.json`);
 /**
@@ -123,46 +142,6 @@ async function cuadro(id: string): Promise<Buffer | null> {
     return b && b.length > 2000 ? b : null;
 }
 
-type Gradiente = { gx: Float32Array; gy: Float32Array; m: Float32Array };
-function gradiente(g: ArrayLike<number>): Gradiente {
-    const gx = new Float32Array(RW * RH), gy = new Float32Array(RW * RH), m = new Float32Array(RW * RH);
-    for (let y = 1; y < RH - 1; y++) for (let x = 1; x < RW - 1; x++) {
-        const p = (dx: number, dy: number) => g[(y + dy) * RW + x + dx];
-        const a = -p(-1, -1) - 2 * p(-1, 0) - p(-1, 1) + p(1, -1) + 2 * p(1, 0) + p(1, 1);
-        const b = -p(-1, -1) - 2 * p(0, -1) - p(1, -1) + p(-1, 1) + 2 * p(0, 1) + p(1, 1);
-        const i = y * RW + x; gx[i] = a; gy[i] = b; m[i] = Math.hypot(a, b);
-    }
-    return { gx, gy, m };
-}
-/**
- * Cuánto coinciden las orientaciones de los bordes de A y de B corrida (dx, dy), en la zona común:
- * coseno del ángulo entre gradientes, al cuadrado con su signo, pesado por el borde más débil de
- * los dos. 1 = mismos bordes en el mismo lugar; ~0 = nada que ver.
- */
-function coincidencia(A: Gradiente, B: Gradiente, dx: number, dy: number): number {
-    let num = 0, den = 0;
-    for (let y = 2; y < RH - 2; y++) {
-        const yb = y + dy; if (yb < 2 || yb >= RH - 2) continue;
-        for (let x = 2; x < RW - 2; x++) {
-            const xb = x + dx; if (xb < 2 || xb >= RW - 2) continue;
-            const i = y * RW + x, j = yb * RW + xb, ma = A.m[i], mb = B.m[j];
-            if (ma < 1 || mb < 1) continue;
-            const c = (A.gx[i] * B.gx[j] + A.gy[i] * B.gy[j]) / (ma * mb);
-            const w = Math.min(ma, mb); num += w * c * Math.abs(c); den += w;
-        }
-    }
-    return den ? num / den : 0;
-}
-export function calce(ref: ArrayLike<number>, ahora: ArrayLike<number>): Calce {
-    const A = gradiente(ref), B = gradiente(ahora);
-    let mejor = -Infinity, mdx = 0, mdy = 0;
-    for (let dy = -RANGO_Y; dy <= RANGO_Y; dy++) for (let dx = -RANGO_X; dx <= RANGO_X; dx++) {
-        const v = coincidencia(A, B, dx, dy);
-        if (v > mejor) { mejor = v; mdx = dx; mdy = dy; }
-    }
-    return { cero: coincidencia(A, B, 0, 0), mejor, dx: mdx, dy: mdy };
-}
-
 export async function medir(jpeg: Buffer): Promise<{ medida: Omit<Medida, "escena">; gris: number[] }> {
     // Color: diferencia media entre canales (una cámara en infrarrojo da casi cero).
     const rgb = await sharp(jpeg).resize(160, 90, { fit: "fill" }).removeAlpha().raw().toBuffer();
@@ -192,64 +171,73 @@ export async function medir(jpeg: Buffer): Promise<{ medida: Omit<Medida, "escen
 const franjaLista = (b?: Base): b is Base & { ref: number[]; habitual: number } => !!b?.ref && (b.nr || 0) >= APRENDER_MIN && b.habitual != null;
 const algunaFranja = (e: Estado) => Object.values(e.franjas).some(franjaLista);
 
-/** Un candidato para juzgar: el calce contra la referencia de una franja, con su parecido habitual. */
-export type Cand = { cero: number; mejor: number; dx: number; dy: number; habitual: number; nr: number };
+/** Un cuadro infrarrojo casi no tiene color. */
+const esIr = (m: { color: number }) => m.color < 4;
+
+type Juicio = { veredicto: "sano" | "abstener" | Problema; cand: Cand | null; corrida: boolean; motivo?: MotivoAbstencion; propio: Calce | null };
 /**
- * El veredicto de escena, sólo con números (sin imágenes ni archivos): para poder probarlo. `cands`
- * son los calces contra la franja actual y las vecinas; `flare` si el cuadro está quemado.
+ * Juzga un cuadro contra todo lo que la cámara aprendió. `propio` es el calce contra la franja de
+ * esta hora (para aprender), cuando esa franja ya existe.
  */
-export function veredictoEscena(cands: Cand[], flare: boolean): { tipo: "sano" | "corrida" | "distinta" | "abstener"; best?: Cand } {
-    const listas = cands.filter((c) => c.nr >= APRENDER_MIN && c.habitual > 0);
-    if (!listas.length) return { tipo: "abstener" };
-    let best = listas[0];
-    for (const c of listas) if (c.cero > best.cero) best = c;
-    if (best.cero >= best.habitual * RSANO) return { tipo: "sano", best };
-    // Corrida: algún candidato recupera un parecido alto desplazándose.
-    let corr: Cand | undefined;
-    for (const c of listas) {
-        const mv = Math.max(Math.abs(c.dx), Math.abs(c.dy));
-        if (mv >= DESPLAZA_MIN && c.mejor - c.cero >= GANANCIA_MIN && c.mejor >= c.habitual * RSANO && (!corr || c.mejor > corr.mejor)) corr = c;
-    }
-    if (flare) return { tipo: "abstener", best };
-    if (corr) return { tipo: "corrida", best: corr };
-    if (best.cero < best.habitual * RDISTINTA) return { tipo: "distinta", best };
-    return { tipo: "abstener", best };   // zona de duda: no se alerta
-}
-
-function juzgar(e: Estado, m: Omit<Medida, "escena">, gris: number[]): { problema: Problema | null; cand: Cand | null; corrida: boolean } {
+function juzgar(e: Estado, m: Omit<Medida, "escena">, gris: number[]): Juicio {
     const fActual = e.franjas[String(m.franja)];
-    if (m.desvio < DESVIO_TAPADA) return { problema: "tapada", cand: null, corrida: false };
-    if (franjaLista(fActual) && fActual.n >= APRENDER_MIN && m.nitidez < fActual.nitidez * NITIDEZ_FRACCION) return { problema: "borrosa", cand: null, corrida: false };
-    const cands: Cand[] = [];
-    for (const f of vecinas(m.franja)) {
-        const b = e.franjas[String(f)];
-        if (!franjaLista(b)) continue;
-        const c = calce(b.ref, gris);
-        cands.push({ ...c, habitual: b.habitual, nr: b.nr || 0 });
-    }
-    const v = veredictoEscena(cands, m.saturado > SAT_MAX);
+    if (m.desvio < DESVIO_TAPADA) return { veredicto: "tapada", cand: null, corrida: false, propio: null };
+    if (franjaLista(fActual) && fActual.n >= APRENDER_MIN && m.nitidez < fActual.nitidez * NITIDEZ_FRACCION) return { veredicto: "borrosa", cand: null, corrida: false, propio: null };
+    const B = gradiente(gris);
+    const aspectos = Object.entries(e.franjas).flatMap(([k, b]) => franjaLista(b) ? [{ franja: Number(k), b, A: gradiente(b.ref) }] : []);
+    // Sin correr, contra todos: es barato y alcanza para decir «sano».
+    const cands: Cand[] = aspectos.map((a) => { const cero = coincidencia(a.A, B, 0, 0); return { cero, mejor: cero, dx: 0, dy: 0, habitual: a.b.habitual, nr: a.b.nr || 0, franja: a.franja, buscado: false }; });
+    // El corrimiento (425 posiciones por aspecto) se busca en la franja de la hora, sus vecinas y los
+    // dos aspectos que más se parecen. En los demás, sólo si hace falta para decir «girada».
+    const buscar = (i: number) => { if (!cands[i].buscado) cands[i] = { ...cands[i], ...calceG(aspectos[i].A, B), buscado: true }; };
+    const cerca = new Set(vecinas(m.franja));
+    cands.forEach((c, i) => { if (cerca.has(c.franja as number)) buscar(i); });
+    cands.map((_, i) => i).sort((i, j) => cands[j].cero - cands[i].cero).slice(0, 2).forEach(buscar);
+    const ctx = { flare: m.saturado > SAT_MAX, franjaAprendida: franjaLista(fActual), aprendidas: aspectos.length, modoRaro: modoRaro(fActual?.ir, esIr(m)) };
+    let v = veredictoEscena(cands, ctx);
+    if (v.tipo === "abstener" && v.motivo === "sin-buscar") { cands.forEach((_, i) => buscar(i)); v = veredictoEscena(cands, ctx); }
     const cand = v.best || cands[0] || null;
-    if (v.tipo === "corrida") return { problema: "movida", cand: cand, corrida: true };
-    if (v.tipo === "distinta") return { problema: "movida", cand: cand, corrida: false };
-    return { problema: null, cand: cand, corrida: false };
+    const mio = cands.find((c) => c.franja === m.franja && c.buscado);
+    // Una franja que se está formando todavía no es un aspecto, pero sí hay contra qué medir el cuadro
+    // que entra: de ahí sale su parecido habitual (antes arrancaba en 1, que es compararse consigo mismo).
+    const propio = mio ? { cero: mio.cero, mejor: mio.mejor, dx: mio.dx, dy: mio.dy } : fActual?.ref ? calceG(gradiente(fActual.ref), B) : null;
+    if (v.tipo === "corrida") return { veredicto: "movida", cand, corrida: true, propio };
+    if (v.tipo === "distinta") return { veredicto: "movida", cand, corrida: false, propio };
+    return { veredicto: v.tipo, cand, corrida: false, motivo: v.motivo, propio };
 }
 
-/** Aprende la franja actual con un cuadro sano. Sólo mezcla un cuadro que calza SIN CORRER (misma luz). */
-function aprender(e: Estado, m: Omit<Medida, "escena">, gris: number[], cCur: Calce | null) {
+/**
+ * Aprende la franja de esta hora con un cuadro que no tiene problema.
+ *  · Mientras la franja se está formando (menos de APRENDER_MIN cuadros), el cuadro entra.
+ *  · Después sólo se mezcla el que calza con ESTA franja sin correrse y es la misma escena (≥ PISO_ESCENA):
+ *    así la referencia acompaña la luz y las estaciones, y un cuadro de otro aspecto (la noche en una
+ *    franja de atardecer) no la ensucia: ese cuadro ya tiene su aspecto en otra franja.
+ *  · Lo habitual sólo se actualiza con cuadros sanos para esta franja: uno dudoso no lo baja.
+ */
+function aprender(e: Estado, m: Omit<Medida, "escena">, gris: number[], cCur: Calce | null): boolean {
     const key = String(m.franja);
     const base: Base = e.franjas[key] || { nitidez: m.nitidez, n: 0 };
     const k = Math.max(0.1, 1 / (base.n + 1));
     base.nitidez = base.n ? base.nitidez * (1 - k) + m.nitidez * k : m.nitidez;
     base.n++;
+    base.ir = base.ir == null ? (esIr(m) ? 1 : 0) : base.ir * (1 - MEZCLA) + (esIr(m) ? 1 : 0) * MEZCLA;
     const aprendiendo = (base.nr || 0) < APRENDER_MIN;
-    if (!base.ref) { base.ref = gris; base.nr = 1; base.habitual = cCur ? cCur.cero : 1; }
-    else if (aprendiendo || (cCur && cCur.dx === 0 && cCur.dy === 0)) {
-        const kr = aprendiendo ? 1 / ((base.nr || 0) + 1) : MEZCLA;
+    let entro = false;
+    if (!base.ref) { base.ref = gris; base.nr = 1; base.habitual = 1; entro = true; } // el primero: todavía no hay con qué compararlo
+    else if (aprendiendo || (cCur && cCur.dx === 0 && cCur.dy === 0 && cCur.cero >= PISO_ESCENA)) {
+        const antes = base.nr || 0; // cuadros que ya formaban la referencia
+        const kr = aprendiendo ? 1 / (antes + 1) : MEZCLA;
         base.ref = base.ref.map((v, i) => Math.round(v * (1 - kr) + gris[i] * kr));
-        base.nr = (base.nr || 0) + 1;
-        if (cCur) base.habitual = base.habitual == null ? cCur.cero : base.habitual * (1 - MEZCLA) + cCur.cero * MEZCLA;
+        base.nr = antes + 1;
+        if (cCur) {
+            // Formándose: el promedio de lo que se parecieron los cuadros entre sí. Ya formada: se mueve de a poco, y sólo con cuadros sanos.
+            if (aprendiendo) base.habitual = antes <= 1 || base.habitual == null ? cCur.cero : (base.habitual * (antes - 1) + cCur.cero) / antes;
+            else if (base.habitual == null || cCur.cero >= base.habitual * RSANO) base.habitual = base.habitual == null ? cCur.cero : base.habitual * (1 - MEZCLA) + cCur.cero * MEZCLA;
+        }
+        entro = true;
     }
     e.franjas[key] = base;
+    return entro;
 }
 
 const TEXTO: Record<Problema, string> = {
@@ -298,8 +286,11 @@ function corrimiento(c: Cand): string {
     return ` La imagen se corrió un ${pct} % hacia ${lados.join(" y ")}.`;
 }
 
+/** Cuántas cámaras vienen «girándose» a la vez (para esAmbiente). Lo arma la vuelta; sin él no se mira. */
+export type Ambiente = { distintas: number; juzgadas: number };
+
 /** Diagnostica una cámara ahora (usa y actualiza lo aprendido). */
-export async function diagnosticar(d: { id: string; name: string }): Promise<Estado | null> {
+export async function diagnosticar(d: { id: string; name: string }, ambiente?: Ambiente): Promise<Estado | null> {
     const jpeg = await cuadro(d.id);
     const e = await leer(d.id);
     e.ultima = Date.now();
@@ -311,31 +302,63 @@ export async function diagnosticar(d: { id: string; name: string }): Promise<Est
         await resolveAlert(d.id, d.name, "imagen", { silencioso: true });
         e.problema = null; e.racha = { problema: null, veces: 0 };
     }
-    const { problema, cand, corrida } = juzgar(e, medida, gris);
-    // El calce contra la franja ACTUAL (para aprender: sólo lo que calza sin correr en su propia franja).
-    const fAct = e.franjas[String(medida.franja)];
-    const cCur = franjaLista(fAct) ? calce(fAct.ref, gris) : null;
+    const j = juzgar(e, medida, gris);
+    const { cand, corrida, propio } = j;
     e.medida = { ...medida, escena: cand == null ? null : Math.round(cand.cero * 100) / 100 };
-    if (!problema) {
-        aprender(e, medida, gris, cCur);
-        // Sólo un cuadro que calza sin correr (o mientras se aprende la franja) pasa a ser «lo habitual» de la foto.
-        if (cCur == null || (cCur.dx === 0 && cCur.dy === 0)) await fs.writeFile(archivoRef(d.id, medida.franja), jpeg).catch(() => null);
+    e.nota = j.veredicto === "abstener" ? j.motivo : undefined;
+    const fotoSana = () => fs.writeFile(archivoRef(d.id, medida.franja), jpeg).catch(() => null);
+
+    if (j.veredicto === "abstener") {
+        // No hay con qué opinar del encuadre. NO es «sano»: la racha y la alerta quedan como estaban.
+        // Se aprende igual (una hora nueva se aprende mirándola), salvo con el cuadro quemado o con una
+        // «movida» abierta: ahí lo aprendido es el encuadre aceptado y no se le suma el que está en duda.
+        if (j.motivo !== "reflejo" && e.problema !== "movida" && e.racha.problema !== "movida") {
+            const nueva = !franjaLista(e.franjas[String(medida.franja)]);
+            if (aprender(e, medida, gris, propio) && nueva) await fotoSana();
+        }
+        await guardar(e);
+        return e;
     }
-    const veces = problema === "movida" ? VECES_MOVIDA : VECES;
-    e.racha = e.racha.problema === problema ? { problema, veces: e.racha.veces + 1 } : { problema, veces: 1 };
+
+    const problema: Problema | null = j.veredicto === "sano" ? null : j.veredicto;
+    if (!problema) {
+        // Sólo un cuadro que calza con su franja sin correr (o mientras se la aprende) pasa a ser «lo habitual» de la foto.
+        if (aprender(e, medida, gris, propio)) await fotoSana();
+    }
+    const clase = problema === "movida" ? (corrida ? "corrida" as const : "distinta" as const) : undefined;
+    const veces = problema === "movida" ? (corrida ? VECES_MOVIDA : VECES_DISTINTA) : VECES;
+    e.racha = e.racha.problema === problema ? { problema, veces: e.racha.veces + 1, clase } : { problema, veces: 1, clase };
     if (e.racha.veces >= veces) {
         const foto = (titulo: string, ok: boolean) => () => comparacion(d.id, medida.franja, jpeg, titulo, ok);
         if (problema && e.problema !== problema) {
-            const detalle = problema !== "movida" || !cand ? ""
-                : corrida ? corrimiento(cand)
-                : ` Se parece un ${Math.max(0, Math.round(cand.cero * 100))} % a su encuadre habitual${cand.habitual != null ? `; lo normal en esta cámara es ${Math.round(cand.habitual * 100)} %` : ""}.`;
-            await ensureAlert(d.id, d.name, "imagen", "warning", TEXTO[problema] + detalle, { clave: problema, foto: foto(ROTULO[problema], false) });
-            e.problema = problema;
+            // Muchas cámaras «giradas» a la vez no son muchas cámaras giradas: es lo que tienen delante.
+            if (clase === "distinta" && ambiente && esAmbiente(ambiente.distintas + 1, ambiente.juzgadas)) {
+                console.warn(`[diagnostico-imagen] ${d.name}: no se parece a su encuadre, igual que otras ${ambiente.distintas} de ${ambiente.juzgadas} cámaras en la última hora: es el ambiente, no se avisa`);
+            } else {
+                const detalle = problema !== "movida" || !cand ? ""
+                    : corrida ? corrimiento(cand)
+                    : ` Se parece un ${Math.max(0, Math.round(Math.max(cand.cero, cand.mejor) * 100))} % a su encuadre habitual${cand.habitual != null ? `; lo normal en esta cámara es ${Math.round(cand.habitual * 100)} %` : ""}.`;
+                await ensureAlert(d.id, d.name, "imagen", "warning", TEXTO[problema] + detalle, { clave: problema, foto: foto(ROTULO[problema], false) });
+                e.problema = problema;
+            }
         }
         if (!problema && e.problema) { await resolveAlert(d.id, d.name, "imagen", { foto: foto("Normal", true) }); e.problema = null; }
     }
     await guardar(e);
     return e;
+}
+
+/**
+ * Aceptar el encuadre de ahora como el bueno (8/12): la cámara se reubicó a propósito, o quedó
+ * corrida y así se la deja. Se olvida lo aprendido y se aprende de cero; la alerta de «movida» se
+ * cierra sin avisar. Mientras aprende (un día) no opina de «girada».
+ */
+export async function aceptarEncuadre(d: { id: string; name: string }): Promise<void> {
+    const e = await leer(d.id);
+    e.franjas = {}; e.racha = { problema: null, veces: 0 }; e.nota = undefined; e.ultima = 0;
+    if (e.problema === "movida") { await resolveAlert(d.id, d.name, "imagen", { silencioso: true }); e.problema = null; }
+    await guardar(e);
+    for (let f = 0; f < NFRANJAS; f++) await fs.unlink(archivoRef(d.id, f)).catch(() => null);
 }
 
 /** Una vuelta: las cámaras que hace más de CADA_MS no se miran, de a POR_VUELTA. La llama la salud. */
@@ -344,13 +367,20 @@ export async function vueltaDiagnostico(): Promise<number> {
     const apagados = await equiposApagados();
     const equipos = (await prisma.device.findMany({ where: { deviceType: { in: ["LPR_CAMERA", "LPR_INTERIOR", "CAMERA", "QUEUE_COUNTER"] as any } }, select: { id: true, name: true } }))
         .filter((d) => !apagados.has(d.id));
-    const estados = await Promise.all(equipos.map(async (d) => ({ d, ultima: (await leer(d.id)).ultima })));
+    const estados = await Promise.all(equipos.map(async (d) => { const e = await leer(d.id); return { d, ultima: e.ultima, racha: e.racha }; }));
     const toca = estados.filter((x) => Date.now() - x.ultima > CADA_MS).sort((a, b) => a.ultima - b.ultima).slice(0, POR_VUELTA);
-    for (const x of toca) await diagnosticar(x.d).catch((e) => console.error("[diagnostico-imagen]", x.d.name, e?.message));
+    for (const x of toca) {
+        // Las demás cámaras miradas en la última hora, y cuántas vienen «girándose».
+        const otras = estados.filter((o) => o.d.id !== x.d.id && Date.now() - o.ultima < AMBIENTE_MS);
+        const ambiente = { juzgadas: otras.length + 1, distintas: otras.filter((o) => o.racha?.problema === "movida" && o.racha.clase === "distinta").length };
+        await diagnosticar(x.d, ambiente).catch((e) => console.error("[diagnostico-imagen]", x.d.name, e?.message));
+    }
     return toca.length;
 }
 
-export async function estadoImagen(id: string): Promise<{ problema: Problema | null; medida: Medida | null; ultima: number | null; aprendido: boolean }> {
+/** Lo que muestra la ficha de la cámara. `aprendidas` de `franjas`: cuánto del día conoce; `maduro`: ya opina de «girada». */
+export async function estadoImagen(id: string): Promise<{ problema: Problema | null; medida: Medida | null; ultima: number | null; aprendido: boolean; aprendidas: number; franjas: number; maduro: boolean; nota: MotivoAbstencion | null }> {
     const e = await leer(id);
-    return { problema: e.problema, medida: e.medida || null, ultima: e.ultima || null, aprendido: algunaFranja(e) };
+    const aprendidas = Object.values(e.franjas).filter(franjaLista).length;
+    return { problema: e.problema, medida: e.medida || null, ultima: e.ultima || null, aprendido: aprendidas > 0, aprendidas, franjas: NFRANJAS, maduro: aprendidas >= MADURA_FRANJAS, nota: e.nota ?? null };
 }
