@@ -89,7 +89,7 @@ export const SOPORTE: Soporte[] = [
             { que: "Línea o zona dibujada sobre el evento", directa: "si", p2p: "si" },
             { que: "Recuadro de la persona o el vehículo", directa: "parcial", p2p: "no", nota: "Por ISUP el evento no trae la posición del objeto." },
             { que: "Video en vivo", directa: "si", p2p: "si", nota: "Por ISUP: primer cuadro en 2 a 4 s; 12 canales a la vez probados." },
-            { que: "Reproducción de lo grabado y clip del evento", directa: "si", p2p: "no", nota: "Por ISUP está sin hacer." },
+            { que: "Reproducción de lo grabado y clip del evento", directa: "si", p2p: "si", nota: "Por ISUP desde el 8/12, por su propio puerto (7663): 30 s de grabación en menos de 5 s." },
             { que: "Leer canales, discos y salud del grabador", directa: "si", p2p: "si" },
             { que: "Leer las reglas de la cámara (calibrador)", directa: "si", p2p: "si", nota: "Por ISUP el pedido se reescribe al canal de la cámara." },
             { que: "Cambiar líneas y zonas desde el calibrador", directa: "si", p2p: "sin probar" },
