@@ -20,7 +20,7 @@ const net = require("net");
 const fs = require("fs");
 const path = require("path");
 const dns = require("dns").promises;
-const { spawn } = require("child_process");
+const { spawn, execFile } = require("child_process");
 const { PrismaClient } = require("@prisma/client");
 const prisma = require("./lib-cifrado-datos").enPrisma(new PrismaClient());
 
@@ -142,12 +142,29 @@ async function alRenglon(j) {
         s.sesion = j.sesion; s.desde = Date.now(); s.ultimoContacto = Date.now(); s.visto = Date.now(); s.protocolo = j.protocolo || null;
         log(`entró ${j.id} (sesión ${j.sesion})${deviceDe(j.id) ? "" : " · sin adoptar"}`);
         const deviceId = deviceDe(j.id); if (deviceId) prisma.device.updateMany({ where: { id: deviceId }, data: { lastOnlinePush: new Date() } }).catch(() => { });
-        setTimeout(() => conocer(j.id), 400);
+        setTimeout(() => conocer(j.id), 400); setTimeout(() => mirarOrigen(j.id), 300);
         return;
     }
     if (j.que === "sale") { for (const [id, s] of sesiones) if (s.sesion === j.sesion) { s.sesion = null; s.cortes++; log(`salió ${id}`); } return; }
     if (j.que === "alarma-fotos") { log(`la alarma trae ${j.n} foto(s) adentro · crudo: ${j.crudo}`); return; }
     if (j.que === "alarma") return alAlarma(j);
+}
+/*
+ * Desde dónde llama (8/12). Con ISUP 5 el SDK no dice la dirección del equipo, así que se la mira en las conexiones
+ * abiertas al puerto de registro: la que apareció recién y no era de nadie es la del que acaba de entrar.
+ */
+const paresVistos = new Set();
+function mirarOrigen(idIsup) {
+    execFile("ss", ["-Htn", "state", "established", `( sport = :${ajuste.puerto} )`], { timeout: 4000 }, (e, salida) => {
+        if (e) return;
+        const pares = String(salida).split("\n").map((l) => l.trim().split(/\s+/).pop()).filter((x) => /^\[?[0-9a-f:.]+\]?:\d+$/i.test(x || ""));
+        const nuevos = pares.filter((x) => !paresVistos.has(x));
+        for (const x of [...paresVistos]) if (!pares.includes(x)) paresVistos.delete(x);
+        for (const x of pares) paresVistos.add(x);
+        const s = sesiones.get(idIsup); if (!s) return;
+        const ips = [...new Set((nuevos.length ? nuevos : pares.length === 1 ? pares : []).map((x) => x.replace(/:\d+$/, "").replace(/^\[?(::ffff:)?|\]$/g, "")))];
+        if (ips.length === 1) s.ip = ips[0];
+    });
 }
 const nueva = (id) => { const s = { sesion: null, desde: null, ficha: null, canales: [], eventos: 0, ultimoEvento: null, ultimoContacto: null, cortes: 0, visto: Date.now(), nombre: "" }; sesiones.set(id, s); return s; };
 
@@ -236,8 +253,8 @@ function estado() {
     for (const [id, s] of sesiones) {
         const deviceId = deviceDe(id); const conectado = s.sesion != null;
         const comun = { idRegistro: id, conectado, desde: s.desde ? new Date(s.desde).toISOString() : null, modelo: s.ficha?.modelo || null, serie: s.ficha?.serie || null, firmware: s.ficha?.firmware || null, tipo: s.ficha?.tipo || null, canales: s.canales || [] };
-        if (deviceId) equipos.push({ deviceId, ...comun, ip: null, eventos: s.eventos, ultimoEvento: s.ultimoEvento ? new Date(s.ultimoEvento).toISOString() : null, ultimoContacto: s.ultimoContacto ? new Date(s.ultimoContacto).toISOString() : null, cortes: s.cortes, suscrito: conectado && conAlarmas });
-        else if (conectado || Date.now() - s.visto < 10 * 60_000) desconocidos.push({ id, ip: "", visto: new Date(s.visto).toISOString(), marca: "Hikvision", modelo: comun.modelo, serie: comun.serie, tipo: comun.tipo, nombre: s.ficha?.nombre || s.nombre || null, conectado });
+        if (deviceId) equipos.push({ deviceId, ...comun, ip: conectado ? s.ip || null : null, eventos: s.eventos, ultimoEvento: s.ultimoEvento ? new Date(s.ultimoEvento).toISOString() : null, ultimoContacto: s.ultimoContacto ? new Date(s.ultimoContacto).toISOString() : null, cortes: s.cortes, suscrito: conectado && conAlarmas });
+        else if (conectado || Date.now() - s.visto < 10 * 60_000) desconocidos.push({ id, ip: s.ip || "", visto: new Date(s.visto).toISOString(), marca: "Hikvision", modelo: comun.modelo, serie: comun.serie, tipo: comun.tipo, nombre: s.ficha?.nombre || s.nombre || null, conectado });
     }
     return { corre: !!hijo, escuchando, puerto: ajuste.puerto, puertoAlarmas: ajuste.puertoAlarmas, alarmas: conAlarmas, puertoVideo: ajuste.puertoVideo, video: conVideo, direccion: ajuste.direccion, direccionIp, activo: ajuste.activo, error, desde: arranque ? new Date(arranque).toISOString() : null, equipos, desconocidos };
 }
