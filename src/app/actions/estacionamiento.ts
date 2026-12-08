@@ -10,6 +10,7 @@ import { cerrarOcupacion } from "@/lib/ocupaciones";
 import { asignar, estadoEnVivo, estacionamientoPrendido, olvidarEstado, OCUPAR_MS, LIBERAR_MS, type VehiculoVisto } from "@/lib/estacionamiento";
 import { camarasVision } from "@/lib/vision-camaras";
 import { detectar } from "@/lib/vision";
+import { primerCuadro } from "@/lib/go2rtc-cuadros";
 
 /**
  * Visión → Estacionamiento: dibujar la franja de una cámara y ver sus lugares (ver
@@ -22,7 +23,6 @@ import { detectar } from "@/lib/vision";
 
 /** Los equipos que tienen video propio (los que pueden mirar un estacionamiento). */
 const TIPOS_CON_VIDEO = ["LPR_CAMERA", "LPR_INTERIOR", "CAMERA", "QUEUE_COUNTER"];
-const GO2RTC = process.env.GO2RTC_API || "http://127.0.0.1:1984";
 
 async function exigir(permiso?: "ajustes") {
     const s: any = await getSession();
@@ -91,15 +91,8 @@ export async function probarAhora(deviceId: string, esquinas: Esquinas, lugares:
     vehiculos?: (VehiculoVisto & { lugar: number | null })[]; ocupados?: (number | null)[];
 }> {
     await exigir();
-    let jpeg: Buffer | null = null;
-    for (const src of [`lpr_${deviceId}`, `lpr_${deviceId}_hd`]) {
-        try {
-            const r = await fetch(`${GO2RTC}/api/frame.jpeg?src=${encodeURIComponent(src)}`, { cache: "no-store", signal: AbortSignal.timeout(8000) });
-            if (!r.ok) continue;
-            const b = Buffer.from(await r.arrayBuffer());
-            if (b.length > 1000) { jpeg = b; break; }
-        } catch { /* la siguiente fuente */ }
-    }
+    // Lo pide una persona desde la pantalla: se pregunta aunque el stream venga fallando.
+    const jpeg = await primerCuadro([`lpr_${deviceId}`, `lpr_${deviceId}_hd`], { timeoutMs: 8000, forzar: true });
     if (!jpeg) return { ok: false, error: "La cámara no entregó un cuadro (go2rtc)." };
     const { width = 0, height = 0 } = await sharp(jpeg).metadata();
     const foto = `data:image/jpeg;base64,${jpeg.toString("base64")}`;

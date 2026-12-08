@@ -39,6 +39,27 @@ export type Dev = {
 
 const enc = encodeURIComponent;
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const G = require("../../lib-go2rtc.js") as {
+    guardarConfig: (f: typeof fs, ruta: string, texto: string) => { borrados: number };
+    configLegible: (texto: string, doc: unknown) => boolean;
+};
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- el yaml de go2rtc no tiene tipo propio
+type DocGo2rtc = any;
+/**
+ * Leer go2rtc.yaml, cambiarlo y guardarlo, en un solo paso sin `await` en el medio (dos guardados
+ * a la vez no se pisan) y sin poder dejarlo roto (lib-go2rtc.js: guardarConfig). `cambiar` devuelve
+ * false si no cambió nada, y entonces no se escribe.
+ */
+function cambiarConfig(cambiar: (doc: DocGo2rtc) => boolean | void): void {
+    const texto = fs.existsSync(CONFIG) ? fs.readFileSync(CONFIG, "utf8") : "";
+    const doc: DocGo2rtc = (texto ? yaml.load(texto) : null) || {};
+    if (!G.configLegible(texto, doc)) throw new Error("go2rtc.yaml no se pudo leer bien; no se toca");
+    if (!doc.streams || typeof doc.streams !== "object") doc.streams = {};
+    if (cambiar(doc) === false) return;
+    G.guardarConfig(fs, CONFIG, yaml.dump(doc, { lineWidth: 400 }));
+}
+
 /** RTSP directo a una cámara (LPR), por marca. */
 export function rtspDirect(dev: Dev, channel: string): string {
     const user = dev.username || "admin";
@@ -113,14 +134,8 @@ function transcode(n: string): string {
 
 /** Un stream con un solo origen y sin transcode (el anillo de dispatch-worker copia lo que llega). */
 async function writeStreamSolo(name: string, src: string): Promise<void> {
-    try {
-        let doc: any = {};
-        if (fs.existsSync(CONFIG)) doc = (yaml.load(fs.readFileSync(CONFIG, "utf8")) as any) || {};
-        if (!doc.streams || typeof doc.streams !== "object") doc.streams = {};
-        doc.streams[name] = [src];
-        try { fs.copyFileSync(CONFIG, `${CONFIG}.bak.auto.${Date.now()}`); } catch { }
-        fs.writeFileSync(CONFIG, yaml.dump(doc, { lineWidth: 400 }), "utf8");
-    } catch (e) { console.error("[go2rtc-sync] yaml:", (e as any)?.message); }
+    try { cambiarConfig((doc) => { doc.streams[name] = [src]; }); }
+    catch (e) { console.error("[go2rtc-sync] yaml:", (e as any)?.message); }
     try {
         const c = new AbortController(); const t = setTimeout(() => c.abort(), 5000);
         await fetch(`${GO2RTC}/api/streams?name=${enc(name)}&src=${enc(src)}`, { method: "PUT", signal: c.signal });
@@ -135,17 +150,11 @@ async function writeStreamSolo(name: string, src: string): Promise<void> {
 export async function quitarStreams(nombres: string[]): Promise<void> {
     if (!nombres.length) return;
     try {
-        if (fs.existsSync(CONFIG)) {
-            const doc: any = (yaml.load(fs.readFileSync(CONFIG, "utf8")) as any) || {};
-            if (doc.streams && typeof doc.streams === "object") {
-                let cambio = false;
-                for (const n of nombres) if (n in doc.streams) { delete doc.streams[n]; cambio = true; }
-                if (cambio) {
-                    try { fs.copyFileSync(CONFIG, `${CONFIG}.bak.auto.${Date.now()}`); } catch { }
-                    fs.writeFileSync(CONFIG, yaml.dump(doc, { lineWidth: 400 }), "utf8");
-                }
-            }
-        }
+        if (fs.existsSync(CONFIG)) cambiarConfig((doc) => {
+            let cambio = false;
+            for (const n of nombres) if (n in doc.streams) { delete doc.streams[n]; cambio = true; }
+            return cambio;
+        });
     } catch (e) { console.error("[go2rtc-sync] yaml:", (e as any)?.message); }
     for (const n of nombres) {
         try {
@@ -162,13 +171,10 @@ async function writeStreams(name: string, nameHd: string, sd: string, hd: string
     olvidarMotivo(name);
     // 1) Persistir en go2rtc.yaml
     try {
-        let doc: any = {};
-        if (fs.existsSync(CONFIG)) doc = (yaml.load(fs.readFileSync(CONFIG, "utf8")) as any) || {};
-        if (!doc.streams || typeof doc.streams !== "object") doc.streams = {};
-        doc.streams[name] = [sd, transcode(name)];
-        doc.streams[nameHd] = [hd, transcode(nameHd)];
-        try { fs.copyFileSync(CONFIG, `${CONFIG}.bak.auto.${Date.now()}`); } catch { }
-        fs.writeFileSync(CONFIG, yaml.dump(doc, { lineWidth: 400 }), "utf8");
+        cambiarConfig((doc) => {
+            doc.streams[name] = [sd, transcode(name)];
+            doc.streams[nameHd] = [hd, transcode(nameHd)];
+        });
     } catch (e) { console.error("[go2rtc-sync] yaml:", (e as any)?.message); }
     // 2) En caliente por la API — registrar RTSP crudo + productor ffmpeg de transcode a H264
     //    (sin el transcode, los canales H265 devuelven 500 a stream.mp4?video=h264 y el navegador no reproduce)
@@ -235,11 +241,11 @@ function registrarEnPuente(id: string, nvr: { ip: string; user: string; pass: st
  */
 function precargar(name: string) {
     try {
-        const doc: any = (yaml.load(fs.readFileSync(CONFIG, "utf8")) as any) || {};
-        if (!doc.preload || typeof doc.preload !== "object") doc.preload = {};
-        if (doc.preload[name]) return;
-        doc.preload[name] = "video";
-        fs.writeFileSync(CONFIG, yaml.dump(doc, { lineWidth: 400 }), "utf8");
+        cambiarConfig((doc) => {
+            if (!doc.preload || typeof doc.preload !== "object") doc.preload = {};
+            if (doc.preload[name]) return false;
+            doc.preload[name] = "video";
+        });
     } catch (e) { console.error("[go2rtc-sync] preload:", (e as any)?.message); }
 }
 async function vivoPuenteDahua(nvrId: string, nvr: { ip: string; user: string; pass: string }, ch: number): Promise<{ sd: string; hd: string }> {

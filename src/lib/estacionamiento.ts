@@ -4,6 +4,7 @@ import { confirmarOcupacion, cerrarOcupacion, olvidarFranjas } from "@/lib/ocupa
 import { detectar, leerInterruptores } from "@/lib/vision";
 import { normalizarChapa } from "@/lib/formato-chapa";
 import sharp from "sharp";
+import { primerCuadro } from "@/lib/go2rtc-cuadros";
 
 /**
  * Estacionamiento como analítica de OmniVision (18/10, Nico: «que sea una analítica más de
@@ -186,16 +187,9 @@ async function nombrarDesdeLecturas(ocupacionId: string, deviceId: string, esq: 
  * leía la chapa DESPUÉS de abrirse la ocupación — la lectura del auto llegando ocurre antes — así
  * que «estacionó» salía casi siempre sin chapa.
  */
-const GO2RTC = process.env.GO2RTC_API || "http://127.0.0.1:1984";
 export async function nombrarPorVision(ocupacionId: string, deviceId: string, caja: [number, number, number, number]) {
     try {
-        let jpeg: Buffer | null = null;
-        for (const src of [`lpr_${deviceId}_hd`, `lpr_${deviceId}`]) {
-            const r = await fetch(`${GO2RTC}/api/frame.jpeg?src=${encodeURIComponent(src)}`, { cache: "no-store", signal: AbortSignal.timeout(8000) }).catch(() => null);
-            if (!r?.ok) continue;
-            const b = Buffer.from(await r.arrayBuffer());
-            if (b.length > 1000) { jpeg = b; break; }
-        }
+        const jpeg = await primerCuadro([`lpr_${deviceId}_hd`, `lpr_${deviceId}`], { timeoutMs: 8000 });
         if (!jpeg) return;
         const { width: W = 0, height: H = 0 } = await sharp(jpeg).metadata();
         const [x1, y1, x2, y2] = caja;

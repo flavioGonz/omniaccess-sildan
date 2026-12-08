@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { uploadToS3 } from "@/lib/s3";
 import { camarasDeEvento, describirCamaras, type OrigenCamaras } from "@/lib/centrales/camaras";
 import { veredicto as veredictoDe, ORDEN_VEREDICTO, type Analisis, type Veredicto } from "@/lib/vision-capa";
+import { cuadroGo2rtc } from "@/lib/go2rtc-cuadros";
 
 /**
  * La video verificación de un evento de central con OmniVision (2/11, Nico: «la ventana del evento
@@ -86,13 +87,10 @@ export async function verificacionCentral(id: string): Promise<VerificacionCentr
     };
 }
 
-const GO2RTC = process.env.GO2RTC_API || "http://127.0.0.1:1984";
 /** Un cuadro de una cámara por go2rtc, como alarm-receiver (fotoDe) y el diagnóstico de imagen. */
 async function cuadro(camara: string): Promise<Buffer | null> {
-    const r = await fetch(`${GO2RTC}/api/frame.jpeg?src=${encodeURIComponent(`lpr_${camara}`)}`, { cache: "no-store", signal: AbortSignal.timeout(8000) }).catch(() => null);
-    if (!r?.ok) return null;
-    const b = Buffer.from(await r.arrayBuffer());
-    return b.length > 2000 ? b : null;
+    const b = await cuadroGo2rtc(`lpr_${camara}`, { timeoutMs: 8000 });
+    return b && b.length > 2000 ? b : null;
 }
 
 /**

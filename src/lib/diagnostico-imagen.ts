@@ -4,6 +4,7 @@ import sharp from "sharp";
 import { prisma } from "@/lib/prisma";
 import { ensureAlert, resolveAlert } from "@/lib/device-health";
 import { hora as horaDe } from "@/lib/fechas";
+import { cuadroGo2rtc } from "@/lib/go2rtc-cuadros";
 
 /**
  * Diagnóstico de imagen de las cámaras (21/10, Nico: «detectar imagen borrosa, tapada, girada o
@@ -51,7 +52,6 @@ import { hora as horaDe } from "@/lib/fechas";
  * (se aprende la franja cuando el cuadro es sano para su franja), así una referencia mala no se cronifica.
  */
 const DIR = path.join(process.cwd(), "data", "diagnostico-imagen");
-const GO2RTC = process.env.GO2RTC_API || "http://127.0.0.1:1984";
 
 const CADA_MS = 15 * 60_000;
 const POR_VUELTA = 4;
@@ -119,10 +119,8 @@ async function leer(id: string): Promise<Estado> {
 async function guardar(e: Estado) { await fs.mkdir(DIR, { recursive: true }); await fs.writeFile(archivo(e.id), JSON.stringify(e)); }
 
 async function cuadro(id: string): Promise<Buffer | null> {
-    const r = await fetch(`${GO2RTC}/api/frame.jpeg?src=${encodeURIComponent(`lpr_${id}`)}`, { cache: "no-store", signal: AbortSignal.timeout(12000) }).catch(() => null);
-    if (!r?.ok) return null;
-    const b = Buffer.from(await r.arrayBuffer());
-    return b.length > 2000 ? b : null;
+    const b = await cuadroGo2rtc(`lpr_${id}`, { timeoutMs: 12000 });
+    return b && b.length > 2000 ? b : null;
 }
 
 type Gradiente = { gx: Float32Array; gy: Float32Array; m: Float32Array };

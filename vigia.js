@@ -101,6 +101,10 @@ const GEO = `http://127.0.0.1:${process.env.OMNI_GEO_PUERTO || 8020}`;
 const RUTAS = `http://127.0.0.1:${process.env.OMNI_RUTAS_PUERTO || 8021}`;
 const WEB = process.env.INTERNAL_BASE_URL || "http://127.0.0.1:10001";
 const WEBHOOKS = process.env.WEBHOOK_URL || "http://127.0.0.1:10000";
+const GO2RTC = (process.env.GO2RTC_API || "http://127.0.0.1:1984").replace(/\/$/, "");
+/** Cómo se llama el servicio de go2rtc en systemd (en el lab, `go2rtc`). */
+const GO2RTC_SERVICIO = process.env.GO2RTC_SERVICIO || "go2rtc";
+const { saludDeStreams, decidirReinicio } = require("./lib-go2rtc.js");
 
 const log = (...a) => console.log(new Date().toISOString(), "[vigia]", ...a);
 
@@ -186,6 +190,112 @@ async function porBase() {
 async function porRedis() {
     try { return { ok: (await conexion.ping()) === "PONG", detalle: "PING" }; }
     catch (e) { return { ok: false, detalle: e.message }; }
+}
+
+// ── go2rtc: el video ────────────────────────────────────────────────────────────
+/*
+ * go2rtc es por donde pasa TODO el video (el vivo, las fotos de las baldosas, los cuadros de
+ * OmniVision) y hasta el 8/12 no lo miraba nadie: systemd lo levanta si se cae, pero no si se
+ * cuelga ni si se hincha. Con el barrio de San Nicolás dos días sin conexión quedó contestando,
+ * con 848 pedidos colgados, 636 MB y 865 hilos (recién arrancado: 24 MB y 12). Ver lib-go2rtc.js.
+ *
+ * Acá se miran dos cosas distintas:
+ *
+ *   VIVO      ¿contesta su API? Si no, es un servicio caído como cualquier otro: histéresis,
+ *             aviso y `systemctl restart` (atender, igual que el resto).
+ *
+ *   HIGIENE   contesta, pero ¿está degradado? Pedidos colgados, memoria, hilos. Si lo está varias
+ *             vueltas seguidas se reinicia: tarda menos de 6 s y los reproductores reintentan
+ *             solos. Con alguien mirando video se espera, salvo que sea grave.
+ *
+ * Un reinicio por higiene no es una caída, pero tampoco se hace callado: queda en el log, en el
+ * detalle del estado (lo que muestra el panel) y sale un aviso, a lo sumo uno cada seis horas.
+ */
+const G2 = { previo: null, seguidas: 0, ultimoReinicio: 0, motivoReinicio: "", avisadoAl: 0, reinicios: [], streams: null, gestionado: null };
+/** Vueltas seguidas degradado antes de reiniciar: una medición sola puede ser un pico. */
+const GO2RTC_VUELTAS = Number(process.env.VIGIA_GO2RTC_VUELTAS || 4);
+const GO2RTC_AVISAR_CADA_MS = 6 * 3600_000;
+
+/** ¿go2rtc corre como servicio de systemd en este equipo? (se pregunta una vez). Sin eso se mira pero no se reinicia. */
+async function go2rtcGestionado() {
+    if (G2.gestionado === null) {
+        G2.gestionado = await correr(`systemctl cat ${GO2RTC_SERVICIO}`, { timeout: 10_000 }).then(() => true).catch(() => false);
+        if (!G2.gestionado) log(`go2rtc: no hay servicio ${GO2RTC_SERVICIO} en systemd; se mira pero no se reinicia`);
+    }
+    return G2.gestionado;
+}
+
+async function porGo2rtc() {
+    G2.streams = null;
+    try {
+        const r = await fetch(`${GO2RTC}/api/streams`, { signal: AbortSignal.timeout(6000) });
+        if (!r.ok) return { ok: false, detalle: `HTTP ${r.status}` };
+        const j = await r.json();
+        if (!j || typeof j !== "object") return { ok: false, detalle: "contestó algo que no es la lista de streams" };
+        G2.streams = j;
+        return { ok: true, detalle: `${Object.keys(j).length} streams` };
+    } catch (e) {
+        return { ok: false, detalle: (e && e.message) || "no contestó" };
+    }
+}
+
+/** Memoria e hilos del proceso de go2rtc, o null si no se pudo medir (no es motivo para nada). */
+async function procesoGo2rtc() {
+    try {
+        const { stdout } = await correr(`systemctl show ${GO2RTC_SERVICIO} -p MainPID --value`, { timeout: 10_000 });
+        const pid = Number(String(stdout).trim());
+        if (!pid) return null;
+        const st = require("fs").readFileSync(`/proc/${pid}/status`, "utf8");
+        const kb = Number((st.match(/^VmRSS:\s+(\d+)/m) || [])[1]), hilos = Number((st.match(/^Threads:\s+(\d+)/m) || [])[1]);
+        if (!kb || !hilos) return null;
+        return { rssMB: Math.round(kb / 1024), hilos };
+    } catch { return null; }
+}
+
+async function reiniciarGo2rtc() {
+    await correr(`systemctl restart ${GO2RTC_SERVICIO}`, { timeout: 45_000 });
+    G2.previo = null; G2.seguidas = 0; // los contadores de go2rtc arrancan de cero
+    return `reiniciado ${GO2RTC_SERVICIO}`;
+}
+
+/** La higiene: se llama sólo cuando go2rtc contestó. Escribe el detalle que muestra el panel. */
+async function higieneGo2rtc() {
+    const m = memoria("go2rtc");
+    if (!G2.streams) return;
+    const ahora = Date.now();
+    const salud = saludDeStreams(G2.streams, G2.previo, ahora);
+    // La vuelta anterior se reemplaza sólo cuando ya se pudo comparar contra ella (o no había):
+    // el vigía da una vuelta cada 30 s y la comparación necesita al menos 20 s de separación.
+    if (!G2.previo || salud.juzgado) G2.previo = salud.siguiente;
+    const proceso = await procesoGo2rtc();
+    const d = decidirReinicio({ salud, proceso, ultimoReinicioMs: G2.ultimoReinicio, ahoraMs: ahora });
+
+    const partes = [`${Object.keys(G2.streams).length} streams`, `${salud.productores} abiertos`, `${salud.navegadores} mirando`];
+    if (proceso) partes.push(`${proceso.rssMB} MB`, `${proceso.hilos} hilos`);
+    if (salud.colgados) partes.push(`${salud.colgados} pedidos colgados`);
+    if (G2.ultimoReinicio) partes.push(`reiniciado por higiene hace ${Math.round((ahora - G2.ultimoReinicio) / 60_000)} min (${G2.motivoReinicio})`);
+    m.detalle = partes.join(" · ");
+
+    if (!d.degradado) { G2.seguidas = 0; return; }
+    m.detalle += ` · degradado: ${d.motivo}`;
+    if (!d.reiniciar) { G2.seguidas = 0; return; }
+    G2.seguidas++;
+    if (G2.seguidas < GO2RTC_VUELTAS) return;
+    if (!(await go2rtcGestionado())) return;
+
+    try {
+        log(`go2rtc: reinicio por higiene: ${d.motivo}`);
+        await reiniciarGo2rtc();
+        G2.ultimoReinicio = Date.now(); G2.motivoReinicio = d.motivo;
+        G2.reinicios = G2.reinicios.filter((t) => t > Date.now() - 24 * 3600_000).concat(Date.now());
+        m.detalle += " · se reinició ahora";
+        if (Date.now() - G2.avisadoAl > GO2RTC_AVISAR_CADA_MS) {
+            G2.avisadoAl = Date.now();
+            const texto = `ℹ️ OmniAccess · se reinició el video (go2rtc) para ordenarlo: ${d.motivo}.\nEl corte es de unos segundos. Reinicios de este tipo en las últimas 24 h: ${G2.reinicios.length}.`;
+            const canales = (await ajuste("VIGIA_CANALES", "whatsapp,email")).split(",").map((c) => c.trim()).filter(Boolean);
+            for (const canal of canales) await encolar(canal, texto, "OmniAccess: video reiniciado por higiene").catch((e) => log(`no se pudo encolar el aviso por ${canal}: ${e.message}`));
+        }
+    } catch (e) { log(`go2rtc: no se pudo reiniciar por higiene: ${e.message}`); }
 }
 
 // ── Arreglos ────────────────────────────────────────────────────────────────────
@@ -432,6 +542,9 @@ async function vuelta() {
 
     await atender("web", "el sitio", () => porHttp(`${WEB}/api/health`), levantarPm2("omniaccess-web"));
     await atender("webhooks", "los webhooks", () => porHttp(`${WEBHOOKS}/health`), levantarPm2("omniaccess-webhooks"));
+    // El video. El arreglo (reiniciar el servicio) sólo donde go2rtc es un servicio de systemd.
+    await atender("go2rtc", "el video (go2rtc)", porGo2rtc, (await go2rtcGestionado()) ? reiniciarGo2rtc : null);
+    await higieneGo2rtc().catch((e) => log("go2rtc: la higiene falló:", e.message));
     await atender("lector:contenedor", "el contenedor del lector", () => porDocker("omni-lpr"), levantarLector);
     await atender("lector:api", "la API del lector", () => porHttp(`${LECTOR}/api/health`), levantarLector);
     /* El receptor de GPS, donde lo haya (una instalación sin rastreadores no lo corre). Se le

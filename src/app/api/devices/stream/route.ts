@@ -5,6 +5,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { cuadroGo2rtc } from "@/lib/go2rtc-cuadros";
 
 export const dynamic = "force-dynamic";
 const GO2RTC = process.env.GO2RTC_API || "http://127.0.0.1:1984";
@@ -29,15 +30,9 @@ export async function GET(req: NextRequest) {
     // prueba real: bajar un frame (esto sí toca la cámara vía go2rtc)
     let ok = false, ms: number | null = null, bytes = 0;
     const t0 = Date.now();
-    try {
-        const fr = await fetch(`${GO2RTC}/api/frame.jpeg?src=${encodeURIComponent(name)}`, { cache: "no-store", signal: AbortSignal.timeout(8000) });
-        if (fr.ok) {
-            const buf = await fr.arrayBuffer();
-            bytes = buf.byteLength;
-            ok = bytes > 1000; // un JPEG válido pesa > 1KB
-            ms = Date.now() - t0;
-        }
-    } catch { }
+    // Es la prueba que pide una persona: se pregunta aunque el stream venga fallando (forzar).
+    const buf = await cuadroGo2rtc(name, { timeoutMs: 8000, forzar: true });
+    if (buf) { bytes = buf.byteLength; ok = true; ms = Date.now() - t0; }
     return NextResponse.json({ ok: true, stream: { name, configured, producers, consumers, frameOk: ok, ms, bytes } });
 }
 
@@ -67,9 +62,8 @@ export async function POST(req: NextRequest) {
     // 3) verificar frame post-reinicio
     let frameOk = false; let ms: number | null = null;
     const t0 = Date.now();
-    try {
-        const fr = await fetch(`${GO2RTC}/api/frame.jpeg?src=lpr_${id}`, { cache: "no-store", signal: AbortSignal.timeout(9000) }); // sin video=h264: go2rtc saca el cuadro del original (H.265 incluido) sin dejar un transcode HW
-        if (fr.ok) { const b = await fr.arrayBuffer(); frameOk = b.byteLength > 1000; ms = Date.now() - t0; }
-    } catch { }
+    // Recién reiniciado: se pregunta sí o sí (forzar), que para eso lo reinició una persona.
+    const b = await cuadroGo2rtc(`lpr_${id}`, { timeoutMs: 9000, forzar: true });
+    if (b) { frameOk = true; ms = Date.now() - t0; }
     return NextResponse.json({ ok: true, restarted: true, frameOk, ms });
 }

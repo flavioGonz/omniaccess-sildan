@@ -36,6 +36,7 @@ const NOMBRES: Record<string, string> = {
     "redis": "Redis",
     "web": "Sitio",
     "webhooks": "Webhooks",
+    "go2rtc": "Video (go2rtc)",
     "lector:contenedor": "Lector (contenedor)",
     "lector:api": "Lector (API)",
     "vision:contenedor": "omni-vision (contenedor)",

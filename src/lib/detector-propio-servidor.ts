@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { getS3Client } from "@/lib/s3";
 import { registrarCanalNvr } from "@/lib/go2rtc-sync";
 import { LADO_MAX, MODELOS_GUARDADOS, PARIDAD_MIN, type ArchivoModelo, type Caja, type ClaseResumen, type FotoFila } from "@/lib/detector-propio";
+import { primerCuadro } from "@/lib/go2rtc-cuadros";
 
 /** Setting con el detector propio activo (quién, cuándo, qué clases). */
 const CLAVE_ACTIVO = "DETECTOR_PROPIO_ACTIVO";
@@ -54,9 +55,7 @@ export async function filaFoto(f: any, camaras?: Map<string, string>): Promise<F
     };
 }
 
-const GO2RTC = process.env.GO2RTC_API || "http://127.0.0.1:1984";
 const TIEMPO_CUADRO_MS = 8000;
-const CUADRO_MIN_BYTES = 1000;
 /**
  * Un canal de NVR que no es equipo, con el mismo nombre que su stream de go2rtc
  * (`lpr_nvrch-<nvr>-<ch>`). Pedido 15/10: «debo poder elegir las cámaras incluso de los NVR» —
@@ -81,14 +80,8 @@ export async function cuadroDeCamara(camara: string): Promise<{ bytes: Buffer; d
     } else if (!(await prisma.device.findUnique({ where: { id: camara }, select: { id: true } }))) {
         return { error: "No existe esa cámara", status: 404 };
     }
-    for (const src of [`lpr_${camara}_hd`, `lpr_${camara}`]) {
-        try {
-            const r = await fetch(`${GO2RTC}/api/frame.jpeg?src=${encodeURIComponent(src)}`, { cache: "no-store", signal: AbortSignal.timeout(TIEMPO_CUADRO_MS) });
-            if (!r.ok) continue;
-            const b = Buffer.from(await r.arrayBuffer());
-            if (b.length > CUADRO_MIN_BYTES) return { bytes: b, deviceId: camara };
-        } catch { /* la siguiente fuente */ }
-    }
+    const b = await primerCuadro([`lpr_${camara}_hd`, `lpr_${camara}`], { timeoutMs: TIEMPO_CUADRO_MS, forzar: true });
+    if (b) return { bytes: b, deviceId: camara };
     return { error: "go2rtc no entregó un cuadro de esa cámara", status: 502 };
 }
 

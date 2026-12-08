@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { autorizarMonitor } from "@/lib/monitor/servidor";
 import { authenticatedRequest } from "@/lib/digest-auth";
+import { cuadroGo2rtc } from "@/lib/go2rtc-cuadros";
 
 /**
  * GET /api/monitor/camaras/foto?nvr=<id>&ch=<n>[&w=640] → la foto de un canal de NVR que no es
@@ -15,24 +16,14 @@ import { authenticatedRequest } from "@/lib/digest-auth";
  * y un pedido en curso no se duplica, así varias pantallas no multiplican los pedidos al NVR.
  */
 
-const GO2RTC = process.env.GO2RTC_API || "http://127.0.0.1:1984";
 const FOTO_VIGENTE_MS = 3000;
 /** Anchos que se aceptan (los de las baldosas). Cualquier otro valor se ignora. */
 const ANCHOS = new Set([320, 480, 640, 960]);
 const fotos = new Map<string, { buf: Buffer; t: number }>();
 const enCurso = new Map<string, Promise<Buffer | null>>();
 
-/** Último recurso: un cuadro del stream de go2rtc (decodifica H.265 en el servidor, una vez). */
-async function cuadroGo2rtc(stream: string): Promise<Buffer | null> {
-    try {
-        const c = new AbortController(); const t = setTimeout(() => c.abort(), 8000);
-        const r = await fetch(`${GO2RTC}/api/frame.jpeg?src=${encodeURIComponent(stream)}`, { cache: "no-store", signal: c.signal });
-        clearTimeout(t);
-        if (!r.ok) return null;
-        const b = Buffer.from(await r.arrayBuffer());
-        return b.length > 1000 ? b : null;
-    } catch { return null; }
-}
+// Último recurso: un cuadro del stream de go2rtc (decodifica H.265 en el servidor, una vez). Va por
+// el portero (lib/go2rtc-cuadros): un pedido por stream a la vez y freno si la cámara no contesta.
 
 export async function GET(req: NextRequest) {
     const p = await autorizarMonitor("/api/monitor/camaras/foto");

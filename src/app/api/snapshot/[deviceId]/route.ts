@@ -6,34 +6,29 @@ import { HikvisionDriver } from "@/lib/drivers/HikvisionDriver";
 import { resolveForCamera } from "@/lib/nvr-resolve";
 import { authenticatedRequest } from "@/lib/digest-auth";
 import { motivoDeStream } from "@/lib/vivo-motivo-servidor";
+import { cuadroGo2rtc, frenoFotos, GO2RTC_API } from "@/lib/go2rtc-cuadros";
 
 const httpsAgent = new https.Agent({ rejectUnauthorized: false });
-const GO2RTC = process.env.GO2RTC_API || "http://127.0.0.1:1984";
 
-// Fallback robusto: si el snapshot ISAPI/HTTP de la cámara falla, sacar un
-// frame por go2rtc (que ya tiene el stream RTSP). Funciona para cualquier
-// marca/authType siempre que la cámara esté en go2rtc.yaml.
-async function go2rtcFrame(deviceId: string): Promise<Buffer | null> {
-    try {
-        const ctrl = new AbortController();
-        const to = setTimeout(() => ctrl.abort(), 8000);
-        const res = await fetch(`${GO2RTC}/api/frame.jpeg?src=lpr_${deviceId}`, { cache: "no-store", signal: ctrl.signal });
-        clearTimeout(to);
-        if (!res.ok) return null;
-        const ab = await res.arrayBuffer();
-        const buf = Buffer.from(ab);
-        return buf.length > 1000 ? buf : null;
-    } catch { return null; }
-}
-
-// go2rtc levanta el stream on-demand: el primer frame en frío suele fallar (502 en consola).
-// Reintentamos una vez tras un respiro para convertir ese 502 transitorio en un snapshot OK.
+/*
+ * El cuadro de go2rtc sale por el portero (lib/go2rtc-cuadros, 8/12): un pedido por stream a la
+ * vez y con memoria de que no contesta. Antes esta ruta tenía su propia copia del pedido y, con la
+ * cámara muda, cada baldosa dejaba un consumidor colgado en go2rtc.
+ *
+ * go2rtc levanta el stream a pedido y el primer cuadro en frío suele fallar: se reintenta UNA vez
+ * tras un respiro. Ese reintento va con `forzar` porque el primer fallo ya frenó el stream por
+ * unos segundos; quien limita cuántas veces se llega hasta acá es el freno de la foto entera.
+ */
+const go2rtcFrame = (deviceId: string) => cuadroGo2rtc(`lpr_${deviceId}`, { timeoutMs: 8000 });
 async function go2rtcFrameRetry(deviceId: string): Promise<Buffer | null> {
-    let b = await go2rtcFrame(deviceId);
+    const b = await go2rtcFrame(deviceId);
     if (b) return b;
     await new Promise((r) => setTimeout(r, 1200));
-    return await go2rtcFrame(deviceId);
+    return cuadroGo2rtc(`lpr_${deviceId}`, { timeoutMs: 8000, forzar: true });
 }
+
+/** «No hay foto, y no vuelvas a preguntar enseguida»: lo que recibe la baldosa de una cámara frenada. */
+const sinFoto = () => new NextResponse(null, { status: 204, headers: { "X-Sin-Foto": "1", "Retry-After": "30" } });
 
 /** Snapshot del canal a través del NVR (digest). Para cámaras colgadas de un NVR
  * que no son alcanzables directo. */
@@ -104,6 +99,13 @@ export async function GET(
             let buf: Buffer | null = guardada && Date.now() - guardada.t < FOTO_VIGENTE_MS ? guardada.buf : null;
             if (!buf) {
                 let p = enCurso.get(clave);
+                /*
+                 * Una cámara que no dio foto por ningún camino (cámara, grabador, go2rtc) no se vuelve a
+                 * recorrer hasta que venza la espera: 3 s, 8 s, 20 s… hasta 5 min. Antes cada baldosa
+                 * repetía los tres caminos cada pocos segundos, hubiera contestado o no (medido el 6/12:
+                 * 31 intentos por hora contra una cámara que llevaba dos días sin conexión).
+                 */
+                if (!p && !frenoFotos().puede(deviceId)) return sinFoto();
                 if (!p) {
                     p = (async () => {
                         let b = await new HikvisionDriver().captureSnapshot(device as any, 1, ancho);
@@ -111,14 +113,14 @@ export async function GET(
                         // El cuadro de go2rtc abre el video de la cámara: con la clave rechazada son más ingresos
                         // fallidos cada vez que una baldosa pide su foto (lib/vivo-motivo). Si ya se sabe, no se pide.
                         if (!b && (await motivoDeStream(`lpr_${deviceId}`, "probar").catch(() => undefined)) !== "clave") b = await go2rtcFrameRetry(deviceId);
-                        if (b) fotos.set(clave, { buf: b, t: Date.now() });
+                        if (b) { fotos.set(clave, { buf: b, t: Date.now() }); frenoFotos().ok(deviceId); } else frenoFotos().fallo(deviceId);
                         return b;
                     })().finally(() => enCurso.delete(clave));
                     enCurso.set(clave, p);
                 }
                 buf = await p;
             }
-            if (!buf) return new NextResponse(null, { status: 204, headers: { "X-Sin-Foto": "1" } });
+            if (!buf) return sinFoto();
             return new NextResponse(buf as any, {
                 status: 200,
                 headers: {
@@ -131,11 +133,10 @@ export async function GET(
         /*
          * Otras marcas (Dahua detrás del NVR de Nicolás, 12/11): la foto sale primero del vivo que
          * go2rtc ya tiene abierto (instantáneo), después del NVR y por último de la cámara. Una
-         * cámara que no da foto se recuerda FALLA_MS: antes cada pedido de la grilla esperaba ~20 s
-         * a la cámara, al NVR y a go2rtc, y terminaba igual en 502.
+         * cámara que no da foto se recuerda (frenoFotos: 3 s, 8 s, 20 s… hasta 5 min): antes cada
+         * pedido de la grilla esperaba ~20 s a la cámara, al NVR y a go2rtc, y terminaba igual en 502.
+         * El freno se mira DESPUÉS de la foto guardada: si hay una vigente, se sirve.
          */
-        const falla = fallas.get(deviceId);
-        if (falla && Date.now() - falla < FALLA_MS) return new NextResponse(null, { status: 204, headers: { "X-Sin-Foto": "1", "Retry-After": "30" } });
         const claveOtra = `${deviceId}:otra`;
         // Miniaturas (listas de dispositivos, áreas): una foto de hasta 30 s alcanza y evita que 40
         // miniaturas a la vez saquen 40 cuadros del video (un ffmpeg cada uno en este servidor sin GPU).
@@ -152,6 +153,7 @@ export async function GET(
         const yaOtra = fotos.get(claveOtra);
         if (yaOtra && Date.now() - yaOtra.t < vigencia) return responder(yaOtra.buf);
         let pOtra = enCurso.get(claveOtra);
+        if (!pOtra && !frenoFotos().puede(deviceId)) return sinFoto();
         if (!pOtra) {
             pOtra = (async () => {
                 await turno();
@@ -163,13 +165,13 @@ export async function GET(
                     if (!b) b = await nvrSnapshot(deviceId);
                     if (!b) b = await fotoDirecta(device);
                 } finally { soltarTurno(); }
-                if (b) { fotos.set(claveOtra, { buf: b, t: Date.now() }); fallas.delete(deviceId); } else fallas.set(deviceId, Date.now());
+                if (b) { fotos.set(claveOtra, { buf: b, t: Date.now() }); frenoFotos().ok(deviceId); } else frenoFotos().fallo(deviceId);
                 return b;
             })().finally(() => enCurso.delete(claveOtra));
             enCurso.set(claveOtra, pOtra);
         }
         const bOtra = await pOtra;
-        if (!bOtra) return new NextResponse(null, { status: 204, headers: { "X-Sin-Foto": "1", "Retry-After": "30" } });
+        if (!bOtra) return sinFoto();
         return responder(bOtra);
     } catch (err: any) {
         console.error(`[Snapshot] Error for device ${deviceId}:`, err.message);
@@ -192,7 +194,7 @@ const FOTOS_A_LA_VEZ = 4;
 /** ¿go2rtc está recibiendo video de esta cámara? Una consulta a su API, sin abrir nada. */
 async function tieneVideo(deviceId: string): Promise<boolean> {
     try {
-        const r = await fetch(`${GO2RTC}/api/streams?src=lpr_${deviceId}`, { cache: "no-store", signal: AbortSignal.timeout(1500) });
+        const r = await fetch(`${GO2RTC_API}/api/streams?src=lpr_${deviceId}`, { cache: "no-store", signal: AbortSignal.timeout(1500) });
         if (!r.ok) return true;
         const j: any = await r.json();
         const ps: any[] = j?.producers || [];
@@ -204,10 +206,6 @@ let enUso = 0;
 const espera: Array<() => void> = [];
 function turno(): Promise<void> { if (enUso < FOTOS_A_LA_VEZ) { enUso++; return Promise.resolve(); } return new Promise((r) => espera.push(() => { enUso++; r(); })); }
 function soltarTurno() { enUso = Math.max(0, enUso - 1); const sig = espera.shift(); if (sig) sig(); }
-
-/** Una cámara que no dio foto por ningún camino: se vuelve a intentar pasado este tiempo. */
-const FALLA_MS = 120_000;
-const fallas = new Map<string, number>();
 
 /** La foto pedida a la cámara misma (lo de siempre para marcas que no son Hikvision). */
 async function fotoDirecta(device: { ip: string; username: string | null; password: string | null; brand: any }): Promise<Buffer | null> {

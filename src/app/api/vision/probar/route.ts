@@ -5,23 +5,15 @@ import { detectar, empresasEnTextos, buscarVocabulario, type TareaVision } from 
 import { consultasDe, traducirConsulta } from "@/lib/vocabulario";
 import { leerCatalogo } from "@/lib/empresas-servidor";
 import { normalizarNombre } from "@/lib/empresas";
+import { cuadroGo2rtc } from "@/lib/go2rtc-cuadros";
 
 export const dynamic = "force-dynamic";
 
-const GO2RTC = process.env.GO2RTC_API || "http://127.0.0.1:1984";
 /** Una cámara caída deja el pedido colgado: 8 s es lo que ya usa /api/snapshot. */
 const TIEMPO_CUADRO_MS = 8000;
-/** Menos que esto no es una foto: go2rtc devuelve unos bytes de error cuando el stream no arranca. */
-const CUADRO_MIN_BYTES = 1000;
 
-async function cuadro(stream: string): Promise<Buffer | null> {
-    try {
-        const r = await fetch(`${GO2RTC}/api/frame.jpeg?src=${encodeURIComponent(stream)}`, { cache: "no-store", signal: AbortSignal.timeout(TIEMPO_CUADRO_MS) });
-        if (!r.ok) return null;
-        const b = Buffer.from(await r.arrayBuffer());
-        return b.length > CUADRO_MIN_BYTES ? b : null;
-    } catch { return null; }
-}
+// «Probar» lo aprieta una persona: se pregunta aunque el stream venga fallando (forzar).
+const cuadro = (stream: string): Promise<Buffer | null> => cuadroGo2rtc(stream, { timeoutMs: TIEMPO_CUADRO_MS, forzar: true });
 
 /**
  * GET /api/vision/probar?camara=<deviceId>&umbral=0.4[&tarea=segmentar|pose][&atributos=1][&texto=1][&sesion=<id>]
