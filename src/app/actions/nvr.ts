@@ -69,6 +69,12 @@ export async function getNvrChannels(input: { ip: string; username?: string; pas
             try { const ch = await getDahuaChannels(ip, cred.username, cred.password); if (ch.length) return { ok: true, authType: "DIGEST", channels: ch }; }
             catch (e: any) { dErr = e?.message || String(e); }
         }
+        // Por su dirección no contestó: si está conectado por P2P, lo mismo se le pregunta por ese canal (8/12).
+        try {
+            const d = await prisma.device.findFirst({ where: { deviceType: "NVR", ip }, select: { id: true } });
+            const porP2P = d ? await canalesDahuaPorP2P(d.id) : null;
+            if (porP2P?.length) return { ok: true, authType: "DIGEST", channels: porP2P, porP2P: true };
+        } catch { /* queda el error de arriba */ }
         return { ok: false, error: dErr || "Sin respuesta CGI del NVR Dahua", channels: [] as any[] };
     }
 
@@ -105,6 +111,32 @@ async function getDahuaChannels(ip: string, username: string, password: string):
     } catch { }
     const rd: string = await authenticatedRequest("GET", "/cgi-bin/configManager.cgi?action=getConfig&name=RemoteDevice", dev, { responseType: "text", timeout: 8000 });
     return parseDahuaRemote(String(rd || ""), titles);
+}
+
+/**
+ * Los canales de un grabador Dahua, leídos por el canal de registro (P2P): nombres, cuáles tienen cámara y,
+ * de cada cámara, su dirección y modelo (la tabla RemoteDevice se pide de a una: entera no entra en una respuesta).
+ */
+async function canalesDahuaPorP2P(nvrId: string): Promise<CanalNvr[] | null> {
+    const base = `http://127.0.0.1:${process.env.DAHUA_REGISTRO_CONTROL || 8557}`;
+    const rpc = async (method: string, params: any): Promise<any | null> => {
+        try { const r = await fetch(`${base}/rpc`, { method: "POST", body: JSON.stringify({ deviceId: nvrId, method, params }), cache: "no-store", signal: AbortSignal.timeout(9000) }); const j: any = r.ok ? await r.json() : null; return j?.result ? j.params : null; } catch { return null; }
+    };
+    const [titulos, estados] = await Promise.all([rpc("configManager.getConfig", { name: "ChannelTitle" }), rpc("LogicDeviceManager.getCameraState", { uniqueChannels: [-1] })]);
+    if (!estados?.states) return null;
+    const con = (estados.states as any[]).filter((x) => typeof x?.channel === "number" && !/^empty$/i.test(String(x.connectionState || "")));
+    const out: CanalNvr[] = []; const vistos = new Map<string, number>();
+    for (let i = 0; i < con.length; i += 8) {
+        const tanda = await Promise.all(con.slice(i, i + 8).map(async (x) => ({ x, t: (await rpc("configManager.getConfig", { name: `RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_${x.channel}` }))?.table })));
+        for (const { x, t } of tanda) {
+            const ch = x.channel + 1, ipCam = t?.Address && t.Address !== "0.0.0.0" ? String(t.Address) : null;
+            const modelo = t?.DeviceType ? String(t.DeviceType) : null;
+            out.push({ channel: ch, ip: ipCam, name: titulos?.table?.[x.channel]?.Name || t?.VideoInputs?.[0]?.Name || null, model: modelo, brand: marcaPorModelo(modelo, t?.Vendor) || "DAHUA", protocolo: t?.ProtocolType || null, serie: t?.SerialNo || null, mac: t?.Mac || null,
+                sensorDe: ipCam && vistos.has(ipCam) ? vistos.get(ipCam)! : null, online: /^connected$/i.test(String(x.connectionState || "")) });
+            if (ipCam && !vistos.has(ipCam)) vistos.set(ipCam, ch);
+        }
+    }
+    return out.sort((a, b) => a.channel - b.channel);
 }
 
 /**

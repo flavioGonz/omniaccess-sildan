@@ -9,7 +9,7 @@ import {
     Car, Radar, Ban, Link2, LogIn, LogOut, Download, Search, Network, ImageOff, Layers,
     Sparkles, Users, X, HardDrive, ScanEye, AlertTriangle, Play, Info,
 } from "lucide-react";
-import { Girando as Loader2 } from "@/components/brand/CargaOmni";
+import { Girando as Loader2, PantallaDeCarga } from "@/components/brand/CargaOmni";
 import { Cajon, CajonContenido } from "@/components/ui/cajon";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -194,13 +194,8 @@ export function ImportarCanalesNvr({ nvr, groups = [], open, onOpenChange, onLis
 
                 <div className="px-6 py-4">
                     {cargando && (
-                        <div className="space-y-2">
-                            {Array.from({ length: 6 }).map((_, i) => (
-                                <div key={i} className="flex items-center gap-4 rounded-xl border border-border/60 p-2.5 animate-pulse">
-                                    <span className="w-[136px] h-[76px] rounded-lg bg-muted" /><span className="flex-1 space-y-2"><span className="block h-3.5 w-1/3 rounded bg-muted" /><span className="block h-3 w-1/4 rounded bg-muted/70" /></span>
-                                </div>
-                            ))}
-                            <p className="text-center text-[12px] text-muted-foreground flex items-center justify-center gap-2 pt-2"><Loader2 size={14} className="animate-spin" /> Leyendo los canales del NVR y preguntándole a cada cámara qué sabe hacer…</p>
+                        <div className="flex min-h-[52vh] items-center justify-center">
+                            <PantallaDeCarga texto="Leyendo los canales del grabador…" />
                         </div>
                     )}
                     {error && (

@@ -97,14 +97,14 @@ async function probeDahua(d: any, viewers: Record<string, number>): Promise<Heal
     const res: HealthResult = { id: d.id, name: d.name, deviceType: d.deviceType, ip: d.ip, reachable: false, latencyMs: null, memPct: null, uptimeSec: null, driftSec: null, disksOk: null, viewers: viewers[`lpr_${d.id}`] ?? 0, vcaMode: null };
     const { saludDahua } = await import("@/lib/salud-dahua");
     if (d.deviceType === "NVR") {
-        const s = await saludDahua(d);
+        const s = await saludDahua({ ...d, nvrId: d.id });
         return { ...res, reachable: s.reachable, latencyMs: s.latencyMs, memPct: s.memPct, uptimeSec: s.uptimeSec, driftSec: s.driftSec, disksOk: s.disksOk };
     }
     const { getChannelMap, resolveNvrById } = await import("@/lib/nvr-resolve");
     const e = (await getChannelMap())[d.ip];
     const nvr = e?.ch ? await resolveNvrById(e.nvrId) : null;
     if (!nvr) return res;
-    const s = await saludDahua({ ip: nvr.ip, username: nvr.user, password: nvr.pass });
+    const s = await saludDahua({ ip: nvr.ip, username: nvr.user, password: nvr.pass, nvrId: e!.nvrId });
     // Si el NVR no contesta no se sabe nada de la cámara: no se la marca caída por eso (lo avisa el NVR).
     if (!s.reachable) return { ...res, reachable: true, latencyMs: null };
     return { ...res, reachable: s.canales?.[e!.ch] === "Connected", latencyMs: s.latencyMs, driftSec: null };

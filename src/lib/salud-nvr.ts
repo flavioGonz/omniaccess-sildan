@@ -17,7 +17,7 @@ export async function saludNvr(d: { ip: string; username?: string | null; passwo
     if (String(d.brand || "").toUpperCase() === "DAHUA") {
         // Dahua por RPC2 (lib/salud-dahua): CPU, memoria, hora, discos y estado de cada canal.
         const { saludDahua } = await import("@/lib/salud-dahua");
-        const s = await saludDahua({ ip: d.ip, username: d.username, password: d.password });
+        const s = await saludDahua({ ip: d.ip, username: d.username, password: d.password, nvrId: (d as any).id || null });
         return {
             alcanzable: s.reachable, latenciaMs: s.latencyMs, uptimeSec: s.uptimeSec, memoriaPct: s.memPct,
             discos: s.disks ? s.disks.map((x) => ({ nombre: x.name, estado: x.status, capacidadGB: x.capacityGB, usadoPct: x.usedPct, modelo: x.model })) : null,
