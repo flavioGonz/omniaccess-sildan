@@ -139,7 +139,10 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
 }) {
     const raiz = useRef<HTMLDivElement>(null);
     const [titulo, setTitulo] = useState("");
-    const [fondo, setFondo] = useState<string | null>(null);
+    const [fondoPedido, setFondo] = useState<string | null>(null);
+    // El color de fondo según lo que se detecta es de la pared de video (/admin/monitores → /monitor): en el
+    // Monitor CCTV del panel la interfaz no se tiñe (8/12, Mauricio); la alerta ya se ve en el borde de la baldosa.
+    const fondo = embebido ? null : fondoPedido;
     const [ultimoDato, setUltimoDato] = useState<number>(() => Date.now());
     const [desconectadoDesde, setDesconectadoDesde] = useState<number | null>(null);
     const [ahora, setAhora] = useState(() => Date.now());
