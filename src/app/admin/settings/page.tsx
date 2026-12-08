@@ -1,5 +1,6 @@
 "use client";
 
+import { useFuncion } from "@/lib/funciones-cliente";
 import { useState, useRef } from "react";
 import {
     Siren,
@@ -242,7 +243,7 @@ const NAV_GROUPS = [
         { sec: "visitas", btab: "", label: "Visitas y patrones", icon: Clock, pide: ["MODULE_LPR", "MODULE_FACE", "MODULE_GUARD"] },
         { sec: "empresas", btab: "", label: "Empresas (delivery, taxis)", icon: Building2, pide: ["MODULE_LPR", "MODULE_FACE", "MODULE_GUARD"] },
         // Prioridad de los eventos de las centrales de alarma (22/10, Nico): la edita un administrador.
-        { sec: "centrales_prioridades", btab: "", label: "Centrales de alarma", icon: Siren },
+        { sec: "centrales_prioridades", btab: "", label: "Centrales de alarma", icon: Siren, pideFuncion: "recepcion" },
     ]},
     { id: "avanzado", label: "Avanzado", icon: SlidersHorizontal, items: [
         { sec: "drivers", btab: "", label: "Drivers & Protocolos", icon: Camera },
@@ -307,6 +308,9 @@ export default function SettingsPage() {
     const [storageTab, setStorageTab] = useState("explorador");
     const [modelSearch, setModelSearch] = useState("");
     const [enabledModules, setEnabledModules] = useState<Record<string, boolean>>({});
+    // Las entradas de «Por característica» que cuelgan de una característica de la instalación sólo se ofrecen con ella prendida (8/12).
+    const recepcionOn = useFuncion("FUNC_ALARMAS_RECEPCION");
+    const funcionesOn: Record<string, boolean> = { recepcion: recepcionOn === true };
     const [pendingMode, setPendingMode] = useState<{ moduleId: string; label: string } | null>(null);
     const [switchingTo, setSwitchingTo] = useState<string | null>(null);
     /* Ya no hay que elegir una sub-pestaña: la configuración es la del modo que está
@@ -354,7 +358,7 @@ export default function SettingsPage() {
             <div className="sticky top-0 z-50 bg-card/95 backdrop-blur-xl border-b border-border mb-6 -mx-6 px-4 py-3 shadow-md shadow-black/20">
                 {openGroup && <div className="fixed inset-0 z-40" onClick={() => { setOpenGroup(null); setSubAbierto(null); }} />}
                 <div className="relative z-50 flex items-center gap-1.5 flex-wrap">
-                    {NAV_GROUPS.map((g) => ({ ...g, items: (g.items as any[]).filter((it) => !it.pide || it.pide.some((m: string) => enabledModules[m])) })).filter((g) => g.items.length).map((g) => {
+                    {NAV_GROUPS.map((g) => ({ ...g, items: (g.items as any[]).filter((it) => (!it.pide || it.pide.some((m: string) => enabledModules[m])) && (!it.pideFuncion || funcionesOn[it.pideFuncion])) })).filter((g) => g.items.length).map((g) => {
                         const GIcon = g.icon;
                         const groupActive = g.items.some((it: any) => esActivo(it) || (it.hijos ?? []).some(esActivo));
                         const isOpen = openGroup === g.id;

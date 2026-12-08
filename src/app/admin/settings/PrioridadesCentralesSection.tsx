@@ -112,7 +112,7 @@ export default function CentralesSection() {
                 <span className="grid place-items-center w-10 h-10 rounded-[10px] bg-muted shrink-0"><Siren size={18} className="text-muted-foreground" /></span>
                 <div>
                     <div className="text-[15px] font-semibold tracking-tight">La Recepción de alarmas está apagada</div>
-                    <p className="mt-1 text-[12.5px] text-muted-foreground leading-relaxed">Las prioridades, los cierres, los procedimientos y el escalado son de las alarmas de las centrales. Se prende en Ajustes → Modos → Funciones de la instalación.</p>
+                    <p className="mt-1 text-[12.5px] text-muted-foreground leading-relaxed">Las prioridades, los cierres, los procedimientos y el escalado son de las alarmas de las centrales. Se prende en Ajustes → Sistema → Características.</p>
                 </div>
             </div>
         );

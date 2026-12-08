@@ -19,7 +19,7 @@ import type { ModuleId } from "@/lib/module-definitions";
 
 export type FuncionId = "LPR_ESTADIAS" | "LPR_OCUPACION" | "LPR_MARCAS" | "LPR_PLAZAS" | "LPR_BUSQUEDA" | "LPR_MIN_INTERIOR"
     | "FUNC_INTRUSION" | "FUNC_ALARMAS_RECEPCION" | "FUNC_ALARMAS_GESTION" | "EQUIPOS_USUARIOS" | "PADRON_CENSO"
-    | "FUNC_FACE" | "FACE_DOBLE_VERIFICACION" | "FUNC_GPS" | "GPS_DIRECCIONES" | "GPS_POR_CALLE";
+    | "FUNC_FACE" | "FACE_DOBLE_VERIFICACION" | "FUNC_GPS" | "GPS_DIRECCIONES" | "GPS_POR_CALLE" | "FUNC_MAPA";
 
 export interface Funcion {
     id: FuncionId;
@@ -171,6 +171,15 @@ export const FUNCIONES: Funcion[] = [
         que: "Pone una al lado de la otra las dos opiniones sobre la misma pasada por un portero o un control de acceso: a quién reconoció el EQUIPO y a quién reconocimos NOSOTROS con OmniVision, y si coinciden. Se mira en OmniVision › Rostros › Doble verificación.",
         siSeApaga: "La comparación se sigue pudiendo mirar, pero no se usa para nada más: no marca pasadas ni avisa cuando los dos no coinciden.",
         porDefecto: false,
+    },
+    {
+        id: "FUNC_MAPA",
+        alcance: "instalacion",
+        nombre: "Mapa",
+        que: "El mapa de la instalación: la entrada «Mapa» del menú, con las cámaras, los eventos y los vehículos ubicados sobre el plano o el mapa de la zona.",
+        siSeApaga: "Desaparece «Mapa» del menú y su pantalla dice que está apagada. Lo que ya está ubicado (cámaras, zonas, lotes) no se borra: al prenderla otra vez vuelve como estaba.",
+        // Prendida de fábrica: es como estaba antes de ser una característica (8/12, SST: «debe ser un feature activable»).
+        porDefecto: true,
     },
     {
         id: "FUNC_GPS",

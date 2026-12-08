@@ -63,7 +63,7 @@ export type ContextoMenu = {
     /** Las funciones prendidas que cambian el menú. */
     func: { intrusion: boolean; recepcion: boolean; amarilla: boolean; censo: boolean; plazas: boolean;
         /** Las características Face y Rastreo GPS (25/11). Sin dato, prendidas: es como era antes de existir el interruptor. */
-        face?: boolean; gps?: boolean };
+        face?: boolean; gps?: boolean; mapa?: boolean };
     /** Lo que sólo aparece si hay de eso en la instalación. */
     hay: { accesos: boolean; gps: boolean };
     /** Las cuentas de las insignias. */
@@ -117,7 +117,7 @@ export function armarMenu(c: ContextoMenu): SeccionMenu[] {
     const comun: EntradaMenu[] = [
         /* Gestión de alarmas junta lo de todos los sistemas; en Filas aparece si hay intrusión o centrales. */
         ...sola(!m.filas || f.intrusion || f.recepcion, { id: "alarmas", rotulo: "Gestión de alarmas", icono: "alarmas", href: "/admin/alarmas" }),
-        ...sola(!m.filas, { id: "mapa", rotulo: "Mapa", icono: "mapa", href: "/admin/mapa" }),
+        ...sola(!m.filas && f.mapa !== false, { id: "mapa", rotulo: "Mapa", icono: "mapa", href: "/admin/mapa" }),
         /* En Filas no hay mapa del barrio: la entrada es el editor de planos. */
         ...sola(m.filas, { id: "mapas", rotulo: "Mapas", icono: "mapa", href: "/admin/mapas" }),
         ...grupo("historial", "Historial", "historial", [
