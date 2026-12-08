@@ -257,6 +257,5 @@ export function nombreDeResolucion(ancho: number | null, alto: number | null): s
     if (largo === 1280 && lado === 720) return "720p";
     const mp = (ancho * alto) / 1e6;
     if (mp >= 1.5) return `${Math.round(mp)} MP`;
-    if (lado >= 480) return `${lado}p`;
-    return "baja";
+    return `${lado}p`;
 }

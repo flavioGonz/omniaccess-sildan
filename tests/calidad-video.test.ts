@@ -78,6 +78,7 @@ test("nombreDeResolucion: cómo se le dice a cada tamaño", () => {
     assert.equal(nombreDeResolucion(1280, 720), "720p");
     assert.equal(nombreDeResolucion(704, 576), "576p");
     assert.equal(nombreDeResolucion(2560, 1440), "4 MP");
-    assert.equal(nombreDeResolucion(352, 288), "baja");
+    assert.equal(nombreDeResolucion(352, 288), "288p");
+    assert.equal(nombreDeResolucion(640, 360), "360p");
     assert.equal(nombreDeResolucion(null, 1080), null);
 });
