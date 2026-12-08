@@ -97,7 +97,11 @@ export async function GET(req: NextRequest) {
     const visor = /^[\w-]{6,40}$/.test(sp.get("v") || "") ? sp.get("v")! : null;
     const pedido = ++seriePedidos;
     if (visor) { const ant = DE_VISOR.get(visor); if (ant) { DE_VISOR.delete(visor); ant.cortar(); } }
-    let abierto = porP2P
+    // Un equipo Hikvision por ISUP («p2p:<ID>») no tiene dirección: lo grabado lo empuja él al centro.
+    const porIsup = String(conn.brand).toUpperCase() === "HIKVISION" && String(conn.ip).startsWith("p2p:") && !!conn.nvrId;
+    let abierto = porIsup
+        ? await abrirTramoRegistro(conn.nvrId!, ch, t - pre * 1000, dur, { forceTx, cfg, hevcOk, isup: true })
+        : porP2P
         ? await abrirTramoRegistro(conn.nvrId!, ch, t - pre * 1000, dur, { forceTx, cfg, hevcOk })
         : await abrirTramo(conn, ch, startMs, dur, { forceTx, cfg, hevcOk });
     if ("motivo" in abierto && abierto.motivo === "sdp-cambiado") {
@@ -153,19 +157,21 @@ function motivoDe(salida: string): Motivo {
  * flujo del equipo (DHAV) tan rápido como dé el enlace y ffmpeg lo reempaqueta a MP4 por partes: si
  * quien mira reproduce el códec del canal sale tal cual (sin gastar CPU); si no, se convierte a H.264.
  */
-async function abrirTramoRegistro(nvrId: string, ch: string, desdeMs: number, dur: number, o: { forceTx: boolean; cfg: Awaited<ReturnType<typeof configClips>>; hevcOk: boolean }):
+async function abrirTramoRegistro(nvrId: string, ch: string, desdeMs: number, dur: number, o: { forceTx: boolean; cfg: Awaited<ReturnType<typeof configClips>>; hevcOk: boolean; isup?: boolean }):
     Promise<{ stream: ReadableStream<Uint8Array>; cortar: () => void; alTerminar: (f: () => void) => void } | { motivo: Motivo; detalle: string }> {
     const { grabacionPorRegistro } = await import("@/lib/registro-video");
     const { Readable } = await import("stream");
     const ac = new AbortController();
-    const g = await grabacionPorRegistro(nvrId, ch, desdeMs, desdeMs + dur * 1000, ac.signal);
+    // Por ISUP (Hikvision) llega MPEG-PS; por el registro de Dahua, su contenedor DHAV. Lo demás es igual.
+    const g = o.isup ? await (await import("@/lib/hik-isup")).grabacionPorIsup(nvrId, ch, desdeMs, desdeMs + dur * 1000, ac.signal) : await grabacionPorRegistro(nvrId, ch, desdeMs, desdeMs + dur * 1000, ac.signal);
+    const formato = o.isup ? "mpeg" : "dhav";
     if ("motivo" in g) return g;
     const copia = !o.forceTx && (g.codec === "h264" || (g.codec === "hevc" && o.hevcOk));
     const partes = ["-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "200000", "-f", "mp4", "pipe:1"];
     const alto = Math.min(o.cfg.altura || 720, 1080);
     const args = copia
-        ? ["-v", "error", "-fflags", "+genpts", "-f", "dhav", "-i", "pipe:0", "-an", "-c:v", "copy", ...(g.codec === "hevc" ? ["-tag:v", "hvc1"] : []), ...partes]
-        : ["-v", "error", "-skip_loop_filter", "all", "-threads", "0", "-f", "dhav", "-i", "pipe:0", "-an", "-vf", `scale=-2:${alto}:flags=fast_bilinear`,
+        ? ["-v", "error", "-fflags", "+genpts", "-f", formato, "-i", "pipe:0", "-an", "-c:v", "copy", ...(g.codec === "hevc" ? ["-tag:v", "hvc1"] : []), ...partes]
+        : ["-v", "error", "-skip_loop_filter", "all", "-threads", "0", "-f", formato, "-i", "pipe:0", "-an", "-vf", `scale=-2:${alto}:flags=fast_bilinear`,
             "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "26", "-pix_fmt", "yuv420p", "-g", "40", ...partes];
     const ff = spawn("ffmpeg", args, { stdio: ["pipe", "pipe", "pipe"] });
     const entrada = Readable.fromWeb(g.cuerpo as any);

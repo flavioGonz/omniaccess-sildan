@@ -67,3 +67,15 @@ export async function asegurarCanalesIsup(deviceId: string): Promise<{ canales: 
     } catch { /* se anota al abrir Monitor CCTV */ }
     return { canales, nuevas };
 }
+
+/**
+ * La grabación de un canal de un equipo por ISUP entre dos instantes (8/12): el equipo la empuja a la escucha de
+ * grabación del centro y llega en MPEG-PS. `codec` sale del propio flujo ("" si no se pudo saber).
+ */
+export async function grabacionPorIsup(nvrId: string, ch: number | string, desdeMs: number, hastaMs: number, senal?: AbortSignal): Promise<{ cuerpo: ReadableStream<Uint8Array>; codec: string; inicioMs: number | null } | { motivo: "sin-grabacion" | "nvr-no-responde"; detalle: string }> {
+    try {
+        const r = await fetch(`${ISUP}/grabacion/${nvrId}/${ch}?desde=${Math.floor(desdeMs)}&hasta=${Math.floor(hastaMs)}`, { cache: "no-store", signal: senal });
+        if (!r.ok || !r.body) { const j: any = await r.json().catch(() => null); return { motivo: "nvr-no-responde", detalle: j?.error || `el servicio de ISUP contestó ${r.status}` }; }
+        return { cuerpo: r.body, codec: r.headers.get("x-codec") || "", inicioMs: null };
+    } catch (e: any) { return { motivo: "nvr-no-responde", detalle: e?.message || "el servicio de ISUP no contestó" }; }
+}

@@ -333,9 +333,19 @@ const servidor = http.createServer(async (req, res) => {
             if (!(hasta > desde) || hasta - desde > 3600_000) return json(400, { error: "desde y hasta, a lo sumo una hora" });
             const v = await abrirGrabacion(id, Number(mg[2]), desde, hasta);
             const cerrar = () => { v.cortar(); if (!res.writableEnded) res.end(); };
-            res.writeHead(200, { "content-type": "video/MP2P", "cache-control": "no-store" });
-            v.datos.pipe(res); v.datos.resume();
-            v.datos.on("close", cerrar); req.on("close", cerrar); res.on("close", cerrar);
+            // El códec va en la cabecera: está en el mapa del flujo (trama 00 00 01 BC; 0x1B es H.264 y 0x24 H.265). Quien arma el MP4 sabe así si puede pasarlo tal cual.
+            let junto = Buffer.alloc(0), mandado = false;
+            const largar = () => {
+                if (mandado) return; mandado = true;
+                let codec = ""; const i = junto.indexOf(Buffer.from([0, 0, 1, 0xbc]));
+                if (i >= 0 && junto.length > i + 12) { const info = junto.readUInt16BE(i + 8); const e = i + 10 + info + 2; if (junto.length > e) codec = junto[e] === 0x24 ? "hevc" : junto[e] === 0x1b ? "h264" : ""; }
+                res.writeHead(200, { "content-type": "video/MP2P", "cache-control": "no-store", "x-codec": codec });
+                res.write(junto); junto = null; v.datos.pipe(res);
+            };
+            const espera = setTimeout(largar, 4000);
+            v.datos.on("data", (d) => { if (mandado) return; junto = Buffer.concat([junto, d]); if (junto.length > 65536 || junto.indexOf(Buffer.from([0, 0, 1, 0xbc])) >= 0 && junto.length > 4096) { clearTimeout(espera); largar(); } });
+            v.datos.resume();
+            v.datos.on("close", () => { clearTimeout(espera); if (!mandado && junto && junto.length) largar(); cerrar(); }); req.on("close", cerrar); res.on("close", cerrar);
             return;
         }
         if (req.method === "POST" && u.pathname === "/isapi") {
