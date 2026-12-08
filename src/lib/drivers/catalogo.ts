@@ -92,7 +92,7 @@ export const SOPORTE: Soporte[] = [
             { que: "Reproducción de lo grabado y clip del evento", directa: "si", p2p: "si", nota: "Por ISUP desde el 8/12, por su propio puerto (7663): 30 s de grabación en menos de 5 s." },
             { que: "Leer canales, discos y salud del grabador", directa: "si", p2p: "si" },
             { que: "Leer las reglas de la cámara (calibrador)", directa: "si", p2p: "si", nota: "Por ISUP el pedido se reescribe al canal de la cámara." },
-            { que: "Cambiar líneas y zonas desde el calibrador", directa: "si", p2p: "sin probar" },
+            { que: "Cambiar líneas y zonas desde el calibrador", directa: "si", p2p: "parcial", nota: "Por ISUP el grabador acepta la escritura por el túnel (8/12: línea y zona de un canal reescritas sin cambios). Falta un guardado hecho desde la pantalla." },
             { que: "Adoptar sin usuario ni clave", directa: "no", p2p: "si", nota: "Entra con su ID y la clave ISUP del centro, la misma para todos los equipos." },
             { que: "Matrículas, rostros, tarjetas y abrir puertas", directa: "si", p2p: "no", nota: "Por ISUP sólo se hizo lo de intrusión y video." },
         ],
