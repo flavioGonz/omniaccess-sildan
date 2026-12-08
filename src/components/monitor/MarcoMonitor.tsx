@@ -1,8 +1,9 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { esVentanaDesacoplada } from "@/components/monitor/camaras/ventanas";
 import { createPortal } from "react-dom";
-import { Maximize2, Minimize2, Volume2, VolumeX, WifiOff, RefreshCw, AlertTriangle, Link2Off } from "lucide-react";
+import { Maximize2, Minimize2, Volume2, VolumeX, WifiOff, RefreshCw, AlertTriangle, Link2Off, Cctv, ChevronUp, ChevronDown } from "lucide-react";
 import { useTiempoReal } from "@/lib/tiempo-real";
 import { usarDatos } from "@/lib/monitor/cliente";
 import { bloqueado as audioBloqueado, habilitar as habilitarAudio } from "@/lib/sonido-monitor";
@@ -67,6 +68,19 @@ type Marco = {
     barra: HTMLElement | null;
     setUsaBarra: (v: boolean) => void;
 };
+/**
+ * Si la barra está guardada: en el navegador (para que dure al recargar) y en memoria (por si el
+ * navegador no deja guardar). Es un almacén chico con sus oyentes, para leerlo con
+ * useSyncExternalStore: el servidor no lo sabe, y así no hay diferencia al hidratar.
+ */
+const CLAVE_BARRA_GUARDADA = "omni-monitor-barra-guardada";
+let barraEnMemoria: boolean | null = null;
+const oyentesBarra = new Set<() => void>();
+const oirBarraGuardada = (f: () => void) => { oyentesBarra.add(f); return () => { oyentesBarra.delete(f); }; };
+const leerBarraGuardada = (): boolean => { if (barraEnMemoria != null) return barraEnMemoria; try { return localStorage.getItem(CLAVE_BARRA_GUARDADA) === "1"; } catch { return false; } };
+const guardarBarra = (v: boolean) => { barraEnMemoria = v; try { localStorage.setItem(CLAVE_BARRA_GUARDADA, v ? "1" : "0"); } catch { } oyentesBarra.forEach((f) => f()); };
+/** Para useSyncExternalStore: si una ventana es desacoplada no cambia mientras vive. */
+const sinCambios = () => () => { };
 const Ctx = createContext<Marco | null>(null);
 export const useMarco = () => { const c = useContext(Ctx); if (!c) throw new Error("useMarco fuera de MarcoMonitor"); return c; };
 
@@ -79,6 +93,25 @@ export function SiFuncion({ id, children }: { id: string; children: React.ReactN
     const { funciones } = useMarco();
     return funciones?.[id] ? <>{children}</> : null;
 }
+
+/**
+ * LAS CÁPSULAS DE LA BARRA (4/12, Nico: «esta barra superior debe ser como la que tenemos en el
+ * calibrador de cámaras, con ese estilo; adaptarse a tema claro u oscuro»).
+ *
+ * La barra del calibrador no es una franja: son cápsulas de vidrio que flotan sobre la imagen, y lo
+ * elegido es una píldora del color del texto (negra en el tema claro, blanca en el oscuro). La pared
+ * de cámaras usa lo mismo: el encabezado deja de ser una franja con borde y pasa a ser UNA cápsula
+ * compacta al centro, con el título, los controles de la vista y el estado (la primera versión eran
+ * tres cápsulas, y Nico: «son 3 barras y queda feo, debe ser una sola compacta»). Los colores salen del tema
+ * (`--popover`, `--foreground`), así que sirve igual en el panel claro, en el oscuro y en la pared.
+ *
+ * El desenfoque es el que ya tenía la franja (xl), no el 2xl del calibrador: acá hay video moviéndose
+ * debajo todo el tiempo, y cada cuadro hay que volver a desenfocarlo.
+ */
+export const VIDRIO_BARRA = "pointer-events-auto border border-foreground/10 bg-popover/85 backdrop-blur-xl shadow-[var(--sombra-flotante)]";
+export const CAPSULA_BARRA = `${VIDRIO_BARRA} flex h-12 items-center gap-0.5 rounded-full p-1.5`;
+/** El separador fino entre grupos dentro de una cápsula. */
+export const CORTE_BARRA = "mx-1 h-6 w-px shrink-0 bg-foreground/10";
 
 /** Dibuja `children` dentro del encabezado del marco, en la misma fila que el título y la hora. */
 export function BarraDelMarco({ children }: { children: React.ReactNode }) {
@@ -125,6 +158,21 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
     const [montado, setMontado] = useState(false);
     const [barra, setBarra] = useState<HTMLDivElement | null>(null);
     const [usaBarra, setUsaBarra] = useState(false);
+    /**
+     * Una ventana desacoplada del panel (la del segundo monitor) usa el tema del panel, claro u oscuro
+     * (4/12, Nico: «el monitor que abro aparte, para tener dos monitores, no se adapta al tema claro»).
+     * El oscuro fijo es para la pantalla de pared, que se abre con un enlace y queda prendida todo el día.
+     * Se lee con useSyncExternalStore porque el servidor no sabe qué ventana es: así no hay diferencia al hidratar.
+     */
+    const delPanel = useSyncExternalStore(sinCambios, esVentanaDesacoplada, () => false);
+    /**
+     * La barra, guardada a mano (4/12, Nico: «debe tener un ícono para ocultarla al clic»). Queda una
+     * pestaña chica arriba para volver a sacarla. Se recuerda en este navegador: quien la guarda es
+     * porque quiere ver las cámaras enteras, y eso no cambia al recargar.
+     */
+    const barraGuardada = useSyncExternalStore(oirBarraGuardada, leerBarraGuardada, () => false);
+    /** La vista puso sus controles en el encabezado (la pared de cámaras): la barra va en cápsulas, como la del calibrador. */
+    const capsulas = usaBarra;
     useEffect(() => { setMontado(true); }, []);
     useEffect(() => {
         try {
@@ -192,7 +240,7 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
 
     return (
         <Ctx.Provider value={valor}>
-            <div ref={raiz} className={cn("overflow-hidden relative", embebido ? "h-full" : "dark h-[100dvh]", " bg-background text-foreground flex flex-col select-none overscroll-none touch-manipulation [-webkit-tap-highlight-color:transparent] transition-[background-color] duration-700", quieto && !tactil && !embebido && "cursor-none")}
+            <div ref={raiz} className={cn("overflow-hidden relative", embebido ? "h-full" : cn("h-[100dvh]", !delPanel && "dark"), " bg-background text-foreground flex flex-col select-none overscroll-none touch-manipulation [-webkit-tap-highlight-color:transparent] transition-[background-color] duration-700", quieto && !tactil && !embebido && "cursor-none")}
                 style={fondo ? ({
                     // Con una lectura en pantalla, TODA la interfaz toma su color: el fondo y también cada
                     // panel (card, muted, borde), que pasan a ser velos claros sobre ese color en vez de negro.
@@ -204,12 +252,53 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
                 {/* Encabezado: barrio, vista, vitalidad y reloj. En "sin datos" se pinta ENTERO de ámbar. */}
                 {/* En el panel (embebido) el encabezado se achica: se lee a 50 cm, no a 4 m, y el panel
                     ya tiene su menú y su marca. El tema es el del panel (claro u oscuro), no el oscuro fijo. */}
-                <header onPointerEnter={() => setSobreBarra(true)} onPointerLeave={() => setSobreBarra(false)}
-                    className={cn("shrink-0 flex items-center border-b transition-colors", embebido ? "gap-3 px-4 h-[52px]" : "gap-4 lg:gap-5 px-4 lg:px-6 h-[50px]",
-                    sinDatos ? "bg-[var(--aviso)] text-[#16120a] border-transparent" : fondo ? "bg-black/20 border-white/15" : "bg-card/60 border-border",
-                    autoOcultar && !tactil && "absolute inset-x-0 top-0 z-40 backdrop-blur-xl shadow-[var(--sombra-flotante)] transition-[transform,opacity] duration-300",
-                    autoOcultar && !tactil && !sinDatos && !fondo && "bg-card/85",
-                    autoOcultar && !tactil && quieto && !sobreBarra && !sinDatos && "-translate-y-full opacity-0 pointer-events-none")}>
+                {/* SST (8/12, Mauricio: «que esté abajo al centro en vez de arriba»): la cápsula flota abajo. Con el dedo
+                    queda arriba, que abajo está el menú del celular. `data-abajo` hace que sus desplegables abran hacia arriba. */}
+                <header onPointerEnter={() => setSobreBarra(true)} onPointerLeave={() => setSobreBarra(false)} data-abajo={capsulas && !tactil ? "si" : undefined}
+                    className={capsulas
+                        /* En cápsula (la pared de cámaras) el encabezado no tiene fondo: es el lugar donde flota la barra. */
+                        ? cn("group/barra pointer-events-none shrink-0 flex items-center px-3 h-[64px]",
+                            !tactil && (autoOcultar ? "absolute inset-x-0 bottom-0 z-40 transition-[transform,opacity] duration-300" : "order-last"),
+                            autoOcultar && !tactil && quieto && !sobreBarra && !sinDatos && !barraGuardada && "translate-y-full opacity-0",
+                            // Guardada: no ocupa lugar ni se esconde sola; queda la pestaña, siempre a mano.
+                            barraGuardada && (tactil || !autoOcultar ? "!h-0 relative z-40" : "!h-0"))
+                        : cn("shrink-0 flex items-center border-b transition-colors", embebido ? "gap-3 px-4 h-[52px]" : "gap-4 lg:gap-5 px-4 lg:px-6 h-[50px]",
+                            sinDatos ? "bg-[var(--aviso)] text-[#16120a] border-transparent" : fondo ? "bg-black/20 border-white/15" : "bg-card/60 border-border",
+                            autoOcultar && !tactil && "absolute inset-x-0 top-0 z-40 backdrop-blur-xl shadow-[var(--sombra-flotante)] transition-[transform,opacity] duration-300",
+                            autoOcultar && !tactil && !sinDatos && !fondo && "bg-card/85",
+                            autoOcultar && !tactil && quieto && !sobreBarra && !sinDatos && "-translate-y-full opacity-0 pointer-events-none")}>
+                    {capsulas ? (
+                        /* UNA sola cápsula, al centro: qué pantalla es, los controles de la vista, y el estado con la
+                           hora y los botones del marco. Lo que anda bien no se anuncia: «en vivo» es un punto verde;
+                           sólo cuando reconecta o se queda sin datos aparece el texto, en ámbar. */
+                        <>
+                        {/* Guardada: la cápsula sigue montada (los controles de la vista viven adentro) pero no se ve;
+                            en su lugar queda la pestaña para volver a sacarla. */}
+                        {barraGuardada && (
+                            <button type="button" onClick={() => guardarBarra(false)} title="Mostrar la barra" aria-label="Mostrar la barra"
+                                className={cn(VIDRIO_BARRA, "absolute left-1/2 grid h-6 w-12 -translate-x-1/2 place-items-center text-foreground/70 hover:text-foreground", tactil ? "top-0 rounded-b-[10px] border-t-0" : "bottom-0 rounded-t-[10px] border-b-0")}>
+                                {tactil ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+                            </button>
+                        )}
+                        <div className={cn(CAPSULA_BARRA, "mx-auto min-w-0 max-w-full", tactil && "h-auto min-h-12", barraGuardada && "hidden")}>
+                            <span title={embebido ? valor.barrio : titulo || undefined} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-foreground/[0.07] text-foreground/80"><Cctv size={16} /></span>
+                            <span className="hidden xl:inline max-w-[200px] truncate pl-1.5 pr-1 text-[13px] font-bold">{embebido ? tituloFijo || titulo || "Monitor" : valor.barrio}</span>
+                            <span className={CORTE_BARRA} />
+                            <div ref={setBarra} className="flex min-w-0 items-center" />
+                            <span className={CORTE_BARRA} />
+                            {sinDatos ? <span className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--aviso)] px-2.5 text-[11.5px] font-bold text-[#16120a]"><AlertTriangle size={14} /> Sin datos hace {minutosSin} min</span>
+                                : reconectando ? <span className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap px-1.5 text-[11.5px] font-bold text-[var(--aviso-texto)]"><RefreshCw size={13} className="animate-spin" /> Reconectando</span>
+                                    : <span title="En vivo" aria-label="En vivo" className="grid h-9 w-5 shrink-0 place-items-center"><span className="h-2 w-2 rounded-full bg-[var(--bien)] animate-pulse" /></span>}
+                            <span className="shrink-0 px-1.5 text-[14px] font-bold leading-none tabular-nums" suppressHydrationWarning>{montado ? hora : "--:--:--"}</span>
+                            <button onClick={alternarSilencio} title={silencio ? "Activar sonido" : "Silenciar esta pantalla"} aria-label={silencio ? "Activar sonido" : "Silenciar"}
+                                className={cn("grid shrink-0 place-items-center rounded-full text-foreground/65 hover:bg-foreground/[0.08] hover:text-foreground active:scale-95 transition-transform duration-150", tactil ? "h-12 w-12" : "h-9 w-9")}>{silencio ? <VolumeX size={tactil ? 22 : 16} /> : <Volume2 size={tactil ? 22 : 16} />}</button>
+                            <button onClick={alternarLleno} title={lleno ? "Salir de pantalla completa" : "Pantalla completa"} aria-label="Pantalla completa"
+                                className={cn("grid shrink-0 place-items-center rounded-full text-foreground/65 hover:bg-foreground/[0.08] hover:text-foreground active:scale-95 transition-transform duration-150", tactil ? "h-12 w-12" : "h-9 w-9")}>{lleno ? <Minimize2 size={tactil ? 22 : 16} /> : <Maximize2 size={tactil ? 22 : 16} />}</button>
+                            <button onClick={() => guardarBarra(true)} title="Ocultar la barra (queda una pestaña en el borde para volver a mostrarla)" aria-label="Ocultar la barra"
+                                className={cn("grid shrink-0 place-items-center rounded-full text-foreground/65 hover:bg-foreground/[0.08] hover:text-foreground active:scale-95 transition-transform duration-150", tactil ? "h-12 w-12" : "h-9 w-9")}>{tactil ? <ChevronUp size={22} /> : <ChevronDown size={16} />}</button>
+                        </div>
+                        </>
+                    ) : (<>
                     <div className={cn("min-w-0 flex items-baseline gap-3", usaBarra && "md:shrink-0 md:max-w-[300px]")}>
                         {embebido ? (
                             <>
@@ -241,6 +330,7 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
                         <button onClick={alternarLleno} title={lleno ? "Salir de pantalla completa" : "Pantalla completa"} aria-label="Pantalla completa"
                             className={cn("grid place-items-center rounded-xl hover:bg-accent active:scale-95 active:bg-accent transition-transform duration-150", tactil ? "h-12 w-12" : embebido ? "h-8 w-8 rounded-lg" : "h-9 w-9 rounded-lg")}>{lleno ? <Minimize2 size={tactil ? 24 : embebido ? 16 : 18} /> : <Maximize2 size={tactil ? 24 : embebido ? 16 : 18} />}</button>
                     </div>
+                    </>)}
                 </header>
                 {bloqueado && !silencio && (
                     <div className={cn("shrink-0 bg-[var(--info-suave)] text-[var(--info-texto)] font-semibold text-center", embebido ? "text-[12px] py-1" : "text-[15px] py-1.5")}>{embebido ? "Tocá la pantalla para habilitar el sonido" : "Tocá la pantalla para habilitar el sonido y la pantalla completa"}</div>

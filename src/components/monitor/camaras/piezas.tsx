@@ -448,7 +448,7 @@ export function Flotante({ abierto, alCerrar, children, className, lado = "izqui
     }, [abierto, alCerrar]);
     if (!abierto) return null;
     return (
-        <div ref={ref} className={cn("absolute top-[calc(100%+6px)] z-40 rounded-[14px] border border-border bg-card p-1.5 shadow-[var(--sombra-flotante)]",
+        <div ref={ref} className={cn("absolute top-[calc(100%+6px)] group-data-[abajo=si]/barra:top-auto group-data-[abajo=si]/barra:bottom-[calc(100%+10px)] z-40 rounded-[14px] border border-border bg-card p-1.5 shadow-[var(--sombra-flotante)]",
             lado === "izquierda" ? "left-0" : "right-0", className)}>
             {children}
         </div>
