@@ -168,6 +168,31 @@ function mirarOrigen(idIsup) {
 }
 const nueva = (id) => { const s = { sesion: null, desde: null, ficha: null, canales: [], eventos: 0, ultimoEvento: null, ultimoContacto: null, cortes: 0, visto: Date.now(), nombre: "" }; sesiones.set(id, s); return s; };
 
+/*
+ * La línea o la zona que disparó (8/12), para dibujarla sobre la foto del evento como en los Dahua. El aviso de
+ * Hikvision no la trae: se le pide al equipo la regla del canal por el túnel y se recuerda 10 minutos.
+ * Hikvision mide de 0 a 1000 con el origen ABAJO a la izquierda; se pasa a la escala del otro camino (0–8191, origen arriba).
+ * El recuadro del objeto no existe por este camino: el grabador no lo manda.
+ */
+const reglasVistas = new Map();
+async function reglaDe(idIsup, canal, tipo, region) {
+    const esLinea = tipo === "linedetection", esZona = tipo === "fielddetection"; if (!esLinea && !esZona) return null;
+    const k = `${idIsup}|${canal}|${tipo}`; let r = reglasVistas.get(k);
+    if (!r || Date.now() - r.t > 10 * 60_000) {
+        r = { t: Date.now(), p: isapi(idIsup, `GET /ISAPI/Smart/${esLinea ? "LineDetection" : "FieldDetection"}/${canal}`, null, 6000).then((b) => {
+            const x = b.toString("utf8"); const lista = [];
+            const re = esLinea ? /<LineItem>[\s\S]*?<\/LineItem>/g : /<FieldDetectionRegion>[\s\S]*?<\/FieldDetectionRegion>/g; let m;
+            while ((m = re.exec(x))) { const pts = []; const rc = /<positionX>(\d+)<\/positionX>\s*<positionY>(\d+)<\/positionY>/g; let c; while ((c = rc.exec(m[0]))) pts.push([Math.round((+c[1] / 1000) * 8191), Math.round(((1000 - +c[2]) / 1000) * 8191)]);
+                lista.push({ id: Number(etiqueta(m[0], "id")) || lista.length + 1, pts: new Set(pts.map(String)).size >= (esLinea ? 2 : 3) ? pts : null }); }
+            return lista;
+        }).catch(() => { reglasVistas.delete(k); return []; }) };
+        reglasVistas.set(k, r);
+    }
+    const lista = await Promise.race([r.p, new Promise((ok) => setTimeout(() => ok([]), 2500))]);
+    const una = lista.find((q) => q.pts && q.id === Number(region) + 1) || lista.find((q) => q.pts && q.id === Number(region)) || lista.find((q) => q.pts);
+    return una ? una.pts : null;
+}
+
 /** Una alarma: se cuenta siempre; entra a la bandeja sólo si es una analítica de un equipo adoptado. */
 async function alAlarma(j) {
     const x = String(j.texto || ""); if (!x.includes("EventNotificationAlert")) return;
@@ -182,7 +207,8 @@ async function alAlarma(j) {
     const deviceId = deviceDe(idIsup); if (!deviceId) return;
     const canal = Number(etiqueta(x, "dynChannelID") || etiqueta(x, "channelID")) || 1;
     const blanco = etiqueta(x, "detectionTarget") || etiqueta(x, "targetType");
-    const data = { Name: etiqueta(x, "ruleName") || etiqueta(x, "regionID") || null, Object: blanco ? { ObjectType: blanco } : null, canalNombre: etiqueta(x, "channelName") || null, tipoHik: tipo };
+    const pts = await reglaDe(idIsup, canal, tipo.toLowerCase(), etiqueta(x, "regionID")).catch(() => null);
+    const data = { ...(pts ? (tipo.toLowerCase() === "linedetection" ? { DetectLine: pts } : { DetectRegion: pts }) : {}), Name: etiqueta(x, "ruleName") || etiqueta(x, "regionID") || null, Object: blanco ? { ObjectType: blanco } : null, canalNombre: etiqueta(x, "channelName") || null, tipoHik: tipo };
     prisma.device.updateMany({ where: { id: deviceId }, data: { lastOnlinePush: new Date() } }).catch(() => { });
     try {
         await fetch(`${WEBHOOKS}/internal/dahua-evento`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ nvrId: deviceId, code, action: "Start", index: canal - 1, data, origen: "hikvision" }), signal: AbortSignal.timeout(5000) });
