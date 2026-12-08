@@ -293,9 +293,17 @@ export async function GET() {
             // El segundo sensor de una cámara bi-espectral es la misma cámara: va una vez.
             if (c.sensorDe) continue;
             const ch = Number(c.channel);
-            const eq = c.ip ? porIp.get(c.ip) : undefined;
+            /*
+             * Un grabador que entra por P2P sin dirección propia («p2p:<ID>», Hikvision por ISUP): cada canal ES la
+             * cámara «p2p:<ID>#<canal>», y no hay otro camino al video. Sin esto el canal salía dos veces: una por
+             * P2P y otra «vía Directa», vacía, buscándolo por una IP de la red del cliente (8/12, Mauricio: «trae
+             * canales vacíos… ¿por qué dice directo?»).
+             */
+            const soloP2P = String(n.ip || "").startsWith("p2p:");
+            const eq = soloP2P ? porIp.get(`${n.ip}#${ch}`) : c.ip ? porIp.get(c.ip) : undefined;
+            if (soloP2P && !eq) continue;
             if (off?.apagado(n.id, ch, c.ip || null) || (eq && off?.equipos.has(eq.id))) { if (eq) usados.add(eq.id); continue; }
-            if (eq && streams?.has(`lpr_${eq.id}`)) {
+            if (eq && (soloP2P || streams?.has(`lpr_${eq.id}`))) {
                 usados.add(eq.id);
                 canales.push({ clave: `dev:${eq.id}`, nombre: eq.name, nvrId: n.id, nvr: n.name, ch, online: c.online ?? null, stream: `lpr_${eq.id}`, equipoId: eq.id, alerta: alertaPorEquipo.get(eq.id) || alertaPorCanal.get(`${n.id}:${ch}`) || null, ...extrasDe(eq.id) });
                 continue;
