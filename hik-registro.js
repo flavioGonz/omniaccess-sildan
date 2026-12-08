@@ -359,7 +359,7 @@ const servidor = http.createServer(async (req, res) => {
             };
             const espera = setTimeout(largar, 4000);
             // El equipo no avisa siempre que terminó: 4 s sin que llegue nada, habiendo llegado algo, es el final.
-            let ocio = null; const tocar = () => { clearTimeout(ocio); ocio = setTimeout(cerrar, 4000); };
+            let ocio = null; const tocar = () => { clearTimeout(ocio); ocio = setTimeout(() => { clearTimeout(espera); if (!mandado && junto && junto.length) largar(); cerrar(); }, 4000); };
             v.datos.on("data", tocar); res.on("close", () => clearTimeout(ocio));
             v.datos.on("data", (d) => { if (mandado) return; junto = Buffer.concat([junto, d]); if (junto.length > 65536 || junto.indexOf(Buffer.from([0, 0, 1, 0xbc])) >= 0 && junto.length > 4096) { clearTimeout(espera); largar(); } });
             v.datos.resume();
