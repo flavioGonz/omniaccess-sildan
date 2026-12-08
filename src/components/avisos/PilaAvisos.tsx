@@ -87,7 +87,7 @@ export function PilaAvisos({ soloCriticos = false }: {
             {/* Lo crítico respira en los bordes de toda la pantalla. No bloquea clics. */}
             {hayCritico && <div aria-hidden className="fixed inset-0 z-[2370] pointer-events-none oa-respirar-critico" />}
             <div role="region" aria-label="Avisos" aria-live="assertive"
-                className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[2380] w-[min(980px,calc(100vw-24px))] flex flex-col gap-1.5 pointer-events-none">
+                className="fixed bottom-3 [:root:has(header[data-abajo=si])_&]:bottom-[72px] left-1/2 -translate-x-1/2 z-[2380] w-[min(980px,calc(100vw-24px))] flex flex-col gap-1.5 pointer-events-none">
                 <div className={cn("flex flex-col gap-1.5 pointer-events-auto", abierta && "max-h-[70vh] overflow-y-auto pr-1")}>
                     {vista.map((a) => <BarraAviso key={a.id} a={a} />)}
                 </div>
@@ -219,7 +219,7 @@ function PastillaApagados({ ocultos }: { ocultos: number }) {
     const [abierto, setAbierto] = useState(false);
     const nombres = prefs.apagados.map((t) => FONDO_TIPO[t]?.nombre || t).join(", ");
     return (
-        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[2380]">
+        <div className="fixed bottom-3 [:root:has(header[data-abajo=si])_&]:bottom-[72px] left-1/2 -translate-x-1/2 z-[2380]">
             <div className="relative flex items-center gap-1 rounded-full bg-popover/95 text-popover-foreground border border-border shadow-lg pl-3 pr-1 py-1 backdrop-blur">
                 <button type="button" onClick={() => setAbierto((v) => !v)} aria-expanded={abierto} title="Elegir qué avisos saltan en esta pantalla"
                     className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-muted-foreground hover:text-foreground">
