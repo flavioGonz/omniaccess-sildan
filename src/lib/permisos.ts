@@ -80,6 +80,9 @@ const SECCIONES: Seccion[] = [
     ] },
     { modulo: "operacion", seccion: "mapa", nombre: "Mapa y seguimiento", permisos: [
         ["mapa", "ver", "Mapa y seguimiento", "El mapa del barrio, el recorrido de los vehículos, los estacionados y la evidencia.", ["/admin/mapa", "/admin/seguimiento", "/admin/evidencia"]],
+        // 9/12: la galería de las garitas y las cámaras. Verla va con el mapa; subir y borrar es aparte de
+        // «Editar mapas» para poder dárselo a quien instala sin que además pueda mover lotes y calles.
+        ["mapa.galeria", "operar", "Subir a la galería", "Subir, anotar y borrar las fotos y los videos de las garitas y las cámaras del mapa."],
         ["mapa.editar", "configurar", "Editar mapas", "Editar los mapas, los lotes y los planos, y ubicar los equipos en ellos.", ["/admin/mapas"]],
     ] },
     { modulo: "operacion", seccion: "monitores", nombre: "Monitores de pared", permisos: [
@@ -252,7 +255,7 @@ export const TRADUCCION: Record<string, string[]> = {
     monitor: ["lpr", "lpr.operar", "video", "grabaciones", "rostros", "rostros.listas", "filas", "alarmas", "alarmas.atender", "hub", "hub.tratar"],
     intrusion: ["intrusion", "intrusion.atender", "intrusion.reglas", "grabaciones"],
     historial: ["historial", "historial.exportar", "grabaciones"],
-    mapa: ["mapa", "mapa.editar"],
+    mapa: ["mapa", "mapa.galeria", "mapa.editar"],
     invitados: ["invitados", "invitados.gestionar"],
     vigilancia: ["vigilancia"],
     guardia: ["guardia", "guardia.puestos", "visitas"],
@@ -400,7 +403,7 @@ export const PLANTILLAS_ROL: { id: string; nombre: string; descripcion: string; 
     { id: "garita", nombre: "Guardia de garita", descripcion: "El puesto de entrada: matrículas, invitados, visitas, la bitácora y la lista de vigilancia.", permisos: normalizarPermisos([
         "alarmas.atender", "historial", "lpr.operar", "vigilancia", "invitados.gestionar", "guardia", "visitas", "usuarios", "vehiculos"]) },
     { id: "tecnico", nombre: "Técnico", descripcion: "Instala y ajusta: equipos, reglas de intrusión, OmniVision, centrales, mapas, plazas, filas y monitores.", permisos: normalizarPermisos([
-        "dispositivos.editar", "intrusion.reglas", "video", "grabaciones", "vision.config", "hub.config", "monitores.config", "mapa.editar", "plazas.config", "filas.config", "gps.config", "historial"]) },
+        "dispositivos.editar", "intrusion.reglas", "video", "grabaciones", "vision.config", "hub.config", "monitores.config", "mapa.editar", "mapa.galeria", "plazas.config", "filas.config", "gps.config", "historial"]) },
     { id: "flota", nombre: "Encargado de flota", descripcion: "Los vehículos con rastreador: dónde están, sus recorridos, zonas y reportes. No corta motores ni toca cámaras.", permisos: normalizarPermisos([
         "gps.operar", "gps.config", "mapa", "vehiculos"]) },
     { id: "administracion", nombre: "Administración del barrio", descripcion: "El padrón: personas, unidades, vehículos, grupos, invitados y plazas, con el historial para consultar.", permisos: normalizarPermisos([

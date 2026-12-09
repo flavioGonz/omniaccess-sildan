@@ -41,6 +41,8 @@ export const RUTAS_API: [RegExp, ClaseApi][] = [
     [/^\/api\/avisos\/activas$/, P("alarmas.atender", "intrusion.atender", "guardia")],
     [/^\/api\/presencia$/, P("alarmas.atender", "visitas", "guardia")],
     [/^\/api\/barriomap$/, P("mapa.editar")],
+    // La galería de las garitas y las cámaras (9/12). Leer lo decide la ruta (pide ver el mapa o los equipos).
+    [/^\/api\/galeria(\/|$)/, P("mapa.galeria", "mapa.editar")],
     [/^\/api\/history\/import$/, P("mantenimiento")],
     [/^\/api\/history\//, "sesion"],
     [/^\/api\/(matriculas\/en-base|ocr|modes\/pin)$/, "sesion"],

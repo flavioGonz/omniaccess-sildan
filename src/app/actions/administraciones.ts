@@ -1,5 +1,6 @@
 "use server";
 
+import { colorDeAdministracion, colorLibre, esColorDePaleta } from "@/lib/administracion-color";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/app/actions/auth";
 import { permisosDeSesion } from "@/lib/permisos";
@@ -35,6 +36,8 @@ async function sesion(permiso: string): Promise<any> {
 
 export type ResumenAdministracion = {
     id: string; nombre: string; sigla: string; notas: string | null;
+    /** Su color en el mapa (lib/administracion-color): con él se pintan sus garitas. */
+    color: string;
     lotes: number; terrenos: number; sinGente: number;
     personas: number;
     /** De sus lotes: cuántos tienen su código del censo, a cuántos se les mandó y cuántos ya cargaron (un código por lote desde el 25/11). */
@@ -60,14 +63,14 @@ export async function administraciones(): Promise<ResumenAdministracion[]> {
     const adminDeUnidad = new Map(unidades.map((u) => [u.id, u.administracionId!]));
     /* El censo es por LOTE desde el 25/11: se cuentan los lotes con código, no las personas. */
     const inv = new Map(invitaciones.map((i) => [i.unitId!, i]));
-    return admins.map((a) => {
+    return admins.map((a, i) => {
         const suyas = unidades.filter((u) => u.administracionId === a.id);
         const gente = new Set<string>(), conGente = new Set<string>();
         for (const v of vinculos) if (adminDeUnidad.get(v.unitId) === a.id) { gente.add(v.userId); conGente.add(v.unitId); }
         const invs = suyas.map((u) => inv.get(u.id)).filter(Boolean);
         const c = a.contactos[0];
         return {
-            id: a.id, nombre: a.nombre, sigla: a.sigla, notas: a.notas,
+            id: a.id, nombre: a.nombre, sigla: a.sigla, notas: a.notas, color: colorDeAdministracion(a, i),
             lotes: suyas.length, terrenos: suyas.filter((u) => u.situacion === "TERRENO").length,
             sinGente: suyas.filter((u) => !u.situacion && !conGente.has(u.id)).length,
             personas: gente.size, conCodigo: invs.length, enviados: invs.filter((i) => i!.enviadoAt).length, cargaron: invs.filter((i) => i!.usadoAt).length,
@@ -195,7 +198,7 @@ export async function guardarPuntosPlano(cambios: { unitId: string; x: number; y
 const corto = (v: unknown, n: number): string => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 const oNada = (v: unknown, n: number): string | null => corto(v, n) || null;
 
-export async function guardarAdministracion(d: { id?: string; nombre: string; sigla?: string; notas?: string }): Promise<{ ok: boolean; id?: string; error?: string }> {
+export async function guardarAdministracion(d: { id?: string; nombre: string; sigla?: string; notas?: string; color?: string }): Promise<{ ok: boolean; id?: string; error?: string }> {
     const s = await sesion("usuarios.editar");
     const nombre = corto(d.nombre, 60);
     if (!nombre) return { ok: false, error: "La administración necesita un nombre." };
@@ -203,17 +206,22 @@ export async function guardarAdministracion(d: { id?: string; nombre: string; si
     const sigla = corto(d.sigla, 12) || siglaDeEtapa(nombre);
     const choca = await prisma.administracion.findFirst({ where: { OR: [{ nombre }, { sigla }], NOT: d.id ? { id: d.id } : undefined }, select: { nombre: true } });
     if (choca) return { ok: false, error: `Ya hay una administración con ese nombre o esa sigla (${choca.nombre}).` };
+    /* El color sale de la lista cerrada (lib/administracion-color): otro valor no se guarda. */
+    if (d.color != null && d.color !== "" && !esColorDePaleta(d.color)) return { ok: false, error: "Ese color no es de la lista." };
+    const color = esColorDePaleta(d.color) ? d.color.toLowerCase() : null;
     if (d.id) {
         const antes = await prisma.administracion.findUnique({ where: { id: d.id }, select: { sigla: true } });
         if (!antes) return { ok: false, error: "Esa administración ya no existe." };
         /* La sigla es parte del nombre de sus lotes: cambiarla con lotes cargados dejaría «A 2 (4-5)» apuntando a una sigla que ya no es. */
         if (antes.sigla !== sigla && (await prisma.unit.count({ where: { administracionId: d.id } }))) return { ok: false, error: "La sigla no se puede cambiar con lotes cargados: es parte del nombre de cada lote." };
-        await prisma.administracion.update({ where: { id: d.id }, data: { nombre, sigla, notas: oNada(d.notas, 2000) } });
+        await prisma.administracion.update({ where: { id: d.id }, data: { nombre, sigla, notas: oNada(d.notas, 2000), ...(color ? { color } : {}) } });
         await auditar(s, "administraciones.cambiar", d.id, true, nombre);
         return { ok: true, id: d.id };
     }
     const orden = (await prisma.administracion.count()) + 1;
-    const a = await prisma.administracion.create({ data: { nombre, sigla, notas: oNada(d.notas, 2000), orden }, select: { id: true } });
+    /* Una nueva sin color elegido recibe el primero que nadie usa: nunca queda sin color. */
+    const usados = (await prisma.administracion.findMany({ select: { color: true } })).map((x) => x.color);
+    const a = await prisma.administracion.create({ data: { nombre, sigla, notas: oNada(d.notas, 2000), orden, color: color || colorLibre(usados) }, select: { id: true } });
     await auditar(s, "administraciones.alta", a.id, true, nombre);
     return { ok: true, id: a.id };
 }

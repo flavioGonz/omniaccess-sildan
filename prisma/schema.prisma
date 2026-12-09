@@ -130,6 +130,9 @@ model Administracion {
   sigla     String   @unique
   notas     String?
   orden     Int      @default(0)
+  /// Su color en el mapa (9/12): con el se pintan sus garitas. Uno de la lista cerrada de
+  /// lib/administracion-color. Es de la administracion, no de su lugar en la lista.
+  color     String?
   /// La cuenta desde la que esta administracion manda los correos a sus lotes (25/11): una casilla de
   /// Gmail con su clave de aplicacion. Sin cuenta, a sus lotes no se les manda nada.
   correoCuenta    String?
@@ -2493,6 +2496,35 @@ model GpsComando {
   cuando    DateTime @default(now())
 
   @@index([imei, cuando])
+}
+
+/// La galeria de un punto del mapa (9/12, pedido de Nico): fotos y videos de UNA garita o de UNA
+/// camara, para tener a mano como quedo instalada: alturas, soportes, cableado, condiciones.
+/// `clase` es "garita" o "camara". `puntoId` es el id de la garita dentro del ajuste BARRIO_MAP, o
+/// el id del equipo (Device) si es una camara: por eso NO es una relacion, y el material de una
+/// camara sigue siendo suyo aunque se la saque del mapa. El archivo vive en disco (lib/galeria-servidor);
+/// aca queda lo que se sabe de el. `mime` sale de mirar el archivo, nunca de lo que dijo el navegador.
+model GaleriaItem {
+  id        String   @id @default(cuid())
+  clase     String
+  puntoId   String
+  // "foto" | "video"
+  tipo      String
+  // nombre del archivo en disco, relativo a la carpeta de la galeria
+  archivo   String
+  // como se llamaba en el equipo de quien lo subio
+  nombre    String
+  mime      String
+  bytes     Int
+  ancho     Int?
+  alto      Int?
+  // segundos, si es un video y se pudo medir
+  duracion  Float?
+  nota      String?
+  subidoPor String?
+  createdAt DateTime @default(now())
+
+  @@index([clase, puntoId])
 }
 
 /// Un enlace para que alguien de afuera vea por donde va UN rastreador, por un rato (22/11). Quien

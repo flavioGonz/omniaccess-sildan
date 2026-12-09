@@ -1,5 +1,6 @@
 "use server";
 
+import { colorDeAdministracion, type AdministracionDelMapa } from "@/lib/administracion-color";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 
@@ -10,7 +11,8 @@ export interface BarrioMapData {
     streets: { id: string; name?: string; points: [number, number][] }[];
     cameras: { deviceId: string; lat: number; lng: number; rumbo?: number | null; size?: number; color?: string }[];
     /** Garitas / puestos del guardia: punto fijo con nombre (Puesto 1, 2, …; Delta es el central). */
-    garitas: { id: string; name: string; lat: number; lng: number }[];
+    /** `administracionId` (9/12): de qué administración es el puesto; define su color en el mapa. */
+    garitas: { id: string; name: string; lat: number; lng: number; administracionId?: string | null }[];
     lotes: { id: string; name?: string; points: [number, number][]; parkingSlotId?: string }[];
     divisions: { id: string; tipo: string; points: [number, number][]; color?: string; weight?: number }[];
     intrusions?: { id: string; deviceId: string; kind: "line" | "zone"; points: [number, number][] }[];
@@ -66,6 +68,16 @@ export async function getBarrioMap(): Promise<BarrioMapData> {
     } catch {
         return DEFAULT;
     }
+}
+
+/**
+ * Las administraciones, con lo justo para el mapa: nombre, sigla y color (9/12). Es una lectura
+ * aparte de la de Administraciones porque el mapa lo abre gente que no ve el padrón (la guardia),
+ * y la referencia de colores tiene que salirle igual. No trae contactos, correos ni lotes.
+ */
+export async function getAdministracionesDelMapa(): Promise<AdministracionDelMapa[]> {
+    const filas = await prisma.administracion.findMany({ orderBy: [{ orden: "asc" }, { nombre: "asc" }], select: { id: true, nombre: true, sigla: true, color: true } });
+    return filas.map((a, i) => ({ id: a.id, nombre: a.nombre, sigla: a.sigla, color: colorDeAdministracion(a, i) }));
 }
 
 export async function saveBarrioMap(data: BarrioMapData): Promise<{ ok: boolean; error?: string }> {

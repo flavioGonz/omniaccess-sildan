@@ -20,6 +20,7 @@ import { FormServicio } from "@/components/administraciones/FormServicio";
 import { HistorialLote } from "@/components/lotes/HistorialLote";
 import type { InformePadron } from "@/lib/padron-importar";
 import { nombreDeLote, siglaDeEtapa } from "@/lib/padron-planilla";
+import { colorLibre, PALETA_ADMINISTRACION, tintaSobre } from "@/lib/administracion-color";
 import { Button } from "@/components/ui/button";
 import { Cajon, CajonCampo, CajonContenido, CajonSeccion } from "@/components/ui/cajon";
 import { DeleteButton } from "@/components/ui/delete-button";
@@ -199,7 +200,7 @@ export default function Administraciones() {
                     </div>
                 )}
 
-            {editAdm && <FormAdministracion a={editAdm} alCerrar={() => setEditAdm(null)} alGuardar={(id) => { setEditAdm(null); if (id) elegir(id); refrescar(); }} />}
+            {editAdm && <FormAdministracion a={editAdm} otras={(lista || []).filter((x) => x.id !== editAdm.id)} alCerrar={() => setEditAdm(null)} alGuardar={(id) => { setEditAdm(null); if (id) elegir(id); refrescar(); }} />}
             {editContacto && sel && <FormContacto administracionId={sel} nombreAdm={elegida?.nombre || ""} c={editContacto} alCerrar={() => setEditContacto(null)} alGuardar={() => { setEditContacto(null); refrescar(); }} />}
             {editServicio && sel && <FormServicio administracionId={sel} nombreAdm={elegida?.nombre || ""} s={editServicio} alCerrar={() => setEditServicio(null)} alGuardar={() => { setEditServicio(null); refrescar(); }} />}
             {importando && <ImportarPadron alCerrar={() => setImportando(false)} alAplicar={refrescar} />}
@@ -263,8 +264,11 @@ function Columna({ lista, sel, alElegir, alMover, alNueva, alImportar }: {
                                 activa ? "bg-[var(--accion)]/[0.08]" : "hover:bg-accent/60")}>
                             {/* La marca de la elegida: una línea del azul de acción al borde, no un recuadro entero. */}
                             <span className={cn("absolute left-0 top-2 bottom-2 w-[3px] rounded-full transition-opacity", activa ? "bg-[var(--accion)] opacity-100" : "opacity-0")} />
-                            <span className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-[10px] text-[13px] font-bold tabular-nums tracking-tight",
-                                activa ? "bg-[var(--accion)] text-white" : "bg-muted text-foreground/80")}>{a.sigla}</span>
+                            {/* El punto es su color en el mapa (9/12). El recuadro sigue diciendo cuál está elegida: son dos cosas distintas. */}
+                            <span className={cn("relative grid h-10 w-10 shrink-0 place-items-center rounded-[10px] text-[13px] font-bold tabular-nums tracking-tight",
+                                activa ? "bg-[var(--accion)] text-white" : "bg-muted text-foreground/80")}>{a.sigla}
+                                <span aria-hidden className="absolute -right-1 -bottom-1 size-3.5 rounded-full ring-2 ring-background" style={{ background: a.color }} />
+                            </span>
                             <div className="min-w-0 flex-1 leading-tight">
                                 <p className={cn("text-[13.5px] font-semibold truncate", activa && "text-[var(--accion)]")}>{a.nombre}</p>
                                 <p className="mt-0.5 text-[11.5px] text-muted-foreground tabular-nums truncate">{a.lotes} lotes · {a.personas} personas</p>
@@ -326,7 +330,9 @@ function Cabecera({ a, alEditar, alIr, alAgregarContacto }: { a: ResumenAdminist
     return (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 rounded-[14px] border border-border bg-card px-4 py-3">
             <div className="flex min-w-0 items-center gap-3">
-                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] bg-[var(--accion)] text-[13px] font-bold tracking-tight tabular-nums text-white">{a.sigla}</span>
+                <Pista texto="Su color en el mapa: con él se pintan sus garitas. Se cambia en «Editar».">
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] text-[13px] font-bold tracking-tight tabular-nums" style={{ background: a.color, color: tintaSobre(a.color) }}>{a.sigla}</span>
+                </Pista>
                 <div className="min-w-0 leading-tight">
                     <h2 className="truncate text-[17px] font-bold tracking-tight">{a.nombre}</h2>
                     {a.notas ? <p className="max-w-[340px] truncate text-[11.5px] text-muted-foreground" title={a.notas}>{a.notas}</p>
@@ -462,8 +468,9 @@ function Cambios({ administracionId, vuelta, alAbrirLote }: { administracionId: 
  * es lo único de este formulario que después no se puede cambiar con lotes cargados: conviene verla
  * puesta antes de guardar. Vacía, sale del nombre, y también se muestra cuál saldría.
  */
-function FormAdministracion({ a, alCerrar, alGuardar }: { a: Partial<ResumenAdministracion>; alCerrar: () => void; alGuardar: (id?: string) => void }) {
-    const [f, setF] = useState({ nombre: a.nombre || "", sigla: a.sigla || "", notas: a.notas || "" });
+function FormAdministracion({ a, otras, alCerrar, alGuardar }: { a: Partial<ResumenAdministracion>; otras: ResumenAdministracion[]; alCerrar: () => void; alGuardar: (id?: string) => void }) {
+    // Una nueva arranca con el primer color que ninguna otra usa; se puede cambiar antes de crearla.
+    const [f, setF] = useState({ nombre: a.nombre || "", sigla: a.sigla || "", notas: a.notas || "", color: a.color || colorLibre(otras.map((x) => x.color)) });
     const [guardando, setGuardando] = useState(false);
     const conLotes = !!a.id && (a.lotes || 0) > 0;
     const sigla = f.sigla.trim() || (f.nombre.trim() ? siglaDeEtapa(f.nombre) : "");
@@ -486,7 +493,7 @@ function FormAdministracion({ a, alCerrar, alGuardar }: { a: Partial<ResumenAdmi
                 {/* Cómo se va a ver: la ficha de la columna, armándose mientras se escribe. */}
                 <div className="px-6 pt-6">
                     <div className="flex items-center gap-3 rounded-[12px] border border-border bg-card px-4 py-3.5">
-                        <span className={cn("grid h-12 w-12 shrink-0 place-items-center rounded-[10px] text-[15px] font-bold tabular-nums tracking-tight transition-colors", sigla ? "bg-[var(--accion)] text-white" : "bg-muted text-muted-foreground")}>{sigla || "?"}</span>
+                        <span className={cn("grid h-12 w-12 shrink-0 place-items-center rounded-[10px] text-[15px] font-bold tabular-nums tracking-tight transition-colors", !sigla && "bg-muted text-muted-foreground")} style={sigla ? { background: f.color, color: tintaSobre(f.color) } : undefined}>{sigla || "?"}</span>
                         <div className="min-w-0 leading-tight">
                             <p className="text-[15px] font-bold truncate">{f.nombre.trim() || "Sin nombre todavía"}</p>
                             <p className="mt-0.5 text-[12px] text-muted-foreground">Sus lotes se llaman <span className="font-semibold text-foreground tabular-nums">{nombreDeLote("A 2", sigla || "…")}</span></p>
@@ -500,6 +507,25 @@ function FormAdministracion({ a, alCerrar, alGuardar }: { a: Partial<ResumenAdmi
                     <CajonCampo etiqueta="Sigla" ayuda={conLotes ? "Tiene lotes cargados: la sigla es parte del nombre de cada uno y no se puede cambiar." : f.sigla.trim() ? "Lo que va entre paréntesis en el nombre de cada lote." : sigla ? `Vacía, sale del nombre: «${sigla}».` : "Vacía, sale del nombre."}
                         pista="La administración la pone entre paréntesis después del lote: «A 2 (4-5)». Con ella se reconoce a qué comisión pertenece cada lote cuando se importa el padrón.">
                         <input value={f.sigla} onChange={(e) => setF({ ...f, sigla: e.target.value })} placeholder={f.nombre.trim() ? siglaDeEtapa(f.nombre) : "4-5"} disabled={conLotes} className={cn(ENTRADA, "w-32 tabular-nums disabled:opacity-60")} />
+                    </CajonCampo>
+                </CajonSeccion>
+                <CajonSeccion titulo="Color en el mapa" icono={MapPinned}>
+                    <CajonCampo etiqueta="Color" ayuda="Con él se pintan sus garitas en el mapa. Son ocho, elegidos para que no se confundan entre sí (tampoco con daltonismo).">
+                        <div role="radiogroup" aria-label="Color en el mapa" className="flex flex-wrap gap-2">
+                            {PALETA_ADMINISTRACION.map((c) => {
+                                const elegido = f.color === c.hex, de = otras.find((x) => x.color === c.hex);
+                                return (
+                                    <Pista key={c.hex} texto={de ? `${c.nombre} · ya lo usa ${de.nombre}` : c.nombre}>
+                                        <button type="button" role="radio" aria-checked={elegido} aria-label={de ? `${c.nombre}, ya lo usa ${de.nombre}` : c.nombre} onClick={() => setF({ ...f, color: c.hex })}
+                                            className={cn("relative grid size-9 place-items-center rounded-full outline-none transition-transform focus-visible:ring-2 focus-visible:ring-[var(--accion)] focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                                                elegido ? "ring-2 ring-foreground ring-offset-2 ring-offset-background" : "hover:scale-105")}
+                                            style={{ background: c.hex, color: tintaSobre(c.hex) }}>
+                                            {elegido ? <CheckCircle2 size={16} /> : de ? <span className="text-[9.5px] font-bold tabular-nums leading-none">{de.sigla}</span> : null}
+                                        </button>
+                                    </Pista>
+                                );
+                            })}
+                        </div>
                     </CajonCampo>
                 </CajonSeccion>
                 <CajonSeccion titulo="Lo que conviene saber" icono={NotebookPen}>

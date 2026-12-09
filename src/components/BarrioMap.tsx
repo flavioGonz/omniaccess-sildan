@@ -22,7 +22,12 @@ import { getSlotDetail, type SlotDetail } from "@/app/actions/plazas";
 import { getBitacoraPage } from "@/app/actions/bitacora";
 import { io } from "socket.io-client";
 import { FlowAnims, FlowColumn, useFlow } from "@/components/barrio/FlowLayer";
-import { CircleDashed, LogIn, LogOut, MoreHorizontal, SlidersHorizontal } from "lucide-react";
+import { CircleDashed, Images, LogIn, LogOut, MoreHorizontal, SlidersHorizontal } from "lucide-react";
+import { GaleriaPunto, type PuntoGaleria } from "@/components/mapa/GaleriaPunto";
+import { useConfirmar } from "@/components/ui/use-confirmar";
+import type { ResumenGaleria } from "@/lib/galeria";
+import { COLOR_SIN_ADMINISTRACION, tintaSobre, type AdministracionDelMapa } from "@/lib/administracion-color";
+import { getAdministracionesDelMapa } from "@/app/actions/barriomap";
 import { pedirGeocerca, useHayRastreadores } from "@/lib/gps-puente";
 import { getDevices } from "@/app/actions/devices";
 import { getIntrusionCameras, getAnalyticsGeometryBatch, ackAlarms, getDetectionHistory, getTodayIntrusionCounts, type IntrusionCam } from "@/app/actions/detections";
@@ -38,7 +43,7 @@ import { CapaUbicacionLotes } from "@/components/mapa/CapaUbicacionLotes";
 import { ubicacionesDeLotes, type UbicacionDeLote } from "@/app/actions/administraciones";
 
 type Tool = "select" | "perimeter" | "camera" | "lote" | "division" | "street" | "garita";
-type Garita = { id: string; name: string; lat: number; lng: number };
+type Garita = { id: string; name: string; lat: number; lng: number; administracionId?: string | null };
 type LL = [number, number];
 type Base = "Táctico" | "Satélite" | "Híbrido" | "Calles";
 type SelKind = "street" | "camera" | "lote";
@@ -86,13 +91,20 @@ const guardIconHtml = (name: string, heading?: number | null) => `
 </div>`;
 
 /** La garita/puesto del guardia: una casita en un cuadrado azul, con su nombre arriba. */
-const garitaIconHtml = (name: string) => `
+// La garita se pinta del color de su administración (9/12) y lleva su sigla al lado del nombre: el
+// color solo obligaría a acordarse de cuál es cuál. Sin administraciones en uso, el azul de siempre.
+const GARITA_AZUL = "#0a63b8";
+const limpio = (t: string) => t.replace(/[<>&"]/g, "");
+const garitaIconHtml = (name: string, color = GARITA_AZUL, sigla = "") => {
+    const tinta = tintaSobre(color);
+    return `
 <div style="display:flex;flex-direction:column;align-items:center;transform:translateY(-2px)">
-  <span style="margin-bottom:2px;padding:1px 6px;border-radius:6px;background:rgba(10,99,184,.95);color:#fff;font-size:10px;font-weight:700;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.4)">${name.replace(/[<>&"]/g, "")}</span>
-  <span style="width:28px;height:28px;border-radius:8px;background:#0a63b8;border:3px solid #fff;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 8px rgba(0,0,0,.45)">
-    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 3l9 6.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/></svg>
+  <span style="margin-bottom:2px;padding:1px 6px;border-radius:6px;background:${color};color:${tinta};font-size:10px;font-weight:700;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.4)">${limpio(name)}${sigla ? `<span style="margin-left:5px;padding-left:5px;border-left:1px solid ${tinta}55;font-weight:600;opacity:.85">${limpio(sigla)}</span>` : ""}</span>
+  <span style="width:28px;height:28px;border-radius:8px;background:${color};border:3px solid #fff;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 8px rgba(0,0,0,.45)">
+    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="${tinta}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 3l9 6.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/></svg>
   </span>
 </div>`;
+};
 
 // Nombre de la calle escrito SOBRE la línea y rotado como en Google. Halo negro para que se lea sobre el satélite.
 const calleLabelHtml = (name: string, rot: number) => `
@@ -715,6 +727,25 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     const locateTimer = useRef<any>(null);
 
     const [loteModal, setLoteModal] = useState<{ mode: "create" | "edit"; id?: string; name: string; parkingSlotId: string; points: LL[] } | null>(null);
+    // De qué administración es cada garita (9/12, Nico: «asociar garitas a una administración,
+    // diferenciarla por colores, tener claro qué color es qué administración»). El vínculo vive en la
+    // garita (`administracionId`, dentro del mapa); el color, en la administración. `resaltada` es la
+    // que se tocó en la referencia: las demás garitas se apagan para verla sola.
+    const [administraciones, setAdministraciones] = useState<AdministracionDelMapa[]>([]);
+    const [resaltada, setResaltada] = useState<string | null>(null);
+    useEffect(() => { let vivo = true; getAdministracionesDelMapa().then((l) => { if (vivo) setAdministraciones(l); }).catch(() => { }); return () => { vivo = false; }; }, []);
+    // La galería de una garita o de una cámara (9/12): fotos y videos de cómo quedó instalada. `enGaleria`
+    // es cuántos tiene cada punto, para decirlo en el menú sin abrirla; quien no puede verla recibe un
+    // 403 y el menú queda sin número, que es lo correcto.
+    const [galeria, setGaleria] = useState<PuntoGaleria | null>(null);
+    const [enGaleria, setEnGaleria] = useState<ResumenGaleria>({ garita: {}, camara: {} });
+    const { confirmar, elemento: confirmacion } = useConfirmar();
+    useEffect(() => {
+        if (pared) return;
+        let vivo = true;
+        fetch("/api/galeria", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((j) => { if (vivo && j?.ok && j.resumen) setEnGaleria(j.resumen); }).catch(() => { });
+        return () => { vivo = false; };
+    }, [pared]);
     const [renEl, setRenEl] = useState<{ kind: "garita" | "calle"; id: string; name: string } | null>(null); // renombrar puesto o calle desde el menú contextual
     const [loteDetail, setLoteDetail] = useState<{ lote: any; loading: boolean; data: SlotDetail | null } | null>(null);
     const [bitacora, setBitacora] = useState<{ guardName: string; loading: boolean; entries: any[] } | null>(null);
@@ -847,6 +878,20 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     }, []);
 
     const devById = useMemo(() => Object.fromEntries(devices.map((d) => [d.id, d])), [devices]);
+    const admPorId = useMemo(() => Object.fromEntries(administraciones.map((a) => [a.id, a])) as Record<string, AdministracionDelMapa | undefined>, [administraciones]);
+    // La referencia: cuántas garitas tiene cada administración. Sólo existe si alguna garita está
+    // vinculada; antes de eso las garitas siguen del azul de siempre y no hay nada que explicar.
+    const referencia = useMemo(() => {
+        const gs: Garita[] = data?.garitas || [];
+        const de = (g: Garita) => (g.administracionId && admPorId[g.administracionId] ? g.administracionId : "sin");
+        if (!gs.some((g) => de(g) !== "sin")) return null;
+        const filas = administraciones.map((a) => ({ id: a.id, nombre: a.nombre, sigla: a.sigla, color: a.color, garitas: gs.filter((g) => de(g) === a.id).length })).filter((f) => f.garitas > 0);
+        const sin = gs.filter((g) => de(g) === "sin").length;
+        return sin ? [...filas, { id: "sin", nombre: "Sin administración", sigla: "", color: COLOR_SIN_ADMINISTRACION, garitas: sin }] : filas;
+    }, [data?.garitas, administraciones, admPorId]);
+    // Si la resaltada dejó de existir (se reasignó su última garita), no queda todo apagado.
+    const resaltadaViva = referencia?.some((f) => f.id === resaltada) ? resaltada : null;
+    const colorDeGarita = (g: Garita) => (!referencia ? undefined : (g.administracionId && admPorId[g.administracionId]?.color) || COLOR_SIN_ADMINISTRACION);
     const camsNamed = useMemo(() => (data?.cameras || []).map((c) => ({ ...c, name: (devById as any)[c.deviceId]?.name })), [data, devById]);
     const flow = useFlow(data?.streets || [], camsNamed, liveSocket);
     const animateRef = useRef<((ev: any) => void) | null>(null);
@@ -1029,6 +1074,23 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         persistNow({ ...data, garitas: [...gs, { id: `g_${Date.now()}`, name: `Puesto ${n}`, lat: ll[0], lng: ll[1] }] }, `Puesto ${n} colocado`);
     };
     const removeGarita = (id: string) => persistNow({ ...data, garitas: (data.garitas || []).filter((g) => g.id !== id) }, "Puesto borrado");
+    const asignarGarita = (id: string, administracionId: string | null) => {
+        const adm = administraciones.find((x) => x.id === administracionId);
+        persistNow({ ...data, garitas: (data.garitas || []).map((g) => g.id === id ? { ...g, administracionId } : g) }, adm ? `Puesto de ${adm.nombre}` : "Puesto sin administración");
+    };
+    // Un puesto con galería no se borra de un clic: el material se va con él y no vuelve (9/12).
+    const borrarGarita = async (id: string) => {
+        const n = enGaleria.garita[id] || 0;
+        if (n) {
+            const nombre = (data.garitas || []).find((g) => g.id === id)?.name || "este puesto";
+            if (!(await confirmar({ titulo: `¿Borrar ${nombre}?`, descripcion: `Tiene ${n} ${n === 1 ? "archivo" : "archivos"} en su galería. Se ${n === 1 ? "borra" : "borran"} con el puesto y no se ${n === 1 ? "puede" : "pueden"} recuperar.`, accion: "Borrar puesto y galería" }))) return;
+            const r = await fetch(`/api/galeria?clase=garita&punto=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => null);
+            const j = r ? await r.json().catch(() => null) : null;
+            if (!r?.ok || !j?.ok) { toast.error({ title: "No se pudo borrar la galería del puesto", description: j?.error || "El puesto queda como estaba." }); return; }
+            setEnGaleria((e) => { const garita = { ...e.garita }; delete garita[id]; return { ...e, garita }; });
+        }
+        removeGarita(id);
+    };
     const moveGarita = (id: string, ll: LL) => persistNow({ ...data, garitas: (data.garitas || []).map((g) => g.id === id ? { ...g, lat: ll[0], lng: ll[1] } : g) }, "Puesto movido");
     const renameGarita = (id: string, name: string) => setData((d) => d ? { ...d, garitas: (d.garitas || []).map((g) => g.id === id ? { ...g, name } : g) } : d);
     const commitPerimeter = () => { if (draftPerimeter.length >= 3) setData((d) => d ? { ...d, perimeter: draftPerimeter } : d); setDraftPerimeter([]); setTool("select"); };
@@ -1438,7 +1500,8 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
 
                     {show.garitas && (data.garitas || []).filter((g) => !mapBounds || mapBounds.contains([g.lat, g.lng] as LL)).map((g: Garita) => (
                         <Marker key={g.id} position={[g.lat, g.lng]} draggable={editing && tool === "select"}
-                            icon={L.divIcon({ className: "bg-transparent border-0", html: garitaIconHtml(g.name || "Puesto"), iconSize: [90, 48], iconAnchor: [45, 44] })}
+                            opacity={resaltadaViva && (g.administracionId && admPorId[g.administracionId] ? g.administracionId : "sin") !== resaltadaViva ? 0.3 : 1}
+                            icon={L.divIcon({ className: "bg-transparent border-0", html: garitaIconHtml(g.name || "Puesto", colorDeGarita(g), (g.administracionId && admPorId[g.administracionId]?.sigla) || ""), iconSize: [90, 48], iconAnchor: [45, 44] })}
                             eventHandlers={{ contextmenu: (e) => openCtx(e, "garita", g.id), dragend: (e) => { const ll = (e.target as L.Marker).getLatLng(); moveGarita(g.id, [ll.lat, ll.lng]); } }}>
                             {editing && (
                                 <Popup>
@@ -1760,6 +1823,23 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     )}
                 </div>}
 
+                {/* Referencia de colores de las garitas (9/12): qué color es qué administración. Tocar una
+                    apaga las demás. No se muestra editando: ese rincón es del panel de edición. */}
+                {referencia && show.garitas && !editing && (
+                    <div className="absolute bottom-4 left-4 z-[500] max-w-[min(260px,calc(100vw-2rem))] rounded-xl border border-border bg-card/95 p-2 text-xs backdrop-blur" role="group" aria-label="Administraciones de las garitas">
+                        <p className="px-1.5 pb-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground">Garitas por administración</p>
+                        {referencia.map((f) => (
+                            <button key={f.id} type="button" aria-pressed={resaltadaViva === f.id} onClick={() => setResaltada(resaltadaViva === f.id ? null : f.id)}
+                                className={cn("flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-accent", resaltadaViva === f.id && "bg-accent", resaltadaViva && resaltadaViva !== f.id && "opacity-50")}>
+                                <span aria-hidden className="size-3.5 shrink-0 rounded-[4px] ring-1 ring-white/30" style={{ background: f.color }} />
+                                <span className="min-w-0 flex-1 truncate font-semibold">{f.nombre}</span>
+                                {f.sigla && <span className="shrink-0 text-[10.5px] text-muted-foreground tabular-nums">{f.sigla}</span>}
+                                <span className="shrink-0 tabular-nums text-muted-foreground">{f.garitas}</span>
+                            </button>
+                        ))}
+                    </div>
+                )}
+
                 {/* Panel contextual de edición */}
                 {editing && (
                     <div className="absolute bottom-4 left-4 z-[500] bg-card/95 backdrop-blur border border-border rounded-xl shadow-lg p-3 w-64 text-xs space-y-2">
@@ -1802,6 +1882,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     <div className="fixed z-[600] bg-popover border border-border rounded-lg shadow-xl py-1 text-xs min-w-[180px]" style={{ left: ctx.x, top: ctx.y }} onClick={(e) => e.stopPropagation()}>
                         {ctx.type === "camera" ? (<>
                             <button onClick={() => { const cam = data.cameras.find((c) => c.deviceId === ctx.id); if (cam && mapRef.current) mapRef.current.setView([cam.lat, cam.lng], Math.max(mapRef.current.getZoom(), 18)); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Radio size={13} className="text-red-400" /> Centrar / ver</button>
+                            <button onClick={() => { setGaleria({ clase: "camara", id: ctx.id, nombre: devById[ctx.id]?.name || "Cámara" }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Images size={13} className="text-blue-400" /> Galería{enGaleria.camara[ctx.id] ? <span className="ml-auto text-[10.5px] font-semibold text-muted-foreground tabular-nums">{enGaleria.camara[ctx.id]}</span> : null}</button>
                             <button onClick={() => { setMovingCam(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Move size={13} className="text-blue-400" /> Editar posición</button>
                             <button onClick={() => { const c = data.cameras.find((x) => x.deviceId === ctx.id); if (c) setCamCustom({ deviceId: c.deviceId, rumbo: (c as any).rumbo ?? 0, size: (c as any).size ?? 30, color: (c as any).color ?? "#2563eb" }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Compass size={13} className="text-purple-400" /> Dirección / tamaño / color</button>
                             <button onClick={() => { removeCameraPersist(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-red-400"><Trash2 size={13} /> Eliminar del mapa</button>
@@ -1811,9 +1892,27 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                         </>) : ctx.type === "garita" ? (<>
                             <div className="px-3 pt-1 pb-0.5 text-[11px] font-bold text-foreground truncate">{(data.garitas || []).find((x) => x.id === ctx.id)?.name || "Puesto"}</div>
                             <button onClick={() => { const g = (data.garitas || []).find((x) => x.id === ctx.id); if (g && mapRef.current) mapRef.current.setView([g.lat, g.lng], Math.max(mapRef.current.getZoom(), 18)); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Crosshair size={13} /> Centrar en el puesto</button>
+                            <button onClick={() => { const g = (data.garitas || []).find((x) => x.id === ctx.id); setGaleria({ clase: "garita", id: ctx.id, nombre: g?.name || "Puesto" }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Images size={13} className="text-blue-400" /> Galería{enGaleria.garita[ctx.id] ? <span className="ml-auto text-[10.5px] font-semibold text-muted-foreground tabular-nums">{enGaleria.garita[ctx.id]}</span> : null}</button>
                             <button onClick={() => { const g = (data.garitas || []).find((x) => x.id === ctx.id); setRenEl({ kind: "garita", id: ctx.id, name: g?.name || "" }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><PencilIcon size={13} className="text-blue-400" /> Renombrar</button>
+                            {administraciones.length > 0 && (() => {
+                                const actual = (data.garitas || []).find((x) => x.id === ctx.id)?.administracionId || null;
+                                const opcion = (id: string | null, rotulo: string, color: string, sigla?: string) => (
+                                    <button key={id || "sin"} role="menuitemradio" aria-checked={actual === id || (!id && !admPorId[actual || ""])} onClick={() => { asignarGarita(ctx.id, id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2">
+                                        <span aria-hidden className="size-3 shrink-0 rounded-[4px] ring-1 ring-white/30" style={{ background: color }} />
+                                        <span className="min-w-0 truncate">{rotulo}</span>{sigla && <span className="text-[10.5px] text-muted-foreground tabular-nums">{sigla}</span>}
+                                        {(actual === id || (!id && !admPorId[actual || ""])) && <Check size={13} className="ml-auto shrink-0 text-[var(--accion)]" />}
+                                    </button>
+                                );
+                                return (<>
+                                    <div className="h-px bg-border my-1" />
+                                    <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground">Administración</div>
+                                    {administraciones.map((a) => opcion(a.id, a.nombre, a.color, a.sigla))}
+                                    {opcion(null, "Sin administración", COLOR_SIN_ADMINISTRACION)}
+                                    <div className="h-px bg-border my-1" />
+                                </>);
+                            })()}
                             <button onClick={() => { setEditing(true); setTool("select"); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Move size={13} className="text-amber-400" /> Mover (arrastrar en edición)</button>
-                            <button onClick={() => { removeGarita(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-red-400"><Trash2 size={13} /> Borrar puesto</button>
+                            <button onClick={() => { borrarGarita(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-red-400"><Trash2 size={13} /> Borrar puesto</button>
                         </>) : ctx.type === "lote" ? (<>
                             <button onClick={() => { editLote(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><PencilIcon size={13} /> Editar lote / plaza</button>
                             <button onClick={() => { const lo = lotes.find((l) => l.id === ctx.id); if (lo && mapRef.current) { mapRef.current.setView(centroid(lo.points), Math.max(mapRef.current.getZoom(), 19)); localizar("lote", lo.id); } setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><LocateFixed size={13} className="text-amber-500" /> Localizar</button>
@@ -2038,6 +2137,10 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     )}
                 </AnimatePresence>
 
+                {/* La galería del punto elegido en el menú contextual (9/12). */}
+                {!pared && <GaleriaPunto punto={galeria} alCerrar={() => setGaleria(null)}
+                    alCambiar={(p, n) => setEnGaleria((e) => (e[p.clase][p.id] || 0) === n ? e : { ...e, [p.clase]: { ...e[p.clase], [p.id]: n } })} />}
+                {confirmacion}
                 {/* Renombrar puesto o calle desde el menú contextual (6/12). Diálogo mínimo: Enter guarda, Escape cierra. */}
                 {renEl && (() => {
                     const guardar = () => {

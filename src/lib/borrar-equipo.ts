@@ -124,6 +124,14 @@ export async function borrarEquipoDeTodo(id: string, quien: string | null): Prom
         await quitarStreams(nombres);
     } catch (e: any) { console.error("[borrar-equipo] go2rtc:", e?.message); }
 
+    // 4) Su galería del mapa (9/12): las fotos y los videos de cómo quedó instalado. No cuelga del
+    //    equipo por clave foránea (la misma tabla guarda la de las garitas), así que se va a mano.
+    try {
+        const { borrarGaleriaDelPunto } = await import("@/lib/galeria-servidor");
+        const n = await borrarGaleriaDelPunto("camara", id);
+        if (n) resumen.push(`${n} ${n === 1 ? "archivo" : "archivos"} de su galería`);
+    } catch (e) { console.error("[borrar-equipo] galería:", e instanceof Error ? e.message : e); }
+
     // El equipo (lo que cuelga con cascada se va con él).
     await prisma.device.delete({ where: { id } });
 
