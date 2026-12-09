@@ -2,7 +2,7 @@
 
 import { lineasDe, zonasDe, tieneGeom, type GeomVarias } from "@/lib/geom-intrusion";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MapContainer, TileLayer, Polygon, Polyline, Marker, Popup, Tooltip as LTooltip, useMap, useMapEvents } from "react-leaflet";
+import { MapContainer, TileLayer, Polygon, Polyline, Marker, Pane, Popup, Tooltip as LTooltip, useMap, useMapEvents } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
 import {
@@ -26,6 +26,7 @@ import { CircleDashed, Images, LogIn, LogOut, MoreHorizontal, SlidersHorizontal 
 import { GaleriaPunto, type PuntoGaleria } from "@/components/mapa/GaleriaPunto";
 import { useConfirmar } from "@/components/ui/use-confirmar";
 import type { ResumenGaleria } from "@/lib/galeria";
+import { claveDeFiltros, FILTROS_MAPA, guardarFiltros, leerFiltros } from "@/lib/mapa-filtros";
 import { COLOR_SIN_ADMINISTRACION, tintaSobre, type AdministracionDelMapa } from "@/lib/administracion-color";
 import { getAdministracionesDelMapa } from "@/app/actions/barriomap";
 import { pedirGeocerca, useHayRastreadores } from "@/lib/gps-puente";
@@ -708,7 +709,19 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     // Por rendimiento: por defecto NO se dibujan los polígonos de lotes, solo los nombres.
     /* Con la característica Rastreo GPS apagada (25/11), los vehículos no se dibujan. */
     const gpsOn = useFuncion("FUNC_GPS");
-    const [show, setShow] = useState({ cameras: true, lotes: false, loteNames: false, ubicLotes: true, divisions: true, perimeter: true, guards: true, names: true, intrusion: true, fov: false, garitas: true });
+    // Qué se ve y con qué fondo: quedan como se dejaron, en este navegador (9/12; ver lib/mapa-filtros).
+    // `filtrosLeidos` es estado y no una ref a propósito: el guardado tiene que esperar al dibujo que ya
+    // trae lo leído. Con una ref, el primer dibujo guardaba los de fábrica ENCIMA de lo recordado.
+    const [show, setShow] = useState(FILTROS_MAPA);
+    const [filtrosLeidos, setFiltrosLeidos] = useState(false);
+    useEffect(() => {
+        try { const g = leerFiltros(localStorage.getItem(claveDeFiltros(pared))); setShow(g.show); if (g.fondo) setBase(g.fondo); } catch { }
+        setFiltrosLeidos(true);
+    }, [pared]);
+    useEffect(() => {
+        if (!filtrosLeidos) return;
+        try { localStorage.setItem(claveDeFiltros(pared), guardarFiltros(show, base)); } catch { }
+    }, [show, base, filtrosLeidos, pared]);
     const [mapBounds, setMapBounds] = useState<L.LatLngBounds | null>(null);
     const [openCamPopup, setOpenCamPopup] = useState<string | null>(null); // cámara con popup de video abierto (lazy)
     const [pantalla, setPantalla] = useState(false);
@@ -1391,6 +1404,12 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                         OSM parte una calle en muchos tramos con el MISMO nombre; si se rotulara cada tramo, el
                         nombre se repetiría y quedaba amontonado (6/12, Nico: «parece poco profesional»). Por eso se
                         rotula UNA vez por nombre, en el tramo de mayor extensión. */}
+                    {/* Van en su propio plano, DEBAJO de los marcadores (9/12, Nico: «las calles quedan superpuestas
+                        a los elementos posicionados»). Antes iban en el plano de los marcadores con 340 de ventaja:
+                        ahí el orden lo da la altura en pantalla, así que un nombre de calle tapaba a cualquier
+                        garita o cámara que tuviera hasta 340 px más abajo. Quedan sobre las líneas (400) y bajo
+                        todo lo que se posiciona (600). */}
+                    <Pane name="rotulos-de-calle" style={{ zIndex: 450, pointerEvents: "none" }}>
                     {show.names && zoom >= 16 && (() => {
                         const ext2 = (s: { points: LL[] }) => { const a = s.points[0], b = s.points[s.points.length - 1]; const dx = (b[1] - a[1]) * Math.cos((a[0] * Math.PI) / 180); const dy = b[0] - a[0]; return dx * dx + dy * dy; };
                         const mejor = new Map<string, typeof data.streets[number]>();
@@ -1400,10 +1419,11 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                             const a = s.points[i - 1], b = s.points[Math.min(s.points.length - 1, i)];
                             let rot = bearingOf(a, b) - 90; if (rot > 90) rot -= 180; if (rot < -90) rot += 180;
                             const mid: LL = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-                            return <Marker key={`stlbl_${s.name}`} position={mid} interactive={false} zIndexOffset={340}
+                            return <Marker key={`stlbl_${s.name}`} position={mid} interactive={false}
                                 icon={L.divIcon({ className: "bg-transparent border-0", html: calleLabelHtml(s.name!, rot), iconSize: [0, 0], iconAnchor: [0, 0] })} />;
                         });
                     })()}
+                    </Pane>
 
                     {/* Divisiones (pared / tejido / alambrado) */}
                     {show.divisions && ((data as any).divisions || []).map((dv: any) => {
