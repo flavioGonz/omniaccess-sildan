@@ -38,6 +38,8 @@ const { eventoDeRostro } = require("./lib-evento-rostro");
 const geometriaAnpr = require("./lib-geometria-anpr");
 const { mapaQuePersiste, esperarCarga } = require("./lib-antirrebote");
 const { juntarLeida } = require("./lib-aviso-doble");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const pasadaParecida = require("./lib-pasada-parecida");
 const { contextoDeLectura, busquedaPrendida } = require("./lib-contexto-vigilancia");
 const { captureForDevice: captureIntrusion } = require("./lib-intrusion-capture");
 const { getVehicleColorName, getVehicleBrandName } = require("./hikvision-codes");
@@ -737,8 +739,10 @@ const ANTIRREBOTE_LPR_EVENTO_MS = 20000;
  * mira es la del auto quieto, de cinco.
  */
 const ultimoEventoLpr = mapaQuePersiste("pasada", 10 * 60 * 1000, redisAntirrebote);
+// La misma pasada leída con chapa DISTINTA (lib-pasada-parecida): lista de lecturas recientes por cámara.
+const pasadaCamaraLpr = mapaQuePersiste("camara", pasadaParecida.VENTANA_MS * 2, redisAntirrebote);
 /** Lo que quedó de antes del reinicio. Las primeras lecturas lo esperan un momento (ver el uso). */
-const antirreboteCargado = Promise.all([debounceCache.cargar(), eventoDeChapa.cargar(), ultimoEventoLpr.cargar()])
+const antirreboteCargado = Promise.all([debounceCache.cargar(), eventoDeChapa.cargar(), ultimoEventoLpr.cargar(), pasadaCamaraLpr.cargar()])
     .then(([a, b, c]) => { if (a + b + c > 0) console.log(`[antirrebote] recuperadas de antes del reinicio: ${c} lecturas recientes, ${b} eventos, ${a} recibidas`); })
     .catch(() => { })
     .finally(() => { antirreboteListo = true; });
@@ -1670,6 +1674,26 @@ const handleWebhook = async (req, res, logPrefix) => {
         const enMemoria = ultimoEventoLpr.get(claveEvento);
         if (enMemoria) { enMemoria.eventoId = event.id; ultimoEventoLpr.guardar(claveEvento); }
         if (!isUnknown) eventoDeChapa.set(finalPlate, event.id);
+        // ── La misma pasada leída con chapa DISTINTA (lib-pasada-parecida) — EN SOMBRA ───────────
+        // «LPR Salida» dispara el ANPR dos veces sobre un auto en movimiento y lo lee distinto cada
+        // vez (SDO3995 / 3913995): dos filas, y si una es de un residente queda una falsa «No
+        // registrada». El antirrebote de arriba agrupa por chapa exacta y no las ve. Acá se detecta
+        // por chapa parecida en la misma cámara a pocos segundos, con el resguardo de dos padrones
+        // distintos = dos autos. POR AHORA sólo anota y avisa (capa «parecida-sombra»); no oculta
+        // ninguna fila hasta medir que junta bien. Al costado, sin demorar la respuesta.
+        if (!isUnknown && ipAddress) {
+            try {
+                const recientes = pasadaCamaraLpr.get(ipAddress) || [];
+                const g = pasadaParecida.gemela({ t: tEvento, plate: finalPlate, credId: credentialId }, recientes);
+                if (g && g.eventoId) {
+                    const cual = pasadaParecida.cualQueda(g, { plate: finalPlate, userId, credId: credentialId });
+                    console.log(`${logPrefix} [pasada-parecida/sombra] misma pasada que ${g.eventoId} (quedaría: ${cual === "nueva" ? "ésta" : "la anterior"})`);
+                    anotarRepeticion(prisma, g.eventoId, "parecida-sombra", tEvento).catch(() => { });
+                    if (global.io && device) global.io.emit("camara_doble_disparo", { deviceId: device.id, cuando: new Date(tEvento).toISOString() });
+                }
+                pasadaCamaraLpr.set(ipAddress, pasadaParecida.recordar(recientes, { t: tEvento, plate: finalPlate, eventoId: event.id, userId, credId: credentialId }));
+            } catch (e) { console.error(`${logPrefix} [pasada-parecida] no se pudo evaluar: ${(e && e.message) || e}`); }
+        }
         // El calibrador abierto en esta cámara la dibuja al instante, con el carril que la tomó.
         if (geoAnpr && device && global.io) global.io.emit("lectura_lpr", geometriaAnpr.paraElVivo({ deviceId: device.id, plate: finalPlate, confianza: _confNum, cajas: geoAnpr.cajas, veredicto: geoAnpr.veredicto || null, hayGeometria: !!geoDibujada, foto: relativeImagePath || null, pasada: event.id }));
         // El aviso doble (lib-aviso-doble.js): si la cámara ya había avisado de este mismo vehículo sin

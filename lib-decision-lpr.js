@@ -293,7 +293,7 @@ function lecturaDe(l) {
 }
 
 /** Las capas de antirrebote: qué lecturas repetidas NO abrieron un evento nuevo, y por qué. */
-const CAPAS = new Set(["pasada", "rebote", "quieto", "doble"]);
+const CAPAS = new Set(["pasada", "rebote", "quieto", "doble", "parecida", "parecida-sombra"]);
 const SQL_REPETICION = `UPDATE "AccessEvent"
    SET porque = porque || jsonb_build_object('antirrebote', coalesce(porque->'antirrebote', '{}'::jsonb)
                 || jsonb_build_object($2::text, coalesce((porque->'antirrebote'->>$2)::int, 0) + 1, 'hasta', $3::text))
