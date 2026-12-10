@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { REINTENTO_RECIENTE_SEG } from "@/lib/grabacion-reciente";
 import { useVideoQueSeSuelta } from "@/lib/video-soltar";
 import { AnimatePresence, motion } from "framer-motion";
 import { Car, Check, ChevronLeft, ChevronRight, Crosshair, Download, Film, Pause, Play, RefreshCw, SkipBack, SkipForward, VideoOff } from "lucide-react";
@@ -97,6 +98,9 @@ export function GrabacionVisor({ deviceId, camara, instanteMs, marcas = [], matr
     const [recibiendo, setRecibiendo] = useState(false);
     /** Segundos desde que se pidió el tramo: la entrada dice cuánto lleva, no gira en silencio. */
     const [espera, setEspera] = useState(0);
+    /** El grabador todavía no entrega ese minuto: se está esperando para volver a pedirlo. */
+    const [guardando, setGuardando] = useState(false);
+    const esperaReciente = useRef<ReturnType<typeof setTimeout> | null>(null);
     /** Lo grabado en el canal ese día: undefined = preguntando, null = no se pudo saber. */
     const [tramos, setTramos] = useState<[number, number][] | null | undefined>(undefined);
     /** Tramos que el operador pidió intentar aunque la búsqueda diga que no hay grabación. */
@@ -216,6 +220,14 @@ export function GrabacionVisor({ deviceId, camara, instanteMs, marcas = [], matr
     }, []);
     const alFallarVideo = useCallback(async (u: string) => {
         const f = await diagnosticar(u);
+        /* Todavía no lo bajó a disco (lib/grabacion-reciente): se espera y se vuelve a pedir solo. No gasta
+           el reintento ni fuerza la conversión, que son para cuando el NVR falla de verdad. */
+        if (f?.motivo === "muy-reciente") {
+            setGuardando(true);
+            if (esperaReciente.current) clearTimeout(esperaReciente.current);
+            esperaReciente.current = setTimeout(() => setReintento((r) => r + 1), REINTENTO_RECIENTE_SEG * 1000);
+            return;
+        }
         if (!f || ((f.motivo === "nvr-error" || f.motivo === "nvr-lento") && intentos.current < REINTENTOS)) {
             intentos.current++; setTx(true); setTimeout(() => setReintento((r) => r + 1), 400); return;
         }
@@ -235,8 +247,11 @@ export function GrabacionVisor({ deviceId, camara, instanteMs, marcas = [], matr
                 else fallar({ motivo: "nvr-lento", fuente: "nvr" });
             }
         }, ESPERA_CUADRO_MS);
-        return () => { clearTimeout(forzar); clearTimeout(tope); clearInterval(reloj); };
+        return () => { clearTimeout(forzar); clearTimeout(tope); clearInterval(reloj); if (esperaReciente.current) clearTimeout(esperaReciente.current); };
     }, [tramo, reintento, url, fallar]);
+    // Otra hora: lo de «todavía guardando» era de la anterior. Y cuando llega el video, se terminó la espera.
+    useEffect(() => { setGuardando(false); }, [tramo]);
+    useEffect(() => { if (recibiendo) setGuardando(false); }, [recibiendo]);
     // Mientras se pregunta por los tramos también se está «cargando».
     useEffect(() => { if (!url && tramos === undefined) { setCargando(true); setFallo(null); } }, [url, tramos]);
     /** Volver a intentar el mismo instante, de cero (y aunque la búsqueda diga que no se grabó). */
@@ -348,7 +363,7 @@ export function GrabacionVisor({ deviceId, camara, instanteMs, marcas = [], matr
 
             <AnimatePresence mode="wait">
                 {(cargando || !canal) && !sinGrabacion && (
-                    <EntradaGrabacion key="entrada" camara={camara} instante={tramo} canal={canal} tramos={tramos} cubierto={cubierto} pidiendo={!!url} recibiendo={recibiendo} espera={espera} reintento={reintento} />
+                    <EntradaGrabacion key="entrada" camara={camara} instante={tramo} canal={canal} tramos={tramos} cubierto={cubierto} pidiendo={!!url} recibiendo={recibiendo} espera={espera} reintento={reintento} guardando={guardando} />
                 )}
                 {fallo && (
                     <AvisoFallo key="fallo" fallo={fallo} camara={camara} instante={tramo} cercanos={cercanos} enEvento={Math.abs(tramo - instanteMs) < 1500}
@@ -454,7 +469,7 @@ function diferencia(ms: number, evento: number) {
     return `${txt} ${s < 0 ? "antes" : "después"} del evento`;
 }
 
-type MotivoFallo = "sin-grabacion" | "nvr-credenciales" | "nvr-no-responde" | "nvr-lento" | "sdp-cambiado" | "nvr-error";
+type MotivoFallo = "muy-reciente" | "sin-grabacion" | "nvr-credenciales" | "nvr-no-responde" | "nvr-lento" | "sdp-cambiado" | "nvr-error";
 /** Por qué no hay video. `fuente`: lo dijo la búsqueda de tramos (antes de pedir) o el NVR al pedir. */
 type Fallo = { motivo: MotivoFallo; detalle?: string | null; fuente: "tramos" | "nvr" };
 
@@ -465,9 +480,9 @@ type Fallo = { motivo: MotivoFallo; detalle?: string | null; fuente: "tramos" | 
  * reales del pedido, cada uno se tilda cuando pasa, y el que está en curso dice cuánto lleva:
  * ubicar la cámara en el NVR, confirmar que a esa hora se grabó, pedir el tramo, recibirlo.
  */
-function EntradaGrabacion({ camara, instante, canal, tramos, cubierto, pidiendo, recibiendo, espera, reintento }: {
+function EntradaGrabacion({ camara, instante, canal, tramos, cubierto, pidiendo, recibiendo, espera, reintento, guardando }: {
     camara?: string | null; instante: number; canal: { ch: number | null; nvr: string | null } | null;
-    tramos: [number, number][] | null | undefined; cubierto: boolean | null; pidiendo: boolean; recibiendo: boolean; espera: number; reintento: number;
+    tramos: [number, number][] | null | undefined; cubierto: boolean | null; pidiendo: boolean; recibiendo: boolean; espera: number; reintento: number; guardando?: boolean;
 }) {
     const pasos: { texto: string; estado: "hecho" | "ahora" | "luego"; nota?: string }[] = [
         { texto: canal ? `Cámara ubicada${canal.ch != null ? ` · canal ${canal.ch}` : ""}` : "Ubicando la cámara en el NVR", estado: canal ? "hecho" : "ahora" },
@@ -475,7 +490,7 @@ function EntradaGrabacion({ camara, instante, canal, tramos, cubierto, pidiendo,
             texto: tramos === undefined ? "Confirmando que a esa hora se grabó" : cubierto ? "Hay grabación a esa hora" : "No se pudo confirmar: se intenta igual",
             estado: !canal ? "luego" : tramos === undefined ? "ahora" : "hecho",
         },
-        { texto: recibiendo ? "El NVR entregó el tramo" : "Pidiendo el tramo al NVR", estado: !pidiendo ? "luego" : recibiendo ? "hecho" : "ahora", nota: pidiendo && !recibiendo && espera >= 2 ? `${espera} s` : undefined },
+        { texto: recibiendo ? "El NVR entregó el tramo" : guardando ? "El grabador todavía está guardando este minuto: se vuelve a pedir solo" : "Pidiendo el tramo al NVR", estado: !pidiendo ? "luego" : recibiendo ? "hecho" : "ahora", nota: pidiendo && !recibiendo && espera >= 2 ? `${espera} s` : undefined },
         { texto: "Armando el video", estado: recibiendo ? "ahora" : "luego" },
     ];
     return (
@@ -517,6 +532,7 @@ function EntradaGrabacion({ camara, instante, canal, tramos, cubierto, pidiendo,
  * como botón en vez de «probá otro momento en la regla».
  */
 const TEXTO_FALLO: Record<MotivoFallo, { titulo: string; cuerpo: string; reintentar: boolean }> = {
+    "muy-reciente": { titulo: "El grabador todavía está guardando este minuto", cuerpo: "Lo último tarda hasta dos minutos en poder reproducirse.", reintentar: true },
     "sin-grabacion": { titulo: "El NVR no grabó a esa hora", cuerpo: "No hay video de este momento en el disco del NVR.", reintentar: false },
     "nvr-credenciales": { titulo: "El NVR rechazó el usuario", cuerpo: "Revisar el usuario y la clave del NVR en Dispositivos.", reintentar: true },
     "nvr-no-responde": { titulo: "El NVR no contesta", cuerpo: "No llegó respuesta. Puede estar sin red o reiniciándose.", reintentar: true },

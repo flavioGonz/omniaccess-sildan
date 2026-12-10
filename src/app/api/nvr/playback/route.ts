@@ -11,6 +11,7 @@ import { esSdpCambiado, marcarSdpCambiado } from "@/lib/rtsp-sdp";
 import type { NvrConn } from "@/lib/nvr-resolve";
 import { relojDelGrabador } from "@/lib/reloj-grabador";
 import { ventanaPlayback, acotarVentana, ANTES_MAX, DESPUES_MAX } from "@/lib/ventana-playback";
+import { esMuyReciente, REINTENTO_RECIENTE_SEG } from "@/lib/grabacion-reciente";
 
 /**
  * Un visor, una reproducción (13/11). Cada tramo que se sirve es un ffmpeg trayendo la grabación
@@ -99,6 +100,12 @@ export async function GET(req: NextRequest) {
         abierto = await abrirTramo(conn, ch, startMs, dur, { forceTx, cfg, hevcOk });
     }
     if ("motivo" in abierto) {
+        /* El NVR rechazó un tramo de hace un rato nomás: todavía no lo bajó a disco (lib/grabacion-reciente).
+           Se dice eso y cuándo volver a pedir, en vez de «no grabó». La edad es con NUESTRA hora: es la de quien mira. */
+        if (abierto.motivo === "sin-grabacion" && esMuyReciente(t - pre * 1000)) {
+            return Response.json({ motivo: "muy-reciente", detalle: abierto.detalle, reintentarEn: REINTENTO_RECIENTE_SEG },
+                { status: 425, headers: { "X-Motivo": "muy-reciente", "Retry-After": String(REINTENTO_RECIENTE_SEG), "Cache-Control": "no-store" } });
+        }
         const status = abierto.motivo === "sin-grabacion" ? 404 : abierto.motivo === "nvr-lento" || abierto.motivo === "nvr-no-responde" ? 504 : 502;
         return Response.json({ motivo: abierto.motivo, detalle: abierto.detalle }, { status, headers: { "X-Motivo": abierto.motivo, "Cache-Control": "no-store" } });
     }

@@ -18,6 +18,7 @@ import "react-tooltip/dist/react-tooltip.css";
 
 import { GeomOverlay, type Geom } from "@/components/intrusion/comun";
 import { codecsVivo } from "@/lib/codec-vivo";
+import { esMuyReciente, inicioPorDefecto, REINTENTO_RECIENTE_SEG } from "@/lib/grabacion-reciente";
 
 /**
  * Cuánto video se pide al NVR al navegar la línea de tiempo.
@@ -203,11 +204,11 @@ export function LiveModal({ cam, cams = [], geom: geomProp, initialTab = "live",
     // Si quien abre ya sabe de qué NVR es el canal (cam.nvrId), se usa de entrada: pedirlo de
     // nuevo era una vuelta al servidor ANTES de poder siquiera pedir la grabación.
     const [nvrId, setNvrId] = useState<string | null>(cam.nvrId || null);
-    const [recT, setRecT] = useState(initialRecMs || (Date.now() - 60000));      // posición del slider (inmediata)
-    const [recLoadT, setRecLoadT] = useState(initialRecMs || (Date.now() - 60000)); // tiempo confirmado (debounced) que se reproduce
+    const [recT, setRecT] = useState(initialRecMs || inicioPorDefecto());      // posición del slider (inmediata)
+    const [recLoadT, setRecLoadT] = useState(initialRecMs || inicioPorDefecto()); // tiempo confirmado (debounced) que se reproduce
     const [globalEnd] = useState(() => initialRecMs ? Math.max(Date.now(), initialRecMs + 60000) : Date.now());
     const [zoomIdx, setZoomIdx] = useState(0);
-    const [anchor, setAnchor] = useState(() => initialRecMs || (Date.now() - 60000));
+    const [anchor, setAnchor] = useState(() => initialRecMs || inicioPorDefecto());
     const [recLoading, setRecLoading] = useState(false);
     const [recEvents, setRecEvents] = useState<DetHistItem[]>([]);
     const [scrub, setScrub] = useState<number | null>(null); // hora que se muestra grande al arrastrar
@@ -219,6 +220,11 @@ export function LiveModal({ cam, cams = [], geom: geomProp, initialTab = "live",
     const [recSeen, setRecSeen] = useState(initialTab === "rec");
     const [recRate, setRecRate] = useState(1); // velocidad de reproducción (1/2/4/8)
     const [noRec, setNoRec] = useState(false); // no hay grabación en ese horario
+    /* El grabador todavía no bajó a disco ese minuto (lib/grabacion-reciente): no es «sin grabación».
+       Se avisa y se vuelve a pedir solo, sin gastar los reintentos ni forzar la conversión. */
+    const [recReciente, setRecReciente] = useState(false);
+    const [recEspera, setRecEspera] = useState(0);
+    const esperaTO = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     // La ventana de Ajustes: dónde empieza el video que se ve, y qué se le dice al operador al descargar.
     const [ventana, setVentana] = useState<Ventana>(VENTANA_INICIAL);
     useEffect(() => { fetch("/api/playback/ventana", { cache: "no-store" }).then((r) => r.json()).then((d) => { if (d && typeof d.antes === "number") setVentana(d); }).catch(() => { }); }, []);
@@ -313,12 +319,16 @@ export function LiveModal({ cam, cams = [], geom: geomProp, initialTab = "live",
         const fp = setTimeout(() => { const vv = recVideo.current; if (vv && !recStartedRef.current && !pausadoPorUsuario.current) vv.play().catch(() => { }); }, ARRANQUE_FORZADO_MS);
         const wd = setTimeout(() => {
             if (v && v.readyState < 2) {
+                if (esperarReciente()) return;
                 if (recTriesRef.current < 2) { recTriesRef.current++; setRecRetry((r) => r + 1); }
                 else { setRecLoading(false); setNoRec(true); }
             }
         }, 9000);
-        return () => { clearTimeout(wd); clearTimeout(fp); };
-    }, [recLoadT, recRetry, tab]);
+        return () => { clearTimeout(wd); clearTimeout(fp); clearTimeout(esperaTO.current); };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [recLoadT, recRetry, recEspera, tab]);
+    // Otra hora elegida: lo de «todavía guardando» era de la anterior.
+    useEffect(() => { setRecReciente(false); }, [recLoadT]);
     // aplicar velocidad de reproducción al clip
     useEffect(() => { const v = recVideo.current; if (v) try { v.playbackRate = recRate; } catch { } }, [recRate, recLoadT, recRetry]);
 
@@ -343,6 +353,14 @@ export function LiveModal({ cam, cams = [], geom: geomProp, initialTab = "live",
     const playbackUrl = nvrId && cam.ch != null ? `/api/nvr/playback?ch=${cam.ch}&t=${Math.floor(recLoadT)}&nvr=${nvrId}&dur=${DUR_NAVEGACION_SEG}${recRetry > 0 ? "&tx=1" : ""}` : null;
     /** Dónde empieza el video que se está viendo: el instante pedido menos los segundos "antes" de Ajustes. */
     const clipStart = recLoadT - ventana.antes * 1000;
+    /** El tramo no llegó. Si empieza hace un rato nomás, se espera al grabador y se vuelve a pedir: true = ya se encargó. */
+    const esperarReciente = () => {
+        if (!esMuyReciente(clipStart)) return false;
+        setRecReciente(true);
+        clearTimeout(esperaTO.current);
+        esperaTO.current = setTimeout(() => setRecEspera((n) => n + 1), REINTENTO_RECIENTE_SEG * 1000);
+        return true;
+    };
     const minutosDe = (ms: number) => { const d = new Date(ms); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; };
     /** El cursor sigue al video mientras corre; si no, queda donde se lo dejó. */
     const valorRegla = posMs != null && !recLoading ? minutosDe(posMs) : recMinutesOfDay;
@@ -487,10 +505,10 @@ export function LiveModal({ cam, cams = [], geom: geomProp, initialTab = "live",
                             así que había play y pausa pero no se veían. Ahora el botón es nuestro, y el
                             video mismo se toca para pausar/seguir, como en cualquier reproductor. */}
                         {recSeen && playbackUrl ? (
-                            <video key={`${playbackUrl}#${recRetry}`} ref={ponerRecVideo} src={playbackUrl} muted playsInline preload="auto" poster={snap}
+                            <video key={`${playbackUrl}#${recRetry}#${recEspera}`} ref={ponerRecVideo} src={playbackUrl} muted playsInline preload="auto" poster={snap}
                                 onClick={togglePlay}
                                 onPlay={() => setRecPlaying(true)} onPause={() => setRecPlaying(false)}
-                                onLoadedData={() => { recTriesRef.current = 0; setNoRec(false); try { recVideo.current!.playbackRate = recRate; } catch { } tryPlayCushion(); }} onCanPlay={() => tryPlayCushion()} onProgress={() => tryPlayCushion()}
+                                onLoadedData={() => { recTriesRef.current = 0; setNoRec(false); setRecReciente(false); try { recVideo.current!.playbackRate = recRate; } catch { } tryPlayCushion(); }} onCanPlay={() => tryPlayCushion()} onProgress={() => tryPlayCushion()}
                                 onPlaying={() => { recTriesRef.current = 0; recStartedRef.current = true; setNoRec(false); setRecRebuf(false); waitRealFrame(recVideo.current, () => setRecLoading(false)); }} onWaiting={() => { if (recStartedRef.current) setRecRebuf(true); else setRecLoading(true); }}
                                 onTimeUpdate={(e) => {
                                     if (recRebuf) setRecRebuf(false);
@@ -502,11 +520,11 @@ export function LiveModal({ cam, cams = [], geom: geomProp, initialTab = "live",
                                     const v = recVideo.current; if (!v) return;
                                     // Terminó el tramo: seguir desde donde quedó, salvo que el operador haya pausado o
                                     // el tramo haya muerto enseguida (eso no es un final: es que no había grabación).
-                                    if (v.currentTime < MIN_SEG_PARA_ENCADENAR) { if (clipStart < Date.now() - 30000) { setRecLoading(false); setNoRec(true); } return; }
+                                    if (v.currentTime < MIN_SEG_PARA_ENCADENAR) { if (esperarReciente()) return; setRecLoading(false); setNoRec(true); return; }
                                     const sig = clipStart + v.currentTime * 1000 + ventana.antes * 1000 + 100;
                                     if (!pausadoPorUsuario.current && sig < Date.now() - 15000) seekTo(sig);
                                 }}
-                                onError={() => { if (recTriesRef.current < 2) { recTriesRef.current++; setTimeout(() => setRecRetry((r) => r + 1), 800); } else { setRecLoading(false); setNoRec(true); } }}
+                                onError={() => { if (esperarReciente()) return; if (recTriesRef.current < 2) { recTriesRef.current++; setTimeout(() => setRecRetry((r) => r + 1), 800); } else { setRecLoading(false); setNoRec(true); } }}
                                 className="absolute inset-0 z-[1] w-full h-full object-contain cursor-pointer" />
                         ) : (
                             <div className="absolute inset-0 z-[1] grid place-items-center text-white/50 text-sm">Sin NVR/canal para reproducir grabación.</div>
@@ -528,7 +546,12 @@ export function LiveModal({ cam, cams = [], geom: geomProp, initialTab = "live",
                         {/* aviso centrado mientras el NVR abre/ubica la grabación (no tapa los controles de abajo) */}
                         {recLoading && playbackUrl && scrub == null && !noRec && (
                             <div className="absolute inset-x-0 top-0 bottom-36 z-[2] grid place-items-center pointer-events-none">
-                                <span className="text-white text-lg sm:text-xl font-extrabold tracking-wide drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">Buscando grabación en el NVR<Dots /></span>
+                                {recReciente
+                                    ? <span className="inline-flex flex-col items-center gap-1 text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
+                                        <span className="text-lg sm:text-xl font-extrabold tracking-wide">El grabador todavía está guardando este minuto<Dots /></span>
+                                        <span className="text-[12px] text-white/65">Se reproduce solo en cuanto lo entregue. Lo de hace más de dos minutos ya se puede ver.</span>
+                                    </span>
+                                    : <span className="text-white text-lg sm:text-xl font-extrabold tracking-wide drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">Buscando grabación en el NVR<Dots /></span>}
                             </div>
                         )}
                         {recRebuf && !recLoading && scrub == null && !noRec && (
