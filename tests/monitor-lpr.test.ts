@@ -101,6 +101,41 @@ test("el recorte de la chapa sale del detalle que escribió la cámara", () => {
     assert.equal(recorteDeCamara(null), null);
 });
 
+// La foto de la fila (10/12): medido en el lab, lo que la cámara manda cuando NO leyó es el vehículo.
+import { fotosDeFila } from "@/lib/monitor-lpr";
+const CAM_CHAPA = "/api/files/lpr-lab/plate_ABC1234_1765300000000.jpg";
+const CAM_VEHICULO = "/api/files/lpr-lab/plate_NO_LEIDA_1765300000000.jpg";
+const OMNI = { chapa: "/api/vision/imagen/relectura/2026-12-10/e1-c.jpg", recorte: "/api/vision/imagen/relectura/2026-12-10/e1-v.jpg" };
+
+test("la cámara leyó: va su recorte, y el de OmniVision queda de respaldo", () => {
+    const f = fotosDeFila({ plateDetected: "ABC1234", details: `Marca: X, PlateCrop: ${CAM_CHAPA}` }, OMNI);
+    assert.deepEqual(f.chapas, [CAM_CHAPA, OMNI.chapa]);
+    assert.equal(f.vehiculo, null);
+    // Sin relectura todavía, la fila ya tiene su chapa.
+    assert.deepEqual(fotosDeFila({ plateDetected: "ABC1234", details: `PlateCrop: ${CAM_CHAPA}` }, null).chapas, [CAM_CHAPA]);
+});
+
+test("sólo leyó OmniVision: la chapa es la suya, y lo de la cámara es el vehículo", () => {
+    const f = fotosDeFila({ plateDetected: "NO_LEIDA", details: `PlateCrop: ${CAM_VEHICULO}` }, OMNI);
+    assert.deepEqual(f.chapas, [OMNI.chapa]);
+    assert.equal(f.vehiculo, CAM_VEHICULO);
+});
+
+test("OmniVision la validó o el guardia la cargó: el evento ya tiene chapa, pero la imagen de la cámara sigue siendo el vehículo", () => {
+    const f = fotosDeFila({ plateDetected: "ABC1234", details: `PlateCrop: ${CAM_VEHICULO} | Leída por OmniVision (la cámara no leyó): ABC1234` }, OMNI);
+    assert.deepEqual(f.chapas, [OMNI.chapa]);
+    assert.equal(f.vehiculo, CAM_VEHICULO);
+});
+
+test("nadie leyó: no se muestra un vehículo como si fuera una chapa", () => {
+    const sinChapa = fotosDeFila({ plateDetected: "NO_LEIDA", details: `PlateCrop: ${CAM_VEHICULO}` }, { chapa: null, recorte: OMNI.recorte });
+    assert.deepEqual(sinChapa.chapas, []);
+    assert.equal(sinChapa.vehiculo, CAM_VEHICULO);
+    // Sin imagen de la cámara, queda el vehículo que recortó OmniVision; y sin nada, la fila cae a la captura.
+    assert.equal(fotosDeFila({ plateDetected: "NO_LEIDA", details: "Marca: X" }, { chapa: null, recorte: OMNI.recorte }).vehiculo, OMNI.recorte);
+    assert.deepEqual(fotosDeFila({ plateDetected: null, details: null }, null), { chapas: [], vehiculo: null });
+});
+
 // ───────── Frecuentes sin registrar ─────────
 import { conIgnorada, fraseDeFrecuencia, leerIgnoradas, normalizarChapa, TOPE_IGNORADAS } from "@/lib/monitor-lpr";
 

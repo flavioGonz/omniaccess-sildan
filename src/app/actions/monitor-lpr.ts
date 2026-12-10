@@ -17,7 +17,7 @@ import { collectVehicleFacets, parseVehicleMeta } from "@/lib/vehicle-details";
 import { createHash } from "node:crypto";
 import {
     conIgnorada, esSinLeer, FRECUENTE_DIAS_MIN, FRECUENTE_VENTANA_DIAS, FRECUENTES_A_LA_VISTA, leerIgnoradas, normalizarChapa,
-    POR_SENTIDO, recorteDeCamara, SENTIDOS, VENTANA_MS, type Sentido,
+    POR_SENTIDO, fotosDeFila, SENTIDOS, VENTANA_MS, type Sentido,
 } from "@/lib/monitor-lpr";
 import { ZONA } from "@/lib/fechas";
 import { leerAjuste, guardarAjuste } from "@/lib/ajustes-db";
@@ -156,7 +156,7 @@ export async function leerFrecuentes(pedido: { deviceIds?: string[] | null } = {
         const frecuentes: Frecuente[] = vista.map((f) => {
             const u = porChapa.get(f.pl), m = parseVehicleMeta(u?.details);
             return { plate: f.pl, dias: Number(f.dias), lecturas: Number(f.c), ultima: new Date(f.ultima).toISOString(), camara: u?.camara || null, sentido: u?.direction || null,
-                recorte: recorteDeCamara(u?.details), captura: u?.snapshotPath || u?.imagePath || null, marca: m.brand, color: m.color, tipo: m.typeLabel || null };
+                recorte: fotosDeFila({ plateDetected: f.pl, details: u?.details }).chapas[0] ?? null, captura: u?.snapshotPath || u?.imagePath || null, marca: m.brand, color: m.color, tipo: m.typeLabel || null };
         });
         // De las ignoradas, las que hoy seguirían apareciendo: son las que tiene sentido volver a mostrar.
         const ignoradasAhora = deNadie.filter((f) => ign.has(normalizarChapa(f.pl))).slice(0, 200).map((f) => ({ plate: f.pl, dias: Number(f.dias), lecturas: Number(f.c) }));

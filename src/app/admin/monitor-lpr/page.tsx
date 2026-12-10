@@ -9,7 +9,7 @@ import { useRouter } from "next/navigation";
 import { getAccessEvents, getLastEventPerDevice, relecturasDeEventos } from "@/app/actions/history";
 import { leerFrecuentes, leerMonitorLpr } from "@/app/actions/monitor-lpr";
 import { FrecuentesSinRegistrar } from "@/components/monitor/FrecuentesSinRegistrar";
-import { atencionDe, esSinLeer, ESPERA_RELECTURA_MS, fraseDeFrecuencia, POR_SENTIDO, recorteDeCamara, resultadoDe, sumarDelVivo, TOPE_POR_SENTIDO, unirLecturas, type Sentido } from "@/lib/monitor-lpr";
+import { atencionDe, esSinLeer, ESPERA_RELECTURA_MS, fotosDeFila, fraseDeFrecuencia, POR_SENTIDO, resultadoDe, sumarDelVivo, TOPE_POR_SENTIDO, unirLecturas, type Sentido } from "@/lib/monitor-lpr";
 import { conAncho } from "@/lib/ancho-foto";
 import { buscarParecidas, sugerenciasParecidas, type DelPadron, type Vista } from "@/app/actions/matriculas-parecidas";
 import type { Parecida } from "@/lib/chapas-parecidas";
@@ -425,7 +425,8 @@ function CenterShot({ ev, onRegister, dir, className, watchMap, logos }: { ev: a
     const chHero = chapaDe(plate, relHero);
     // Padrón primero; la de la cámara sólo con LPR_MARCAS prendida (lib/marca-vehiculo).
     const marca = marcaDeEvento(ev, (String(ev.details || "").match(/Marca:\s*([^,]+)/)?.[1] || "").trim())?.marca || "";
-    const crop = getImagePath((String(ev.details || "").match(/PlateCrop:\s*([^,]+)/)?.[1] || "").trim()) || "";
+    // El recuadro «Patente» es para una chapa: la misma regla que la fila (lib/monitor-lpr, fotosDeFila).
+    const crop = getImagePath(fotosDeFila(ev, relHero).chapas[0]) || "";
     const sentido = ev.direction;
     const watch = (ev as any).watch || (watchMap && ev.plateDetected ? watchMap[String(ev.plateDetected).toUpperCase()] : null);
     const tipo = tipoDeteccion(ev, watch, comp);
@@ -626,17 +627,23 @@ function atencionDeFila(event: any, c: { watchMap?: Record<string, any>; relectu
 }
 
 /**
- * La foto de la fila: el recorte de la chapa (lo que el guardia compara con lo leído) y, si no hay,
- * la captura achicada. Si el recorte no carga, cae a la captura. 16:9, como todo en esta pantalla.
+ * La foto de la fila: el recorte de la chapa (lo que el guardia compara con lo leído). Si no carga
+ * se prueba el siguiente; si no hay ninguno, el vehículo; y si tampoco, la captura achicada.
+ * La chapa y el vehículo van enteros (contain); la captura llena el cuadro. 16:9, como todo acá.
  */
-function FotoDeFila({ recorte, captura }: { recorte?: string; captura?: string }) {
-    const [sinRecorte, setSinRecorte] = useState(false);
-    const usarRecorte = !!recorte && !sinRecorte;
+function FotoDeFila({ chapas, vehiculo, captura }: { chapas: string[]; vehiculo?: string | null; captura?: string }) {
+    /* Las que no cargaron. Se guardan por dirección y no por posición: la relectura llega después
+       de la fila y cambia la lista, y con un índice se salteaba un recorte que nunca se probó. */
+    const [rotas, setRotas] = useState<string[]>([]);
+    const falla = (u: string) => setRotas((r) => (r.includes(u) ? r : [...r, u]));
+    const chapa = chapas.map((c) => getImagePath(c)).find((u): u is string => !!u && !rotas.includes(u));
+    const veh = conAncho(getImagePath(vehiculo), 240);
+    const entera = chapa || (veh && !rotas.includes(veh) ? veh : null);
     return (
         <div className="relative w-[116px] aspect-video shrink-0 overflow-hidden rounded-[6px] bg-black/85">
-            {usarRecorte
+            {entera
                 // eslint-disable-next-line @next/next/no-img-element
-                ? <img src={recorte} alt="" loading="lazy" decoding="async" onError={() => setSinRecorte(true)} className="absolute inset-0 h-full w-full object-contain" />
+                ? <img key={entera} src={entera} alt="" loading="lazy" decoding="async" onError={() => falla(entera)} className="absolute inset-0 h-full w-full object-contain" />
                 : captura
                     // eslint-disable-next-line @next/next/no-img-element
                     ? <img src={conAncho(captura, 240) || captura} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" />
@@ -686,8 +693,8 @@ const VehicleCard = memo(function VehicleCard({ event, onRegister, platesWithPar
     // Reciente: todavía no cuenta como «sin lectura»; se le pasa una hora que la deja dentro de la espera.
     const at = atencionDe({ ...event, watch }, { parecida: !!sugParecida, relectura: relCard, ahora: leyendo ? new Date(event.timestamp).getTime() : Number.MAX_SAFE_INTEGER });
     const res = resultadoDe(event);
-    // La foto de la chapa: el recorte que mandó la cámara, o el de OmniVision si la leyó ella.
-    const fotoChapa = getImagePath(recorteDeCamara(event.details) || "") || relCard?.chapa || "";
+    // La foto de la fila: la chapa recortada (de la cámara si leyó ella, de OmniVision si no) — lib/monitor-lpr.
+    const fotos = fotosDeFila(event, relCard);
     /** El tipo con su nombre («Sedán», «Camión»), no como lo escribe la cámara («sedan», «SUV/MPV»). */
     const tipoVeh = parseVehicleMeta(event.details).typeLabel || meta.Tipo;
     const [nvrCh, setNvrCh] = useState<number | null>(null);
@@ -707,7 +714,7 @@ const VehicleCard = memo(function VehicleCard({ event, onRegister, platesWithPar
             )}>
                 {(at.nivel || (tipo?.dot && tipo.key !== "desconocido")) && <span className={cn("absolute left-0 top-0 bottom-0 w-1", at.nivel === "alerta" ? "pleno-mal" : at.nivel === "mirar" ? "bg-[var(--aviso)]" : tipo?.dot)} />}
                 <div className="flex items-center gap-3">
-                    <FotoDeFila recorte={fotoChapa} captura={fullImageUrl} />
+                    <FotoDeFila chapas={fotos.chapas} vehiculo={fotos.vehiculo} captura={fullImageUrl} />
                     <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                             {chCard.omni ? (

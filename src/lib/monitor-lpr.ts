@@ -117,10 +117,51 @@ export function resultadoDe(e: LecturaParaAtencion): { texto: string; tono: "bie
     return { texto: "No registrada", tono: "quieto" };
 }
 
-/** El recorte de la chapa que mandó la cámara, si el evento lo trae (details: «PlateCrop: clave»). */
+/**
+ * La segunda imagen que mandó la cámara con el evento (details: «PlateCrop: clave»). OJO: no
+ * siempre es la chapa — ver `fotosDeFila`. Para mostrar una chapa se usa aquella, no ésta.
+ */
 export function recorteDeCamara(details?: string | null): string | null {
     const m = String(details || "").match(/PlateCrop:\s*([^,\s]+)/);
     return m ? m[1] : null;
+}
+
+/**
+ * El webhook guarda la segunda imagen como `plate_<lo que leyó la cámara>_<hora>.jpg`. Si ahí dice
+ * NO_LEIDA, la cámara no leyó — aunque después el evento tenga chapa, porque la validó OmniVision
+ * o la cargó el guardia. El nombre no cambia con esas correcciones; `plateDetected` sí.
+ */
+const RECORTE_SIN_LECTURA = /(^|\/)plate_(NO_LEIDA|UNKNOWN)_/i;
+
+export type FotosDeFila = {
+    /** Recortes de la CHAPA, en el orden en que se prueban (si uno no carga, el siguiente). */
+    chapas: string[];
+    /** Foto del vehículo, cuando no hay chapa que mostrar. Es grande: se pide achicada. */
+    vehiculo: string | null;
+};
+
+/**
+ * Qué foto va a la izquierda de la fila (10/12, Nico: «en algunas no muestra la matrícula,
+ * inclusive si es OmniAccess únicamente quien la lee»).
+ *
+ * La cámara manda siempre una segunda imagen y se guardaba como «recorte de la chapa» fuera lo que
+ * fuera. Medido en el lab sobre 3 días: cuando la cámara leyó, el 94 % es la chapa (128×64 px,
+ * 4 KB); cuando NO leyó, el 100 % es el vehículo (mediana 1776×1440 px, 217 KB). La fila prefería
+ * eso antes que el recorte de OmniVision, que en 4.425 lecturas suyas no se mostró ni una vez: en
+ * las 219 que leyó sólo ella, el guardia veía el auto y no la chapa que tenía que comparar.
+ *
+ * Entonces: si la cámara no leyó, lo suyo no es una chapa. La chapa es la de OmniVision, y la
+ * imagen de la cámara pasa a ser lo que es: la foto del vehículo, para cuando nadie leyó nada.
+ */
+export function fotosDeFila(
+    ev: { plateDetected?: string | null; details?: string | null },
+    relectura?: { chapa?: string | null; recorte?: string | null } | null,
+): FotosDeFila {
+    const camara = recorteDeCamara(ev.details);
+    const laCamaraLeyo = !esSinLeer(ev.plateDetected) && !(camara && RECORTE_SIN_LECTURA.test(camara));
+    const lista = (l: (string | null | undefined)[]) => l.filter((x): x is string => !!x);
+    if (laCamaraLeyo) return { chapas: lista([camara, relectura?.chapa]), vehiculo: null };
+    return { chapas: lista([relectura?.chapa]), vehiculo: camara || relectura?.recorte || null };
 }
 
 /* ───────── Frecuentes sin registrar ───────── */
