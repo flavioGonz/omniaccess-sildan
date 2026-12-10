@@ -42,6 +42,8 @@ const { contextoDeLectura, busquedaPrendida } = require("./lib-contexto-vigilanc
 const { captureForDevice: captureIntrusion } = require("./lib-intrusion-capture");
 const { getVehicleColorName, getVehicleBrandName } = require("./hikvision-codes");
 const { handleWahaWebhook } = require("./waha-handler");
+const { esDelPropioEquipo } = require("./lib-credenciales");
+const { protegerSocket } = require("./lib-socket-acceso");
 // Intrusión (capa transversal): cruce de línea / zona de las cámaras AcuSense.
 
 // Configure axios defaults for device communication
@@ -2299,6 +2301,18 @@ const requestHandler = async (req, res) => {
     // --- ROUTING LOGIC (SOPORTE ULTRA-PERMISIVO) ---
     const url = req.url.toLowerCase();
 
+    // Lo que es de puertas adentro (10/12): emitir a las pantallas y pedirle imagen o video a un
+    // equipo con su clave. Lo llaman los procesos de este mismo servidor, directo a 127.0.0.1. Hasta
+    // hoy contestaban a cualquiera que llegara al puerto —y por el reenvío de /io, a internet—: se
+    // midió un 200 al emitir un evento inventado a todas las pantallas, sin sesión. Los avisos de
+    // las cámaras NO están acá: las cámaras tienen que poder llegar.
+    if ((url === '/internal/emit' || url.includes('/api/proxy/face') || url.includes('/api/proxy/device-image') || url.includes('/api/live/')) && !esDelPropioEquipo(req)) {
+        console.warn(`${logPrefix} 🚫 ${req.method} ${req.url.split('?')[0]} desde ${remoteIp}: sólo se atiende desde el propio equipo`);
+        res.writeHead(403);
+        res.end("Forbidden");
+        return;
+    }
+
     // AKUVOX FACE IMAGE PROXY (From Doorlog)
     if (url.includes('/api/proxy/face')) {
         const query = new URL(req.url, `http://${req.headers.host}`).searchParams;
@@ -2640,6 +2654,11 @@ const io = new Server(httpServer, {
     }
 });
 
+// Quién escucha y quién habla (10/12, lib-socket-acceso.js): sin credencial se puede conectar, pero
+// no se recibe nada ni se es oído. Va antes de cualquier `io.on("connection")`, y desde acá
+// `io.emit` es «a todos los identificados».
+const accesoSocket = protegerSocket(io);
+
 // ── Guard GPS relay ─────────────────────────────────────────────────────
 // Las tablets PWA (/guard) emiten guard_location_update (watchPosition) y
 // guard_presence (heartbeat). Acá se agregan, se expiran y se re-emiten como
@@ -2726,17 +2745,8 @@ io.on("connection", (socket) => {
     console.log(`Socket client connected: ${socket.id}`);
     const guardIp = (String(socket.handshake.headers["x-forwarded-for"] || "").split(",")[0].trim()) || socket.handshake.address || "";
 
-    // Send history to new connection
-    if (debugLogsHistory.length > 0) {
-        console.log(`Sending ${debugLogsHistory.length} debug logs to client ${socket.id}`);
-        socket.emit("webhook_history", debugLogsHistory);
-    }
-
-    // Estado actual de pánico + misiones al recién conectado
-    try {
-        socket.emit("alert_status", panicState);
-        socket.emit("active_missions", Array.from(backupMissions.values()));
-    } catch (e) {}
+    // Lo que se le manda a quien entra (el historial de avisos, el pánico, las misiones) sale de
+    // `alIdentificar`, más abajo: recién cuando se sabe quién es, y el historial sólo al panel.
 
     // ── Pánico ──
     socket.on("alert_toggle", (data) => {
@@ -2757,7 +2767,7 @@ io.on("connection", (socket) => {
             if (!mission || !mission.id) return;
             const m = { ...mission, requesterSocketId: socket.id, status: mission.status || "PENDING", ts: Date.now() };
             backupMissions.set(mission.id, m);
-            socket.broadcast.emit("backup_requested", m); // a los OTROS guardias (no al que lo pidió)
+            socket.to(accesoSocket.SALA).emit("backup_requested", m); // a los OTROS guardias (no al que lo pidió), sólo identificados
             io.emit("active_missions", Array.from(backupMissions.values()));
         } catch (e) { console.error("[relay request_backup]", e && e.message); }
     });
@@ -2818,6 +2828,8 @@ io.on("connection", (socket) => {
     // #197 Cierre remoto desde el panel admin (emitido por /admin/consolas sobre su socket)
     socket.on("admin_force_logout", async (data) => {
         try {
+            // Cerrarle la consola a un guardia es del panel: ni otro guardia ni un enlace de pantalla.
+            if (!socket.data.cred || socket.data.cred.tipo !== "panel") return;
             const name = data && data.guardName;
             if (!name) return;
             const ts = Date.now();
@@ -2877,6 +2889,16 @@ io.on("connection", (socket) => {
     });
 });
 
+// Al identificarse (al conectar, o después: el guardia que puso su PIN con la consola ya abierta).
+accesoSocket.alIdentificar((socket, cred) => {
+    try {
+        // El historial de avisos crudos de las cámaras trae matrículas y nombres: sólo al panel.
+        if (cred.tipo === "panel" && debugLogsHistory.length > 0) socket.emit("webhook_history", debugLogsHistory);
+        socket.emit("alert_status", panicState);
+        socket.emit("active_missions", Array.from(backupMissions.values()));
+    } catch (e) { }
+});
+
 global.io = io;
 
 // ── go2rtc WebSocket proxy ──────────────────────────────────────────────
@@ -2884,47 +2906,16 @@ global.io = io;
 // /go2rtc/ must be proxied here so the MSE player can reach go2rtc.
 const GO2RTC_PORT = 1984;
 
-httpServer.on("upgrade", (req, socket, head) => {
-    // Let Socket.IO handle its own upgrades
+// CERRADO el 10/12. Reenviaba a go2rtc cualquier conexión WebSocket a /go2rtc/…, con el camino y
+// los parámetros que trajera y sin mirar quién era: go2rtc arma un flujo nuevo con lo que venga
+// en `src`, así que era hacerle abrir al servidor lo que uno quisiera. Ninguna pantalla lo usa
+// (el vivo va por MP4 y HLS, que pasan por el middleware de Next y piden credencial). Si un
+// reproductor nuevo necesita el WebSocket, se agrega con credencial y con `src` validado.
+httpServer.on("upgrade", (req, socket) => {
+    // Socket.IO atiende sus propios upgrades
     if (!req.url || !req.url.startsWith("/go2rtc/")) return;
-
-    const targetPath = req.url.replace(/^\/go2rtc/, "");
-    const proxyReq = http.request({
-        hostname: "127.0.0.1",
-        port: GO2RTC_PORT,
-        path: targetPath,
-        method: "GET",
-        headers: { ...req.headers, host: `127.0.0.1:${GO2RTC_PORT}` },
-    });
-
-    proxyReq.on("upgrade", (_proxyRes, proxySocket, proxyHead) => {
-        // Build raw 101 response from go2rtc's headers
-        let rawResponse = "HTTP/1.1 101 Switching Protocols\r\n";
-        const h = _proxyRes.headers;
-        for (const key of Object.keys(h)) {
-            const val = h[key];
-            if (Array.isArray(val)) val.forEach(v => { rawResponse += `${key}: ${v}\r\n`; });
-            else rawResponse += `${key}: ${val}\r\n`;
-        }
-        rawResponse += "\r\n";
-        socket.write(rawResponse);
-
-        if (proxyHead && proxyHead.length) proxySocket.unshift(proxyHead);
-        proxySocket.pipe(socket);
-        socket.pipe(proxySocket);
-
-        proxySocket.on("error", () => socket.destroy());
-        socket.on("error", () => proxySocket.destroy());
-        proxySocket.on("close", () => socket.destroy());
-        socket.on("close", () => proxySocket.destroy());
-    });
-
-    proxyReq.on("error", (err) => {
-        console.error("[go2rtc-proxy] upstream error:", err.message);
-        socket.destroy();
-    });
-
-    proxyReq.end();
+    try { socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"); } catch (e) { }
+    socket.destroy();
 });
 
 // ── HTTP proxy for go2rtc REST API (snapshots, stream list, etc.) ───────

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { esSesionDePanel } from "@/lib/sesion-panel";
 import { cookies } from "next/headers";
 import { jwtVerify } from "jose";
 import { versionApp } from "@/lib/version-app";
@@ -22,7 +23,7 @@ export async function GET() {
     let sesion = false;
     try {
         const token = (await cookies()).get("session")?.value;
-        if (token && key) { await jwtVerify(token, key, { algorithms: ["HS256"] }); sesion = true; }
+        if (token && key) { sesion = esSesionDePanel((await jwtVerify(token, key, { algorithms: ["HS256"] })).payload); }
     } catch { sesion = false; }
     return NextResponse.json({ version: versionApp(), sesion }, { headers: { "Cache-Control": "no-store" } });
 }

@@ -915,12 +915,12 @@ export function DeviceMemoryDialog({ device, open, onOpenChange }: DeviceMemoryD
                                                                     <div
                                                                         onClick={() => {
                                                                             const path = log.PicUrl || log.PicPath || log.pic_url || log.snap_path || log.PicName || log.ImageUrl;
-                                                                            setSelectedLogImage(`/io/api/proxy/device-image?deviceId=${device.id}&path=${encodeURIComponent(path)}`);
+                                                                            setSelectedLogImage(`/api/proxy/device-image?deviceId=${device.id}&path=${encodeURIComponent(path)}`);
                                                                         }}
                                                                         className="relative w-9 h-9 rounded-md bg-card border border-border overflow-hidden mx-auto cursor-pointer group/thumb hover:ring-1 hover:ring-blue-500/50 transition-all"
                                                                     >
                                                                         <img
-                                                                            src={`/io/api/proxy/device-image?deviceId=${device.id}&path=${encodeURIComponent(log.PicUrl || log.PicPath || log.pic_url || log.snap_path || log.PicName || log.ImageUrl)}`}
+                                                                            src={`/api/proxy/device-image?deviceId=${device.id}&path=${encodeURIComponent(log.PicUrl || log.PicPath || log.pic_url || log.snap_path || log.PicName || log.ImageUrl)}`}
                                                                             className="w-full h-full object-cover"
                                                                             onError={(e) => { (e.target as any).src = "https://ui-avatars.com/api/?name=X&background=020202&color=444"; }}
                                                                         />

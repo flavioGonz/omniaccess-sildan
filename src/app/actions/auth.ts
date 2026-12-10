@@ -9,6 +9,7 @@ import { prisma } from '@/lib/prisma'
 import { SignJWT, jwtVerify } from 'jose'
 import { ROL_ADMINISTRADOR_ID, CLAVES_PERMISOS, PERMISOS_OPERADOR, VERSION_PERMISOS, esAdministrador, normalizarPermisos } from '@/lib/permisos'
 import bcrypt from 'bcryptjs'
+import { esSesionDePanel, TIPO_SESION_PANEL } from '@/lib/sesion-panel'
 
 // JWT_SECRET MUST come from environment - no hardcoded fallback
 const secretKey = process.env.JWT_SECRET
@@ -169,7 +170,7 @@ export async function login(formData: FormData) {
 
     const expiresCtx = new Date(Date.now() + 24 * 60 * 60 * 1000)
 
-    const token = await new SignJWT({ sub: user.id, role: roleSesion, name: user.name, perms, pv: VERSION_PERMISOS, rolApp, rolAppId: user.appRoleId || null })
+    const token = await new SignJWT({ tipo: TIPO_SESION_PANEL, sub: user.id, role: roleSesion, name: user.name, perms, pv: VERSION_PERMISOS, rolApp, rolAppId: user.appRoleId || null })
         .setProtectedHeader({ alg: 'HS256' })
         .setIssuedAt()
         .setExpirationTime('24h')
@@ -225,7 +226,9 @@ export async function getSession() {
         const { payload } = await jwtVerify(session, key, {
             algorithms: ['HS256'],
         })
-        return payload
+        // La firma sola no alcanza: la cookie del guardia y el enlace de pantalla se firman con la
+        // misma clave (lib/sesion-panel). Sólo una sesión del panel es una sesión del panel.
+        return esSesionDePanel(payload) ? payload : null
     } catch (error) {
         return null
     }

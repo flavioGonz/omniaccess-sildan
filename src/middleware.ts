@@ -9,6 +9,7 @@ import { esVista, alcanceCubre, enlaceAbre, COOKIE_PANTALLA, PARAM_PANTALLA, typ
 import { accionPermitidaSinSesion, nombreDeAccion } from '@/lib/acciones-publicas'
 import { firmaDeMedioValida, PARAM_FIRMA } from '@/lib/firma-medios'
 import { etiquetarUa, pantallaDeReferer, type Espectador } from '@/lib/vivo-etiqueta'
+import { esSesionDePanel } from '@/lib/sesion-panel'
 
 /**
  * Lo único de go2rtc que pide un navegador: el vivo en MP4 (las 23 llamadas del cliente) y,
@@ -76,14 +77,26 @@ const soloAvisar = () => process.env.OMNI_PERMISOS_SOLO_AVISAR === '1'
 async function sesionDelPanel(request: NextRequest): Promise<Record<string, unknown> | null> {
     const t = request.cookies.get('session')?.value
     if (!t || !key) return null
-    try { return (await jwtVerify(t, key, { algorithms: ['HS256'] })).payload as Record<string, unknown> } catch { return null }
+    try {
+        const p = (await jwtVerify(t, key, { algorithms: ['HS256'] })).payload as Record<string, unknown>
+        // La firma sola no alcanza (10/12, lib/sesion-panel): la cookie del guardia, el enlace de
+        // pantalla y el pase de la web de un equipo se firman con la misma clave. Puestos en la
+        // cookie `session` entraban al panel como operador.
+        return esSesionDePanel(p) ? p : null
+    } catch { return null }
 }
 /**
  * El pedido de vivo sigue a go2rtc con una etiqueta en el User-Agent que dice quién mira y desde
- * qué pantalla (8/12, CCTV Flow; el porqué entero en lib/vivo-etiqueta). No decide nada: el vivo
- * pasa igual con sesión o sin ella, como antes. Si algo falla al armarla, pasa sin etiqueta.
+ * qué pantalla (8/12, CCTV Flow; el porqué entero en lib/vivo-etiqueta).
+ *
+ * Desde el 10/12 el vivo PIDE CREDENCIAL: sesión del panel, guardia identificado o enlace de
+ * pantalla. Era público «porque lo usan las páginas /pwa de la garita, que no tienen sesión»;
+ * medido en la revisión, desde internet y sin usuario se bajaba el video de una cámara con sólo
+ * saber su id, y el id viaja en los eventos. Las páginas /pwa ya necesitan sesión o guardia para
+ * traer sus datos (lib/acciones-publicas), así que quien las usa trae credencial.
  */
 async function vivoEtiquetado(request: NextRequest): Promise<NextResponse> {
+    const sinCredencial = () => new NextResponse('No autorizado', { status: 401 })
     try {
         const e: Espectador = {
             tipo: 'anonimo', usuario: null, rol: null,
@@ -98,10 +111,11 @@ async function vivoEtiquetado(request: NextRequest): Promise<NextResponse> {
             if (pg && pg.tipo === 'guardia') { e.tipo = 'guardia'; e.usuario = String(pg.nombre || '') || null }
             else if (await firmaValida(request.cookies.get(COOKIE_PANTALLA)?.value, 'pantalla')) e.tipo = 'pantalla'
         }
+        if (e.tipo === 'anonimo') return sinCredencial()
         const headers = new Headers(request.headers)
         headers.set('user-agent', etiquetarUa(e, request.headers.get('user-agent')))
         return NextResponse.next({ request: { headers } })
-    } catch { return NextResponse.next() }
+    } catch { return sinCredencial() }
 }
 /** El rechazo por permiso (o null en modo «sólo avisar»), con su línea en el registro. */
 function porPermiso(s: Record<string, unknown>, que: string, claves: readonly string[] | null): NextResponse | null {
@@ -176,11 +190,23 @@ export async function middleware(request: NextRequest) {
         const sub = pathname.slice('/go2rtc'.length)
         const lee = request.method === 'GET' || request.method === 'HEAD'
         const q = request.nextUrl.searchParams
-        if (lee && GO2RTC_HLS.includes(sub) && GO2RTC_ID_HLS.test(q.get('id') || '') && !q.has('src') && !q.has('name')) return NextResponse.next()
+        if (lee && GO2RTC_HLS.includes(sub) && GO2RTC_ID_HLS.test(q.get('id') || '') && !q.has('src') && !q.has('name')) {
+            // La lista y los segmentos del HLS: la misma credencial que el pedido que los abrió.
+            const conCredencial = !!(await sesionDelPanel(request)) || await firmaValida(request.cookies.get('guardia')?.value, 'guardia') || await firmaValida(request.cookies.get(COOKIE_PANTALLA)?.value, 'pantalla')
+            return conCredencial ? NextResponse.next() : new NextResponse('No autorizado', { status: 401 })
+        }
         const src = request.nextUrl.searchParams.getAll('src')
         const pide = (request.method === 'GET' || request.method === 'HEAD') && GO2RTC_REPRODUCIR.includes(sub)
         if (pide && src.length === 1 && GO2RTC_NOMBRE_STREAM.test(src[0]) && !request.nextUrl.searchParams.has('name')) return vivoEtiquetado(request)
         return new NextResponse('No disponible', { status: 403 })
+    }
+
+    // --- /io: lo único que hay detrás es el socket (10/12) ---
+    // El resto de `/io/…` era el servidor de eventos entero publicado sin sesión: se medía un 200 al
+    // emitirle un evento inventado a todas las pantallas. El reenvío ya no existe (next.config); esto
+    // es para que, si alguien lo vuelve a agregar, siga cerrado.
+    if (pathname === '/io' || (pathname.startsWith('/io/') && !pathname.startsWith('/io/socket.io'))) {
+        return new NextResponse('No disponible', { status: 404 })
     }
 
     // --- ALWAYS PUBLIC (no auth needed) ---
@@ -190,7 +216,10 @@ export async function middleware(request: NextRequest) {
         pathname.startsWith('/branding') ||
         pathname.startsWith('/guards') ||
         pathname.startsWith('/sounds') ||
-        pathname.startsWith('/io/') ||
+        // Sólo el camino del socket (10/12): `/io/` entero reenviaba TODO el servidor de eventos
+        // (puerto 10000) a internet, con sus rutas internas. Quién puede usar el socket lo decide
+        // server.js mirando la credencial (lib-credenciales.js).
+        pathname.startsWith('/io/socket.io') || pathname.startsWith('/socket.io/') ||
         pathname === '/login' ||
         pathname === '/guard' ||
         pathname.startsWith('/guard-iphone') ||
@@ -224,7 +253,7 @@ export async function middleware(request: NextRequest) {
         const xff = (request.headers.get('x-forwarded-for') || '').trim()
         const interno = !request.headers.get('x-real-ip') && (!xff || LOOPBACK.has(xff))
         if (interno || firmaDeMedioValida(pathname, request.nextUrl.searchParams.get(PARAM_FIRMA))) return NextResponse.next()
-        if (await firmaValida(request.cookies.get('session')?.value)) return NextResponse.next()
+        if (await sesionDelPanel(request)) return NextResponse.next()
         if (await firmaValida(request.cookies.get('guardia')?.value, 'guardia')) return NextResponse.next()
         if (await firmaValida(request.cookies.get(COOKIE_PANTALLA)?.value, 'pantalla')) return NextResponse.next()
         return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
@@ -298,18 +327,16 @@ export async function middleware(request: NextRequest) {
             url.searchParams.set('volver', pathname)
             return NextResponse.redirect(url)
         }
-        const session = request.cookies.get('session')?.value
-        if (session && key) {
-            try {
-                const { payload } = await jwtVerify(session, key, { algorithms: ['HS256'] })
-                const perms = permisosDeSesion(payload as any)
-                if (esApiMonitor || puedeAbrir(perms, pathname)) return NextResponse.next()
-                if (!esApiMonitor) {
-                    const url = new URL('/admin/sin-permiso', request.url); url.searchParams.set('ruta', pathname)
-                    return NextResponse.redirect(url)
-                }
-            } catch { /* sesión vencida: se prueba con el enlace de pantalla */ }
+        const delPanel = await sesionDelPanel(request)
+        if (delPanel) {
+            const perms = permisosDeSesion(delPanel as any)
+            if (esApiMonitor || puedeAbrir(perms, pathname)) return NextResponse.next()
+            if (!esApiMonitor) {
+                const url = new URL('/admin/sin-permiso', request.url); url.searchParams.set('ruta', pathname)
+                return NextResponse.redirect(url)
+            }
         }
+        // sin sesión del panel (o vencida): se prueba con el enlace de pantalla
         const cookiePantalla = request.cookies.get(COOKIE_PANTALLA)?.value
         if (cookiePantalla && key) {
             try {
@@ -338,39 +365,27 @@ export async function middleware(request: NextRequest) {
 
     // --- PROTECTED API ROUTES (need session) ---
     if (pathname.startsWith('/api/')) {
-        const session = request.cookies.get('session')?.value
-        if (!session || !key) {
+        if (!request.cookies.get('session')?.value || !key) {
             return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
         }
-        try {
-            await jwtVerify(session, key, { algorithms: ['HS256'] })
-            return NextResponse.next()
-        } catch {
-            return NextResponse.json({ error: 'Sesion expirada' }, { status: 401 })
-        }
+        if (await sesionDelPanel(request)) return NextResponse.next()
+        return NextResponse.json({ error: 'Sesion expirada' }, { status: 401 })
     }
 
     // --- PROTECTED PAGES (/admin/*) ---
     if (pathname.startsWith('/admin')) {
-        const session = request.cookies.get('session')?.value
-        if (!session || !key) {
-            return NextResponse.redirect(new URL('/login', request.url))
+        const payload = await sesionDelPanel(request)
+        if (!payload) return NextResponse.redirect(new URL('/login', request.url))
+        // Permisos del rol de aplicación (lib/permisos). Administrador ve todo aunque el
+        // token sea de antes de un permiso nuevo; una sesión vieja sin `perms` se trata
+        // como antes (OPERATOR lo de operar).
+        const perms = permisosDeSesion(payload as any)
+        if (pathname !== '/admin/sin-permiso' && !puedeAbrir(perms, pathname)) {
+            const url = new URL('/admin/sin-permiso', request.url)
+            url.searchParams.set('ruta', pathname)
+            return NextResponse.redirect(url)
         }
-        try {
-            const { payload } = await jwtVerify(session, key, { algorithms: ['HS256'] })
-            // Permisos del rol de aplicación (lib/permisos). Administrador ve todo aunque el
-            // token sea de antes de un permiso nuevo; una sesión vieja sin `perms` se trata
-            // como antes (OPERATOR lo de operar).
-            const perms = permisosDeSesion(payload as any)
-            if (pathname !== '/admin/sin-permiso' && !puedeAbrir(perms, pathname)) {
-                const url = new URL('/admin/sin-permiso', request.url)
-                url.searchParams.set('ruta', pathname)
-                return NextResponse.redirect(url)
-            }
-            return NextResponse.next()
-        } catch {
-            return NextResponse.redirect(new URL('/login', request.url))
-        }
+        return NextResponse.next()
     }
 
     // --- Los informes para imprimir (/informe/*) ---
@@ -378,15 +393,8 @@ export async function middleware(request: NextRequest) {
     // panel: piden sesión. Los datos igual los cuidan las acciones del servidor, con su permiso;
     // esto es para que quien abre el enlace sin sesión llegue a entrar y no a una hoja con un error.
     if (pathname.startsWith('/informe/')) {
-        const session = request.cookies.get('session')?.value
-        const aEntrar = NextResponse.redirect(new URL('/login?volver=' + encodeURIComponent(pathname + request.nextUrl.search), request.url))
-        if (!session || !key) return aEntrar
-        try {
-            await jwtVerify(session, key, { algorithms: ['HS256'] })
-            return NextResponse.next()
-        } catch {
-            return aEntrar
-        }
+        if (await sesionDelPanel(request)) return NextResponse.next()
+        return NextResponse.redirect(new URL('/login?volver=' + encodeURIComponent(pathname + request.nextUrl.search), request.url))
     }
 
     /*
@@ -398,13 +406,8 @@ export async function middleware(request: NextRequest) {
      * que a su vez lleva a la pantalla de inicio del rol (lib/landing), igual que entrar.
      */
     if (pathname === '/') {
-        const session = request.cookies.get('session')?.value
-        if (session && key) {
-            try {
-                await jwtVerify(session, key, { algorithms: ['HS256'] })
-                return NextResponse.redirect(new URL('/admin', request.url))
-            } catch { /* vencida o de otra clave: a entrar de nuevo */ }
-        }
+        // vencida, de otra clave o de otro tipo: a entrar de nuevo
+        if (await sesionDelPanel(request)) return NextResponse.redirect(new URL('/admin', request.url))
         return NextResponse.redirect(new URL('/login', request.url))
     }
 

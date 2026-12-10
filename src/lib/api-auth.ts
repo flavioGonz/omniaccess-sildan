@@ -1,4 +1,5 @@
 import { cookies, headers } from 'next/headers'
+import { esSesionDePanel } from '@/lib/sesion-panel'
 import { leerCookiePantalla, enlaceVigente } from '@/lib/pantalla-auth'
 import { COOKIE_PANTALLA, type ClaveVista } from '@/lib/monitor/vistas'
 import { jwtVerify } from 'jose'
@@ -37,6 +38,8 @@ export async function verifyApiAuth(): Promise<AuthResult> {
         const session = cookieStore.get('session')?.value
         if (session) {
             const { payload } = await jwtVerify(session, key, { algorithms: ['HS256'] })
+            // Otra credencial firmada puesta en esta cookie no es una sesión (lib/sesion-panel).
+            if (!esSesionDePanel(payload)) return { authenticated: false }
             return {
                 authenticated: true,
                 userId: payload.sub as string,

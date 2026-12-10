@@ -31,9 +31,12 @@ const nextConfig = {
   },
   async rewrites() {
     return [
+      // Sólo el socket (10/12). Antes era "/io/:path*" → todo el puerto 10000: las rutas internas
+      // del servidor de eventos (emitir a las pantallas, los avisos de las cámaras, el vivo por
+      // id) quedaban publicadas en internet sin sesión.
       {
-        source: "/io/:path*",
-        destination: "http://127.0.0.1:10000/:path*",
+        source: "/io/socket.io/:path*",
+        destination: "http://127.0.0.1:10000/socket.io/:path*",
       },
       {
         source: "/socket.io/:path*",
