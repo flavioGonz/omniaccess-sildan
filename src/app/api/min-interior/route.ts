@@ -3,7 +3,7 @@ import { variantesMasLeidas } from "@/lib/chapas-parecidas";
 import { NextRequest, NextResponse } from "next/server";
 import { exigirFuncion } from "@/lib/funcion-servidor";
 import { prisma } from "@/lib/prisma";
-import { normalizarMatricula, ULTIMA_VIGENTE_MS } from "@/lib/min-interior";
+import { causaDeRed, normalizarMatricula, ULTIMA_VIGENTE_MS } from "@/lib/min-interior";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -61,6 +61,27 @@ function getSetCookies(res: Response): string[] {
   return one ? [one] : [];
 }
 
+/** Cuánto se espera antes de volver a intentar un pedido que no llegó a salir. */
+const PAUSA_REINTENTO_MS = 600;
+/**
+ * El pedido en sí, con su tope. Si la RED falla (no el sitio: ni un error HTTP ni el tope de
+ * tiempo) se intenta una vez más. El 10/12 el diálogo mostró «Sin conexión al sitio del
+ * Ministerio: fetch failed» dos veces seguidas mientras el sitio contestaba 200 a todo lo demás
+ * (7 de 7 pedidos desde el mismo servidor, un minuto después) y el registro no decía por qué.
+ * Sólo los GET: un POST repetido gastaría un código que es de un solo uso.
+ */
+async function pedir(url: string, init: RequestInit): Promise<Response> {
+  const uno = () => fetch(url, { ...init, signal: AbortSignal.timeout(ESPERA_MS) });
+  try { return await uno(); }
+  catch (e) {
+    const tiempo = (e as { name?: string } | null)?.name === "TimeoutError";
+    console.error(`[min-interior] la red falló (${causaDeRed(e)})${tiempo || (init.method && init.method !== "GET") ? "" : ": se reintenta"}`);
+    if (tiempo || (init.method && init.method !== "GET")) throw e;
+    await new Promise((r) => setTimeout(r, PAUSA_REINTENTO_MS));
+    return uno();
+  }
+}
+
 /**
  * Un pedido al sitio con tope de tiempo y redirecciones a mano: se siguen sólo las que quedan en
  * el mismo sitio (y juntando la cookie de sesión que el salto ponga), porque el 22/10 la caída fue
@@ -72,7 +93,7 @@ async function traer(url: string, init: RequestInit & { cookie?: string } = {}):
   for (let salto = 0; ; salto++) {
     const headers: Record<string, string> = { "User-Agent": UA, ...(init.headers as Record<string, string> || {}) };
     if (cookie) headers.Cookie = cookie;
-    const r = await fetch(actual, { ...init, method: metodo, body: cuerpo, headers, cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(ESPERA_MS) });
+    const r = await pedir(actual, { ...init, method: metodo, body: cuerpo, headers, cache: "no-store", redirect: "manual" });
     cookie = phpsessid(getSetCookies(r)) || cookie;
     if (r.status < 300 || r.status >= 400) return { r, url: actual, cookie };
     const destino = new URL(r.headers.get("location") || "/", actual);
@@ -229,9 +250,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "acción inválida" }, { status: 400 });
   } catch (e: any) {
     const tiempo = e?.name === "TimeoutError";
-    console.error(`[min-interior] ${action}: ${tiempo ? `sin respuesta en ${ESPERA_MS / 1000} s` : e?.message || e}`);
+    console.error(`[min-interior] ${action}: ${tiempo ? `sin respuesta en ${ESPERA_MS / 1000} s` : `${e?.message || e} (${causaDeRed(e)})`}`);
     return NextResponse.json(
-      { ok: false, error: tiempo ? `El sitio del Ministerio no contestó en ${ESPERA_MS / 1000} s. Reintentá o consultá en el sitio oficial.` : "Sin conexión al sitio del Ministerio: " + (e?.message || String(e)) },
+      { ok: false, error: tiempo ? `El sitio del Ministerio no contestó en ${ESPERA_MS / 1000} s. Reintentá o consultá en el sitio oficial.` : "No se pudo conectar con el sitio del Ministerio (se intentó dos veces). Reintentá en unos segundos o consultá en el sitio oficial.", sitioOficial: true },
       { status: 502 }
     );
   }

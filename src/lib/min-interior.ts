@@ -86,3 +86,9 @@ export function motivoALaVista(n: { requerida: boolean; etiqueta: string; motivo
     }
     return `En la lista negra${n.etiqueta ? `: ${n.etiqueta}` : ""}.${donde}`;
 }
+
+/** Por qué falló la red, en una palabra (ECONNRESET, ENOTFOUND, UND_ERR_SOCKET…). «fetch failed» solo no dice nada. */
+export function causaDeRed(e: unknown): string {
+    const c = (e as { cause?: { code?: string; name?: string } } | null)?.cause;
+    return String(c?.code || c?.name || (e as { name?: string } | null)?.name || "desconocida");
+}

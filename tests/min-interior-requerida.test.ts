@@ -42,3 +42,19 @@ test("lo que la lista decía antes se escribe como se lee, sin las entidades de 
     assert.equal(motivoRequerida(CUANDO, null, "Sospechoso: marcado desde el vivo de Ext. -&gt; Cairoli"),
         "Requerida por el Ministerio del Interior. Confirmada en el sitio oficial el 13/11/2026 a las 17:16. Antes en la lista: Sospechoso: marcado desde el vivo de Ext. -> Cairoli.");
 });
+
+// 10/12: «fetch failed» dos veces seguidas con el sitio andando, y el registro no decía por qué.
+import { causaDeRed } from "@/lib/min-interior";
+import { readFileSync as leerFuente } from "node:fs";
+
+test("una falla de red se anota con su causa, no con «fetch failed» a secas", () => {
+    assert.equal(causaDeRed(Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } })), "ECONNRESET");
+    assert.equal(causaDeRed(Object.assign(new TypeError("fetch failed"), { cause: { name: "SocketError" } })), "SocketError");
+    assert.equal(causaDeRed(new TypeError("fetch failed")), "TypeError");
+    assert.equal(causaDeRed(null), "desconocida");
+});
+
+test("sólo se reintenta lo que se puede repetir", () => {
+    // Un POST repetido gastaría un código que es de un solo uso: el reintento es de los GET.
+    assert.match(leerFuente("src/app/api/min-interior/route.ts", "utf8"), /init\.method !== "GET"/);
+});
