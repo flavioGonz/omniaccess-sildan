@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Server, Clock, Camera, ShieldAlert, ShieldCheck, ShieldQuestion, PanelRightOpen, Maximize2, ChevronRight, ChevronLeft, Ban, PlayCircle, ScanEye } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
-import { useMarco } from "@/components/monitor/MarcoMonitor";
+import { useMarco, BarraDelMarco } from "@/components/monitor/MarcoMonitor";
 import { fondoDe, type TonoFondo } from "@/lib/monitor/fondos";
 import { usarDatos, hace, horaCorta, usarReloj } from "@/lib/monitor/cliente";
 import { useTiempoReal } from "@/lib/tiempo-real";
@@ -405,14 +405,18 @@ function Consola({ datos, error, episodios, filtro, setFiltro, cuenta, camaras, 
     );
 
     return (
-        <div className="absolute inset-0 flex flex-col gap-2 p-3 select-text">
-            <div className="shrink-0 flex items-center gap-3">
-                <div className={cn("shrink-0 inline-flex items-center gap-2 h-9 px-3 rounded-lg text-[12.5px] font-bold", fuertes ? "bg-[var(--mal)] text-white" : sinAtender ? "bg-amber-500/15 text-amber-400" : "bg-emerald-500/12 text-emerald-400")}>
+        <div className="absolute inset-0 flex flex-col gap-2 p-2 select-text">
+            {/* El resumen y la tira de sitios van DENTRO del encabezado del marco (11/12, Mauricio: «el header
+                le quita espacio»): eran dos filas arriba —la del marco y la de la consola— y ahora es una. */}
+            <BarraDelMarco>
+            <div className="flex items-center gap-2.5 min-w-0 w-full pl-3 pr-2">
+                <div className={cn("shrink-0 inline-flex items-center gap-2 h-8 px-2.5 rounded-lg text-[12px] font-bold", fuertes ? "bg-[var(--mal)] text-white" : sinAtender ? "bg-amber-500/15 text-amber-400" : "bg-emerald-500/12 text-emerald-400")}>
                     {fuertes || sinAtender ? <ShieldAlert size={15} /> : <ShieldCheck size={15} />}
                     {fuertes ? `${fuertes} con alguien · ${sinAtender} sin atender` : sinAtender ? `${sinAtender} sin atender` : "Todo atendido"}
                 </div>
                 <div className="min-w-0 flex-1"><TiraSitios datos={datos?.sitios} puede={!!datos?.sitios?.puede} alCambiar={recargar} compacta /></div>
             </div>
+            </BarraDelMarco>
 
             <div className="flex-1 min-h-0 grid gap-3" style={{ gridTemplateColumns: "minmax(300px, 340px) minmax(0, 1fr) minmax(260px, 300px)" }}>
                 {/* ── La cola ── */}
@@ -453,7 +457,7 @@ function Consola({ datos, error, episodios, filtro, setFiltro, cuenta, camaras, 
                             <button type="button" onClick={() => d.deviceId && setAmpliada(`/api/snapshot/${d.deviceId}?t=${Date.now()}`)} className="relative rounded-lg overflow-hidden bg-neutral-900 text-left" title="La cámara ahora">
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
                                 {d.deviceId && <img src={`/api/snapshot/${d.deviceId}?w=640&t=${k}`} alt="" draggable={false} className="absolute inset-0 w-full h-full object-cover" />}
-                                <GeomOverlay geom={geom || null} alert={pendientesCam.length > 0 || confirmada} />
+                                <GeomOverlay geom={geom || null} alert={false} />
                                 <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/65 text-[10.5px] font-bold uppercase tracking-wider text-white"><span className="h-1.5 w-1.5 rounded-full bg-red-500 animate-pulse" /> Ahora</span>
                             </button>
                             <div className="relative rounded-lg overflow-hidden bg-neutral-900">

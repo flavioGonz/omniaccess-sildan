@@ -62,7 +62,7 @@ export function TiraSitios({ datos, puede, alCambiar, compacta = false }: { dato
     const pastilla = (clave: string, nombre: string, color: string | null, a: Armado, sil: Silencio | null, adentro: number, pendientes: number, Icono: any) => (
         <PopoverTrigger asChild>
             <button type="button" aria-label={`${nombre}: ${a.armado ? "armado" : "desarmado"}${sil ? ", avisos silenciados" : ""}`}
-                className={cn("shrink-0 inline-flex items-center gap-2 rounded-full border font-semibold whitespace-nowrap transition-colors active:scale-[0.98]", compacta ? "h-9 pl-2 pr-2.5 text-[12.5px]" : "h-11 pl-2.5 pr-3 text-[13.5px]",
+                className={cn("shrink-0 inline-flex items-center gap-2 rounded-full border font-semibold whitespace-nowrap transition-colors active:scale-[0.98]", compacta ? "h-8 pl-1.5 pr-2.5 text-[12px]" : "h-11 pl-2.5 pr-3 text-[13.5px]",
                     abierto === clave ? "border-[var(--accion-en-oscuro)] bg-white/10" : "border-white/12 bg-white/[0.04] hover:bg-white/[0.08]",
                     !a.armado && "opacity-75")}>
                 <span className="w-6 h-6 rounded-full grid place-items-center shrink-0" style={{ background: color ? `${color}33` : "rgba(255,255,255,.1)", color: color || "currentColor" }}><Icono size={13} /></span>
