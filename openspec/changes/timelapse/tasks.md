@@ -1,0 +1,60 @@
+# Tasks
+
+## 1. Antes de empezar
+
+- [ ] 1.1 Agrandar el disco del contenedor 106 en pve02 (`pct resize 106 rootfs +200G`), con el sí de Mauricio, y comprobar el espacio nuevo dentro del contenedor
+- [ ] 1.2 Crear el cubo `timelapse` en MinIO y el ajuste `TIMELAPSE_TOPE_GB`
+
+## 2. Datos y reglas (etapa 1)
+
+- [ ] 2.1 Modelos `Timelapse`, `TimelapseFoto` (única por timelapse, cámara e instante) y `TimelapseVideo` en `prisma/schema.prisma`, con su migración
+- [ ] 2.2 `src/lib/timelapse.ts` sin base de datos: la grilla de instantes (intervalo, horario, días, zona de Montevideo), qué toca ahora, qué huecos reintentar y cuándo darlos por irrecuperables
+- [ ] 2.3 Pruebas de esas reglas en `tests/` (grilla que cruza la medianoche, horario partido, pausa, espera creciente)
+- [ ] 2.4 Permisos `timelapse.ver`, `timelapse.editar`, `timelapse.equipos` en el catálogo de permisos y en `lib/permisos-api`
+
+## 3. Fotos (etapa 1)
+
+- [ ] 3.1 `src/lib/timelapse-fotos.ts`: `fotoAhora` y `fotoDelInstante` sobre lo que ya existe (dirección, registro P2P, ISUP), devolviendo origen, vía o el motivo de la falta
+- [ ] 3.2 Ruta interna `/api/timelapse/vuelta` (con `x-tracking-token`): saca las fotos que tocan, anota huecos con su motivo, recupera hasta 6 huecos por equipo desde la grabación
+- [ ] 3.3 `timelapse-worker.js` y su entrada en `ecosystem.config.json`; `node --check`
+- [ ] 3.4 Pasada de espacio: borrar las fotos más viejas ya incluidas en un video al pasar el tope; frenar y avisar si no hay qué borrar
+- [ ] 3.5 Medir en SST: una cámara por dirección, una Dahua por P2P y un canal Hikvision por ISUP sacando foto cada 5 minutos durante una hora; anotar tamaño, demora y fallas
+
+## 4. Video de una cámara (etapa 1)
+
+- [ ] 4.1 `src/lib/timelapse-plan.ts`: el plan de un video (fotos en orden, duración, fundido entre fotos, textos) con pruebas
+- [ ] 4.2 El worker arma el video del plan con ffmpeg (prioridad baja, de a uno), con la apertura, la marca de agua y el cierre de `lib/clip-editado`, reloj y nombre en pantalla, e informa el avance
+- [ ] 4.3 Rutas para pedir un video, ver la cola y su avance, ver, descargar y borrar; todas con sesión y permiso
+- [ ] 4.4 Medir cuánto tarda y cuánto carga armar el video de un día de una cámara
+
+## 5. Panel (etapa 1)
+
+- [ ] 5.1 Página `/admin/timelapse`: lista de timelapses con su estado, en la tabla del sistema, y entrada en el menú de Intrusión
+- [ ] 5.2 Cajón para crear y editar (cámaras, intervalo, horario, días, fin, video diario)
+- [ ] 5.3 Ficha de un timelapse: por cámara, fotos, huecos, recuperadas y de dónde, próxima foto, espacio y último error; tira de miniaturas del día; lista de videos con su avance
+- [ ] 5.4 Estados de carga con el isotipo y esqueleto, sin píldoras; transiciones animadas
+- [ ] 5.5 Revisar con los subagentes `oa-permisos`, `oa-verdad` y `oa-diseno`
+
+## 6. Multicámara y diario (etapa 2)
+
+- [ ] 6.1 Plan y armado del mosaico sincronizado (última foto conocida y marca «sin imagen nueva» cuando a una cámara le falta el instante)
+- [ ] 6.2 Recorrido cámara por cámara con transición y nombre
+- [ ] 6.3 Principal con miniaturas, con la principal rotando
+- [ ] 6.4 Video diario automático a las 02:30, después del último intento de recuperar los huecos del día; aviso de «hay fotos nuevas de este día» y volver a armar
+- [ ] 6.5 Medir el mosaico de 4 y de 9 cámaras de un día entero y fijar el máximo de cámaras con eso
+
+## 7. Fotos guardadas en el equipo (etapa 3)
+
+- [ ] 7.1 Medir contra un Dahua real: lista de fotos guardadas por dirección y por P2P, y cómo se activa la captura periódica
+- [ ] 7.2 Medir contra un Hikvision real: lo mismo por dirección y por ISUP
+- [ ] 7.3 Escribir el resultado en `scripts/LEEME-dahua-tarjeta.md` y `scripts/hik-isup/LEEME.md`, y decidir con Mauricio qué vías se construyen
+- [ ] 7.4 Buscar la foto guardada cerca del instante antes de ir a la grabación, en las vías que lo permitan
+- [ ] 7.5 Botón «Activar la captura en el equipo» por cámara, con confirmación, permiso `timelapse.equipos`, registro de quién y cuándo, y cómo deshacerlo
+- [ ] 7.6 Actualizar los PDF de los drivers Dahua y Hikvision (`scripts/docs-drivers/anexos.sh`, páginas y fecha en el catálogo)
+
+## 8. Verificación de cada etapa
+
+- [ ] 8.1 `npm run typecheck`, `npm run lint`, `npm run test:libs`, `node --check timelapse-worker.js`
+- [ ] 8.2 Desplegar con `scripts/compilar-sin-corte.sh` hasta `BUILD_OK`; `pm2 start ecosystem.config.json --only timelapse-worker` y `pm2 save`
+- [ ] 8.3 `/login` y `/admin/timelapse` en 200; todos los procesos en línea; siguen entrando eventos (filas de `Detection` de los últimos diez minutos)
+- [ ] 8.4 Un timelapse real corriendo una hora: fotos por las tres vías, un corte provocado apagando el timelapse o esperando uno real, huecos recuperados, y el video de una cámara abierto y mirado
