@@ -50,7 +50,14 @@ function proximoCambio(c, ms) {
 /** → { armado, motivo, hasta, manual, horario } */
 function estadoDe(cfg, ms = Date.now()) {
     const c = limpiar(cfg);
-    if (c.manual && (!c.manual.hasta || ms < c.manual.hasta)) return { armado: c.manual.estado === "armado", motivo: `a mano${c.manual.por ? " por " + c.manual.por : ""}`, hasta: c.manual.hasta, manual: true, horario: c.activo };
+    if (c.manual && (!c.manual.hasta || ms < c.manual.hasta)) {
+        // Hasta cuándo queda así DE VERDAD (10/12): lo manual vence en el próximo cambio del horario, pero si ese cambio
+        // deja al sitio igual (desarmado a mano a las 5:41, y a las 8:00 empieza el horario de trabajo) sigue igual
+        // hasta el cambio siguiente. Decir «hasta las 8:00» era cierto y engañoso.
+        let hasta = c.manual.hasta;
+        if (hasta && c.activo && porHorario(c, hasta + 60000) === (c.manual.estado === "armado")) hasta = proximoCambio(c, hasta + 60000) || hasta;
+        return { armado: c.manual.estado === "armado", motivo: `a mano${c.manual.por ? " por " + c.manual.por : ""}`, hasta, manual: true, horario: c.activo };
+    }
     if (!c.activo) return { armado: true, motivo: "siempre armado (sin horario)", hasta: null, manual: false, horario: false };
     const armado = porHorario(c, ms);
     return { armado, motivo: armado ? "por horario" : "horario de trabajo", hasta: proximoCambio(c, ms), manual: false, horario: true };

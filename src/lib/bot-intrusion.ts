@@ -5,7 +5,8 @@ import { bytesDeImagen } from "@/lib/imagen-bytes";
 import { clipDeInstante } from "@/lib/clip-instante";
 import { leerAjuste, guardarAjuste } from "@/lib/ajustes-db";
 import { gestionarAlarma } from "@/lib/alarmas";
-import { estadoArmado, armarAMano } from "@/lib/armado";
+import { estadoArmado, armarAMano, armadoEsPropio, type EstadoArmado } from "@/lib/armado";
+import { leerClientes } from "@/lib/bandeja";
 import { disuadir } from "@/lib/disuasion";
 import { CLAVES_PERMISOS, PERMISOS_OPERADOR, VERSION_PERMISOS, normalizarPermisos, permisoPorClave, tieneAlguno } from "@/lib/permisos";
 import { getWhatsAppConfig } from "@/lib/whatsapp";
@@ -191,7 +192,9 @@ const AYUDA = (grupo: boolean) => [
 const MENU = { eventos: "📋 Últimos eventos", pendientes: "⏳ Sin atender", hoy: "📊 Resumen de hoy", estado: "🛡️ Estado del sitio", armar: "🔒 Armar el sitio", desarmar: "🔓 Desarmar el sitio" } as const;
 async function menu(chat: string, grupo: boolean) {
     await sendWahaText(chat, AYUDA(grupo));
+    // Armado si lo está el general o cualquier cliente con horario propio: es lo que decide qué botón se ofrece.
     const e = await estadoArmado().catch(() => ({ armado: true } as any));
+    for (const c of await leerClientes().catch(() => [] as any[])) if (!e.armado && await armadoEsPropio(c.id).catch(() => false) && (await estadoArmado(c.id).catch(() => ({ armado: false } as any))).armado) e.armado = true;
     await WA.enviarEncuesta(prisma, chat, `🛡️ ¿Qué necesitás?\nSitio ${e.armado ? "armado" : "desarmado"}`, [MENU.eventos, MENU.pendientes, MENU.hoy, MENU.estado, e.armado ? MENU.desarmar : MENU.armar], { tipo: "menu" });
 }
 
@@ -444,6 +447,42 @@ export async function atenderIntrusion(chat: string, texto: string, ctx: Context
     // Armar y desarmar el sitio desde el grupo, como una central: vale hasta el próximo cambio del horario.
     const arma = /^(armar|armado|activar|desarmar|desarmado|desactivar|estado( del sitio)?|como esta)\b/.exec(t);
     if (arma) {
+        /*
+         * 10/12: «desarmar» por WhatsApp contestaba «Sitio desarmado» y los eventos seguían avisando. Cambiaba sólo el
+         * horario GENERAL, y los clientes con horario propio no lo miran. Ahora la orden vale para todos los sitios
+         * —el general y cada cliente con horario propio— salvo que se nombre uno («desarmar farming»), y la
+         * respuesta dice cómo quedó cada uno.
+         */
+        const clientesTodos = await leerClientes().catch(() => [] as any[]);
+        const propios: { id: string; nombre: string }[] = [];
+        for (const c of clientesTodos) if (await armadoEsPropio(c.id).catch(() => false)) propios.push({ id: c.id, nombre: c.nombre });
+        const sinTildes = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+        const resto = sinTildes(t.slice(arma[0].length).replace(/^\s*(el|la|del|de|a|al)?\s*(sitio|cliente)?\s*/, ""));
+        const nombrado = resto.length >= 3 ? clientesTodos.find((c: any) => sinTildes(c.nombre).includes(resto) || resto.includes(sinTildes(c.nombre))) : null;
+        const renglon = (nombre: string, e: EstadoArmado) => `${e.armado ? "🛡️" : "🟡"} *${nombre}*: ${e.armado ? "armado" : "desarmado"} · ${e.motivo}${e.hasta ? ` hasta ${new Date(e.hasta).toLocaleString("es-UY", { timeZone: ZONA, weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}`;
+        const generalEs = propios.length ? (propios.length === clientesTodos.length ? "General" : "Los demás sitios") : "Sitio";
+        if (/^(estado|como)/.test(arma[1]) && propios.length) {
+            const lineas = [renglon(generalEs, await estadoArmado())];
+            for (const c of propios) lineas.push(renglon(c.nombre, await estadoArmado(c.id)));
+            const pend = await prisma.detection.count({ where: { acknowledged: false } });
+            await sendWahaText(chat, `${lineas.join("\n")}\n⏳ Sin atender: ${pend} detecciones`);
+            return "estado";
+        }
+        if (!/^(estado|como)/.test(arma[1]) && (propios.length || nombrado)) {
+            const quiere = /^(armar|armado|activar)/.test(arma[1]) ? "armado" : "desarmado";
+            const q = await quienEs(ctx.autor || "", ctx.nombre || "", chat);
+            if (!tieneAlguno(q.permisos, "intrusion.armar")) { await sendWahaText(chat, sinPermiso(q, "intrusion.armar")); return `sitio ${quiere}: sin permiso`; }
+            const lineas: string[] = [];
+            const esPropio = nombrado ? propios.some((c) => c.id === nombrado.id) : false;
+            if (nombrado && esPropio) lineas.push(renglon(nombrado.nombre, (await armarAMano(quiere, q.rotulo, nombrado.id)).estado));
+            else if (nombrado) lineas.push(renglon(`${nombrado.nombre} (sigue al horario general, junto con los que no tienen uno propio)`, (await armarAMano(quiere, q.rotulo)).estado));
+            else {
+                lineas.push(renglon(generalEs, (await armarAMano(quiere, q.rotulo)).estado));
+                for (const c of propios) lineas.push(renglon(c.nombre, (await armarAMano(quiere, q.rotulo, c.id)).estado));
+            }
+            await sendWahaText(chat, `${lineas.join("\n")}\n${quiere === "armado" ? "Los eventos vuelven a avisar." : "Los eventos se guardan pero no avisan."}${!nombrado && propios.length ? "\nPara uno solo: «" + (quiere === "armado" ? "armar" : "desarmar") + " " + propios[0].nombre.toLowerCase() + "»." : ""}\n👤 ${q.rotulo.replace("WhatsApp · ", "")}`);
+            return `sitio ${quiere}${nombrado ? ` (${nombrado.nombre})` : " (todos)"}`;
+        }
         const cuandoCambia = (ms: number | null) => (ms ? ` hasta ${new Date(ms).toLocaleString("es-UY", { timeZone: ZONA, weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false })}` : "");
         if (/^(estado|como)/.test(arma[1])) {
             const e = await estadoArmado();

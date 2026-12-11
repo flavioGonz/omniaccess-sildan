@@ -505,9 +505,11 @@ async function atender(id, nombre, revisar, arreglar) {
         m.desde = ahora;
         m.avisadoAl = ahora;
         await avisar(nombre, true, r.detalle, 0).catch(() => { });
-    } else if (ahora - m.avisadoAl > RECORDAR_MIN * 60_000) {
+    } else if (ahora - m.avisadoAl > RECORDAR_MIN * 60_000 * (ahora - m.desde < 90 * 60_000 ? 1 : ahora - m.desde < 6 * 3600_000 ? 4 : 16)) {
         // Sigue caido y ya paso un rato: se recuerda. Un aviso unico se pierde entre otros
-        // mensajes y despues nadie sabe desde cuando esta asi.
+        // mensajes y despues nadie sabe desde cuando esta asi. Pero cada vez mas espaciado (10/12: un
+        // altavoz desenchufado mando 22 recordatorios en 11 horas): cada media hora la primera hora y
+        // media, cada 2 horas hasta las 6, y despues cada 8.
         m.avisadoAl = ahora;
         await avisar(nombre, true, `${r.detalle} · sigue caído hace ${Math.round((ahora - m.desde) / 60_000)} min`, 0).catch(() => { });
     }
