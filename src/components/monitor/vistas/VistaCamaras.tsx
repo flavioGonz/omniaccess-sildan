@@ -21,7 +21,7 @@ import { CapaAnalisis } from "@/components/vision/CapaAnalisis";
 import { geomDeIntrusion } from "@/lib/vision-capa";
 import { getImagePath } from "@/lib/image-path";
 import { conAncho } from "@/lib/ancho-foto";
-import { DISPOSICIONES, disposicionDe, disposicionDeGrilla, DISPOSICION_POR_DEFECTO, CLAVE_CANAL, type Casilla, type VistaCamaras as VistaGuardada } from "@/lib/monitor/disposiciones";
+import { DISPOSICIONES, disposicionPara, disposicionDe, disposicionDeGrilla, DISPOSICION_POR_DEFECTO, CLAVE_CANAL, type Casilla, type VistaCamaras as VistaGuardada } from "@/lib/monitor/disposiciones";
 import { Vivo, Foto, Geometria, Glifo, Flotante, estiloCasilla, fotoDe, vivoDe, ubicacion, grupoDe, idCanal, reproduceH265, usaHls, FOTO_MS, type Canal, type Alerta, type Lectura, type Modo } from "@/components/monitor/camaras/piezas";
 import { Recursos, useMedida, resumenDeRecursos } from "@/components/monitor/camaras/Recursos";
 import { FichaCanal } from "@/components/monitor/camaras/Ficha";
@@ -461,6 +461,8 @@ export function VistaCamaras() {
     const [canalSolo, setCanalSolo] = useState<string | null>(null);
     /** El cliente que manda la consola de intrusión a esta ventana (?sigue=intrusion). No se guarda en las preferencias. */
     const [sigueCliente, setSigueCliente] = useState<string | null>(null);
+    /** La cámara del evento que se verifica en la consola: va primera (la grande) en el mosaico de su cliente. */
+    const [sigueCamara, setSigueCamara] = useState<string | null>(null);
     const [hls, setHls] = useState(false);
     useEffect(() => { setH265(reproduceH265()); setHls(usaHls()); const l = leerPrefs(); setPrefsState(l.prefs); setCanalSolo(l.canalSolo); }, []);
     /*
@@ -481,7 +483,7 @@ export function VistaCamaras() {
                 const id = ev.data?.deviceId, cl = ev.data?.clienteId;
                 // Con un cliente elegido en la consola, acá van las cámaras de ESE cliente (el mosaico); sin
                 // cliente, la cámara del evento sola y en grande.
-                if (typeof cl === "string" && /^cl_[\w-]{4,40}$/.test(cl)) { setSigueCliente(cl); setCanalSolo(null); setPagina(0); }
+                if (typeof cl === "string" && /^cl_[\w-]{4,40}$/.test(cl)) { setSigueCliente(cl); setSigueCamara(typeof id === "string" ? id : null); setCanalSolo(null); setPagina(0); }
                 else if (ev.data && "clienteId" in ev.data) { setSigueCliente(null); if (typeof id === "string" && /^[\w-]{6,60}$/.test(id)) setCanalSolo(`dev:${id}`); }
             };
             canal.postMessage({ pide: true });
@@ -669,7 +671,12 @@ export function VistaCamaras() {
     const nvrs = useMemo(() => [...new Set(todos.map(grupoDe))], [todos]);
     const guardada = !sigueCliente && prefs && prefs.vista !== AUTO ? datos?.vistas.find((v) => v.id === prefs.vista) || null : null;
     const modoVista: "solo" | "guardada" | "auto" = canalSolo ? "solo" : guardada ? "guardada" : "auto";
-    const disp = disposicionDe(modoVista === "solo" ? "1" : guardada ? guardada.disposicion : prefs?.disposicion);
+    /*
+     * Siguiendo a la consola (11/12, Mauricio: «el segundo monitor queda en loop»): la grilla es del
+     * tamaño de las cámaras de ESE cliente, no la de 16 con casillas vacías.
+     */
+    const delClienteSeguido = useMemo(() => (sigueCliente ? todos.filter((c) => c.clienteId === sigueCliente).length : 0), [todos, sigueCliente]);
+    const disp = modoVista === "auto" && delClienteSeguido > 0 ? disposicionPara(delClienteSeguido) : disposicionDe(modoVista === "solo" ? "1" : guardada ? guardada.disposicion : prefs?.disposicion);
     /*
      * Uno o VARIOS grabadores a la vez (4/12, Nico, sobre el filtro de NVR: «permití selección múltiple»).
      * Van en el mismo ajuste de siempre (`nvr`), uno por renglón: una ventana que tenía guardado un solo
@@ -704,9 +711,19 @@ export function VistaCamaras() {
         // Las elegidas a mano para una casilla vacía (ver CajonCanales) van además de las del filtro.
         const ya = new Set(base.map((c) => c.clave));
         const f = [...base, ...(prefs?.extras || []).map((k) => todos.find((c) => c.clave === k)).filter((c): c is Canal => !!c && !ya.has(c.clave))];
+        /*
+         * Siguiendo a la consola, las cámaras NO se reordenan con cada evento (11/12): con dos cámaras de un
+         * cliente disparando por turnos, cambiaban de casilla cada vez y los dos videos volvían a abrir —el
+         * «loop»—. Quedan en el orden del grabador, con la del evento que se está verificando primera, en la grande.
+         */
+        if (sigueCliente) {
+            const base2 = todos.filter((c) => c.clienteId === sigueCliente);
+            const i = sigueCamara ? base2.findIndex((c) => c.clave === `dev:${sigueCamara}` || c.stream === `lpr_${sigueCamara}`) : -1;
+            return i > 0 ? [base2[i], ...base2.slice(0, i), ...base2.slice(i + 1)] : base2;
+        }
         const con = f.filter((c) => alertaDe(c)).sort((a, b) => +new Date(alertaDe(b)!.ts) - +new Date(alertaDe(a)!.ts));
         return [...con, ...f.filter((c) => !alertaDe(c))];
-    }, [todos, nvrsElegidos, clienteSel, alertaDe, enArea, areaSel, deTipo, tipoSel, prefs?.extras]);
+    }, [todos, nvrsElegidos, clienteSel, alertaDe, enArea, areaSel, deTipo, tipoSel, prefs?.extras, sigueCliente, sigueCamara]);
     const enVista = useMemo(() => new Set((modoVista === "guardada" && guardada ? guardada.canales.filter(Boolean) as string[] : ordenados.map((c) => c.clave))), [modoVista, guardada, ordenados]);
     const porPagina = disp.casillas.length;
     const paginas = modoVista === "auto" ? Math.max(1, Math.ceil(ordenados.length / porPagina)) : 1;

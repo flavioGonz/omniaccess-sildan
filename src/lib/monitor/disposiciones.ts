@@ -33,6 +33,23 @@ export const DISPOSICIONES: Disposicion[] = [
     { clave: "25", nombre: "5×5", cols: 5, filas: 5, casillas: cuadricula(5, 5) },
 ];
 
+/**
+ * La disposición del tamaño justo para N cámaras, con la primera en grande cuando hay lugar: para la
+ * ventana que sigue a la consola de intrusión (las cámaras de UN cliente). No está en la lista que se
+ * elige a mano: 2 y 3 cámaras no tienen ahí una grilla propia, y con la de 16 quedaban 14 casillas
+ * vacías alrededor de dos videos (11/12).
+ */
+export function disposicionPara(n: number): Disposicion {
+    if (n <= 1) return DISPOSICIONES[0];
+    if (n === 2) return { clave: "a2", nombre: "2", cols: 2, filas: 1, casillas: cuadricula(2, 1) };
+    if (n === 3) return { clave: "a3", nombre: "1 grande + 2", cols: 3, filas: 2, casillas: cuadricula(3, 2, [{ x: 0, y: 0, w: 2, h: 2 }]) };
+    if (n === 4) return DISPOSICIONES.find((d) => d.clave === "4")!;
+    if (n <= 6) return DISPOSICIONES.find((d) => d.clave === "1+5")!;
+    if (n <= 8) return DISPOSICIONES.find((d) => d.clave === "1+7")!;
+    if (n <= 13) return DISPOSICIONES.find((d) => d.clave === "1+12")!;
+    return DISPOSICIONES.find((d) => d.clave === (n <= 16 ? "16" : "25"))!;
+}
+
 export const DISPOSICION_POR_DEFECTO = "9";
 export const disposicionDe = (clave: string | null | undefined): Disposicion =>
     DISPOSICIONES.find((d) => d.clave === clave) || DISPOSICIONES.find((d) => d.clave === DISPOSICION_POR_DEFECTO)!;

@@ -463,6 +463,17 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
         // «debe mostrar las cámaras del cliente o área que reportó la intrusión»): el elegido en la tira o,
         // si no hay, el de la cámara del evento. Sólo una cámara sin cliente se muestra sola.
         const clienteFoco = cliente || (camFoco ? clienteDe.get(camFoco) || null : null);
+        const antes = focoActual.current;
+        // Lo mismo que ya se mandó (este efecto corre en cada relectura): no se repite.
+        if (antes && antes.deviceId === camFoco && antes.clienteId === clienteFoco) return;
+        /*
+         * El segundo monitor sigue lo que el operador ELIGE (11/12, «queda en loop»). La cola pasa sola al
+         * frente cuando entra algo más fuerte y nadie está trabajando; si cada uno de esos saltos se llevara
+         * el video a otro cliente, la ventana de al lado estaría siempre abriendo cámaras. Un salto solo de
+         * la cola se sigue únicamente dentro del mismo cliente (cambia cuál va en grande, no qué cámaras hay).
+         */
+        const aMano = Date.now() - tocado.current < 3000;
+        if (antes && !aMano && antes.clienteId !== clienteFoco) return;
         const t = setTimeout(() => { focoActual.current = { deviceId: camFoco, clienteId: clienteFoco, nombre: nombreFoco, t: Date.now() }; try { foco.current?.postMessage(focoActual.current); } catch { } }, 900);
         return () => clearTimeout(t);
     }, [camFoco, nombreFoco, cliente, clienteDe]);
