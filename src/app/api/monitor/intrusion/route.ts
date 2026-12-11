@@ -76,7 +76,9 @@ export async function GET(req: NextRequest) {
     const sitiosBase = await estadoDeSitios((pendientes as any[]).map((a) => a.deviceId)).catch(() => null);
     // Qué puede hacer quien mira, para que la tira no ofrezca lo que la ruta va a rechazar (un enlace de pantalla, nada).
     const puedeArmar = !p.auth.pantalla && tieneAlguno(permisosDeSesion((await getSession().catch(() => null)) as any), "intrusion.armar");
-    const sitios = sitiosBase ? { ...sitiosBase, puede: puedeArmar } : null;
+    // Editar las analíticas (líneas y zonas) desde la consola pide el permiso de reglas, como el calibrador del panel.
+    const puedeReglas = !p.auth.pantalla && tieneAlguno(permisosDeSesion((await getSession().catch(() => null)) as any), "intrusion.reglas");
+    const sitios = sitiosBase ? { ...sitiosBase, puede: puedeArmar, puedeReglas } : null;
     // Cuánto disparó cada cámara en la última hora con el sitio armado: para marcar la ruidosa.
     const ruidoFilas = consola ? await prisma.detection.groupBy({ by: ["deviceId"], where: { timestamp: { gte: haceUnaHora }, type: { not: "MOTION" }, OR: [{ ackKind: null }, { ackKind: { not: "desarmado" } }] }, _count: { _all: true } }).catch(() => []) : [];
     const ruido: Record<string, number> = {};

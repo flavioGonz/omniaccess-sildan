@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { MonitorUp, Search, Megaphone, Server, Clock, Camera, ShieldAlert, ShieldCheck, ShieldQuestion, PanelRightOpen, Maximize2, ChevronRight, ChevronLeft, Ban, PlayCircle, ScanEye } from "lucide-react";
+import { MonitorUp, Search, Megaphone, PencilRuler, Server, Clock, Camera, ShieldAlert, ShieldCheck, ShieldQuestion, PanelRightOpen, Maximize2, ChevronRight, ChevronLeft, Ban, PlayCircle, ScanEye } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { useMarco, BarraDelMarco } from "@/components/monitor/MarcoMonitor";
 import { fondoDe, type TonoFondo } from "@/lib/monitor/fondos";
@@ -27,6 +27,8 @@ import { TiraSitios, type SitiosVista } from "@/components/intrusion/TiraSitios"
 import { FichaDeteccion as FichaGrande } from "@/components/intrusion/FichaDeteccion";
 import { toast } from "@/lib/avisos";
 import { BotonDisuadir, Hablar } from "@/components/intrusion/Disuasion";
+import { Calibrador } from "@/components/calibrador/Calibrador";
+import { getAnalyticsGeometryBatch } from "@/app/actions/detections";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ventanaFichaActual } from "@/lib/clip-evento";
 import { IsotipoAnimado } from "@/components/brand/CargaOmni";
@@ -454,9 +456,24 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
     // Con un cliente elegido, el segundo monitor trae las cámaras de ese cliente; sin cliente, la cámara del evento.
     useEffect(() => {
         if (!camFoco && !cliente) return;
-        const t = setTimeout(() => { focoActual.current = { deviceId: camFoco, clienteId: cliente, nombre: nombreFoco, t: Date.now() }; try { foco.current?.postMessage(focoActual.current); } catch { } }, cliente ? 300 : 1200);
+        // El segundo monitor trae las cámaras del CLIENTE del evento que se está verificando (11/12, Mauricio:
+        // «debe mostrar las cámaras del cliente o área que reportó la intrusión»): el elegido en la tira o,
+        // si no hay, el de la cámara del evento. Sólo una cámara sin cliente se muestra sola.
+        const clienteFoco = cliente || (camFoco ? clienteDe.get(camFoco) || null : null);
+        const t = setTimeout(() => { focoActual.current = { deviceId: camFoco, clienteId: clienteFoco, nombre: nombreFoco, t: Date.now() }; try { foco.current?.postMessage(focoActual.current); } catch { } }, 900);
         return () => clearTimeout(t);
-    }, [camFoco, nombreFoco, cliente]);
+    }, [camFoco, nombreFoco, cliente, clienteDe]);
+    /*
+     * Editar la analítica del canal desde acá (11/12, Mauricio: «un botón de editar por canal, con cruces
+     * de línea o zonas, y guardar eso en los dispositivos de forma persistente»). Es el calibrador del
+     * panel, el mismo: dibuja la línea o la zona sobre la cámara y la guarda EN el equipo (o en su
+     * grabador). Pide el permiso «Reglas de intrusión». Al cerrar se relee la geometría para que la
+     * consola muestre lo nuevo.
+     */
+    const [editando, setEditando] = useState<{ id: string; name: string } | null>(null);
+    const puedeEditar = !!datos?.sitios?.puedeReglas;
+    const editar = () => { if (puedeEditar && d?.deviceId) { tocado.current = Date.now(); setEditando({ id: d.deviceId, name: legible(d.deviceName) || "Cámara" }); } };
+    const cerrarEdicion = () => { const id = editando?.id; setEditando(null); if (id) void getAnalyticsGeometryBatch([id], true).catch(() => null).then(() => recargar()); };
     // Buscar un cliente por nombre (son más de los que entran en la tira). «/» abre el buscador.
     const [buscando, setBuscando] = useState(false);
     const [qCliente, setQCliente] = useState("");
@@ -522,13 +539,13 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
     const mover = (paso: number) => { if (!visibles.length) return; const i = Math.max(0, visibles.findIndex((e) => e.clave === clave)); elegir(visibles[Math.min(visibles.length - 1, Math.max(0, i + paso))].clave); };
 
     // Teclado. No actúa mientras se escribe en un campo ni con una ventana abierta encima.
-    const acciones = useRef({ mover, decidir, tomar, silenciar, setFicha, verGrabacion, silencio, ficha, grabacion, d, setBuscando });
-    acciones.current = { mover, decidir, tomar, silenciar, setFicha, verGrabacion, silencio, ficha, grabacion, d, setBuscando };
+    const acciones = useRef({ mover, decidir, tomar, silenciar, setFicha, verGrabacion, silencio, ficha, grabacion, d, setBuscando, editar, editando });
+    acciones.current = { mover, decidir, tomar, silenciar, setFicha, verGrabacion, silencio, ficha, grabacion, d, setBuscando, editar, editando };
     useEffect(() => {
         const alTeclear = (ev: KeyboardEvent) => {
             const a = acciones.current, t = ev.target as HTMLElement | null;
             if (ev.ctrlKey || ev.metaKey || ev.altKey || (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable))) return;
-            if (a.ficha || a.grabacion) return; // la ficha grande y la grabación tienen sus propias teclas
+            if (a.ficha || a.grabacion || a.editando) return; // la ficha grande, la grabación y el calibrador tienen sus propias teclas
             const tecla = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
             if (tecla === "/") { ev.preventDefault(); a.setBuscando(true); }
             else if (tecla === "ArrowDown" || tecla === "j") { ev.preventDefault(); a.mover(1); }
@@ -539,6 +556,7 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
             else if (tecla === "t") a.tomar();
             else if (tecla === "s") a.silenciar(a.silencio ? false : Date.now() + 3_600_000);
             else if (tecla === "c") a.verGrabacion();
+            else if (tecla === "e") a.editar();
             else if (tecla === "Enter") { ev.preventDefault(); a.setFicha(true); }
         };
         window.addEventListener("keydown", alTeclear);
@@ -674,6 +692,7 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                             ) : <div className="absolute top-2 left-2 flex items-center gap-1.5"><Veredicto d={d} grande /></div>}
                             <div className="absolute top-2 right-2 flex items-center gap-1.5">
                                 {sel!.todos.length > 1 && <span className="h-7 px-2 rounded-full bg-black/65 border border-white/20 text-white text-[12px] font-bold tabular-nums inline-flex items-center">×{sel!.todos.length} · {horaCorta(sel!.desde)}–{horaCorta(sel!.hasta)}</span>}
+                                {puedeEditar && <button type="button" onClick={editar} title="Editar la línea o la zona de este canal y guardarla en el equipo ( E )" className="h-7 px-2.5 rounded-full bg-black/65 border border-white/20 text-white text-[11.5px] font-semibold inline-flex items-center gap-1.5 hover:bg-black/85"><PencilRuler size={12} /> Editar</button>}
                                 <button type="button" onClick={() => setAmpliada(fotoGrande(d))} title="Ver la captura grande (doble clic)" className="w-7 h-7 rounded-full bg-black/65 border border-white/20 text-white grid place-items-center hover:bg-black/85"><Maximize2 size={13} /></button>
                             </div>
                         </div>
@@ -737,6 +756,7 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                                 {puedeSilenciar && <Boton que="silenciar" tecla="S" tono={silencio ? "bien" : "aviso"} onClick={() => silenciar(silencio ? false : Date.now() + 3_600_000)}>{silencio ? "Reactivar" : "Silenciar 1 h"}</Boton>}
                                 <Boton que="clip" tecla="C" onClick={verGrabacion}><PlayCircle size={13} /> {clip.estado === "no" ? "Grabación" : "Foto"}</Boton>
                                 {puedeDecidir && <Boton que="ficha" tecla="↵" onClick={() => setFicha(true)}><PanelRightOpen size={13} /> Ficha</Boton>}
+                                {puedeEditar && <Boton que="editar" tecla="E" onClick={editar}><PencilRuler size={13} /> Editar analítica</Boton>}
                             </div>
                             {/* Disuasión: el altavoz que cubre esta cámara (un mensaje grabado, o hablar por el micrófono).
                                 Los dos botones se muestran solos si hay altavoz para la cámara y el rol lo permite. */}
@@ -802,6 +822,7 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                         puedeDecidir && ["Es real", "A", () => decidir("real")], puedeDecidir && ["Falsa alarma", "F", () => decidir("false")], puedeDecidir && ["Tomar", "T", tomar],
                         puedeSilenciar && [silencio ? "Reactivar avisos de la cámara" : "Silenciar la cámara 1 h", "S", () => silenciar(silencio ? false : Date.now() + 3_600_000)],
                         puedeSilenciar && !silencio && ["Silenciar hasta reactivar", "", () => silenciar(null)],
+                        puedeEditar && ["Editar la línea o la zona", "E", editar],
                         [clip.estado === "no" ? "Ver la grabación acá" : "Volver a la foto", "C", verGrabacion], puedeDecidir && ["Abrir la ficha", "↵", () => setFicha(true)],
                     ].filter(Boolean) as [string, string, () => void][]).map(([t, tecla, f]) => (
                         <button key={t} type="button" role="menuitem" onClick={f} className="w-full flex items-center justify-between gap-4 px-2.5 h-8 rounded-md text-left hover:bg-white/10">{t}{tecla && <span className={TECLA}>{tecla}</span>}</button>
@@ -815,6 +836,7 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                     hasAlarm={pendientesCam.length > 0} onResolveAlarm={(_id, kind) => { setFicha(false); decidir(kind); }}
                     enAtencion={confirmada && !pendientesCam.length} onCerrarAtencion={(_id, como) => { setFicha(false); cerrarAtencion(como); }} />
             )}
+            {editando && <Calibrador device={editando} modulo="intrusion" onClose={cerrarEdicion} />}
             <Ampliada src={ampliada} alCerrar={() => setAmpliada(null)} />
         </div>
     );

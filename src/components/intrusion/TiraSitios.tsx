@@ -9,7 +9,7 @@ import { toast } from "@/lib/avisos";
 type Armado = { armado: boolean; motivo: string; hasta: number | null; manual: boolean; horario: boolean };
 type Silencio = { alcance: string; id: string; nombre: string; hasta: number | null; por: string | null };
 export type SitioVista = { id: string; nombre: string; color: string | null; armado: Armado; propio: boolean; silencio: Silencio | null; silenciosAdentro: number; pendientes: number };
-export type SitiosVista = { general: Armado; silencioTodo: Silencio | null; sitios: SitioVista[]; puede?: boolean; camarasSilenciadas?: { id: string; hasta: number | null }[] };
+export type SitiosVista = { general: Armado; silencioTodo: Silencio | null; sitios: SitioVista[]; puede?: boolean; puedeReglas?: boolean; camarasSilenciadas?: { id: string; hasta: number | null }[] };
 
 const cuando = (ms: number | null) => {
     if (!ms) return "";
