@@ -74,7 +74,13 @@ ref = rfdetr.RFDETRKeypointPreview().predict(persona, threshold=0.3)
 assert len(ref.xy) >= 1, "pose: rfdetr no vio a la persona de prueba"
 m = Modelo(str(carpeta / "rfdetr-pose.onnx"), "pose", usar_gpu=False)
 nuestro = D.decodificar_pose(m.correr(D.preparar(persona, m.resolucion)), PW, PH, 0.05)
-for xy, conf, o in zip(ref.xy, ref.confidence, emparejar(ref.data["xyxy"], nuestro)):
+# supervision 0.32 renombró `confidence` a `keypoint_confidence` (11/12: la imagen no construía); la
+# caja de cada persona viene en `data` y, si una versión futura no la trae, sale de sus puntos.
+conf_ref = getattr(ref, "keypoint_confidence", None)
+if conf_ref is None:
+    conf_ref = ref.confidence
+cajas_ref = ref.data["xyxy"] if "xyxy" in ref.data else np.array([[xy[:, 0].min(), xy[:, 1].min(), xy[:, 0].max(), xy[:, 1].max()] for xy in ref.xy])
+for xy, conf, o in zip(ref.xy, conf_ref, emparejar(cajas_ref, nuestro)):
     p = np.array([[x * PW, y * PH] for x, y, _ in o.extra["puntos"]])
     visibles = conf > 0.5
     d = float(np.abs(p - xy)[visibles].max()) if visibles.any() else 0.0
