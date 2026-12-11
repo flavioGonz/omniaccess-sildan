@@ -730,9 +730,12 @@ async function abrirVivo(c, canal, flujo, alVideo, extra) {
         // Al cortar se sacan los avisos de cierre: quedaban uno por cada vivo abierto, colgados del canal
         // principal para siempre (3/12: el proceso crecía hasta los 200 MB y pm2 lo reiniciaba, cortando
         // el video de toda la instalación cada 12 minutos con la pared de cámaras abierta).
-        const cortar = () => { if (cortado) return; cortado = true; vivos.delete(v); su.alVideo = null; su.s.off("close", cortar); c.s.off("close", cortar); c.f4(orden(0, su.conexion)).then(() => { su.ocupada = false; }); };
+        // Lo mismo con los avisos que cuelga quien pidió el vivo (`alCerrarse`): quedaban para siempre, uno por vivo
+        // (10/12: «11 close listeners added to [Socket]» a cada rato, y el proceso otra vez arriba de 290 MB).
+        const avisos = [];
+        const cortar = () => { if (cortado) return; cortado = true; vivos.delete(v); su.alVideo = null; su.s.off("close", cortar); c.s.off("close", cortar); for (const f of avisos.splice(0)) { su.s.off("close", f); c.s.off("close", f); } c.f4(orden(0, su.conexion)).then(() => { su.ocupada = false; }); };
         su.s.once("close", cortar); c.s.once("close", cortar);
-        return { cortar, alCerrarse: (f) => { su.s.once("close", f); c.s.once("close", f); } };
+        return { cortar, alCerrarse: (f) => { avisos.push(f); su.s.once("close", f); c.s.once("close", f); } };
     } catch (e) { su.alVideo = null; su.ocupada = false; throw e; }
 }
 
