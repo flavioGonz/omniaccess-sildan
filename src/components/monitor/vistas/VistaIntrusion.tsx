@@ -26,6 +26,7 @@ import type { Verificacion } from "@/lib/verificacion";
 import { TiraSitios, type SitiosVista } from "@/components/intrusion/TiraSitios";
 import { FichaDeteccion as FichaGrande } from "@/components/intrusion/FichaDeteccion";
 import { toast } from "@/lib/avisos";
+import { ventanaFichaActual } from "@/lib/clip-evento";
 import { IsotipoAnimado } from "@/components/brand/CargaOmni";
 import { Vivo, vivoDe, reproduceH265, usaHls } from "@/components/monitor/camaras/piezas";
 
@@ -129,7 +130,7 @@ function Veredicto({ d, grande }: { d: Det; grande?: boolean }) {
     }
     return <span className={cn("inline-flex items-center gap-1 rounded-full border font-bold uppercase", cls, `chip-${v.tono}`)}><ScanEye size={grande ? 14 : 11} /> {v.rotulo}</span>;
 }
-type Cam = { id: string; name: string; nvrName: string | null; ch: number | null; geom: Geom | null; horarios: any; ultima: Det | null };
+type Cam = { clienteId?: string | null; id: string; name: string; nvrName: string | null; ch: number | null; geom: Geom | null; horarios: any; ultima: Det | null };
 type Alarma = { deviceId: string; id: string; type: string; ts: string };
 type Hoy = { total: number; reales: number; falsas: number };
 type Datos = { camaras: Cam[]; pendientes: Alarma[]; atendiendo: string[]; franja: Det[]; ahora: string; hoy?: Hoy; incompleto?: boolean; sitios?: SitiosVista | null };
@@ -362,10 +363,16 @@ function RenglonCola({ e, elegido, alElegir, alMenu }: { e: Episodio; elegido: b
     );
 }
 
-function Consola({ datos, error, episodios, filtro, setFiltro, cuenta, camaras, porCamara, atendiendo, puedeDecidir, recargar, quitarVivas }: {
-    datos: Datos | null | undefined; error: string | null | undefined; episodios: Episodio[]; filtro: Filtro; setFiltro: (f: Filtro) => void; cuenta: (f: Filtro) => number;
+function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, porCamara, atendiendo, puedeDecidir, recargar, quitarVivas }: {
+    datos: Datos | null | undefined; error: string | null | undefined; episodios: Episodio[]; filtro: Filtro; setFiltro: (f: Filtro) => void;
     camaras: Cam[]; porCamara: Map<string, Alarma[]>; atendiendo: Set<string>; puedeDecidir: boolean; recargar: () => void; quitarVivas: (deviceId: string) => void;
 }) {
+    // El cliente elegido en la tira: se ve sólo lo suyo (la cola, las cuentas y el resumen).
+    const [cliente, setCliente] = useState<string | null>(null);
+    const clienteDe = useMemo(() => new Map(camaras.map((c) => [c.id, c.clienteId || null])), [camaras]);
+    const delCliente = useMemo(() => (cliente ? todos.filter((e) => e.rep.deviceId && clienteDe.get(e.rep.deviceId) === cliente) : todos), [todos, cliente, clienteDe]);
+    const episodios = delCliente;
+    const cuenta = (f: Filtro) => episodios.filter((e) => e.todos.some((d) => pasa(d, f))).length;
     const visibles = useMemo(() => episodios.filter((e) => e.todos.some((d) => pasa(d, filtro))), [episodios, filtro]);
     const [clave, setClave] = useState<string | null>(null);
     const tocado = useRef(0);
@@ -397,7 +404,27 @@ function Consola({ datos, error, episodios, filtro, setFiltro, cuenta, camaras, 
     const [grabacion, setGrabacion] = useState(false);
     const [ampliada, setAmpliada] = useState<string | null>(null);
     const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-    useEffect(() => { setGrabacion(false); setFicha(false); }, [clave]);
+    /*
+     * La grabación del momento se ve EN el canal del evento (11/12, Mauricio: «el botón grabaciones no
+     * debe abrir este modal; debe mostrar la grabación en el canal de intrusión»). Se pide el tramo al
+     * grabador (los segundos de antes y después que dice Ajustes) y se reproduce en bucle sobre la
+     * captura. Se pide a mano (C): un corte por cada evento que pasa por el centro cargaría el servidor.
+     * El reproductor con línea de tiempo sigue existiendo, pero como botón aparte dentro del video.
+     */
+    const [clip, setClip] = useState<{ estado: "no" | "cargando" | "listo" | "sin"; url?: string; motivo?: string }>({ estado: "no" });
+    const pedido = useRef(0);
+    useEffect(() => { pedido.current++; setClip({ estado: "no" }); setGrabacion(false); setFicha(false); }, [clave]);
+    const verGrabacion = () => {
+        tocado.current = Date.now();
+        if (clip.estado !== "no") { pedido.current++; setClip({ estado: "no" }); return; } // otra vez C: vuelve a la foto
+        if (!d?.deviceId) return;
+        const n = ++pedido.current, v = ventanaFichaActual();
+        setClip({ estado: "cargando" });
+        fetch("/api/clip/instante", { method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ deviceId: d.deviceId, instante: new Date(d.timestamp).getTime(), antes: v.antes, despues: v.despues, para: "alerta", nvrId: null, ch: d.ch ?? cam?.ch ?? null }) })
+            .then(async (r) => { const j = await r.json().catch(() => ({})); if (n !== pedido.current) return; setClip(j?.ok && j.url ? { estado: "listo", url: j.url } : { estado: "sin", motivo: j?.motivo || `el servidor respondió ${r.status}` }); })
+            .catch(() => { if (n === pedido.current) setClip({ estado: "sin", motivo: "no se pudo pedir" }); });
+    };
 
     const correr = async (que: string, f: () => Promise<unknown>) => { if (ocupado) return; setOcupado(que); tocado.current = Date.now(); try { await f(); } catch { toast.error("No se pudo hacer"); } finally { setOcupado(null); recargar(); } };
     const decidir = (kind: "real" | "false") => {
@@ -423,8 +450,8 @@ function Consola({ datos, error, episodios, filtro, setFiltro, cuenta, camaras, 
     const mover = (paso: number) => { if (!visibles.length) return; const i = Math.max(0, visibles.findIndex((e) => e.clave === clave)); elegir(visibles[Math.min(visibles.length - 1, Math.max(0, i + paso))].clave); };
 
     // Teclado. No actúa mientras se escribe en un campo ni con una ventana abierta encima.
-    const acciones = useRef({ mover, decidir, tomar, silenciar, setFicha, setGrabacion, silencio, ficha, grabacion, d });
-    acciones.current = { mover, decidir, tomar, silenciar, setFicha, setGrabacion, silencio, ficha, grabacion, d };
+    const acciones = useRef({ mover, decidir, tomar, silenciar, setFicha, verGrabacion, silencio, ficha, grabacion, d });
+    acciones.current = { mover, decidir, tomar, silenciar, setFicha, verGrabacion, silencio, ficha, grabacion, d };
     useEffect(() => {
         const alTeclear = (ev: KeyboardEvent) => {
             const a = acciones.current, t = ev.target as HTMLElement | null;
@@ -438,7 +465,7 @@ function Consola({ datos, error, episodios, filtro, setFiltro, cuenta, camaras, 
             else if (tecla === "f") a.decidir("false");
             else if (tecla === "t") a.tomar();
             else if (tecla === "s") a.silenciar(a.silencio ? false : Date.now() + 3_600_000);
-            else if (tecla === "c") a.setGrabacion(true);
+            else if (tecla === "c") a.verGrabacion();
             else if (tecla === "Enter") { ev.preventDefault(); a.setFicha(true); }
         };
         window.addEventListener("keydown", alTeclear);
@@ -469,7 +496,7 @@ function Consola({ datos, error, episodios, filtro, setFiltro, cuenta, camaras, 
                     {fuertes || sinAtender ? <ShieldAlert size={15} /> : <ShieldCheck size={15} />}
                     {fuertes ? `${fuertes} con alguien · ${sinAtender} sin atender` : sinAtender ? `${sinAtender} sin atender` : "Todo atendido"}
                 </div>
-                <div className="min-w-0 flex-1"><TiraSitios datos={datos?.sitios} puede={!!datos?.sitios?.puede} alCambiar={recargar} compacta /></div>
+                <div className="min-w-0 flex-1"><TiraSitios datos={datos?.sitios} puede={!!datos?.sitios?.puede} alCambiar={recargar} compacta elegido={cliente} alElegir={(id) => { tocado.current = Date.now(); setCliente(id); }} /></div>
             </div>
             </BarraDelMarco>
 
@@ -488,7 +515,7 @@ function Consola({ datos, error, episodios, filtro, setFiltro, cuenta, camaras, 
                         {visibles.map((e) => <RenglonCola key={e.clave} e={e} elegido={e.clave === sel?.clave} alElegir={() => elegir(e.clave)} alMenu={(x, y) => setMenu({ x, y })} />)}
                         {!datos && !error && <p className="p-3 text-[12.5px] text-muted-foreground">Cargando…</p>}
                         {error && !datos && <p className="p-3 text-[12.5px] tono-mal">No se pudo leer el monitor: {error}</p>}
-                        {datos && !visibles.length && <p className="p-3 text-[12.5px] text-muted-foreground">{filtro === "todas" ? "Sin detecciones recientes." : "Ninguna con este filtro."}</p>}
+                        {datos && !visibles.length && <p className="p-3 text-[12.5px] text-muted-foreground">{cliente ? `Sin detecciones recientes de ${datos.sitios?.sitios.find((x) => x.id === cliente)?.nombre || "este cliente"}${filtro === "todas" ? "" : " con este filtro"}.` : filtro === "todas" ? "Sin detecciones recientes." : "Ninguna con este filtro."}</p>}
                     </div>
                     <div className="shrink-0 px-2.5 py-1.5 border-t border-white/10 text-[10.5px] text-muted-foreground flex items-center gap-1.5 flex-wrap">
                         <span className={TECLA}>↑</span><span className={TECLA}>↓</span> recorrer · clic derecho: acciones · ordenadas por prioridad
@@ -503,10 +530,32 @@ function Consola({ datos, error, episodios, filtro, setFiltro, cuenta, camaras, 
                         {/* La captura ocupa el ancho en 16:9 (como sale de la cámara) y lo de abajo se queda con el resto: sin franjas negras. */}
                         <div className="relative shrink w-full rounded-lg overflow-hidden bg-neutral-900" style={{ aspectRatio: "16 / 9", maxHeight: "72%" }}>
                             {fotoGrande(d) && <FotoConCarga src={fotoGrande(d)!} onDoubleClick={() => setAmpliada(fotoGrande(d))} className="object-cover" />}
-                            {fotoGrande(d) && d.verif?.analisis && <CapaAnalisis analisis={d.verif.analisis} geom={geomDeIntrusion(geom)} ajuste="cover" />}
+                            {fotoGrande(d) && d.verif?.analisis && clip.estado === "no" && <CapaAnalisis analisis={d.verif.analisis} geom={geomDeIntrusion(geom)} ajuste="cover" />}
+                            {/* La grabación del momento, en este mismo canal y en bucle. */}
+                            {clip.estado === "listo" && clip.url && (
+                                <video key={clip.url} src={clip.url} autoPlay muted loop playsInline controls onError={() => setClip({ estado: "sin", motivo: "el navegador no pudo reproducirla" })}
+                                    className="absolute inset-0 w-full h-full object-cover bg-black" />
+                            )}
+                            {(clip.estado === "cargando" || clip.estado === "sin") && (
+                                <div className="absolute inset-0 grid place-items-center bg-black/45 backdrop-blur-[2px]">
+                                    <div className="flex flex-col items-center gap-2.5 px-6 py-4 rounded-2xl bg-black/60 border border-white/15 text-white max-w-[80%] text-center">
+                                        {clip.estado === "cargando" ? <IsotipoAnimado size={52} titulo="Trayendo la grabación" /> : <Ban size={26} className="text-amber-400" />}
+                                        <span className="text-[12px] font-bold uppercase tracking-[0.16em]">{clip.estado === "cargando" ? "Trayendo la grabación del grabador" : "Sin grabación de ese momento"}</span>
+                                        {clip.estado === "sin" && <span className="text-[12px] text-white/70">{clip.motivo}</span>}
+                                        {clip.estado === "sin" && <button type="button" onClick={() => { setClip({ estado: "no" }); setGrabacion(true); }} className="mt-1 h-8 px-3 rounded-lg bg-white/12 hover:bg-white/20 text-[12px] font-semibold">Buscar en la línea de tiempo</button>}
+                                    </div>
+                                </div>
+                            )}
+                            {clip.estado !== "no" && (
+                                <div className="absolute bottom-2 left-2 flex items-center gap-1.5 z-10">
+                                    {clip.estado === "listo" && <span className="h-7 px-2.5 rounded-full bg-black/65 border border-white/20 text-white text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5"><PlayCircle size={12} /> Grabación del momento · en bucle</span>}
+                                    <button type="button" onClick={verGrabacion} className="h-7 px-2.5 rounded-full bg-black/65 border border-white/20 text-white text-[11.5px] font-semibold hover:bg-black/85 inline-flex items-center gap-1.5">Volver a la foto <span className={TECLA}>C</span></button>
+                                    {clip.estado === "listo" && <button type="button" onClick={() => setGrabacion(true)} className="h-7 px-2.5 rounded-full bg-black/65 border border-white/20 text-white text-[11.5px] font-semibold hover:bg-black/85">Línea de tiempo</button>}
+                                </div>
+                            )}
                             {/* Mientras omni-vision la mira, se dice en el centro de la imagen y con el isotipo, no en una
                                 pastilla chica en la esquina (11/12, Mauricio). La foto se sigue viendo detrás. */}
-                            {verificando(d) ? (
+                            {clip.estado !== "no" ? null : verificando(d) ? (
                                 <div className="absolute inset-0 grid place-items-center pointer-events-none">
                                     <div className="flex flex-col items-center gap-2.5 px-6 py-4 rounded-2xl bg-black/55 backdrop-blur-md border border-white/15 text-white">
                                         <IsotipoAnimado size={52} titulo="Verificando" />
@@ -530,7 +579,7 @@ function Consola({ datos, error, episodios, filtro, setFiltro, cuenta, camaras, 
                                     <CapaAnalisis analisis={d.verif.analisis.propio} geom={geomDeIntrusion(geom)} ajuste="cover" etiquetas={false} />
                                     <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/65 text-[10.5px] font-bold uppercase tracking-wider text-white"><ScanEye size={11} /> Segunda mirada · {d.verif.propio?.despuesS ?? "?"} s después</span>
                                 </>) : (
-                                    <button type="button" onClick={() => setGrabacion(true)} className="absolute inset-0 grid place-items-center text-muted-foreground hover:text-foreground hover:bg-white/5">
+                                    <button type="button" onClick={verGrabacion} className="absolute inset-0 grid place-items-center text-muted-foreground hover:text-foreground hover:bg-white/5">
                                         <span className="inline-flex flex-col items-center gap-1.5 text-[12.5px] font-semibold"><PlayCircle size={26} /> Ver la grabación del momento <span className={TECLA}>C</span></span>
                                     </button>
                                 )}
@@ -570,7 +619,7 @@ function Consola({ datos, error, episodios, filtro, setFiltro, cuenta, camaras, 
                             <div className="grid grid-cols-2 gap-2">
                                 {puedeDecidir && <Boton que="tomar" tecla="T" onClick={tomar}>Tomar</Boton>}
                                 {puedeSilenciar && <Boton que="silenciar" tecla="S" tono={silencio ? "bien" : "aviso"} onClick={() => silenciar(silencio ? false : Date.now() + 3_600_000)}>{silencio ? "Reactivar" : "Silenciar 1 h"}</Boton>}
-                                <Boton que="clip" tecla="C" onClick={() => setGrabacion(true)}><PlayCircle size={13} /> Grabación</Boton>
+                                <Boton que="clip" tecla="C" onClick={verGrabacion}><PlayCircle size={13} /> {clip.estado === "no" ? "Grabación" : "Foto"}</Boton>
                                 {puedeDecidir && <Boton que="ficha" tecla="↵" onClick={() => setFicha(true)}><PanelRightOpen size={13} /> Ficha</Boton>}
                             </div>
                         </div>
@@ -597,7 +646,7 @@ function Consola({ datos, error, episodios, filtro, setFiltro, cuenta, camaras, 
                         puedeDecidir && ["Es real", "A", () => decidir("real")], puedeDecidir && ["Falsa alarma", "F", () => decidir("false")], puedeDecidir && ["Tomar", "T", tomar],
                         puedeSilenciar && [silencio ? "Reactivar avisos de la cámara" : "Silenciar la cámara 1 h", "S", () => silenciar(silencio ? false : Date.now() + 3_600_000)],
                         puedeSilenciar && !silencio && ["Silenciar hasta reactivar", "", () => silenciar(null)],
-                        ["Ver la grabación", "C", () => setGrabacion(true)], puedeDecidir && ["Abrir la ficha", "↵", () => setFicha(true)],
+                        [clip.estado === "no" ? "Ver la grabación acá" : "Volver a la foto", "C", verGrabacion], puedeDecidir && ["Abrir la ficha", "↵", () => setFicha(true)],
                     ].filter(Boolean) as [string, string, () => void][]).map(([t, tecla, f]) => (
                         <button key={t} type="button" role="menuitem" onClick={f} className="w-full flex items-center justify-between gap-4 px-2.5 h-8 rounded-md text-left hover:bg-white/10">{t}{tecla && <span className={TECLA}>{tecla}</span>}</button>
                     ))}
@@ -708,7 +757,7 @@ export function VistaIntrusion() {
     }, [paginas, quieto]);
 
     // Sin dedo, la consola de escritorio (ver arriba). La pantalla que se toca sigue con el mosaico.
-    if (!tactil) return <Consola datos={datos} error={error} episodios={episodios} filtro={filtro} setFiltro={setFiltro} cuenta={cuenta} camaras={camaras} porCamara={porCamara} atendiendo={atendiendo}
+    if (!tactil) return <Consola datos={datos} error={error} episodios={episodios} filtro={filtro} setFiltro={setFiltro} camaras={camaras} porCamara={porCamara} atendiendo={atendiendo}
         puedeDecidir={puedeDecidir} recargar={recargar} quitarVivas={(id) => setVivas((p) => p.filter((a) => a.deviceId !== id))} />;
 
     return (

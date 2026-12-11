@@ -61,8 +61,13 @@ export async function GET() {
     // Qué puede hacer quien mira, para que la tira no ofrezca lo que la ruta va a rechazar (un enlace de pantalla, nada).
     const puedeArmar = !p.auth.pantalla && tieneAlguno(permisosDeSesion((await getSession().catch(() => null)) as any), "intrusion.armar");
     const sitios = sitiosBase ? { ...sitiosBase, puede: puedeArmar } : null;
+    // De qué cliente es cada cámara: para elegir un cliente en la tira y ver sólo lo suyo.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const L = require("../../../../../lib-clientes.js");
+    const clienteDeCam: Record<string, string | null> = {};
+    for (const c of camaras) clienteDeCam[c.id] = ((await L.clienteDe(prisma, c.id, (c as any).nvrId || null).catch(() => null))?.id as string | undefined) || null;
     return NextResponse.json({
-        camaras: camaras.map((c) => ({ ...c, geom: (geom as any)[c.id] || null, horarios: (horarios as any)[c.id] || null, ultima: conVerif(ultimaPorCamara[c.id]) || null })),
+        camaras: camaras.map((c) => ({ ...c, clienteId: clienteDeCam[c.id] || null, geom: (geom as any)[c.id] || null, horarios: (horarios as any)[c.id] || null, ultima: conVerif(ultimaPorCamara[c.id]) || null })),
         pendientes, atendiendo, franja: franja.map(conVerif), ahora: new Date().toISOString(),
         hoy: { total: hoyTotal, reales: hoyReales, falsas: hoyFalsas }, incompleto, sitios,
     }, { headers: SIN_CACHE });

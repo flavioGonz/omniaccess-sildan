@@ -38,7 +38,14 @@ const PLAZOS: { r: string; hasta: () => number | null }[] = [
  * ve el estado y nada más. `alCambiar`: para que la vista relea enseguida.
  */
 /** `compacta`: tamaños de escritorio (la consola), en vez de los de una pantalla que se toca. */
-export function TiraSitios({ datos, puede, alCambiar, compacta = false }: { datos: SitiosVista | null | undefined; puede: boolean; alCambiar: () => void; compacta?: boolean }) {
+/**
+ * `elegido` / `alElegir` (la consola): la pastilla pasa a ser de DOS partes — el nombre elige ese
+ * cliente (se ve sólo lo suyo; otra vez lo suelta) y el escudo abre armar y silenciar (11/12,
+ * Mauricio: «queda complicado navegar entre clientes»). Sin eso, toda la pastilla abre los controles.
+ * `cuentas`: cuántos eventos sin atender tiene cada cliente en lo que se está mirando.
+ */
+export function TiraSitios({ datos, puede, alCambiar, compacta = false, elegido, alElegir }: { datos: SitiosVista | null | undefined; puede: boolean; alCambiar: () => void; compacta?: boolean;
+    elegido?: string | null; alElegir?: (id: string | null) => void }) {
     const [ocupado, setOcupado] = useState(false);
     const [abierto, setAbierto] = useState<string | null>(null);
     if (!datos || (datos.sitios.length === 0)) return null;
@@ -59,7 +66,29 @@ export function TiraSitios({ datos, puede, alCambiar, compacta = false }: { dato
     const armar = (cliente: string | null, quiere: "armar" | "desarmar", nombre: string) =>
         pedir(cliente ? `/api/intrusion/armado?cliente=${encodeURIComponent(cliente)}` : "/api/intrusion/armado", { method: "POST", body: JSON.stringify({ accion: quiere }) }, `${nombre}: ${quiere === "armar" ? "armado" : "desarmado"}`);
 
-    const pastilla = (clave: string, nombre: string, color: string | null, a: Armado, sil: Silencio | null, adentro: number, pendientes: number, Icono: any) => (
+    // En la consola: nombre = elegir el cliente; escudo = sus controles.
+    const partida = (clave: string, nombre: string, color: string | null, a: Armado, sil: Silencio | null, adentro: number, pendientes: number, Icono: any) => {
+        const id = clave === "general" ? null : clave, activo = (elegido ?? null) === id;
+        return (
+            <span className={cn("shrink-0 inline-flex items-stretch h-8 rounded-full border text-[12px] font-semibold whitespace-nowrap overflow-hidden transition-colors",
+                activo ? "border-[var(--accion-en-oscuro)] bg-[color-mix(in_oklab,var(--accion-en-oscuro)_20%,transparent)]" : "border-white/12 bg-white/[0.04]", !a.armado && !activo && "opacity-75")}>
+                <button type="button" onClick={() => alElegir!(activo && id ? null : id)} aria-pressed={activo} title={id ? (activo ? `Viendo sólo ${nombre}. Clic para ver todos.` : `Ver sólo ${nombre}`) : "Ver todos los clientes"}
+                    className="inline-flex items-center gap-1.5 pl-1.5 pr-2 hover:bg-white/[0.08]">
+                    <span className="w-5 h-5 rounded-full grid place-items-center shrink-0" style={{ background: color ? `${color}33` : "rgba(255,255,255,.1)", color: color || "currentColor" }}><Icono size={11} /></span>
+                    <span className="max-w-[150px] truncate text-foreground">{nombre}</span>
+                    {pendientes > 0 && <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--mal)] text-white text-[10.5px] font-bold tabular-nums grid place-items-center">{pendientes}</span>}
+                </button>
+                <PopoverTrigger asChild>
+                    <button type="button" aria-label={`${nombre}: ${a.armado ? "armado" : "desarmado"}${sil ? ", avisos silenciados" : ""}. Armar y silenciar.`} title={`${a.armado ? "Armado" : "Desarmado"}${sil ? " · avisos silenciados" : ""} — clic para armar, desarmar o silenciar`}
+                        className={cn("inline-flex items-center gap-1 px-2 border-l border-white/12 hover:bg-white/[0.1]", abierto === clave && "bg-white/10")}>
+                        {a.armado ? <ShieldCheck size={14} className="text-emerald-400" /> : <ShieldOff size={14} className="text-amber-400" />}
+                        {(sil || adentro > 0) && <BellOff size={13} className={sil ? "text-amber-400" : "text-muted-foreground"} />}
+                    </button>
+                </PopoverTrigger>
+            </span>
+        );
+    };
+    const pastillaEntera = (clave: string, nombre: string, color: string | null, a: Armado, sil: Silencio | null, adentro: number, pendientes: number, Icono: any) => (
         <PopoverTrigger asChild>
             <button type="button" aria-label={`${nombre}: ${a.armado ? "armado" : "desarmado"}${sil ? ", avisos silenciados" : ""}`}
                 className={cn("shrink-0 inline-flex items-center gap-2 rounded-full border font-semibold whitespace-nowrap transition-colors active:scale-[0.98]", compacta ? "h-8 pl-1.5 pr-2.5 text-[12px]" : "h-11 pl-2.5 pr-3 text-[13.5px]",
@@ -73,6 +102,7 @@ export function TiraSitios({ datos, puede, alCambiar, compacta = false }: { dato
             </button>
         </PopoverTrigger>
     );
+    const pastilla = alElegir ? partida : pastillaEntera;
     const cuerpo = (nombre: string, a: Armado, sil: Silencio | null, adentro: number, opciones: { cliente: string | null; propio: boolean; alcance: "todo" | "cliente"; id: string; notaArmado?: string }) => (
         <PopoverContent align="start" sideOffset={8} className="w-[360px] p-0 overflow-hidden">
             <div className="px-4 pt-3.5 pb-3 border-b border-border">
@@ -128,7 +158,9 @@ export function TiraSitios({ datos, puede, alCambiar, compacta = false }: { dato
     const propios = datos.sitios.filter((s) => s.propio).map((s) => s.nombre);
     const notaGeneral = propios.length ? `Esto no cambia a ${propios.join(", ")}: ${propios.length === 1 ? "tiene" : "tienen"} horario propio y se ${propios.length === 1 ? "maneja" : "manejan"} desde su pastilla.` : undefined;
     return (
-        <div className="shrink-0 flex items-center gap-2 overflow-x-auto [scrollbar-width:none] pb-0.5" role="group" aria-label="Sitios">
+        <div className="shrink-0 flex items-center gap-2 overflow-x-auto [scrollbar-width:none] pb-0.5" role="group" aria-label="Sitios"
+            // Con mouse: la rueda mueve la tira de costado (son más clientes de los que entran).
+            onWheel={(e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY; }}>
             <Popover open={abierto === "general"} onOpenChange={(a) => setAbierto(a ? "general" : null)}>
                 {pastilla("general", "Todos", null, datos.general, datos.silencioTodo, 0, 0, Globe2)}
                 {cuerpo("Todos los sitios", datos.general, datos.silencioTodo, 0, { cliente: null, propio: true, alcance: "todo", id: "todo", notaArmado: notaGeneral })}
