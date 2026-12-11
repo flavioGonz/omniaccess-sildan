@@ -183,6 +183,14 @@ export async function notificarEvento(ev: EventoNotificable): Promise<number> {
         });
         if (reglas.length === 0) return 0;
 
+        // Silenciado (lib-silencios: todo, el cliente, el área, el grabador o la cámara): el evento ya
+        // está guardado y a la vista en el monitor; lo único que no pasa es el aviso. Tampoco va al resumen.
+        if (ev.modulo === "INTRUSION" && ev.deviceId) {
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const s = await require("../../lib-silencios.js").deEvento(prisma, { deviceId: ev.deviceId, nvrId: (ev as any).nvrId || null }).catch(() => null);
+            if (s) return 0;
+        }
+
         const [destinatarios, plantillas] = await Promise.all([
             ajuste<Destinatario[]>("DISPATCH_RECIPIENTS", []),
             ajuste<Plantilla[]>("DISPATCH_TEMPLATES", []),

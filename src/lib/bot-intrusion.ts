@@ -7,6 +7,7 @@ import { leerAjuste, guardarAjuste } from "@/lib/ajustes-db";
 import { gestionarAlarma } from "@/lib/alarmas";
 import { estadoArmado, armarAMano, armadoEsPropio, type EstadoArmado } from "@/lib/armado";
 import { leerClientes } from "@/lib/bandeja";
+import { leerSilencios, silenciar, reactivar, silenciables, buscarSilenciable, hastaCuando, ROTULO, type Silencio } from "@/lib/silencios";
 import { disuadir } from "@/lib/disuasion";
 import { CLAVES_PERMISOS, PERMISOS_OPERADOR, VERSION_PERMISOS, normalizarPermisos, permisoPorClave, tieneAlguno } from "@/lib/permisos";
 import { getWhatsAppConfig } from "@/lib/whatsapp";
@@ -185,6 +186,7 @@ const AYUDA = (grupo: boolean) => [
     "› *disuadir* — suena el altavoz de esa cámara",
     "› *falsa* · *real* · *atendido* — cierra el evento",
     "› *armar* · *desarmar* · *estado* — el sitio",
+    "› *silenciar portón 2 h* · *reactivar portón* · *silencios* — los avisos de una cámara, un área, un grabador, un cliente o *todo*",
     "",
     grupo ? "> En el grupo arrobame para escribirme. Los botones no necesitan arroba." : "> Cada aviso trae sus botones: tocá y listo.",
 ].join("\n");
@@ -443,6 +445,56 @@ export async function atenderIntrusion(chat: string, texto: string, ctx: Context
     const cantidad = (def: number, max: number) => { const m = /\b(\d{1,2})\b/.exec(t); return Math.min(max, Math.max(1, m ? parseInt(m[1], 10) : def)); };
 
     if (!t || /^(menu|ayuda|help|hola|buenas|buen dia|buenos dias|buenas tardes|buenas noches|comandos|opciones|botones)\b/.test(t)) { await menu(chat, grupo); return "ayuda"; }
+
+    /*
+     * Silenciar avisos por nivel (11/12, Mauricio: «necesito saber cómo desactivar en WhatsApp, en cada
+     * dispositivo, sitio, cliente, área; simple»). Una sola palabra y el nombre de lo que sea:
+     *   silenciar farming · silenciar cámara portón 2 h · silenciar área plaza hasta mañana · silenciar todo 30 min
+     *   reactivar farming · reactivar todo · silencios
+     * Silenciado no es desarmado: el evento se sigue viendo en el monitor; lo que no llega es el aviso.
+     */
+    const sil = /^(silencios|silenciados|silenciadas|que esta silenciado|silenciar|silencia|silencio|callar|mutear|no avisar(?: de)?|pausar avisos(?: de)?|reactivar|reanudar|desilenciar|volver a avisar(?: de)?)\b/.exec(t);
+    if (sil) {
+        const cuando = (h: number | null) => (h ? `hasta ${new Date(h).toLocaleString("es-UY", { timeZone: ZONA, weekday: "short", hour: "2-digit", minute: "2-digit" })}` : "hasta que lo reactiven");
+        const renglon = (x: Silencio) => `🔕 *${x.nombre}* _(${ROTULO[x.alcance].toLowerCase()})_ · ${cuando(x.hasta)}${x.por ? ` · ${x.por}` : ""}`;
+        const vigentes = await leerSilencios();
+        if (/^(silencios|silenciad|que esta)/.test(sil[1])) {
+            await sendWahaText(chat, vigentes.length ? `*Avisos silenciados*\n${vigentes.map(renglon).join("\n")}\n\nPara volver a recibirlos: *reactivar <nombre>* o *reactivar todo*.` : "🔔 No hay nada silenciado: todos los avisos están llegando.\nPara silenciar: *silenciar <cámara, área, grabador o cliente>* y, si querés, por cuánto (*2 h*, *30 min*, *hasta mañana*).");
+            return "silencios";
+        }
+        const quita = /^(reactivar|reanudar|desilenciar|volver)/.test(sil[1]);
+        const q = await quienEs(ctx.autor || "", ctx.nombre || "", chat);
+        if (!tieneAlguno(q.permisos, "intrusion.armar")) { await sendWahaText(chat, sinPermiso(q, "intrusion.armar")); return "silenciar: sin permiso"; }
+        const { hasta, resto } = hastaCuando(t.slice(sil[0].length));
+        const dicho = resto.replace(/^(los |las )?(avisos|alertas|notificaciones)?\s*(de |del |de la |a |al )?/, "").trim();
+        if (quita && /^(todo|todos|todas)?$/.test(dicho)) {
+            if (!vigentes.length) { await sendWahaText(chat, "🔔 No había nada silenciado."); return "reactivar: nada"; }
+            if (!dicho && vigentes.length > 1) { await sendWahaText(chat, `Hay ${vigentes.length} cosas silenciadas:\n${vigentes.map(renglon).join("\n")}\n\nDecime cuál (*reactivar <nombre>*) o *reactivar todo*.`); return "reactivar: cuál"; }
+            for (const x of vigentes) await reactivar(x.alcance, x.id);
+            await sendWahaText(chat, `🔔 Avisos reactivados: ${vigentes.map((x) => `*${x.nombre}*`).join(", ")}.`);
+            return "reactivar todo";
+        }
+        if (!dicho) { await sendWahaText(chat, "¿Qué silencio? Escribí *silenciar* y el nombre de una cámara, un área, un grabador o un cliente — o *silenciar todo*. Podés agregar por cuánto: *2 h*, *30 min*, *hasta mañana*."); return "silenciar: falta qué"; }
+        // Al reactivar se busca primero entre lo que está silenciado: es lo que la persona tiene en la cabeza.
+        const catalogo = await silenciables();
+        let cand = quita ? buscarSilenciable(vigentes.map((x) => ({ alcance: x.alcance, id: x.id, nombre: x.nombre, donde: "" })), dicho) : [];
+        if (!cand.length) cand = buscarSilenciable(catalogo, dicho);
+        if (!cand.length) { await sendWahaText(chat, `No encontré nada que se llame «${dicho}». Probá con el nombre de la cámara, el área, el grabador o el cliente tal como figura en el panel.`); return "silenciar: no encontrado"; }
+        if (cand.length > 1) {
+            const muestra = cand.slice(0, 8).map((c) => `› *${ROTULO[c.alcance].toLowerCase()} ${c.nombre}*${c.donde && c.alcance !== "cliente" ? ` _(${c.donde})_` : ""}`).join("\n");
+            await sendWahaText(chat, `Hay ${cand.length} que coinciden con «${dicho}»:\n${muestra}${cand.length > 8 ? `\n… y ${cand.length - 8} más` : ""}\n\nEscribilo completo, con el tipo adelante: *${quita ? "reactivar" : "silenciar"} ${ROTULO[cand[0].alcance].toLowerCase()} ${cand[0].nombre}*.`);
+            return "silenciar: varios";
+        }
+        const c = cand[0];
+        if (quita) {
+            const n = await reactivar(c.alcance, c.id);
+            await sendWahaText(chat, n ? `🔔 *${c.nombre}* vuelve a avisar.` : `*${c.nombre}* no estaba silenciado${vigentes.length ? `. Lo que sí está:\n${vigentes.map(renglon).join("\n")}` : "."}`);
+            return `reactivar ${c.alcance}`;
+        }
+        const x = await silenciar({ alcance: c.alcance, id: c.id, nombre: c.nombre, hasta, por: q.rotulo });
+        await sendWahaText(chat, `${renglon(x)}\nLos eventos se siguen viendo en el monitor; lo que no llega es el aviso.\nPara volver: *reactivar ${c.alcance === "todo" ? "todo" : c.nombre}*.`);
+        return `silenciar ${c.alcance}`;
+    }
 
     // Armar y desarmar el sitio desde el grupo, como una central: vale hasta el próximo cambio del horario.
     const arma = /^(armar|armado|activar|desarmar|desarmado|desactivar|estado( del sitio)?|como esta)\b/.exec(t);

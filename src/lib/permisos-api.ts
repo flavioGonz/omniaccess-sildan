@@ -61,6 +61,8 @@ export const RUTAS_API: [RegExp, ClaseApi][] = [
     [/^\/api\/devices\/fotos$/, "sesion"],
     [/^\/api\/devices\/(ptz|stream)$/, P("video", "dispositivos.editar")],
     // ── Intrusión ──
+    // Silenciar avisos por nivel: es de quien opera (lo mismo que armar y desarmar), no de quien configura reglas.
+    [/^\/api\/intrusion\/silencios$/, P("intrusion.armar")],
     [/^\/api\/intrusion\//, P("intrusion.reglas")],
     // Los clientes de los que se reciben eventos: su ficha, contactos y cámaras.
     [/^\/api\/clientes$/, P("intrusion.reglas")],

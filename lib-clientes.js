@@ -58,4 +58,7 @@ async function ubicacion(prisma, { deviceId = null, nvrId = null, nvrNombre = nu
     return { cliente, area, texto: [cliente && cliente.nombre, area].filter(Boolean).join(" · ") };
 }
 
-module.exports = { ID, clienteDe, clientes, ubicacion };
+/** El mapa de áreas (padre de cada una, área de cada equipo): para quien tiene que subir por el árbol (lib-silencios). */
+const mapa = (prisma, fresco = false) => cargar(prisma, fresco);
+
+module.exports = { ID, clienteDe, clientes, ubicacion, mapa };
