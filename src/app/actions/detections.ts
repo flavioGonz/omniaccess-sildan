@@ -125,7 +125,7 @@ export async function getDevicesWithAnalytics(): Promise<string[]> {
 
 import { getSmartSupport, leerTodas } from "@/lib/isapi-analytics";
 import { resolveForCamera } from "@/lib/nvr-resolve";
-import { readDahuaIvs } from "@/lib/dahua-ivs";
+import { leerReglasDahua, conexionDahua } from "@/lib/dahua-ivs";
 
 export type IntrusionCam = {
     id: string; name: string; brand: string; ip: string; nvrName: string | null; nvrId: string | null; ch: number | null; alarmOk?: boolean;
@@ -198,6 +198,12 @@ export async function getAnalyticsGeometryBatch(ids: string[], fresco = false, r
         const devs = await prisma.device.findMany({ where: { id: { in: pendientes } }, select: { id: true, ip: true, username: true, password: true, authType: true, brand: true } });
         const one = async (d: any) => {
             const store = (g: Geom) => { out[d.id] = g; GEOM_CACHE.set(d.id, { geom: g, ts: Date.now() }); };
+            /** Todas las líneas y zonas PRENDIDAS de un equipo Dahua (11/12: «puede tener varias, leélas todas»). */
+            const dahuaTodas = async (conn: Parameters<typeof leerReglasDahua>[0], ch: number) => {
+                const r = await leerReglasDahua(conn, ch);
+                const lines = r.lineas.filter((x) => x.enabled).map((x) => x.points.map(camToScreen)), fields = r.zonas.filter((x) => x.enabled).map((x) => x.points.map(camToScreen));
+                store(lines.length || fields.length ? { supported: true, line: lines[0] || [], field: fields[0] || [], lines, fields } : empty);
+            };
             try {
                 // Canal detrás de una NVR Dahua: leer IVS por configManager (ya viene en 0–1000)
                 const cam = await resolveForCamera(d.id);
@@ -210,10 +216,13 @@ export async function getAnalyticsGeometryBatch(ids: string[], fresco = false, r
                         if (p2p && (p2p.lines.length || p2p.fields.length)) { store({ supported: true, line: p2p.lines[0] || [], field: p2p.fields[0] || [], lines: p2p.lines, fields: p2p.fields }); return; }
                         if (String(cam.nvr.ip).startsWith("p2p:")) { if (p2p) store(empty); return; }
                     }
-                    const r = await readDahuaIvs({ ip: cam.nvr.ip, user: cam.nvr.user, pass: cam.nvr.pass, nvrId: cam.nvr.nvrId }, cam.ch);
-                    store((r.line.length || r.field.length)
-                        ? { supported: true, line: r.line.map(camToScreen), field: r.field.map(camToScreen) }
-                        : empty);
+                    await dahuaTodas({ ip: cam.nvr.ip, user: cam.nvr.user, pass: cam.nvr.pass, nvrId: cam.nvr.nvrId }, cam.ch);
+                    return;
+                }
+                // Una cámara Dahua con dirección propia, sin grabador (11/12): es «su propio grabador», canal 1.
+                if (String(d.brand).toUpperCase() === "DAHUA") {
+                    const dh = await conexionDahua(d.id);
+                    if (dh) await dahuaTodas(dh.conn, dh.ch); else store(empty);
                     return;
                 }
                 if (String(d.brand) !== "HIKVISION") { store(empty); return; }

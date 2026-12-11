@@ -156,7 +156,7 @@ export const SOPORTE: Soporte[] = [
         // «altavoz» desde el 3/12: el DH-VCS-SH30 por su API web (lib/altavoz-terminal), medido en SST.
         hace: ["video", "analiticas", "altavoz"],
         hook: null,
-        documento: { titulo: "Driver Dahua, registro P2P, altavoces y cámaras por P2P", archivo: "/drivers/docs/dahua.pdf", fecha: "8/12/2026", paginas: 10 },
+        documento: { titulo: "Driver Dahua, registro P2P, altavoces y cámaras por P2P", archivo: "/drivers/docs/dahua.pdf", fecha: "11/12/2026", paginas: 10 },
         porVia: [
             { que: "Eventos de cruce de línea e intrusión", directa: "si", p2p: "si", nota: "Si llegan por las dos vías queda una sola detección." },
             { que: "Persona o vehículo, y qué regla disparó", directa: "si", p2p: "si" },

@@ -41,8 +41,8 @@ async function setCfg(c: DahuaConn, query: string): Promise<string> {
 
 /** Parsea el bloque de reglas de un canal (0-based) y extrae línea/zona. */
 function parseChannel(txt: string, chIdx: number) {
-    const rules: Record<number, { type?: string; dir?: string; region: Record<number, Pt>; line: Record<number, Pt> }> = {};
-    const re = new RegExp(`VideoAnalyseRule\\[${chIdx}\\]\\[(\\d+)\\]\\.(Type|Config\\.Direction|Config\\.DetectRegion\\[(\\d+)\\]\\[(\\d)\\]|Config\\.DetectLine\\[(\\d+)\\]\\[(\\d)\\])=([^\\r\\n]*)`, "g");
+    const rules: Record<number, { type?: string; dir?: string; enable?: boolean; name?: string; region: Record<number, Pt>; line: Record<number, Pt> }> = {};
+    const re = new RegExp(`VideoAnalyseRule\\[${chIdx}\\]\\[(\\d+)\\]\\.(Type|Enable|Name|Config\\.Direction|Config\\.DetectRegion\\[(\\d+)\\]\\[(\\d)\\]|Config\\.DetectLine\\[(\\d+)\\]\\[(\\d)\\])=([^\\r\\n]*)`, "g");
     let m: RegExpExecArray | null;
     while ((m = re.exec(txt))) {
         const r = parseInt(m[1], 10);
@@ -50,6 +50,8 @@ function parseChannel(txt: string, chIdx: number) {
         const field = m[2];
         const val = (m[7] || "").trim();
         if (field === "Type") rules[r].type = val;
+        else if (field === "Enable") rules[r].enable = val === "true";
+        else if (field === "Name") rules[r].name = val;
         else if (field === "Config.Direction") rules[r].dir = val;
         else if (field.startsWith("Config.DetectRegion")) {
             const k = parseInt(m[3], 10), axis = m[4];
@@ -180,4 +182,98 @@ export async function writeDahuaLine(c: DahuaConn, channel: number, points: Pt[]
     });
     if (direction) parts.push(`VideoAnalyseRule[${chIdx}][${r}].Config.Direction=${uiDirToDahua(direction)}`);
     await setCfg(c, parts.join("&"));
+}
+
+
+/* ─────────────────────────────────────────────────────────────────────────────────────────────
+ * TODAS las líneas y zonas (11/12, Mauricio: «puede tener varias líneas y zonas y debés leerlas
+ * todas; directo, P2P también»). Lo de arriba trabaja con la primera de cada tipo, que es lo que
+ * había; un equipo Dahua guarda una lista de reglas por canal, y varias pueden ser cruce de línea o
+ * zona. Acá cada una sale con su lugar en esa lista (`id` = índice + 1), y se escribe por ese lugar.
+ *
+ * Por dónde: el canal de registro (P2P) si el equipo está ahí —las reglas de la cámara detrás de un
+ * grabador (`RemoteVideoAnalyseRule`) o las propias de un equipo sin dirección—, y si no por HTTP
+ * (`VideoAnalyseRule` del equipo). Una cámara Dahua suelta con dirección es «su propio grabador»,
+ * canal 1 (ver conexionDahua).
+ * ───────────────────────────────────────────────────────────────────────────────────────────── */
+export type ReglaDahua = { id: number; tipo: "linea" | "zona"; nombre: string; enabled: boolean; points: Pt[]; direction: "both" | "ab" | "ba" };
+const TIPO_DE: Record<string, "linea" | "zona"> = { CrossLineDetection: "linea", CrossRegionDetection: "zona" };
+
+/** La lista de reglas del canal por el registro: la de la cámara detrás del grabador, o la propia de un equipo sin dirección. */
+async function tablaDeReglas(c: DahuaConn, chIdx: number): Promise<{ nombre: string; tabla: any; reglas: ReglaRemota[] } | null> {
+    if (!c.nvrId) return null;
+    const { tablaPorRegistro } = await import("@/lib/registro-video");
+    const sinDireccion = String(c.ip || "").startsWith("p2p:");
+    let propia: { nombre: string; tabla: any; reglas: ReglaRemota[] } | null = null;
+    for (const nombre of [`RemoteVideoAnalyseRule[${chIdx}]`, ...(sinDireccion ? [`VideoAnalyseRule[${chIdx}]`] : [])]) {
+        const tabla = await tablaPorRegistro(c.nvrId, nombre);
+        if (!Array.isArray(tabla)) continue;
+        const reglas: ReglaRemota[] = Array.isArray(tabla[0]) ? tabla[0] : tabla;
+        if (reglas.some((r) => r?.Type && TIPO_DE[r.Type])) return { nombre, tabla, reglas };
+        propia ||= { nombre, tabla, reglas };
+    }
+    return sinDireccion ? propia : null;
+}
+
+export async function leerReglasDahua(c: DahuaConn, channel: number): Promise<{ lineas: ReglaDahua[]; zonas: ReglaDahua[]; via: "registro" | "http" }> {
+    const chIdx = channel - 1;
+    const armar = (lista: { i: number; tipo: "linea" | "zona"; nombre: string; enabled: boolean; points: Pt[]; dir?: string }[], via: "registro" | "http") => {
+        const todas = lista.map((r): ReglaDahua => ({ id: r.i + 1, tipo: r.tipo, nombre: r.nombre, enabled: r.enabled && r.points.length >= (r.tipo === "linea" ? 2 : 3), points: r.points, direction: dahuaDirToUi(r.dir) }));
+        return { lineas: todas.filter((r) => r.tipo === "linea"), zonas: todas.filter((r) => r.tipo === "zona"), via };
+    };
+    const t = await tablaDeReglas(c, chIdx).catch(() => null);
+    if (t) {
+        return armar(t.reglas.flatMap((r, i) => {
+            const tipo = r?.Type ? TIPO_DE[r.Type] : undefined; if (!tipo) return [];
+            return [{ i, tipo, nombre: String((r as { Name?: string }).Name || ""), enabled: r.Enable !== false, points: cleanPts(aPares(tipo === "linea" ? r.Config?.DetectLine : r.Config?.DetectRegion)), dir: r.Config?.Direction }];
+        }), "registro");
+    }
+    if (String(c.ip || "").startsWith("p2p:")) throw new Error("El equipo no contestó por P2P: no se pudieron leer sus reglas.");
+    const rules = parseChannel(await get(c, "VideoAnalyseRule"), chIdx);
+    return armar(Object.keys(rules).map(Number).sort((a, b) => a - b).flatMap((i) => {
+        const r = rules[i]; const tipo = r.type ? TIPO_DE[r.type] : undefined; if (!tipo) return [];
+        return [{ i, tipo, nombre: r.name || "", enabled: r.enable !== false, points: cleanPts(ptsFrom(tipo === "linea" ? r.line : r.region).map((p) => toApi(p.x, p.y))), dir: r.dir }];
+    }), "http");
+}
+
+/** Escribe la geometría (y el sentido, en una línea) de UNA regla, por su lugar en la lista del canal. No crea ni borra reglas. */
+export async function escribirReglaDahua(c: DahuaConn, channel: number, tipo: "linea" | "zona", id: number, points: Pt[], direction?: string): Promise<void> {
+    const chIdx = channel - 1, i = id - 1;
+    const tipoDahua = tipo === "linea" ? "CrossLineDetection" : "CrossRegionDetection", campo = tipo === "linea" ? "DetectLine" : "DetectRegion";
+    if (points.length < (tipo === "linea" ? 2 : 3)) throw new Error(tipo === "linea" ? "Una línea necesita al menos dos puntos." : "Una zona necesita al menos tres puntos.");
+    const dpts = points.map(toDahua).map((p) => ({ x: Math.min(8191, p.x), y: Math.min(8191, p.y) }));
+    const t = await tablaDeReglas(c, chIdx).catch(() => null);
+    if (t) {
+        const r = t.reglas[i];
+        if (!r || r.Type !== tipoDahua) throw new Error(`El equipo ya no tiene esa ${tipo} en ese lugar: volvé a leerlo.`);
+        r.Config = { ...(r.Config || {}), [campo]: dpts.map((p) => [p.x, p.y]), ...(tipo === "linea" && direction ? { Direction: uiDirToDahua(direction) } : {}) };
+        const { guardarTablaPorRegistro } = await import("@/lib/registro-video");
+        if (!(await guardarTablaPorRegistro(c.nvrId!, t.nombre, t.tabla))) throw new Error(`El equipo no aceptó la ${tipo} nueva.`);
+        return;
+    }
+    if (String(c.ip || "").startsWith("p2p:")) throw new Error("El equipo no contestó por P2P: no se guardó nada.");
+    const rules = parseChannel(await get(c, "VideoAnalyseRule"), chIdx);
+    const r = rules[i];
+    if (!r || r.type !== tipoDahua) throw new Error(`El equipo ya no tiene esa ${tipo} en ese lugar: volvé a leerlo.`);
+    // Por HTTP el equipo no borra puntos que sobran: se rellena con el último hasta la cantidad que tenía.
+    const antes = Object.keys(tipo === "linea" ? r.line : r.region).length, n = Math.max(dpts.length, antes);
+    const partes: string[] = [];
+    for (let k = 0; k < n; k++) { const p = dpts[Math.min(k, dpts.length - 1)]; partes.push(`VideoAnalyseRule[${chIdx}][${i}].Config.${campo}[${k}][0]=${p.x}`, `VideoAnalyseRule[${chIdx}][${i}].Config.${campo}[${k}][1]=${p.y}`); }
+    if (tipo === "linea" && direction) partes.push(`VideoAnalyseRule[${chIdx}][${i}].Config.Direction=${uiDirToDahua(direction)}`);
+    await setCfg(c, partes.join("&"));
+}
+
+/**
+ * Con qué se le habla a un equipo Dahua por su id: el grabador y el canal si es una cámara detrás de
+ * uno (o una suelta por P2P, que es «su propio grabador»), o ella misma, canal 1, si es una cámara
+ * Dahua con dirección propia que no cuelga de ningún grabador. null si no es Dahua.
+ */
+export async function conexionDahua(deviceId: string): Promise<{ conn: DahuaConn; ch: number } | null> {
+    const { resolveForCamera } = await import("@/lib/nvr-resolve");
+    const { prisma } = await import("@/lib/prisma");
+    const cam = await resolveForCamera(deviceId);
+    if (cam) return String((cam.nvr as { brand?: string }).brand).toUpperCase() === "DAHUA" ? { conn: { ip: cam.nvr.ip, user: cam.nvr.user, pass: cam.nvr.pass, nvrId: cam.nvr.nvrId }, ch: cam.ch } : null;
+    const d = await prisma.device.findUnique({ where: { id: deviceId }, select: { ip: true, username: true, password: true, brand: true, deviceType: true } });
+    if (!d?.ip || String(d.brand).toUpperCase() !== "DAHUA" || String(d.deviceType) !== "CAMERA") return null;
+    return { conn: { ip: d.ip, user: d.username || "admin", pass: d.password || "", nvrId: String(d.ip).startsWith("p2p:") ? deviceId : null }, ch: 1 };
 }

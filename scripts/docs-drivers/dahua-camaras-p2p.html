@@ -46,6 +46,18 @@
 <tr><td>Nombre de un canal en la ficha de la cámara</td><td style="font-weight:400">Se lee por el canal.</td></tr>
 </table>
 <p>Siguen yendo <b>sólo por la dirección</b>: «Usuarios del equipo» y el botón «Comprobar» de la ficha. Y el vigía avisa por WhatsApp cuando un grabador se queda sin ningún camino para sus eventos: si sólo tiene el P2P y ese canal se corta, hay un hueco hasta que el equipo vuelve a llamar.</p>
-<div class="cierre"><span>OmniAccess · Drivers &amp; protocolos · Dahua · Anexo de cámaras por P2P</span><span>Medido contra una DH-P3D-3F-PV y un NVR5464-EI · 8 de diciembre de 2026</span></div>
+</section>
+
+<section><h2><span class="n">14</span>Líneas y zonas: se leen todas, por cualquier vía</h2>
+<p>Un equipo Dahua guarda, por canal, una lista de reglas. Varias pueden ser cruce de línea o zona. El calibrador y el monitor las leen <strong>todas</strong>, no sólo la primera de cada tipo, y cada una se edita por separado.</p>
+<table>
+<tr><th>Equipo</th><th>De dónde salen las reglas</th></tr>
+<tr><td>Cámara detrás de un grabador</td><td style="font-weight:400">Las de la cámara, que el grabador guarda aparte de las suyas. Se leen y se escriben por el registro P2P.</td></tr>
+<tr><td>Cámara suelta por P2P</td><td style="font-weight:400">Las propias de la cámara, por el registro P2P. No necesita dirección ni puertos abiertos.</td></tr>
+<tr><td>Cámara o grabador con dirección</td><td style="font-weight:400">Las del equipo, por su puerto web (HTTP).</td></tr>
+</table>
+<p>Desde OmniAccess se cambia <strong>el dibujo</strong> de cada línea o zona que el equipo ya tiene (y el sentido, en una línea). <strong>Agregar o quitar</strong> una regla se hace en el propio equipo: OmniAccess no las crea ni las borra. Una regla apagada en el equipo se muestra, pero no se dibuja en el monitor.</p>
+<p>«Probar aviso» en un equipo por P2P no le pregunta nada al equipo: mira que esté conectado al centro y que el centro esté suscrito a sus eventos.</p>
+<div class="cierre"><span>OmniAccess · Drivers &amp; protocolos · Dahua · Anexo de cámaras por P2P</span><span>Medido contra una DH-P3D-3F-PV y un NVR5464-EI · 11 de diciembre de 2026</span></div>
 </section>
 </body></html>

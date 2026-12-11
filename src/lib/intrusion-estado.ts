@@ -2,8 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { authenticatedRequest } from "@/lib/digest-auth";
 import { getSmartSupport, leerTodas, type Pt } from "@/lib/isapi-analytics";
 import { readAlarmHosts, ensureAlarmHost, getEventTarget } from "@/lib/isapi-alarmhost";
-import { resolveForCamera } from "@/lib/nvr-resolve";
-import { readDahuaIvs } from "@/lib/dahua-ivs";
+import { leerReglasDahua, conexionDahua } from "@/lib/dahua-ivs";
 import { MODOS_INTRUSION, modoIntrusionDe, type ModoIntrusion } from "@/lib/modo-camara";
 import { ultimosEventos } from "@/lib/silencio";
 import { tieneCentro, agregarCentro } from "@/lib/intrusion-xml";
@@ -71,17 +70,17 @@ export async function leerEstadoIntrusion(id: string): Promise<EstadoIntrusion> 
     const ult = (await ultimosEventos([id]).catch(() => new Map())).get(id);
     const out: EstadoIntrusion = { ...vacio, ok: true, modo, avisa, ultimoEvento: ult ? ult.ts.toISOString() : null };
 
-    const camNvr = await resolveForCamera(id);
-    if (camNvr && String((camNvr.nvr as { brand?: string }).brand).toUpperCase() === "DAHUA") {
-        // Canal de un NVR Dahua: las reglas viven en el NVR y los eventos llegan por la suscripción
-        // al NVR (no hay servidor de alarma ni «centro» por cámara).
+    const camNvr = await conexionDahua(id);
+    if (camNvr) {
+        // Un equipo Dahua (canal de grabador o cámara suelta, con dirección o por P2P): TODAS sus reglas;
+        // los eventos llegan por la suscripción al equipo (no hay servidor de alarma ni «centro» por cámara).
         out.marca = "dahua";
         try {
-            const r = await readDahuaIvs({ ip: camNvr.nvr.ip, user: camNvr.nvr.user, pass: camNvr.nvr.pass, nvrId: camNvr.nvr.nvrId }, camNvr.ch);
-            out.soporta = { linea: r.support.line, zona: r.support.field };
-            if (r.line.length >= 2) out.lineas = [{ id: 1, activa: true, puntos: r.line }];
-            if (r.field.length >= 3) out.zonas = [{ id: 1, activa: true, puntos: r.field }];
-        } catch (e) { out.ok = false; out.error = msj(e) || "No contestó el NVR Dahua."; }
+            const r = await leerReglasDahua(camNvr.conn, camNvr.ch);
+            out.soporta = { linea: r.lineas.length > 0, zona: r.zonas.length > 0 };
+            out.lineas = r.lineas.filter((x) => x.points.length >= 2).map((x) => ({ id: x.id, activa: x.enabled, puntos: x.points }));
+            out.zonas = r.zonas.filter((x) => x.points.length >= 3).map((x) => ({ id: x.id, activa: x.enabled, puntos: x.points }));
+        } catch (e) { out.ok = false; out.error = msj(e) || "No contestó el equipo Dahua."; }
         out.servidor = { ok: true, omni: null, otros: 0 };
     } else {
         const dev = d;

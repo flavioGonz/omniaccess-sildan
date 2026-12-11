@@ -23,8 +23,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSmartSupport, leerTodas, escribirTodas, writeLine, writeField } from "@/lib/isapi-analytics";
-import { resolveForCamera } from "@/lib/nvr-resolve";
-import { readDahuaIvs, writeDahuaField, writeDahuaLine } from "@/lib/dahua-ivs";
+import { writeDahuaField, writeDahuaLine, leerReglasDahua, escribirReglaDahua, conexionDahua } from "@/lib/dahua-ivs";
 import { ZONA_MAX, ZONA_MIN, type CambioRegla, type ReglaCam } from "@/lib/analitica-xml";
 
 export const dynamic = "force-dynamic";
@@ -44,16 +43,16 @@ const primera = (reglas: ReglaCam[] | undefined) => {
     return { enabled: !!r?.enabled, points: r?.points || [], direction: r?.direction };
 };
 
-/** Un canal de un NVR Dahua: el IVS por configManager. Una línea y una zona, sin borrar. */
-async function dahua(camD: NonNullable<Awaited<ReturnType<typeof resolveForCamera>>>) {
-    const r = await readDahuaIvs({ ip: camD.nvr.ip, user: camD.nvr.user, pass: camD.nvr.pass, nvrId: camD.nvr.nvrId }, camD.ch);
-    const regla = (tipo: "linea" | "zona", p: { x: number; y: number }[]): ReglaCam => ({
-        id: 1, tipo, enabled: p.length >= (tipo === "linea" ? 2 : 3), vacia: p.length < (tipo === "linea" ? 2 : 3), points: p,
-        sensibilidad: null, objetivo: null, ...(tipo === "linea" ? { direction: r.lineDir } : {}),
+/** Un equipo Dahua (canal de grabador o cámara suelta, con dirección o por P2P): TODAS sus líneas y zonas. No se crean ni se borran desde acá. */
+async function dahua(dh: NonNullable<Awaited<ReturnType<typeof conexionDahua>>>) {
+    const r = await leerReglasDahua(dh.conn, dh.ch);
+    const regla = (x: (typeof r.lineas)[number]): ReglaCam => ({
+        id: x.id, tipo: x.tipo, enabled: x.enabled, vacia: x.points.length < (x.tipo === "linea" ? 2 : 3), points: x.points,
+        sensibilidad: null, objetivo: null, ...(x.tipo === "linea" ? { direction: x.direction } : {}),
     });
-    const lineas = r.support.line ? { max: 1, reglas: [regla("linea", r.line)] } : null;
-    const zonas = r.support.field ? { max: 1, reglas: [regla("zona", r.field)] } : null;
-    return { lineas, zonas, support: r.support };
+    const lineas = r.lineas.length ? { max: r.lineas.length, reglas: r.lineas.map(regla) } : null;
+    const zonas = r.zonas.length ? { max: r.zonas.length, reglas: r.zonas.map(regla) } : null;
+    return { lineas, zonas, support: { line: r.lineas.length > 0, field: r.zonas.length > 0 }, via: r.via };
 }
 
 export async function GET(req: NextRequest) {
@@ -68,13 +67,13 @@ export async function GET(req: NextRequest) {
     const d = await load(id);
     if (!d) return NextResponse.json({ ok: false, error: "device no existe" }, { status: 404 });
     const limites = { zonaMin: ZONA_MIN, zonaMax: ZONA_MAX };
-    const camD = await resolveForCamera(id);
-    if (camD && String((camD.nvr as any).brand).toUpperCase() === "DAHUA") {
+    const camD = await conexionDahua(id);
+    if (camD) {
         try {
             const r = await dahua(camD);
             return NextResponse.json({
                 ok: true, marca: "dahua", support: r.support, lineas: r.lineas, zonas: r.zonas, limites,
-                edita: { varias: false, borrar: false, ajustes: false, motivo: "Equipo Dahua: una línea y una zona. Para quitarlas, desde el propio equipo." },
+                edita: { varias: false, borrar: false, ajustes: false, motivo: "Equipo Dahua: se edita cada línea y cada zona que ya tiene. Agregar o quitar una, desde el propio equipo." },
                 line: { ...primera(r.lineas?.reglas), supported: r.support.line }, field: { ...primera(r.zonas?.reglas), supported: r.support.field },
             }, { headers: SIN_CACHE });
         } catch (e: any) { return NextResponse.json({ ok: false, error: e?.message || "Dahua IVS error" }, { status: 502 }); }
@@ -101,8 +100,8 @@ export async function POST(req: NextRequest) {
     const d = await load(id);
     if (!d) return NextResponse.json({ ok: false, error: "device no existe" }, { status: 404 });
     const body = await req.json().catch(() => ({}));
-    const camP = await resolveForCamera(id);
-    const esDahua = !!camP && String((camP.nvr as any).brand).toUpperCase() === "DAHUA";
+    const camP = await conexionDahua(id);
+    const esDahua = !!camP;
 
     // ── Forma nueva: listas de cambios por tipo ──
     if (Array.isArray(body.lineas) || Array.isArray(body.zonas) || typeof body.lineasActivas === "boolean" || typeof body.zonasActivas === "boolean") {
@@ -111,10 +110,9 @@ export async function POST(req: NextRequest) {
         const zonas: CambioRegla[] = Array.isArray(body.zonas) ? body.zonas : [];
         if (esDahua) {
             try {
-                const conn = { ip: camP!.nvr.ip, user: camP!.nvr.user, pass: camP!.nvr.pass, nvrId: camP!.nvr.nvrId };
-                if ([...lineas, ...zonas].some((c) => c.borrar || c.id !== 1)) return NextResponse.json({ ok: false, error: "En canales de un NVR Dahua hay una línea y una zona, y se quitan desde el NVR." }, { status: 400 });
-                for (const c of lineas) if (c.points) await writeDahuaLine(conn, camP!.ch, c.points, c.direction);
-                for (const c of zonas) if (c.points) await writeDahuaField(conn, camP!.ch, c.points);
+                if ([...lineas, ...zonas].some((c) => c.borrar)) return NextResponse.json({ ok: false, error: "En un equipo Dahua las reglas se quitan desde el propio equipo." }, { status: 400 });
+                for (const c of lineas) if (c.points) await escribirReglaDahua(camP!.conn, camP!.ch, "linea", c.id, c.points, c.direction);
+                for (const c of zonas) if (c.points) await escribirReglaDahua(camP!.conn, camP!.ch, "zona", c.id, c.points);
                 return NextResponse.json({ ok: true, diferencias: [] });
             } catch (e: any) { return NextResponse.json({ ok: false, error: e?.message || "Dahua IVS write error" }, { status: 502 }); }
         }
@@ -145,7 +143,7 @@ export async function POST(req: NextRequest) {
     if (!apagar && (!Array.isArray(points) || points.length < 2)) return NextResponse.json({ ok: false, error: "puntos insuficientes" }, { status: 400 });
     if (esDahua) {
         try {
-            const conn = { ip: camP!.nvr.ip, user: camP!.nvr.user, pass: camP!.nvr.pass, nvrId: camP!.nvr.nvrId };
+            const conn = camP!.conn;
             if (apagar) return NextResponse.json({ ok: false, error: "En canales de un NVR Dahua la regla se quita desde el NVR." }, { status: 400 });
             if (kind === "line") await writeDahuaLine(conn, camP!.ch, points as any, direction);
             else await writeDahuaField(conn, camP!.ch, points as any);
