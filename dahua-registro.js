@@ -622,7 +622,13 @@ async function tramoDeGrabacion(c, canal, desdeMs, hastaMs) {
      */
     const medio = await horaDelEquipo(c, (desdeMs + hastaMs) / 2);
     const pisan = infos.filter((i) => i.FilePath && i.EndTime > ini && i.StartTime < fin).sort((x, y) => (x.StartTime < y.StartTime ? -1 : 1));
-    if (!pisan.length) throw new Error(infos.some((i) => i.EndTime <= ini) && !infos.some((i) => i.StartTime >= fin) ? "la grabación todavía no llega a ese instante" : "no hay grabación de ese canal en ese momento");
+    if (!pisan.length) {
+        // «Todavía no llega» sólo si el tramo es de hace instantes; si no, el equipo no grabó ese momento
+        // (una cámara que graba por evento deja huecos), y se dice hasta dónde llegó lo anterior.
+        const previo = infos.filter((i) => i.EndTime <= ini).sort((x, y) => (x.EndTime < y.EndTime ? 1 : -1))[0];
+        if (Date.now() - hastaMs < 120_000) throw new Error("la grabación todavía no llega a ese instante");
+        throw new Error(previo ? `el equipo no grabó ese momento (graba por evento: lo anterior termina a las ${String(previo.EndTime).slice(11)})` : "no hay grabación de ese canal en ese momento");
+    }
     // El flujo principal: de acá salen la foto y el clip del evento, y tienen que verse bien.
     const principales = pisan.filter((i) => !/extra/i.test(i.VideoStream || ""));
     const candidatos = principales.length ? principales : pisan;
