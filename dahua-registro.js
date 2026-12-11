@@ -613,16 +613,28 @@ async function tramoDeGrabacion(c, canal, desdeMs, hastaMs) {
         await c.llamar("mediaFileFind.findFile", { condition: { Channel: canal - 1, StartTime: await horaDelEquipo(c, desdeMs - 90_000), EndTime: await horaDelEquipo(c, hastaMs + 90_000), Types: ["dav"], Flags: ["*"], Events: ["*"] } }, buscador);
         const r = await c.llamar("mediaFileFind.findNextFile", { count: 8 }, buscador); infos = (r.params && r.params.infos) || [];
     } finally { c.llamar("mediaFileFind.destroy", null, buscador); }
-    const cubre = infos.filter((i) => i.FilePath && i.StartTime <= ini && i.EndTime > ini);
-    if (!cubre.length) throw new Error(infos.length ? "la grabación todavía no llega a ese instante" : "no hay grabación de ese canal en ese momento");
+    /*
+     * Sirve cualquier archivo que PISE el tramo pedido, no sólo el que ya estaba grabando en su arranque
+     * (11/12, Mauricio: «no trae el clip, pero en la línea de tiempo sí anda»). Una cámara que graba por
+     * evento en su tarjeta empieza el archivo CON el evento: el clip pide «unos segundos antes», ningún
+     * archivo cubría ese arranque y se contestaba «todavía no llega» teniendo la grabación ahí. Ahora se
+     * corta desde donde el archivo empieza. Entre varios, el que contiene el instante del medio (el evento).
+     */
+    const medio = await horaDelEquipo(c, (desdeMs + hastaMs) / 2);
+    const pisan = infos.filter((i) => i.FilePath && i.EndTime > ini && i.StartTime < fin).sort((x, y) => (x.StartTime < y.StartTime ? -1 : 1));
+    if (!pisan.length) throw new Error(infos.some((i) => i.EndTime <= ini) && !infos.some((i) => i.StartTime >= fin) ? "la grabación todavía no llega a ese instante" : "no hay grabación de ese canal en ese momento");
     // El flujo principal: de acá salen la foto y el clip del evento, y tienen que verse bien.
-    const info = cubre.find((i) => !/extra/i.test(i.VideoStream || "")) || cubre[0];
-    // Si el archivo termina antes (grabación por evento, o el corte de la hora), se entrega hasta donde hay.
+    const principales = pisan.filter((i) => !/extra/i.test(i.VideoStream || ""));
+    const candidatos = principales.length ? principales : pisan;
+    const info = candidatos.find((i) => i.StartTime <= medio && i.EndTime > medio) || candidatos[0];
+    const iniPedido = ini;
+    // Si el archivo empieza después o termina antes (grabación por evento, o el corte de la hora), se entrega lo que hay.
+    const iniReal = info.StartTime > iniPedido ? info.StartTime : iniPedido;
     const finReal = info.EndTime < fin ? info.EndTime : fin;
     const a = c.sinArchivos ? null : await c.llamar("mediaFile.factory.create"); const archivo = a && a.result;
     if (!archivo && (c.sinArchivos || noLeeArchivos(a))) {
         c.sinArchivos = true; const partes = [];
-        const n = await porReproduccion(c, canal, info, ini, finReal, (t) => { partes.push(t); }, () => true, TRAMO_MAX_BYTES);
+        const n = await porReproduccion(c, canal, info, iniReal, finReal, (t) => { partes.push(t); }, () => true, TRAMO_MAX_BYTES);
         if (!n) throw new Error("no se pudo leer la grabación");
         return { dav: Buffer.concat(partes), flujo: info.VideoStream || "Main" };
     }
@@ -630,7 +642,7 @@ async function tramoDeGrabacion(c, canal, desdeMs, hastaMs) {
     try {
         const ab = await c.llamar("mediaFile.open", { filename: info.FilePath }, archivo); if (!ab.result) throw new Error("no se pudo abrir la grabación");
         const posDe = async (t) => { const s = await c.llamar("mediaFile.seekByTime", { time: t }, archivo); if (!s.result) return null; const p = await c.llamar("mediaFile.getPosition", null, archivo); return p.params && Number.isFinite(p.params.position) ? p.params.position : null; };
-        const hasta = await posDe(finReal), desde = await posDe(ini);
+        const hasta = await posDe(finReal), desde = await posDe(iniReal);
         if (desde == null || hasta == null || hasta <= desde) throw new Error("la grabación todavía no llega a ese instante");
         const total = Math.min(hasta - desde, TRAMO_MAX_BYTES); const partes = [];
         const leido = await leerRango(c, info.FilePath, desde, desde + total, (t) => { partes.push(t); });
