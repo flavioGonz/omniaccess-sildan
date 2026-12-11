@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { verifyApiAuth, unauthorizedResponse } from "@/lib/api-auth";
 import { execFile } from "child_process";
 import { promisify } from "util";
+import { cpuAhora } from "@/lib/cpu-ahora";
 
 const correr = promisify(execFile);
 export const dynamic = "force-dynamic";
@@ -64,7 +65,7 @@ export async function GET() {
         if (l) ultima = l;
     }
     // Sin lectura buena, o la buena ya es vieja y la última dio falla: se dice por qué.
-    if (!ultima || (falla && falla.t > ultima.t && Date.now() - ultima.t > GRACIA_FALLA_MS)) return NextResponse.json({ hay: false, motivo: falla?.motivo || "sin-driver", detalle: falla?.detalle || null }, { headers: { "Cache-Control": "no-store" } });
+    if (!ultima || (falla && falla.t > ultima.t && Date.now() - ultima.t > GRACIA_FALLA_MS)) return NextResponse.json({ hay: false, cpu: cpuAhora(), motivo: falla?.motivo || "sin-driver", detalle: falla?.detalle || null }, { headers: { "Cache-Control": "no-store" } });
     // Si el lector de matrículas cayó a CPU, no lo dice el porcentaje: lo dice la muestra de la pasarela.
     const muestra = await prisma.trackingSample.findFirst({ orderBy: { momento: "desc" }, select: { enGpu: true } }).catch(() => null);
     return NextResponse.json({ hay: true, ...ultima, edadSeg: Math.round((Date.now() - ultima.t) / 1000), enGpu: muestra?.enGpu ?? null }, { headers: { "Cache-Control": "no-store" } });

@@ -156,7 +156,10 @@ export async function middleware(request: NextRequest) {
         const src = request.nextUrl.searchParams.getAll('src')
         const esHls = lee && GO2RTC_HLS.includes(sub) && GO2RTC_ID_HLS.test(q.get('id') || '') && !q.has('src') && !q.has('name')
         const esVivo = lee && GO2RTC_REPRODUCIR.includes(sub) && src.length === 1 && GO2RTC_NOMBRE_STREAM.test(src[0]) && !q.has('name')
-        if (!esHls && !esVivo) return new NextResponse('No disponible', { status: 403 })
+        // La oferta de WebRTC (lib/vivo-rtc, 11/12): un POST con el flujo a MIRAR. Sólo `src`: con `dst`
+        // esa misma ruta sirve para PUBLICAR video hacia go2rtc, y eso no se abre.
+        const esOferta = request.method === 'POST' && sub === '/api/webrtc' && src.length === 1 && GO2RTC_NOMBRE_STREAM.test(src[0]) && [...q.keys()].every((k) => k === 'src')
+        if (!esHls && !esVivo && !esOferta) return new NextResponse('No disponible', { status: 403 })
         // El vivo no se guarda en ningún colchón del camino (11/12, «el video se tranca»): el proxy de
         // adelante (nginx) junta la respuesta en bloques antes de mandarla, y en un subflujo quieto —unos
         // pocos KB por segundo entre cuadro clave y cuadro clave— eso es video que llega de a tirones.

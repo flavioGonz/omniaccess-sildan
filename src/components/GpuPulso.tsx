@@ -27,6 +27,8 @@ type Vivo = {
     temp?: number | null; enGpu?: boolean | null; edadSeg?: number;
     /** Sin lectura: por qué (ver /api/gpu/vivo). */
     motivo?: "sin-placa" | "sin-driver"; detalle?: string | null;
+    /** Sin placa: la CPU y la memoria del servidor, que es donde corre todo (lib/cpu-ahora). */
+    cpu?: { uso: number | null; nucleos: number; espera: number | null; memUsada: number | null; memTotal: number | null };
 };
 
 /** Cada cuánto se pregunta: la ruta comparte una lectura de 4 s, más seguido no trae nada nuevo. */
@@ -58,6 +60,33 @@ export function GpuPulso({ collapsed }: { collapsed?: boolean }) {
 
     // Sin lectura no se esconde: una placa que no responde es justo lo que hay que ver. Antes el
     // indicador desaparecía y el lab corría todo en CPU sin que el menú lo dijera.
+    /*
+     * Sin placa de video (11/12, Mauricio: «debe tener los datos de consumo y CPU»): el indicador muestra
+     * la CPU, que es donde corre todo. El color lo decide también la ESPERA por CPU: que algo esté
+     * haciendo cola por un núcleo es lo que frena los videos, aunque el uso no haya llegado a 100.
+     */
+    if (p && !p.hay && p.motivo === "sin-placa" && p.cpu) {
+        const c = p.cpu, gb = (mb: number | null) => (mb == null ? "—" : (mb / 1024).toFixed(1));
+        const tonoCpu = c.uso == null ? "bg-muted-foreground/40" : c.uso >= 85 || (c.espera ?? 0) >= 40 ? "bg-[var(--mal)]" : c.uso >= 60 || (c.espera ?? 0) >= 15 ? "bg-[var(--aviso)]" : "bg-[var(--bien)]";
+        const texto = (
+            <span className="block space-y-1 text-[12px] leading-snug tabular-nums">
+                <span className="flex justify-between gap-6"><span className="text-muted-foreground">Uso de CPU</span><b>{c.uso == null ? "—" : `${Math.round(c.uso)} %`} <span className="font-normal text-muted-foreground">de {c.nucleos} núcleos</span></b></span>
+                <span className="flex justify-between gap-6"><span className="text-muted-foreground">Esperando CPU</span><b>{c.espera == null ? "—" : `${Math.round(c.espera)} %`} <span className="font-normal text-muted-foreground">del tiempo</span></b></span>
+                <span className="flex justify-between gap-6"><span className="text-muted-foreground">Memoria</span><b>{gb(c.memUsada)} <span className="font-normal text-muted-foreground">de {gb(c.memTotal)} GB</span></b></span>
+                <span className="block pt-0.5 text-muted-foreground">Este servidor no tiene placa de video: todo corre en la CPU.</span>
+            </span>
+        );
+        return (
+            <Pista titulo="CPU del servidor" texto={texto} ancho={270}>
+                <Link href="/admin/vision/entrenar/salud" aria-label={`CPU ${c.uso == null ? "sin dato" : `${Math.round(c.uso)} por ciento`}`}
+                    className={cn("flex items-center gap-1.5 rounded-lg border border-border bg-card/60 px-2 py-1.5 shrink-0 transition-colors hover:bg-accent", collapsed && "px-1.5")}>
+                    <span className={cn("h-2 w-2 rounded-full shrink-0 transition-colors duration-500", tonoCpu)} />
+                    {!collapsed && <span className="text-xs font-semibold tabular-nums"><span className="text-[10px] mr-1 opacity-75">CPU</span>{c.uso == null ? "—" : `${Math.round(c.uso)} %`}</span>}
+                    {collapsed && <Cpu size={13} className="text-muted-foreground" />}
+                </Link>
+            </Pista>
+        );
+    }
     if (p && !p.hay) {
         const sinDriver = p.motivo !== "sin-placa";
         const texto = (

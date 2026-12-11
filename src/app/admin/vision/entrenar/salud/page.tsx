@@ -17,7 +17,9 @@ import { fechaCorta, hora, horaSeg } from "@/lib/fechas";
  * sombreados; los congelados, más fuerte. Un hueco en las líneas es tiempo sin muestras.
  */
 
-type Punto = { ts: number; gt: number | null; ct: number | null; w: number | null; wMax: number | null; uso: number | null; mem: number | null; memTotal: number | null; estado: string; motivos: string[] };
+type Punto = { ts: number; gt: number | null; ct: number | null; w: number | null; wMax: number | null; uso: number | null; mem: number | null; memTotal: number | null; estado: string; motivos: string[];
+    /** La CPU y la memoria del servidor (sólo en vivo: la historia guardada no las trae). */
+    cu?: number | null; ce?: number | null; cm?: number | null };
 type Limites = { gpu: { enfriar: number; reanudar: number; cortar: number }; cpu: { enfriar: number; reanudar: number; cortar: number }; enfriandoMaxMin: number; arrancarHasta: { gpu: number; cpu: number } };
 type Datos = {
     horas: number; desde: number; hasta: number; limites: Limites | null; latido: string | null;
@@ -71,7 +73,8 @@ export default function SaludEquipo() {
                 const j = await fetch("/api/vision/entrenar/salud?vivo=1", { cache: "no-store" }).then((r) => r.json());
                 if (!vivo_) return;
                 setAhoraVivo(j);
-                const p: Punto = { ts: j.ts, gt: j.gpu?.t ?? null, ct: j.cpu?.t ?? null, w: j.gpu?.w ?? null, wMax: j.gpu?.wMax ?? null, uso: j.gpu?.uso ?? null, mem: j.gpu?.mem ?? null, memTotal: j.gpu?.memTotal ?? null, estado: j.estado || "reposo", motivos: j.gpu?.motivos || [] };
+                const p: Punto = { ts: j.ts, gt: j.gpu?.t ?? null, ct: j.cpu?.t ?? null, w: j.gpu?.w ?? null, wMax: j.gpu?.wMax ?? null, uso: j.gpu?.uso ?? null, mem: j.gpu?.mem ?? null, memTotal: j.gpu?.memTotal ?? null, estado: j.estado || "reposo", motivos: j.gpu?.motivos || [],
+                    cu: j.cpu?.uso ?? null, ce: j.cpu?.espera ?? null, cm: j.cpu?.memUsada != null ? Math.round((j.cpu.memUsada / 1024) * 10) / 10 : null };
                 setVivo((a) => [...a, p].slice(-VIVO_PUNTOS));
             } catch { } finally { pidiendo = false; }
         };
@@ -92,6 +95,8 @@ export default function SaludEquipo() {
     const memTotal = reales.find((p) => p.memTotal)?.memTotal || ahoraVivo?.gpu?.memTotal || null;
     const wTope = reales.find((p) => p.wMax)?.wMax || ahoraVivo?.gpu?.wMax || null;
     const a = ahoraVivo;
+    /** Este servidor no tiene placa de video: la pantalla es de la CPU. */
+    const sinPlaca = a?.gpuFalla === "sin-placa";
     const estado = a?.estado || datos?.ahora?.estado || "reposo";
     const serie = (f: (p: Punto) => number | null) => vivo.slice(-60).map(f).filter((v): v is number => v != null);
     const g = { puntos, desde, hasta, cursor, setCursor, vivo: enVivo };
@@ -112,7 +117,7 @@ export default function SaludEquipo() {
                             {estado === "entrenando" ? "Entrenando" : estado === "enfriando" ? "Congelado para enfriar" : "En reposo"}
                         </span>
                     </div>
-                    <p className="text-[12.5px] text-muted-foreground leading-snug">La GPU y la CPU del servidor: en vivo cada {VIVO_MS / 1000} s, y la historia que guarda el entrenador.</p>
+                    <p className="text-[12.5px] text-muted-foreground leading-snug">{sinPlaca ? `La CPU y la memoria del servidor, en vivo cada ${VIVO_MS / 1000} s.` : `La GPU y la CPU del servidor: en vivo cada ${VIVO_MS / 1000} s, y la historia que guarda el entrenador.`}</p>
                 </div>
                 <div className="flex items-center rounded-full border border-border p-0.5">
                     {RANGOS_TODOS.map((r) => (
@@ -134,7 +139,7 @@ export default function SaludEquipo() {
                 cortado, con los medidores en «—» sin decir por qué. */}
             {a?.error && (a.gpuFalla === "sin-placa" ? (
                 <div className="rounded-[10px] border border-border bg-card px-4 py-3 text-[12.5px] flex items-start gap-2.5"><Cpu size={15} className="mt-0.5 text-muted-foreground" />
-                    <span>Este servidor no tiene una placa NVIDIA: no hay GPU que medir. Todo el análisis corre en la CPU.</span></div>
+                    <span>Este servidor no tiene placa de video: todo corre en la CPU, y eso es lo que se mide acá. El uso, la espera y la memoria se ven en vivo; la historia guardada sólo trae la temperatura.</span></div>
             ) : (
                 <div className="rounded-[10px] border chip-mal px-4 py-3 text-[12.5px] flex items-start gap-2.5">
                     <AlertTriangle size={16} className="mt-0.5 shrink-0" />
@@ -147,7 +152,20 @@ export default function SaludEquipo() {
                 </div>
             ))}
 
-            {/* ── Ahora: cuatro medidores ── */}
+            {/* ── Ahora: cuatro medidores ── Sin placa de video (11/12, Mauricio) no se muestran tres medidores de
+                GPU en «—»: van los de la CPU, que es donde corre todo — uso, espera por CPU, memoria y temperatura. */}
+            {sinPlaca ? (
+            <div className="grid grid-cols-2 xl:grid-cols-4 gap-2">
+                <Medidor icono={Gauge} rotulo="Uso de CPU" valor={a?.cpu?.uso != null ? Math.round(a.cpu.uso) : null} unidad="%" min={0} max={100} aviso={60} mal={85}
+                    pie={a?.cpu?.nucleos ? `de ${a.cpu.nucleos} núcleos asignados` : undefined} linea={serie((p) => p.cu ?? null)} color={COLOR.mem} />
+                <Medidor icono={Activity} rotulo="Esperando CPU" valor={a?.cpu?.espera != null ? Math.round(a.cpu.espera) : null} unidad="%" min={0} max={100} aviso={15} mal={40}
+                    pie="del tiempo, algo hizo cola por un núcleo (10 s)" linea={serie((p) => p.ce ?? null)} color={COLOR.w} />
+                <Medidor icono={Zap} rotulo="Memoria" valor={a?.cpu?.memUsada != null ? Math.round((a.cpu.memUsada / 1024) * 10) / 10 : null} unidad="GB" min={0} max={a?.cpu?.memTotal ? a.cpu.memTotal / 1024 : 12}
+                    pie={a?.cpu?.memTotal ? `de ${(a.cpu.memTotal / 1024).toFixed(1)} GB asignados` : undefined} linea={serie((p) => p.cm ?? null)} color={COLOR.gpu} />
+                <Medidor icono={Cpu} rotulo="Temperatura CPU" valor={a?.cpu?.t != null ? Math.round(a.cpu.t) : null} unidad="°C" min={20} max={105}
+                    aviso={L?.cpu.enfriar} mal={L?.cpu.cortar} pie={L ? `congela en ${L.cpu.enfriar} · corta en ${L.cpu.cortar} °C` : "del procesador del nodo"} linea={serie((p) => p.ct)} color={COLOR.cpu} />
+            </div>
+            ) : (
             <div className="grid grid-cols-2 xl:grid-cols-4 gap-2">
                 <Medidor icono={Thermometer} rotulo="Temperatura GPU" valor={a?.gpu?.t ?? null} unidad="°C" min={20} max={100}
                     aviso={L?.gpu.enfriar} mal={L?.gpu.cortar} pie={a?.gpuFalla === "sin-driver" ? "sin datos: la placa no responde" : L ? `congela en ${L.gpu.enfriar} · corta en ${L.gpu.cortar} °C` : undefined} linea={serie((p) => p.gt)} color={COLOR.gpu} />
@@ -158,6 +176,7 @@ export default function SaludEquipo() {
                 <Medidor icono={Gauge} rotulo="Uso GPU" valor={a?.gpu?.uso ?? null} unidad="%" min={0} max={100}
                     pie={a?.gpuFalla === "sin-driver" ? "sin datos: la placa no responde" : a?.gpu?.mem != null ? `memoria ${(a.gpu.mem / 1024).toFixed(1)} de ${((a.gpu.memTotal || 0) / 1024).toFixed(1)} GB` : undefined} linea={serie((p) => p.uso)} color={COLOR.mem} />
             </div>
+            )}
             {a?.gpu?.motivos?.length ? <p className="text-[12px] tono-aviso flex items-center gap-1.5"><AlertTriangle size={13} /> La GPU está bajando el reloj por {a.gpu.motivos.join(", ")}.</p> : null}
 
             {/* ── Las curvas, segmentadas ── */}
@@ -176,6 +195,20 @@ export default function SaludEquipo() {
                         <span>{enVivo ? "Midiendo…" : <>Todavía no hay mediciones en este rango.<br />El entrenador mide cada minuto en reposo y cada 5 s entrenando.</>}</span>
                     </div>
                 ) : (
+                    sinPlaca ? (
+                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
+                        <Grafico {...g} titulo="Uso de CPU" icono={Gauge} unidad="%"
+                            series={[{ nombre: "Uso", color: COLOR.mem, valor: (p) => p.cu ?? null }]} dominio={[0, 100]} rayas={[{ v: 85, rotulo: "lleno 85", color: COLOR.mem }]} />
+                        <Grafico {...g} titulo="Esperando CPU" icono={Activity} unidad="%"
+                            series={[{ nombre: "Espera", color: COLOR.w, valor: (p) => p.ce ?? null }]} dominio={[0, 100]} rayas={[{ v: 40, rotulo: "se nota 40", color: COLOR.w }]} />
+                        <Grafico {...g} titulo="Memoria" icono={Zap} unidad="GB"
+                            series={[{ nombre: "Usada", color: COLOR.gpu, valor: (p) => p.cm ?? null }]} dominio={[0, a?.cpu?.memTotal ? Math.ceil(a.cpu.memTotal / 1024) : 12]}
+                            rayas={a?.cpu?.memTotal ? [{ v: Math.round((a.cpu.memTotal / 1024) * 10) / 10, rotulo: "asignada", color: COLOR.gpu }] : []} />
+                        <Grafico {...g} titulo="Temperatura" icono={Thermometer} unidad="°C"
+                            series={[{ nombre: "CPU", color: COLOR.cpu, valor: (p) => p.ct }]} dominio={[30, 100]}
+                            rayas={L ? [{ v: L.cpu.enfriar, rotulo: `congela ${L.cpu.enfriar}`, color: COLOR.cpu }, { v: L.cpu.cortar, rotulo: `corta ${L.cpu.cortar}`, color: COLOR.cpu, fuerte: true }] : []} />
+                    </div>
+                    ) : (
                     <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
                         <Grafico {...g} titulo="Temperatura" icono={Thermometer} unidad="°C"
                             series={[{ nombre: "GPU", color: COLOR.gpu, valor: (p) => p.gt }, { nombre: "CPU", color: COLOR.cpu, valor: (p) => p.ct }]}
@@ -193,7 +226,7 @@ export default function SaludEquipo() {
                             series={[{ nombre: "Memoria", color: COLOR.gpu, valor: (p) => (p.mem != null ? Math.round((p.mem / 1024) * 10) / 10 : null) }]}
                             dominio={[0, memTotal ? Math.ceil(memTotal / 1024) : 6]} rayas={memTotal ? [{ v: Math.round((memTotal / 1024) * 10) / 10, rotulo: "total", color: COLOR.gpu }] : []} />
                     </div>
-                )}
+                    ))}
             {enCursor && (
                 <p className="text-[12px] text-muted-foreground tabular-nums">
                     <b className="text-foreground">{fechaCorta(enCursor.ts)} {horaSeg(enCursor.ts)}</b> · {enCursor.estado}

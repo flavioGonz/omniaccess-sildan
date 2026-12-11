@@ -3,6 +3,7 @@
 import { lineasDe, zonasDe } from "@/lib/geom-intrusion";
 import { useEffect, useId, useRef, useState } from "react";
 import { Girando as Loader2, IsotipoAnimado } from "@/components/brand/CargaOmni";
+import { abrirWebRTC, flujoParaWebRTC, prepararWebRTC, type VivoRTC } from "@/lib/vivo-rtc";
 import type { Disposicion } from "@/lib/monitor/disposiciones";
 import { colaDeSiluetas, ritmoParaAtraso, primerDatoDeVideo, relojDeAtraso, sostenDeHuecos } from "@/lib/siluetas-sincronia";
 import { cn } from "@/lib/utils";
@@ -194,6 +195,14 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
         let avisado = false, vivo = true, intento = 0, espera = REINTENTO_MIN_MS, conImagen = false;
         let ultimoT = -1, ultimoFin = -1, ultimoAvance = Date.now(), reintento: ReturnType<typeof setTimeout> | null = null;
         let avisoT: ReturnType<typeof setTimeout> | null = null;
+        /*
+         * WebRTC (lib/vivo-rtc, 11/12): si está prendido y este navegador puede, el vivo se pide primero
+         * así —tiempo real, no acumula atraso—. Si no conecta, ESTE video sigue por el MP4 de siempre y no
+         * lo vuelve a intentar. `enRtc` cambia dos cosas de acá abajo: no hay colchón que medir (lo que
+         * llega se muestra) y «llegó video» se sabe porque el reloj camina.
+         */
+        let rtc: VivoRTC | null = null, enRtc = false, sinRtc = false;
+        const soltarRtc = () => { if (rtc) { rtc.cerrar(); rtc = null; } enRtc = false; };
         const descongelar = () => {
             if (avisoT) { clearTimeout(avisoT); avisoT = null; }
             if (lienzo.current) lienzo.current.style.display = "none";
@@ -235,6 +244,17 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
             reloj.reiniciar();
             reintento = null; conImagen = false;
             ultimoT = -1; ultimoFin = -1; ultimoAvance = Date.now();
+            const flujo = sinRtc ? null : flujoParaWebRTC(src);
+            if (flujo) {
+                enRtc = true;
+                rtc = abrirWebRTC(v, flujo, (motivo, conectado) => {
+                    if (!vivo) return;
+                    // No llegó a conectar: este video va por MP4. Se cortó después de andar: se reintenta igual, por WebRTC.
+                    if (!conectado) { sinRtc = true; soltarRtc(); conectar(); }
+                    else reconectar(motivo);
+                });
+                return;
+            }
             const direccion = `${src}${src.includes("?") ? "&" : "?"}_=${id}.${intento++}`;
             // Sólo si alguien va a usar el atraso total (la ficha, para las siluetas): cuándo llega el
             // primer cuadro, leído aparte y en el mismo instante (ver primerDatoDeVideo). Unos KB por apertura.
@@ -251,6 +271,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
             anotarCorte(src, motivo);
             const teniaImagen = conImagen;
             if (teniaImagen) congelar();
+            soltarRtc();
             try { v.pause(); v.removeAttribute("src"); v.load(); } catch { }
             // Venía andando: el primer reintento sale enseguida. Si ese también falla, ya se espera cada vez más.
             reintento = setTimeout(conectar, teniaImagen ? REINTENTO_PRIMERO_MS : espera);
@@ -277,7 +298,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
             // El reloj volvió para atrás sin que nadie lo pidiera: está repitiendo lo viejo.
             if (conImagen && ultimoT > 1 && t < ultimoT - 1) { reconectar("el reloj volvió para atrás"); return; }
             // HLS baja por segmentos de varios segundos: para él alcanza con que el reloj camine.
-            const llegoVideo = hls ? t !== ultimoT : fin > ultimoFin + 0.05;
+            const llegoVideo = hls || enRtc ? t !== ultimoT : fin > ultimoFin + 0.05;
             ultimoT = t;
             if (llegoVideo) {
                 ultimoFin = fin; ultimoAvance = Date.now();
@@ -285,7 +306,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
                 // recuperarlo. Antes había un salto al presente «con más de 6 s de colchón» que no se
                 // disparaba nunca (ese colchón, como lo informa el navegador, no dice el atraso): el
                 // vivo perdía un poco en cada tirón de la red y no lo recuperaba.
-                if (mide) {
+                if (mide && !enRtc) {
                     // Sólo se persigue lo que atrasa DE MÁS que al arrancar (lo que dejó un tirón de la red):
                     // el atraso de arranque no se gasta (ver relojDeAtraso).
                     const sobra = reloj.sobraMs(performance.now());
@@ -310,9 +331,11 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
 
         v.addEventListener("loadeddata", ok); v.addEventListener("error", corte); v.addEventListener("ended", corte);
         document.addEventListener("visibilitychange", visible);
-        conectar();
+        // Se espera (a lo sumo 0,8 s, y sólo la primera vez de la página) a saber si WebRTC está prendido.
+        void prepararWebRTC().then(() => { if (vivo) conectar(); });
         return () => {
             vivo = false;
+            soltarRtc();
             darAtraso.current?.(null);
             sonda?.abort();
             if (pedido) try { vc.cancelVideoFrameCallback?.(pedido); } catch { }

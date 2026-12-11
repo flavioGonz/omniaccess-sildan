@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { execFile } from "child_process";
 import { promisify } from "util";
+import { cpuAhora } from "@/lib/cpu-ahora";
 
 /**
  * Una medida de AHORA de la GPU y la CPU, para la vista en vivo de Salud del equipo.
@@ -19,7 +20,7 @@ const MOTIVOS: [number, string][] = [[0x4, "tope de energía"], [0x8, "bajada po
 export type MedidaAhora = {
     ts: number;
     gpu: { t: number | null; w: number | null; wMax: number | null; uso: number | null; mem: number | null; memTotal: number | null; ventilador: number | null; motivos: string[] } | null;
-    cpu: { t: number | null } | null;
+    cpu: { t: number | null; uso?: number | null; nucleos?: number; espera?: number | null; memUsada?: number | null; memTotal?: number | null } | null;
     error?: string;
     /**
      * Por qué no hay GPU, cuando no hay: «sin-placa» (no existe nvidia-smi: el servidor no tiene
@@ -70,7 +71,8 @@ export async function medirAhora(): Promise<MedidaAhora> {
             gpuFalla = e?.code === "ENOENT" ? "sin-placa" : "sin-driver";
             error = String(e?.stdout || e?.stderr || e?.message || e).trim().split("\n")[0].slice(0, 200);
         }
-        const m: MedidaAhora = { ts: Date.now(), gpu, cpu: medirCpu(), ...(error ? { error, gpuFalla } : {}) };
+        // La CPU y la memoria del servidor (lib/cpu-ahora): con placa acompañan, sin placa son lo que hay que mirar.
+        const m: MedidaAhora = { ts: Date.now(), gpu, cpu: { t: medirCpu()?.t ?? null, ...cpuAhora() }, ...(error ? { error, gpuFalla } : {}) };
         cache = { t: Date.now(), m };
         return m;
     })().finally(() => { enCurso = null; });
