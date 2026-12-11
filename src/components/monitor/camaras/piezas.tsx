@@ -461,7 +461,11 @@ export function Flotante({ abierto, alCerrar, children, className, lado = "izqui
     }, [abierto, alCerrar]);
     if (!abierto) return null;
     return (
-        <div ref={ref} className={cn("absolute top-[calc(100%+6px)] group-data-[abajo=si]/barra:top-auto group-data-[abajo=si]/barra:bottom-[calc(100%+10px)] z-40 rounded-[14px] border border-border bg-card p-1.5 shadow-[var(--sombra-flotante)]",
+        /* Fondo OPACO y por encima de todo (11/12, Mauricio: «quedan como transparentes y por detrás, no se
+           pueden usar»). En la pared, `--card` es un blanco al 8 %: servía sobre el encabezado, pero desde que
+           la barra flota sobre los videos el menú se leía a través. `data-flotante` le dice a la barra que
+           hay un menú abierto, para que no se esconda sola mientras se elige. */
+        <div ref={ref} data-flotante className={cn("absolute top-[calc(100%+8px)] group-data-[abajo=si]/barra:top-auto group-data-[abajo=si]/barra:bottom-[calc(100%+10px)] z-[60] rounded-[14px] border border-foreground/10 bg-popover text-popover-foreground p-1.5 shadow-[0_18px_50px_rgba(0,0,0,0.45)] animate-in fade-in-0 zoom-in-95 duration-150",
             lado === "izquierda" ? "left-0" : "right-0", className)}>
             {children}
         </div>

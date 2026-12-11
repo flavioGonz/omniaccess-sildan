@@ -271,8 +271,9 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
                     className={capsulas
                         /* En cápsula (la pared de cámaras) el encabezado no tiene fondo: es el lugar donde flota la barra. */
                         ? cn("group/barra pointer-events-none shrink-0 flex items-center px-3 h-[64px]",
-                            !tactil && (barraEnFila ? "order-last" : "absolute inset-x-0 top-0 z-40 transition-[transform,opacity] duration-300 ease-out"),
-                            !barraEnFila && !tactil && quieto && !sobreBarra && !sinDatos && !barraGuardada && "-translate-y-full opacity-0",
+                            !tactil && (barraEnFila ? "order-last" : "absolute inset-x-0 top-0 z-[70] transition-[transform,opacity] duration-300 ease-out"),
+                            // Con un menú abierto no se esconde: se estaría yendo de abajo de la mano.
+                            !barraEnFila && !tactil && quieto && !sobreBarra && !sinDatos && !barraGuardada && "-translate-y-full opacity-0 has-[[data-flotante]]:translate-y-0 has-[[data-flotante]]:opacity-100",
                             // Guardada: no ocupa lugar ni se esconde sola; queda la pestaña, siempre a mano.
                             barraGuardada && (tactil || barraEnFila ? "!h-0 relative z-40" : "!h-0"))
                         : cn("shrink-0 flex items-center border-b transition-colors", embebido ? "gap-3 px-4 h-[52px]" : "gap-4 lg:gap-5 px-4 lg:px-6 h-[50px]",
