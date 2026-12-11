@@ -227,7 +227,28 @@ async function mandarTareas(apagadas) {
     } catch { /* omni-vision caído: se reintenta en la próxima lectura */ }
 }
 
+/**
+ * ¿omni-vision corre sin placa? (SST, 11/12: el servidor no tiene GPU y se instaló la imagen de
+ * CPU.) En CPU una foto con siluetas tarda del orden del segundo: alcanza para lo que es «una foto
+ * por evento» (la doble verificación de intrusión, la relectura de una chapa) y NO para mirar las
+ * cámaras de corrido. Entonces, sin placa, el registro, las reglas sobre video, el carril rápido,
+ * el estacionamiento, las huellas y las zonas quedan apagados acá, estén como estén sus
+ * interruptores: prender el registro por error con treinta cámaras dejaba al servidor sin núcleos
+ * para lo que importa, que es recibir eventos. null = todavía no se sabe (omni-vision no contestó).
+ */
+let sinPlaca = null;
+async function mirarPlaca() {
+    for (let i = 0; i < 2; i++) {
+        try {
+            const j = await (await fetch(`${VISION}/salud`, { signal: AbortSignal.timeout(8000) })).json();
+            // La primera respuesta tras arrancar trae el proveedor vacío (el modelo se abre al preguntar).
+            if (j?.proveedor) { const sin = !/CUDA|Tensorrt/i.test(String(j.proveedor)); if (sin !== sinPlaca) log(sin ? "omni-vision corre SIN placa: sólo lo que es por evento" : "omni-vision corre con placa"); sinPlaca = sin; return; }
+        } catch { return; }
+    }
+}
+
 async function leerAjustes() {
+    await mirarPlaca();
     const [a, c, cams, ret, reglas, tareas, tope, nombres, token] = await Promise.all([
         ajuste("VISION_ANALITICAS"), ajuste("VISION_CLASES"), ajuste("VISION_CAMARAS"), ajuste("VISION_RETENCION_DIAS"), ajuste("VISION_REGLAS"), ajuste("VISION_TAREAS"),
         ajuste("VISION_TOPE_POR_SEG"), ajuste("VISION_CAMARAS_NOMBRES"), ajuste("TRACKING_TOKEN"),
@@ -308,7 +329,11 @@ async function leerAjustes() {
         faceMisma: fMisma, faceParecida: fParecida, facePxMin: fPx, faceAnonDias: fAnon,
         leidos: Date.now(),
     };
-    reglero?.cargar(json(reglas, []), analiticas);
+    if (sinPlaca !== false) {
+        // Sin placa (o sin saberlo todavía): nada que mire video de corrido. Ver mirarPlaca().
+        Object.assign(ajustes, { activo: false, mira: false, huellas: false, zonas: false, estacionamiento: false, rotulado: false, moduloFace: false, sinPlaca: sinPlaca === true });
+    }
+    reglero?.cargar(sinPlaca !== false ? [] : json(reglas, []), analiticas);
 }
 const clasePrendida = (c) => (c in ajustes.clases ? ajustes.clases[c] === true : !CLASES_APAGADAS_DEFECTO.has(c));
 
@@ -690,6 +715,7 @@ async function escribirEstado() {
         camaras, contadores, pistasAbiertas: abiertas.size, retencionDias: ajustes.retencionDias,
         carga: { registro: Math.round(registroPorSeg * 100) / 100, eventos: Math.round(cargaEventos * 100) / 100, total: Math.round((registroPorSeg + cargaEventos) * 100) / 100, tope: ajustes.topePorSeg || TOPE_POR_SEG_DEFECTO, ventanaMs: MEDICION_MS },
         relectura: relector ? { activa: ajustes.relectura, ...relector.contadores } : null,
+        sinPlaca: sinPlaca === true,
         analisis: analista ? { verificar: ajustes.verificar, lpr: ajustes.analizarLpr, ...analista.contadores } : null,
         reglas: reglero ? reglero.contadores : null, zonas: zonero ? zonero.contadores : null, capturas: capturero ? capturero.contadores : null, rostros: rostrero ? rostrero.contadores : null, rotulado: ajustes.rotulado,
     });
@@ -863,7 +889,7 @@ async function principal() {
         bajar, subir,
     });
     // El índice de fotos del vocabulario abierto: corre aparte, con su propio ritmo y modo.
-    vocabIndice.iniciar({ prisma, log, vision: VISION, apagado: () => ajustes.apagadas.has("vocabulario") });
+    vocabIndice.iniciar({ prisma, log, vision: VISION, apagado: () => sinPlaca !== false || ajustes.apagadas.has("vocabulario") });
     zonero = zonasEntrenables.iniciar({ prisma, log, vision: VISION, subir, borrar, activa: () => ajustes.zonas, segmentar: () => !ajustes.apagadas.has("segmentar"), permitidas });
     // Las capturas programadas del conjunto de entrenamiento: sólo el reloj; la foto la toma la aplicación.
     capturero = capturasProgramadas.iniciar({ prisma, log });

@@ -70,6 +70,7 @@ const DriversSection = nextDynamic(() => import("./DriversSection"), { ssr: fals
 const PlaybackSection = nextDynamic(() => import("./PlaybackSection"), { ssr: false, loading: _SLoad });
 const AccesosSection = nextDynamic(() => import("./AccesosSection"), { ssr: false, loading: _SLoad });
 const OmniLprToggle = nextDynamic(() => import("./OmniLprToggle"), { ssr: false });
+const DobleVerificacionToggle = nextDynamic(() => import("./DobleVerificacionToggle"), { ssr: false });
 const CaracteristicasSection = nextDynamic(() => import("./CaracteristicasSection"), { ssr: false });
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -474,7 +475,11 @@ export default function SettingsPage() {
                             /* Omni-LPR es una característica con su propio interruptor y su propio
                                estado (no vive en lib/funciones todavía): estaba en «Modo de la
                                instalación», que es justo donde Nico pidió que no esté. */
-                            <OmniLprToggle />
+                            <div className="space-y-4">
+                                {/* SST, 11/12: la doble verificación de intrusión se prende acá, con un interruptor. */}
+                                <DobleVerificacionToggle />
+                                <OmniLprToggle />
+                            </div>
                         } />
                     )}
 
