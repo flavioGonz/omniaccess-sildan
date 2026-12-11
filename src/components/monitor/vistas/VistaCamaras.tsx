@@ -484,7 +484,7 @@ export function VistaCamaras() {
                 // Con un cliente elegido en la consola, acá van las cámaras de ESE cliente (el mosaico); sin
                 // cliente, la cámara del evento sola y en grande.
                 if (typeof cl === "string" && /^cl_[\w-]{4,40}$/.test(cl)) { setSigueCliente(cl); setSigueCamara(typeof id === "string" ? id : null); setCanalSolo(null); setPagina(0); }
-                else if (ev.data && "clienteId" in ev.data) { setSigueCliente(null); if (typeof id === "string" && /^[\w-]{6,60}$/.test(id)) setCanalSolo(`dev:${id}`); }
+                else if (ev.data && "clienteId" in ev.data) { setSigueCliente(null); setSigueCamara(typeof id === "string" && /^[\w-]{6,60}$/.test(id) ? id : null); }
             };
             canal.postMessage({ pide: true });
         } catch { /* sin BroadcastChannel: queda como una pared común */ }
@@ -675,6 +675,16 @@ export function VistaCamaras() {
      * Siguiendo a la consola (11/12, Mauricio: «el segundo monitor queda en loop»): la grilla es del
      * tamaño de las cámaras de ESE cliente, no la de 16 con casillas vacías.
      */
+    /*
+     * Una cámara sin cliente: va sola, a pantalla completa. Su casilla se busca por el equipo, no se arma
+     * la clave a mano (11/12: un canal de grabador no se llama «dev:<id>», y la ventana mostraba «El canal
+     * de esta casilla ya no está» en vez del video).
+     */
+    useEffect(() => {
+        if (sigueCliente || !sigueCamara) return;
+        const c = todos.find((x) => x.stream === `lpr_${sigueCamara}` || x.equipoId === sigueCamara || x.clave === `dev:${sigueCamara}`);
+        if (c) setCanalSolo(c.clave);
+    }, [sigueCliente, sigueCamara, todos]);
     const delClienteSeguido = useMemo(() => (sigueCliente ? todos.filter((c) => c.clienteId === sigueCliente).length : 0), [todos, sigueCliente]);
     const disp = modoVista === "auto" && delClienteSeguido > 0 ? disposicionPara(delClienteSeguido) : disposicionDe(modoVista === "solo" ? "1" : guardada ? guardada.disposicion : prefs?.disposicion);
     /*
