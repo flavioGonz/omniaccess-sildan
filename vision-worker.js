@@ -332,6 +332,11 @@ async function leerAjustes() {
     if (sinPlaca !== false) {
         // Sin placa (o sin saberlo todavía): nada que mire video de corrido. Ver mirarPlaca().
         Object.assign(ajustes, { activo: false, mira: false, huellas: false, zonas: false, estacionamiento: false, rotulado: false, moduloFace: false, sinPlaca: sinPlaca === true });
+        // La lista de VISION_CAMARAS dice qué cámaras se MIRAN de corrido; sin placa no se mira ninguna y
+        // lo que queda es por evento, que se elige por cámara en su ficha (modo de intrusión). Si la
+        // lista siguiera mandando, la doble verificación corría sólo en las cámaras que alguien había
+        // mandado a la pared de OmniVision, y prenderla «no hacía nada» en las demás.
+        if (sinPlaca === true) Object.assign(ajustes, { todas: true, permitidas: new Set(equiposDb.map((d) => d.id)) });
     }
     reglero?.cargar(sinPlaca !== false ? [] : json(reglas, []), analiticas);
 }
@@ -884,6 +889,8 @@ async function principal() {
         estado: () => ({
             detectar: !ajustes.apagadas.has("detectar"), segmentar: !ajustes.apagadas.has("segmentar"),
             verificar: ajustes.verificar, lpr: ajustes.analizarLpr, atributos: ajustes.atributosLpr, huellas: ajustes.huellas,
+            // Sin placa los eventos viejos se miran despacio: lo nuevo primero y el servidor libre para recibir.
+            calmo: sinPlaca === true,
         }),
         permitidas,
         bajar, subir,
