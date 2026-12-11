@@ -228,6 +228,34 @@ function CapturaConSiluetas({ a, geom, ancho }: { a: Alerta; geom: Canal["geom"]
     );
 }
 
+/**
+ * La foto del evento sobre el canal, mientras el mouse está encima de la hora del evento (11/12,
+ * Mauricio: «como los eventos LPR: traerme la foto del evento sobre el canal sin abrirlo»). Con lo
+ * que vio OmniVision si ya la verificó. Entra y sale con un fundido; mientras baja, el isotipo.
+ * No recibe el mouse: salir de la hora la cierra, y el clic sigue abriendo el canal.
+ */
+function FotoDelEvento({ a, geom, ancho }: { a: { id: string; ts: string; foto?: string | null; verif?: Alerta["verif"] }; geom: Canal["geom"]; ancho: number }) {
+    const src = conAncho(getImagePath(a.foto || null), ancho);
+    const [lista, setLista] = useState(false);
+    const [rota, setRota] = useState(false);
+    return (
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18, ease: "easeOut" }}
+            className="absolute inset-0 z-[6] bg-neutral-950 pointer-events-none overflow-hidden">
+            {src && !rota && (<>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={src} alt="" draggable={false} onLoad={() => setLista(true)} onError={() => setRota(true)}
+                    className={cn("absolute inset-0 w-full h-full object-cover transition-opacity duration-200", lista ? "opacity-100" : "opacity-0")} />
+                {lista && a.verif?.analisis && <CapaAnalisis analisis={a.verif.analisis} geom={geomDeIntrusion(geom)} ajuste="cover" etiquetas={false} />}
+                {!lista && <span className="absolute inset-0 grid place-items-center overflow-hidden esqueleto-brillo text-white/55"><IsotipoAnimado size={34} titulo="Trayendo la foto del evento" /></span>}
+            </>)}
+            {(!src || rota) && <span className="absolute inset-0 grid place-items-center text-[12.5px] font-semibold text-white/55">{src ? "No se pudo traer la foto de este evento" : "Este evento todavía no tiene foto"}</span>}
+            <span className="absolute top-12 left-2 text-[11px] font-bold uppercase tracking-[0.14em] text-white tabular-nums [filter:drop-shadow(0_1px_6px_rgba(0,0,0,.9))]">
+                Foto del evento · {horaCorta(a.ts)}{a.verif?.analisis ? " · OmniVision" : ""}
+            </span>
+        </motion.div>
+    );
+}
+
 /** El tipo del arrastre de una baldosa sobre otra (seguimiento visual): sólo esto se acepta al soltar. */
 const TIPO_ARRASTRE = "application/x-omni-canal";
 
@@ -304,6 +332,9 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
     const caido = c.online === false;
     const m = alerta ? metaDe(alerta.tipo) : null;
     const captura = alerta?.verif?.analisis && alerta.foto ? alerta : null;
+    /** El mouse está sobre la hora del evento: se ve su foto sobre el canal, sin abrirlo. */
+    const [sobreEvento, setSobreEvento] = useState(false);
+    const fotoEvento = sobreEvento ? alerta || c.ultima : null;
     const ult = !alerta && c.ultima ? metaDe(c.ultima.tipo) : null;
     const foto = fotoDe(c, grande ? 960 : 640);
     const r = MODO_ROTULO[modo];
@@ -330,6 +361,7 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
             {c.geom && !caido && <Geometria geom={c.geom} alerta={!!alerta} ajuste="cover" />}
             {lista && !caido && !dormida && <CapaAlertaLista stream={c.stream} a={lista} grande={grande} />}
             {captura && <CapturaConSiluetas key={captura.id} a={captura} geom={c.geom} ancho={grande ? 960 : 640} />}
+            <AnimatePresence>{fotoEvento && <FotoDelEvento key={fotoEvento.id} a={fotoEvento} geom={c.geom} ancho={grande ? 960 : 640} />}</AnimatePresence>
             {/* Editando el seguimiento: la baldosa entera se arrastra (lleva su canal) y recibe a las
                 otras; donde se suelta, queda el ícono. Es una capa encima y no el motion.div, porque
                 framer-motion se queda con onDragStart para su propio gesto. */}
@@ -393,10 +425,10 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
             <div className="absolute bottom-2 left-2 right-2 flex items-end gap-2">
                 <div className="min-w-0 flex-1 flex flex-col items-start gap-1">
                     {alerta && m && (
-                        <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-bold pleno-mal max-w-full truncate"><m.Icon size={13} /> {m.label} · <span className="tabular-nums">{horaCorta(alerta.ts)}</span></span>
+                        <span onPointerEnter={() => setSobreEvento(true)} onPointerLeave={() => setSobreEvento(false)} className="relative z-[7] inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-bold pleno-mal max-w-full truncate"><m.Icon size={13} /> {m.label} · <span className="tabular-nums">{horaCorta(alerta.ts)}</span></span>
                     )}
                     {ult && c.ultima && (
-                        <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11.5px] font-semibold bg-black/60 text-white/75 max-w-full truncate"><ult.Icon size={12} /> {ult.label} · {hace(c.ultima.ts)}</span>
+                        <span onPointerEnter={() => setSobreEvento(true)} onPointerLeave={() => setSobreEvento(false)} className="relative z-[7] inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11.5px] font-semibold bg-black/60 text-white/75 max-w-full truncate"><ult.Icon size={12} /> {ult.label} · {hace(c.ultima.ts)}</span>
                     )}
                     {lecturas.slice(0, grande ? CHAPAS_GRANDE : CHAPAS_CHICA).map((l) => <ChapaMini key={l.id} l={l} nueva={destello?.id === l.id} />)}
                 </div>
