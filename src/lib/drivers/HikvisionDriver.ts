@@ -249,29 +249,52 @@ export class HikvisionDriver implements ILprDriver, IFaceDriver, ILogDriver {
         }
     }
 
-    async findPlateOnCamera(device: Device, plate: string): Promise<{ id: string; lista: ListaCamara } | null> {
+    /**
+     * TODOS los registros de esa matrícula en la cámara. La cámara no reemplaza al dar de alta
+     * (cada PUT agrega un registro nuevo), así que una matrícula que pasó de negra a blanca podía
+     * quedar dos veces —una en cada lista— y la cámara seguía tomando la negra (SCO2141, 11/12).
+     */
+    async findPlatesOnCamera(device: Device, plate: string): Promise<{ id: string; lista: ListaCamara }[]> {
         const url = `/ISAPI/Traffic/channels/1/searchLPListAudit`;
-        const xml = `<?xml version="1.0" encoding="UTF-8"?><LPSearchCond><searchID>${Date.now().toString(36)}</searchID><maxResult>10</maxResult><searchResultPosition>0</searchResultPosition><LicensePlate>${plate}</LicensePlate></LPSearchCond>`;
+        const xml = `<?xml version="1.0" encoding="UTF-8"?><LPSearchCond><searchID>${Date.now().toString(36)}</searchID><maxResult>50</maxResult><searchResultPosition>0</searchResultPosition><LicensePlate>${plate}</LicensePlate></LPSearchCond>`;
         const response: string = await this.requestXML("POST", url, xml, device);
         const bloques = response.match(/<LicensePlateInfo>[\s\S]*?<\/LicensePlateInfo>/g) || [];
+        const out: { id: string; lista: ListaCamara }[] = [];
         for (const b of bloques) {
             const lp = (b.match(/<LicensePlate>([^<]*)<\/LicensePlate>/) || [])[1] || "";
             if (lp.toUpperCase() !== plate.toUpperCase()) continue;   // el filtro de la cámara es "contiene"
             const id = (b.match(/<id>([^<]*)<\/id>/) || [])[1] || "";
             const tipo = (b.match(/<type>([^<]*)<\/type>/) || [])[1] || "whiteList";
-            if (id) return { id, lista: tipo === "blackList" ? "blackList" : "whiteList" };
+            if (id) out.push({ id, lista: tipo === "blackList" ? "blackList" : "whiteList" });
         }
-        return null;
+        return out;
     }
 
+    /** En qué lista está esa matrícula en la cámara. Si quedó en las dos, manda la negra (es lo que hace la cámara). */
+    async findPlateOnCamera(device: Device, plate: string): Promise<{ id: string; lista: ListaCamara } | null> {
+        const todas = await this.findPlatesOnCamera(device, plate);
+        return todas.find((r) => r.lista === "blackList") || todas[0] || null;
+    }
+
+    /** Borra TODOS los registros de esa matrícula (no sólo el primero). */
     async removePlateFromCamera(device: Device, plate: string): Promise<void> {
-        const hallada = await this.findPlateOnCamera(device, plate);
-        if (!hallada) return;   // no estaba: nada que borrar
+        const todas = await this.findPlatesOnCamera(device, plate);
+        if (!todas.length) return;   // no estaba: nada que borrar
         const url = `/ISAPI/Traffic/channels/1/DelLicensePlateAuditData?format=json`;
-        await this.request("PUT", url, { id: [String(hallada.id)], deleteAllEnabled: false }, device);
+        await this.request("PUT", url, { id: todas.map((r) => String(r.id)), deleteAllEnabled: false }, device);
     }
 
+    /**
+     * Deja la matrícula en UNA sola lista. Si ya está sólo ahí, no toca nada; si está en la otra
+     * o repetida, borra todos sus registros y la carga una vez.
+     */
     async addPlateToCamera(device: Device, plate: string, lista: ListaCamara = "whiteList"): Promise<void> {
+        let previas: { id: string; lista: ListaCamara }[] = [];
+        try { previas = await this.findPlatesOnCamera(device, plate); } catch { /* si la búsqueda falla, se intenta el alta igual */ }
+        if (previas.length === 1 && previas[0].lista === lista) return;
+        if (previas.length) {
+            await this.request("PUT", `/ISAPI/Traffic/channels/1/DelLicensePlateAuditData?format=json`, { id: previas.map((r) => String(r.id)), deleteAllEnabled: false }, device);
+        }
         const url = `/ISAPI/Traffic/channels/1/licensePlateAuditData/record?format=json`;
         const now = new Date();
         const createTime = now.toISOString().split('.')[0].replace('Z', ''); // YYYY-MM-DDTHH:mm:ss
