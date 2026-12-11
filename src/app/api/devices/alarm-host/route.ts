@@ -37,22 +37,38 @@ async function load(id: string) {
 }
 
 /** Resuelve el NVR dueño de una cámara (o el propio equipo si ya es NVR). */
-async function resolveNvr(d: any): Promise<{ ip: string; name: string; user: string; pass: string } | null> {
+async function resolveNvr(d: any): Promise<{ id?: string | null; ip: string; name: string; user: string; pass: string } | null> {
     if (String(d.deviceType) === "NVR") {
-        return { ip: d.ip, name: d.name || d.ip, user: d.username || "admin", pass: d.password || "" };
+        return { id: d.id, ip: d.ip, name: d.name || d.ip, user: d.username || "admin", pass: d.password || "" };
     }
     const map = await getChannelMap();
     const entry = d.ip ? map[d.ip] : null;
     const conn = await resolveNvrById(entry?.nvrId);
     if (!conn) return null;
     const nvrDev = conn.nvrId ? await prisma.device.findUnique({ where: { id: conn.nvrId }, select: { name: true } }) : null;
-    return { ip: conn.ip, name: nvrDev?.name || conn.ip, user: conn.user, pass: conn.pass };
+    return { id: conn.nvrId, ip: conn.ip, name: nvrDev?.name || conn.ip, user: conn.user, pass: conn.pass };
 }
 
 /** Verifica que el NVR Dahua sea alcanzable y autentique (la suscripción eventManager corre en el proceso webhooks). */
 async function dahuaStatus(d: any) {
     const nvr = await resolveNvr(d);
     if (!nvr) return { ok: false, dahua: true, hosts: [], hasOmni: false, error: "No se encontró el NVR dueño de esta cámara." };
+    /*
+     * Por P2P (11/12): el equipo no tiene dirección («p2p:…»), llama él al centro. Preguntarle por HTTP
+     * daba siempre 502 — «Probar aviso» fallaba en toda cámara o grabador por P2P. Lo que hay que mirar
+     * es el registro: que esté conectado y que el centro esté suscrito a sus eventos.
+     */
+    if (String(nvr.ip || "").startsWith("p2p:")) {
+        try {
+            const { REGISTRO } = await import("@/lib/registro-video");
+            const j: any = await (await fetch(`${REGISTRO}/estado`, { cache: "no-store", signal: AbortSignal.timeout(5000) })).json();
+            const e = (j?.equipos || []).find((x: any) => x.deviceId === nvr.id);
+            const ok = !!e?.conectado && !!e?.suscrito;
+            return ok
+                ? { ok: true, dahua: true, p2p: true, hosts: [], hasOmni: true, nvr: { ip: "P2P", name: nvr.name, reachable: true }, info: "El equipo está conectado al centro por P2P y OmniAccess está suscrito a sus eventos. No hay nada que configurarle." }
+                : { ok: false, dahua: true, p2p: true, hosts: [], hasOmni: false, nvr: { ip: "P2P", name: nvr.name, reachable: !!e?.conectado }, error: !e ? "El registro P2P no conoce este equipo." : !e.conectado ? "El equipo no está conectado por P2P en este momento." : "El equipo está conectado, pero el centro todavía no quedó suscrito a sus eventos." };
+        } catch { return { ok: false, dahua: true, p2p: true, hosts: [], hasOmni: false, error: "El registro P2P del servidor no contesta." }; }
+    }
     try {
         await authenticatedRequest("GET", "/cgi-bin/magicBox.cgi?action=getSystemInfo",
             { ip: nvr.ip, username: nvr.user, password: nvr.pass, authType: "DIGEST" } as any,

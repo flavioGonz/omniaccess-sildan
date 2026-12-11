@@ -74,7 +74,7 @@ export async function GET(req: NextRequest) {
             const r = await dahua(camD);
             return NextResponse.json({
                 ok: true, marca: "dahua", support: r.support, lineas: r.lineas, zonas: r.zonas, limites,
-                edita: { varias: false, borrar: false, ajustes: false, motivo: "Canal de un NVR Dahua: una línea y una zona, y se quitan desde el NVR." },
+                edita: { varias: false, borrar: false, ajustes: false, motivo: "Equipo Dahua: una línea y una zona. Para quitarlas, desde el propio equipo." },
                 line: { ...primera(r.lineas?.reglas), supported: r.support.line }, field: { ...primera(r.zonas?.reglas), supported: r.support.field },
             }, { headers: SIN_CACHE });
         } catch (e: any) { return NextResponse.json({ ok: false, error: e?.message || "Dahua IVS error" }, { status: 502 }); }

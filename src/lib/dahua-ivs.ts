@@ -90,15 +90,27 @@ const uiDirToDahua = (v?: string): string => (v === "ab" ? "LeftToRight" : v ===
  * primera regla prendida de cada tipo.
  */
 type ReglaRemota = { Type?: string; Enable?: boolean; Config?: { DetectLine?: number[][]; DetectRegion?: number[][]; Direction?: string } };
-async function remotas(c: DahuaConn, chIdx: number): Promise<{ tabla: any; reglas: ReglaRemota[]; linea: number; zona: number } | null> {
+/*
+ * 11/12 (Mauricio: «no puedo editar la intrusión cuando es por P2P, cámaras»). Una cámara SUELTA
+ * adoptada por P2P (lib/camara-p2p) no es un canal de grabador: sus reglas están en SU
+ * `VideoAnalyseRule[canal]`, y `RemoteVideoAnalyseRule` ahí no existe (medido: el equipo contesta
+ * error). Como tampoco tiene dirección («p2p:…»), el camino por HTTP de más abajo no llega nunca: el
+ * calibrador decía «la cámara no tiene analítica» con la línea y la zona dibujadas en ella. Para un
+ * equipo sin dirección se lee y se escribe esa tabla por el canal de registro, con la misma forma.
+ */
+async function remotas(c: DahuaConn, chIdx: number): Promise<{ nombre: string; tabla: any; reglas: ReglaRemota[]; linea: number; zona: number } | null> {
     if (!c.nvrId) return null;
     const { tablaPorRegistro } = await import("@/lib/registro-video");
-    const tabla = await tablaPorRegistro(c.nvrId, `RemoteVideoAnalyseRule[${chIdx}]`);
-    if (!Array.isArray(tabla)) return null;
-    const reglas: ReglaRemota[] = Array.isArray(tabla[0]) ? tabla[0] : tabla;
-    const de = (tipo: string) => { const prendida = reglas.findIndex((r) => r?.Type === tipo && r.Enable !== false); return prendida >= 0 ? prendida : reglas.findIndex((r) => r?.Type === tipo); };
-    const linea = de("CrossLineDetection"), zona = de("CrossRegionDetection");
-    return linea < 0 && zona < 0 ? null : { tabla, reglas, linea, zona };
+    const nombres = [`RemoteVideoAnalyseRule[${chIdx}]`, ...(String(c.ip || "").startsWith("p2p:") ? [`VideoAnalyseRule[${chIdx}]`] : [])];
+    for (const nombre of nombres) {
+        const tabla = await tablaPorRegistro(c.nvrId, nombre);
+        if (!Array.isArray(tabla)) continue;
+        const reglas: ReglaRemota[] = Array.isArray(tabla[0]) ? tabla[0] : tabla;
+        const de = (tipo: string) => { const prendida = reglas.findIndex((r) => r?.Type === tipo && r.Enable !== false); return prendida >= 0 ? prendida : reglas.findIndex((r) => r?.Type === tipo); };
+        const linea = de("CrossLineDetection"), zona = de("CrossRegionDetection");
+        if (linea >= 0 || zona >= 0) return { nombre, tabla, reglas, linea, zona };
+    }
+    return null;
 }
 const aPares = (v: unknown): Pt[] => (Array.isArray(v) ? v.filter((q) => Array.isArray(q) && q.length >= 2).map((q: any) => toApi(+q[0], +q[1])) : []);
 
@@ -126,7 +138,7 @@ export async function writeDahuaField(c: DahuaConn, channel: number, points: Pt[
     if (rem && rem.zona >= 0) {
         const r = rem.reglas[rem.zona]; r.Config = { ...(r.Config || {}), DetectRegion: points.map(toDahua).map((p) => [Math.min(8191, p.x), Math.min(8191, p.y)]) };
         const { guardarTablaPorRegistro } = await import("@/lib/registro-video");
-        if (!(await guardarTablaPorRegistro(c.nvrId!, `RemoteVideoAnalyseRule[${chIdx}]`, rem.tabla))) throw new Error("El grabador no aceptó la zona nueva.");
+        if (!(await guardarTablaPorRegistro(c.nvrId!, rem.nombre, rem.tabla))) throw new Error("El equipo no aceptó la zona nueva.");
         return;
     }
     const txt = await get(c, "VideoAnalyseRule");
@@ -153,7 +165,7 @@ export async function writeDahuaLine(c: DahuaConn, channel: number, points: Pt[]
         const r = rem.reglas[rem.linea];
         r.Config = { ...(r.Config || {}), DetectLine: points.map(toDahua).map((p) => [Math.min(8191, p.x), Math.min(8191, p.y)]), ...(direction ? { Direction: uiDirToDahua(direction) } : {}) };
         const { guardarTablaPorRegistro } = await import("@/lib/registro-video");
-        if (!(await guardarTablaPorRegistro(c.nvrId!, `RemoteVideoAnalyseRule[${chIdx}]`, rem.tabla))) throw new Error("El grabador no aceptó la línea nueva.");
+        if (!(await guardarTablaPorRegistro(c.nvrId!, rem.nombre, rem.tabla))) throw new Error("El equipo no aceptó la línea nueva.");
         return;
     }
     const txt = await get(c, "VideoAnalyseRule");
