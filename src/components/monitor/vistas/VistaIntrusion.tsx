@@ -299,6 +299,20 @@ function Cargando({ visto, texto }: { visto: boolean; texto?: string }) {
         </span>
     );
 }
+/**
+ * El aviso de «estoy trabajando» sobre una imagen que ya se ve: el isotipo animado y su leyenda, SIN
+ * caja de fondo (11/12, Mauricio: «el fondo de ese loader no me gusta, retíraselo»). Se lee por la
+ * sombra, no por un recuadro que tapa la imagen.
+ */
+function LoaderCentro({ texto, tam = 52 }: { texto: string; tam?: number }) {
+    return (
+        <motion.span initial={{ opacity: 0, scale: 0.92 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+            className="flex flex-col items-center gap-2.5 text-white [filter:drop-shadow(0_2px_10px_rgba(0,0,0,.85))]">
+            <IsotipoAnimado size={tam} titulo={texto} />
+            <span className="text-[11.5px] font-bold uppercase tracking-[0.18em]">{texto}</span>
+        </motion.span>
+    );
+}
 /** Una foto que entra con su esqueleto: mientras baja se ve el isotipo, y aparece con un fundido. */
 function FotoConCarga({ src, className, onDoubleClick }: { src: string; className?: string; onDoubleClick?: () => void }) {
     const [lista, setLista] = useState(false);
@@ -341,7 +355,7 @@ function VivoConsola({ deviceId, alTocar, ayuda }: { deviceId: string; alTocar: 
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {estado === "foto" && <img src={`/api/snapshot/${deviceId}?w=960&t=${k}`} alt="" draggable={false} className="absolute inset-0 w-full h-full object-cover" />}
             <span className={cn("absolute inset-0 grid place-items-center pointer-events-none transition-opacity duration-300", estado === "abriendo" ? "opacity-100" : "opacity-0")}>
-                <span className="flex flex-col items-center gap-2 px-5 py-3 rounded-2xl bg-black/55 backdrop-blur-md border border-white/15 text-white"><IsotipoAnimado size={40} titulo="Conectando" /><span className="text-[11px] font-bold uppercase tracking-[0.14em]">Conectando el vivo</span></span>
+                <LoaderCentro texto="Conectando el vivo" tam={42} />
             </span>
             <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/65 text-[10.5px] font-bold uppercase tracking-wider text-white">
                 <span className={cn("h-1.5 w-1.5 rounded-full", estado === "vivo" ? "bg-red-500 animate-pulse" : "bg-white/50")} /> {estado === "vivo" ? "En vivo" : estado === "foto" ? "Foto cada 2 s · sin video" : "En vivo"}
@@ -625,25 +639,26 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                             {fotoGrande(d) && d.verif?.analisis && clip.estado === "no" && <CapaAnalisis analisis={d.verif.analisis} geom={geomDeIntrusion(geom)} ajuste="cover" />}
                             {/* El vivo, arriba, cuando se lo tocó: tapa la captura, que pasa al cuadro de abajo. */}
                             {arriba === "vivo" && d.deviceId && (
-                                <div className="absolute inset-0 z-20 bg-neutral-900">
+                                <motion.div initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }} className="absolute inset-0 z-20 bg-neutral-900">
                                     <VivoConsola key={`g-${d.deviceId}`} deviceId={d.deviceId} alTocar={() => setArriba("captura")} ayuda="Clic para volver a la captura" />
                                     <button type="button" onClick={() => setArriba("captura")} className="absolute bottom-2 left-2 h-7 px-2.5 rounded-full bg-black/65 border border-white/20 text-white text-[11.5px] font-semibold hover:bg-black/85">Volver a la captura</button>
-                                </div>
+                                </motion.div>
                             )}
                             {/* La grabación del momento, en este mismo canal y en bucle. */}
                             {clip.estado === "listo" && clip.url && (
-                                <video key={clip.url} src={clip.url} autoPlay muted loop playsInline controls onError={() => setClip({ estado: "sin", motivo: "el navegador no pudo reproducirla" })}
+                                <motion.video initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.35 }} key={clip.url} src={clip.url} autoPlay muted loop playsInline controls onError={() => setClip({ estado: "sin", motivo: "el navegador no pudo reproducirla" })}
                                     className="absolute inset-0 w-full h-full object-cover bg-black" />
                             )}
-                            {(clip.estado === "cargando" || clip.estado === "sin") && (
-                                <div className="absolute inset-0 grid place-items-center bg-black/45 backdrop-blur-[2px]">
-                                    <div className="flex flex-col items-center gap-2.5 px-6 py-4 rounded-2xl bg-black/60 border border-white/15 text-white max-w-[80%] text-center">
-                                        {clip.estado === "cargando" ? <IsotipoAnimado size={52} titulo="Trayendo la grabación" /> : <Ban size={26} className="text-amber-400" />}
-                                        <span className="text-[12px] font-bold uppercase tracking-[0.16em]">{clip.estado === "cargando" ? "Trayendo la grabación del grabador" : "Sin grabación de ese momento"}</span>
-                                        {clip.estado === "sin" && <span className="text-[12px] text-white/70">{clip.motivo}</span>}
-                                        {clip.estado === "sin" && <button type="button" onClick={() => { setClip({ estado: "no" }); setGrabacion(true); }} className="mt-1 h-8 px-3 rounded-lg bg-white/12 hover:bg-white/20 text-[12px] font-semibold">Buscar en la línea de tiempo</button>}
+                            {clip.estado === "cargando" && <div className="absolute inset-0 grid place-items-center bg-black/30"><LoaderCentro texto="Trayendo la grabación del grabador" /></div>}
+                            {clip.estado === "sin" && (
+                                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.2 }} className="absolute inset-0 grid place-items-center bg-black/45">
+                                    <div className="flex flex-col items-center gap-2 text-white max-w-[80%] text-center [filter:drop-shadow(0_2px_10px_rgba(0,0,0,.85))]">
+                                        <Ban size={26} className="text-amber-400" />
+                                        <span className="text-[12px] font-bold uppercase tracking-[0.16em]">Sin grabación de ese momento</span>
+                                        <span className="text-[12.5px] text-white/85">{clip.motivo}</span>
+                                        <button type="button" onClick={() => { setClip({ estado: "no" }); setGrabacion(true); }} className="mt-1.5 h-8 px-3.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-[12px] font-semibold transition-colors">Buscar en la línea de tiempo</button>
                                     </div>
-                                </div>
+                                </motion.div>
                             )}
                             {clip.estado !== "no" && (
                                 <div className="absolute bottom-2 left-2 flex items-center gap-1.5 z-10">
@@ -655,12 +670,7 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                             {/* Mientras omni-vision la mira, se dice en el centro de la imagen y con el isotipo, no en una
                                 pastilla chica en la esquina (11/12, Mauricio). La foto se sigue viendo detrás. */}
                             {clip.estado !== "no" ? null : verificando(d) ? (
-                                <div className="absolute inset-0 grid place-items-center pointer-events-none">
-                                    <div className="flex flex-col items-center gap-2.5 px-6 py-4 rounded-2xl bg-black/55 backdrop-blur-md border border-white/15 text-white">
-                                        <IsotipoAnimado size={52} titulo="Verificando" />
-                                        <span className="text-[12px] font-bold uppercase tracking-[0.16em]">OmniVision está verificando</span>
-                                    </div>
-                                </div>
+                                <div className="absolute inset-0 grid place-items-center pointer-events-none"><LoaderCentro texto="OmniVision está verificando" /></div>
                             ) : <div className="absolute top-2 left-2 flex items-center gap-1.5"><Veredicto d={d} grande /></div>}
                             <div className="absolute top-2 right-2 flex items-center gap-1.5">
                                 {sel!.todos.length > 1 && <span className="h-7 px-2 rounded-full bg-black/65 border border-white/20 text-white text-[12px] font-bold tabular-nums inline-flex items-center">×{sel!.todos.length} · {horaCorta(sel!.desde)}–{horaCorta(sel!.hasta)}</span>}

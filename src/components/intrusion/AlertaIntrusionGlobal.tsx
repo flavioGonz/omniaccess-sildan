@@ -144,7 +144,10 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
      */
     const [punteroFino, setPunteroFino] = useState(false);
     useEffect(() => { try { const mq = window.matchMedia("(any-pointer: coarse)"); const leer = () => setPunteroFino(!mq.matches); leer(); mq.addEventListener("change", leer); return () => mq.removeEventListener("change", leer); } catch { } }, []);
-    const enConsola = enVistaIntrusion && punteroFino;
+    // La ventana de video del segundo monitor (?sigue=intrusion) obedece a la consola: tampoco avisa por su cuenta.
+    const [sigueConsola, setSigueConsola] = useState(false);
+    useEffect(() => { try { setSigueConsola(new URLSearchParams(window.location.search).get("sigue") === "intrusion"); } catch { } }, [pathname]);
+    const enConsola = (enVistaIntrusion && punteroFino) || (soloLectura && sigueConsola);
 
     /** Pared: las confirmadas sin resolver también se imponen (en el panel ya las muestra el monitor). */
     const [confirmadas, setConfirmadas] = useState<{ deviceId: string; deviceName: string; id: string | null; type: string; label?: string | null; ts: string | null; snapshotPath: string | null; clave?: string }[]>([]);
@@ -285,7 +288,7 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
     // Apagada en esta pantalla (Avisos en pantalla → Intrusión): la barra no sale, así que tampoco suena.
     const apagadaAca = usePrefsAvisos().apagados.includes("intrusion");
     // En la consola no hay ventana, pero lo pendiente sigue sonando como cuando la había.
-    const suena = (visible || alertaPanel || (enConsola && porCamara.length > 0)) && !apagadaAca;
+    const suena = (visible || alertaPanel || (enVistaIntrusion && punteroFino && porCamara.length > 0)) && !apagadaAca;
     useEffect(() => {
         if (!suena) { ultimaCantidad.current = 0; return; }
         if (!silencio && alarmas.length > ultimaCantidad.current) pitido(true);
