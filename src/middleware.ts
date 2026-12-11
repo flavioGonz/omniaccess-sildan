@@ -14,8 +14,11 @@ import { firmaDeMedioValida, PARAM_FIRMA } from '@/lib/firma-medios'
  * para Safari, el mismo vivo en HLS (ver GO2RTC_HLS). Todo lo demás de su API (listar streams con sus claves, leer y escribir la
  * configuración, sacar cuadros, reiniciarlo) lo usa el servidor por 127.0.0.1:1984, nunca a
  * través de acá. Si un reproductor nuevo necesita otro camino, se agrega acá con su porqué.
- * El vivo sigue sin pedir sesión: lo usan las páginas /pwa de los equipos de la garita, que no
- * tienen sesión del panel. Pedirla es el paso siguiente, cuando esas páginas tengan la suya.
+ * El vivo pide credencial (11/12, SST, medido desde afuera sin sesión: `stream.mp4?src=lpr_<id>`
+ * devolvía video de la cámara de un cliente, y ese nombre se lee en las direcciones de la consola).
+ * Pasa con sesión del panel, guardia o enlace de pantalla, igual que las fotos y los clips (MEDIOS),
+ * o si lo pide el propio servidor. En esta instancia no hay páginas /pwa de garita, que eran las
+ * que lo necesitaban abierto. GO2RTC_PUBLICO=1 vuelve a lo de antes si algo no previsto deja de andar.
  */
 const GO2RTC_REPRODUCIR = ['/api/stream.mp4', '/api/stream.m3u8']
 /**
@@ -150,11 +153,18 @@ export async function middleware(request: NextRequest) {
         const sub = pathname.slice('/go2rtc'.length)
         const lee = request.method === 'GET' || request.method === 'HEAD'
         const q = request.nextUrl.searchParams
-        if (lee && GO2RTC_HLS.includes(sub) && GO2RTC_ID_HLS.test(q.get('id') || '') && !q.has('src') && !q.has('name')) return NextResponse.next()
         const src = request.nextUrl.searchParams.getAll('src')
-        const pide = (request.method === 'GET' || request.method === 'HEAD') && GO2RTC_REPRODUCIR.includes(sub)
-        if (pide && src.length === 1 && GO2RTC_NOMBRE_STREAM.test(src[0]) && !request.nextUrl.searchParams.has('name')) return NextResponse.next()
-        return new NextResponse('No disponible', { status: 403 })
+        const esHls = lee && GO2RTC_HLS.includes(sub) && GO2RTC_ID_HLS.test(q.get('id') || '') && !q.has('src') && !q.has('name')
+        const esVivo = lee && GO2RTC_REPRODUCIR.includes(sub) && src.length === 1 && GO2RTC_NOMBRE_STREAM.test(src[0]) && !q.has('name')
+        if (!esHls && !esVivo) return new NextResponse('No disponible', { status: 403 })
+        if (process.env.GO2RTC_PUBLICO === '1') return NextResponse.next()
+        // Quién lo pide: la misma cuenta que los medios (ver más abajo el porqué de «interno»).
+        const xff = (request.headers.get('x-forwarded-for') || '').trim()
+        if (!request.headers.get('x-real-ip') && (!xff || LOOPBACK.has(xff))) return NextResponse.next()
+        if (await firmaValida(request.cookies.get('session')?.value)) return NextResponse.next()
+        if (await firmaValida(request.cookies.get('guardia')?.value, 'guardia')) return NextResponse.next()
+        if (await firmaValida(request.cookies.get(COOKIE_PANTALLA)?.value, 'pantalla')) return NextResponse.next()
+        return new NextResponse('No autorizado', { status: 401 })
     }
 
     // --- ALWAYS PUBLIC (no auth needed) ---

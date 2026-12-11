@@ -15,6 +15,27 @@ export const leerSilencios = (): Promise<Silencio[]> => base.leer(prisma, true);
 export const silenciar = (s: { alcance: Alcance; id: string; nombre: string; hasta: number | null; por: string | null }): Promise<Silencio> => base.poner(prisma, s);
 export const reactivar = (alcance: Alcance, id: string): Promise<number> => base.quitar(prisma, alcance, id);
 
+/**
+ * Lo que alcanza a UN equipo, para la ficha de la detección (11/12, Mauricio: «la ventana modal
+ * también debe tener la parte de silenciar las alertas»): el silencio que hoy lo calla (el suyo, el
+ * de su grabador, su área, su cliente o «todo») y lo que se puede silenciar desde ahí, de lo más
+ * fino a lo más ancho. Un canal de grabador se llama `nvrch-<grabador>-<canal>`: de ahí sale su grabador.
+ */
+export async function silencioDeEquipo(equipo: string): Promise<{ vigente: Silencio | null; opciones: Silenciable[] }> {
+    const nvrId = /^nvrch-(.+)-\d+$/.exec(equipo)?.[1] || null;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const L = require("../../lib-clientes.js");
+    const [cat, cliente] = await Promise.all([silenciables(), L.clienteDe(prisma, equipo, nvrId).catch(() => null)]);
+    await base.leer(prisma, true);   // la cuenta de abajo usa la lista recién leída, no la de hace 5 s
+    const vigente: Silencio | null = await base.deEvento(prisma, { deviceId: equipo, nvrId });
+    const opciones = [
+        cat.find((c) => c.alcance === "camara" && c.id === equipo),
+        cat.find((c) => c.alcance === "grabador" && (c.id === nvrId || c.id === equipo)),
+        cliente && cat.find((c) => c.alcance === "cliente" && c.id === cliente.id),
+    ].filter(Boolean) as Silenciable[];
+    return { vigente, opciones };
+}
+
 export const sinTildes = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 
 /** Todo lo que se puede silenciar: los clientes cargados, las áreas, los grabadores y las cámaras. */

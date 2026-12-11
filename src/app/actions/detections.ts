@@ -322,7 +322,8 @@ export async function getDetectionHistory(opts: { page?: number; pageSize?: numb
 }
 
 
-export type ActiveAlarm = { deviceId: string; id: string; type: string; ts: string };
+/** `silenciada`: a esa cámara hoy la alcanza un silencio (lib-silencios): queda pendiente y se ve, pero no se impone con ventana ni sonido. */
+export type ActiveAlarm = { deviceId: string; id: string; type: string; ts: string; silenciada?: boolean };
 
 /** Alarmas de intrusión sin aceptar (para reconstruir los overlays al recargar la página). */
 function camarasDe(details: string | null): string[] {
@@ -338,10 +339,22 @@ export async function getActiveAlarms(): Promise<ActiveAlarm[]> {
             select: { id: true, deviceId: true, type: true, timestamp: true, details: true },
         });
         // La alarma de una central (Alarm Hub) se muestra sobre las cámaras de su zona (details.camaras).
-        return rows.flatMap((r) => {
+        const lista = rows.flatMap((r) => {
             const camaras = r.type === "CENTRAL" ? camarasDe(r.details) : [];
-            return (camaras.length ? camaras : [r.deviceId!]).map((deviceId) => ({ deviceId, id: r.id, type: r.type, ts: r.timestamp.toISOString() }));
+            return (camaras.length ? camaras : [r.deviceId!]).map((deviceId): ActiveAlarm => ({ deviceId, id: r.id, type: r.type, ts: r.timestamp.toISOString() }));
         });
+        // Qué cámaras están silenciadas ahora (una cuenta por cámara, no por detección). Si no se
+        // pudo saber, se trata como que avisa: de más salta una ventana, de menos se pierde una alarma.
+        try {
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const S = require("../../../lib-silencios.js");
+            if ((await S.leer(prisma)).length) {
+                const callada = new Map<string, boolean>();
+                for (const id of new Set(lista.filter((a) => a.type !== "CENTRAL").map((a) => a.deviceId))) callada.set(id, !!(await S.deEvento(prisma, { deviceId: id, nvrId: /^nvrch-(.+)-\d+$/.exec(id)?.[1] || null })));
+                for (const a of lista) if (callada.get(a.deviceId)) a.silenciada = true;
+            }
+        } catch { /* sin saber: avisa */ }
+        return lista;
     } catch { return []; }
 }
 

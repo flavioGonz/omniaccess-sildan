@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     Check, ChevronLeft, ChevronRight, Clock, Cctv, Eye, EyeOff, ImageOff, PlayCircle, Radar,
     ScanEye, ScanSearch, Share2, ShieldAlert, Sparkles, Undo2, X, Car, NotebookPen, Repeat, UserRound, Download, Image as IconoFoto, Radio, RefreshCw,
-    History, Images, ThumbsUp, ThumbsDown, SlidersHorizontal,
+    History, Images, ThumbsUp, ThumbsDown, SlidersHorizontal, BellRing,
 } from "lucide-react";
 import { Girando as Loader2, IsotipoAnimado } from "@/components/brand/CargaOmni";
 import { CapaAnalitica, hayDibujo } from "@/components/intrusion/CapaAnalitica";
@@ -40,6 +40,7 @@ import { getDetectionHistory, type DetHistItem, type IntrusionCam } from "@/app/
 import { META_DETECCION, GeomOverlay, type Geom } from "@/components/intrusion/comun";
 import { NotaGestion, usarNotaGestion } from "@/components/alarmas/NotaGestion";
 import { GestionEnVivo } from "@/components/alarmas/GestionEnVivo";
+import { SilencioEnFicha } from "@/components/intrusion/SilencioEnFicha";
 import { CapaComportamiento, type MarcasComportamiento } from "@/components/vision/CapaComportamiento";
 import type { ClaveComportamiento, ParamsComportamiento } from "@/lib/comportamientos";
 import { TiraFotosCentral, momentoDe, useVerificacionCentral } from "@/components/centrales/VerificacionCentral";
@@ -148,6 +149,8 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
     hallazgo?: { etiqueta: string; detalle?: string | null; caja?: { x: number; y: number; w: number; h: number } | null } | null;
 }) {
     const [cur, setCur] = useState<any>(det);
+    /** La tecla S: la pone SilencioEnFicha (calla la cámara 1 h, o la reactiva). */
+    const atajoSilencio = useRef<(() => void) | null>(null);
     /*
      * Un evento de central (2/11, Nico: «debe traer las capturas de las cámaras de cada zona,
      * analizarlas y volver a verificar con OmniVision»): el equipo del evento es la CENTRAL, que no
@@ -329,6 +332,7 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
             else if (e.key === "h" || e.key === "H") setLimpio((v) => !v);
             else if ((e.key === "o" || e.key === "O") && capa) setVerSiluetas(!verSiluetas);
             else if ((e.key === "c" || e.key === "C") && real) cambiarClip(!clipOn);
+            else if ((e.key === "s" || e.key === "S") && !e.ctrlKey && !e.metaKey && !e.altKey && atajoSilencio.current) { e.preventDefault(); atajoSilencio.current(); }
             else if (alarmaPendiente) {
                 const k = e.key.toLowerCase();
                 if (k === "a" || e.key === "Enter") { e.preventDefault(); onResolveAlarm!(cur.deviceId, "real"); }
@@ -778,6 +782,14 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
                             </Seccion>
                         )}
 
+                        {/* Callar los avisos de esta cámara (o de su cliente) desde acá mismo (11/12, Mauricio). Una
+                            central no filma ni es «cámara»; un aviso de OmniVision no pasa por estos silencios. */}
+                        {real && !claveGestion && !soloVer && !esCentral && !!cur.deviceId && (
+                            <Seccion titulo="Avisos" icono={BellRing}>
+                                <SilencioEnFicha equipo={cur.deviceId} atajo={atajoSilencio} />
+                            </Seccion>
+                        )}
+
                         {real && !claveGestion && !soloVer && (
                             <Seccion titulo="Alrededor" icono={Clock}>
                                 {errorAlrededor ? <p className="text-[12.5px] text-white/55">No se pudo analizar: {errorAlrededor}</p>
@@ -817,7 +829,7 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
                 {/* ── ABAJO · la decisión, a la derecha (16/10, Nico); los atajos, a la izquierda ── */}
                 <div className={cn("visor-zona absolute bottom-0 inset-x-0 z-30 px-5 md:px-8 pb-5 pt-3 flex items-end justify-between gap-4 transition-opacity", oculto && "opacity-0 pointer-events-none")}>
                     <span className="text-[11px] text-white/45 tabular-nums visor-sombra-texto">
-                        ← → eventos · H imagen limpia{real ? " · C clip" : ""} · Esc {enPropio ? "volver a la captura" : "cerrar"}
+                        ← → eventos · H imagen limpia{real ? " · C clip" : ""}{real && !claveGestion && !soloVer && !esCentral ? " · S silenciar" : ""} · Esc {enPropio ? "volver a la captura" : "cerrar"}
                         <span className="block text-[10px] text-white/30 select-all">{cur.id}</span>
                     </span>
                     <div className="flex flex-col items-end gap-1.5 text-right">

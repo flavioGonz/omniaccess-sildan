@@ -7,8 +7,9 @@
  * saltar en el monitor y de quedar pendiente. Faltaba lo de todos los días: «esta cámara hoy no me
  * avises» (están trabajando, hay viento, está mal calibrada) sin dejar de recibirla ni de verla.
  *
- *   Silenciado  → el evento se recibe, se guarda, salta en el monitor y queda pendiente. No sale
- *                 ningún aviso (WhatsApp, Telegram…) ni va al resumen.
+ *   Silenciado  → el evento se recibe, se guarda, entra a la cola del monitor y queda pendiente. No sale
+ *                 ningún aviso (WhatsApp, Telegram…) ni va al resumen, y tampoco se impone en pantalla:
+ *                 ni ventana ni sonido (11/12, Mauricio: «si están pausados, el popup no debe saltar»).
  *   Desarmado   → además no salta ni queda pendiente (lib-armado).
  *
  * Alcances, del más ancho al más fino: "todo" · "cliente" · "area" (con todo lo que tiene adentro) ·

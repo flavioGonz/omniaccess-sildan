@@ -180,7 +180,7 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
             // Conservar lo que ya se sabía de cada alarma (nombre, foto) y quedarse con las vigentes.
             const previas = new Map(prev.map((a) => [a.id, a]));
             // Las de una central de alarma tienen su propia ventana (AlertaCentralGlobal): se tratan, no se aceptan.
-            return rows.filter((r) => r.type !== "CENTRAL").map((r) => ({ ...r, ...(previas.get(r.id) || {}) }));
+            return rows.filter((r) => r.type !== "CENTRAL").map((r) => ({ ...r, ...(previas.get(r.id) || {}), silenciada: !!r.silenciada }));   // silenciada: lo de AHORA, no lo que se sabía
         });
         if (soloLectura) {
             fetch("/api/monitor/alarmas", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((j) => {
@@ -225,8 +225,10 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
             s = io(window.location.origin, { path: "/io/socket.io", transports: ["polling"], upgrade: false });
             s.on("general_detection", (d: any) => {
                 if (!d?.id || !d.deviceId || d.type === "MOTION" || d.type === "CENTRAL") return;
-                setAlarmas((prev) => prev.some((a) => a.id === d.id) ? prev : [{ id: d.id, deviceId: d.deviceId, type: d.type, ts: d.timestamp || new Date().toISOString(), deviceName: d.deviceName, label: d.label }, ...prev]);
+                setAlarmas((prev) => prev.some((a) => a.id === d.id) ? prev : [{ id: d.id, deviceId: d.deviceId, type: d.type, ts: d.timestamp || new Date().toISOString(), deviceName: d.deviceName, label: d.label, silenciada: !!d.silenciada }, ...prev]);
             });
+            // Alguien silenció o reactivó algo: lo pendiente de esa cámara deja de imponerse (o vuelve).
+            s.on("intrusion_silencios", () => releerRef.current());
             s.on("detection_snapshot", (d: any) => { if (d?.id && d.snapshotPath) setSnapshots((p) => ({ ...p, [d.id]: d.snapshotPath })); });
             // Alguien confirmó o desactivó una intrusión real en otra pantalla.
             s.on("intrusion_atencion", () => releerRef.current());
@@ -255,15 +257,23 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
     /** De una cámara con detecciones pendientes, la clave de la más nueva: la que se toma y se pasa. */
     const claveDe = (c: { lista: Alarma[] }) => `d:${c.lista[0].id}`;
     const ajena = (clave: string) => { const o = ops[clave]; return (!!o?.operador && !o.soyYo) || pasadas.has(clave) || postergadas.has(clave); };
-    const pendientesAjenas = soloLectura ? [] : porCamara.filter((c) => ajena(claveDe(c)));
-    const porCamaraMias = soloLectura ? porCamara : porCamara.filter((c) => !ajena(claveDe(c)));
+    /*
+     * Una cámara SILENCIADA no se impone (11/12, Mauricio: «si los eventos están pausados, el popup
+     * no debe saltar»): ni ventana ni sonido. Su detección sigue pendiente y a la vista — en la pila
+     * de avisos, en la bandeja y en la consola — porque silenciar no es desarmar.
+     */
+    const callada = (c: { lista: Alarma[] }) => !!c.lista[0].silenciada;
+    const porCamaraViva = useMemo(() => porCamara.filter((c) => !callada(c)), [porCamara]);
+    const alarmasVivas = useMemo(() => alarmas.filter((a) => !a.silenciada).length, [alarmas]);
+    const pendientesAjenas = soloLectura ? [] : porCamara.filter((c) => callada(c) || ajena(claveDe(c)));
+    const porCamaraMias = soloLectura ? porCamaraViva : porCamaraViva.filter((c) => !ajena(claveDe(c)));
     /**
      * La ventana propia queda sólo para la pared que NO decide (un enlace de pantalla, sin sesión:
      * la ficha necesita la sesión para leer la verificación, la gestión y el clip) y, en la que
      * decide, para la intrusión confirmada sin resolver. La detección nueva salta en la ficha, en
      * el panel y en la pared de quien decide (alertaPanel).
      */
-    const visible = !enConsola && !ficha && soloLectura && (conFicha ? porCamara.length === 0 && confirmadasVisibles.length > 0 : (porCamara.length > 0 || confirmadasVisibles.length > 0));
+    const visible = !enConsola && !ficha && soloLectura && (conFicha ? porCamaraViva.length === 0 && confirmadasVisibles.length > 0 : (porCamaraViva.length > 0 || confirmadasVisibles.length > 0));
     const alertaPanel = conFicha && !enConsola && !ficha && !enMonitor && porCamaraMias.length > 0;
     /* La detección que salta en la ficha: el mismo objeto mientras sea la misma (si cambiara en cada
        render, la ficha volvería a esa detección cada vez que se lee algo y no se podría navegar). */
@@ -280,7 +290,7 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
     const devPanel = detPanel?.deviceId;
     useEffect(() => { setGeomPanel(undefined); if (devPanel) getAnalyticsGeometryBatch([devPanel]).then((g) => setGeomPanel((g as any)?.[devPanel])).catch(() => { }); }, [devPanel]);
     /** Pared con la ventana cerrada a mano y la alarma todavía vigente: la píldora para volver a verla. */
-    const quedanOcultas = soloLectura && !enConsola && !visible && !alertaPanel && !enVistaIntrusion && (alarmas.length > 0 || confirmadas.length > 0);
+    const quedanOcultas = soloLectura && !enConsola && !visible && !alertaPanel && !enVistaIntrusion && (alarmasVivas > 0 || confirmadas.length > 0);
     const cerrar = () => setOcultas((o) => new Set([...o, ...alarmas.map((a) => a.id), ...confirmadas.map(claveConfirmada)]));
 
     // Suena al aparecer y cada tanto mientras siga sin aceptar.
@@ -288,15 +298,15 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
     // Apagada en esta pantalla (Avisos en pantalla → Intrusión): la barra no sale, así que tampoco suena.
     const apagadaAca = usePrefsAvisos().apagados.includes("intrusion");
     // En la consola no hay ventana, pero lo pendiente sigue sonando como cuando la había.
-    const suena = (visible || alertaPanel || (enVistaIntrusion && punteroFino && porCamara.length > 0)) && !apagadaAca;
+    const suena = (visible || alertaPanel || (enVistaIntrusion && punteroFino && porCamaraViva.length > 0)) && !apagadaAca;
     useEffect(() => {
         if (!suena) { ultimaCantidad.current = 0; return; }
-        if (!silencio && alarmas.length > ultimaCantidad.current) pitido(true);
-        ultimaCantidad.current = alarmas.length;
+        if (!silencio && alarmasVivas > ultimaCantidad.current) pitido(true);
+        ultimaCantidad.current = alarmasVivas;
         if (silencio) return;
         const iv = setInterval(() => pitido(false), INTERVALO_SONIDO_MS);
         return () => clearInterval(iv);
-    }, [suena, alarmas.length, silencio]);
+    }, [suena, alarmasVivas, silencio]);
 
     const resolver = async (deviceId: string, kind: "real" | "false") => {
         setResolviendo(deviceId);
@@ -383,7 +393,7 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
                 id: `intrusion:${c.deviceId}`, tipo: "intrusion", nivel: "alerta", ts: a.ts, sonidoPropio: true, veces: c.lista.length,
                 foto: getImagePath(snapshots[a.id] || a.snapshotPath) || `/api/snapshot/${c.deviceId}?t=${minuto}`,
                 rotulo: "Intrusión detectada · sin confirmar", titulo: a.deviceName || nombres[c.deviceId] || "Cámara",
-                detalle: TIPOS[a.type] || TIPOS.OTHER, operador: quienOpera(clave),
+                detalle: TIPOS[a.type] || TIPOS.OTHER, operador: a.silenciada ? "Avisos silenciados: no salta ni suena" : quienOpera(clave),
                 acciones: [
                     { clave: "ver", etiqueta: "Ver evento", icono: "ver", correr: () => verEvento({ ...a, ts: a.ts }, false, clave) },
                     operarAccion(clave, c.deviceId),

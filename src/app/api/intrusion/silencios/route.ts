@@ -3,7 +3,7 @@ import { verifyApiAuth, unauthorizedResponse, forbiddenResponse } from "@/lib/ap
 import { rechazoPorPermiso } from "@/lib/permiso-servidor";
 import { getSession } from "@/app/actions/auth";
 import { permisosDeSesion, tieneAlguno } from "@/lib/permisos";
-import { leerSilencios, silenciar, reactivar, silenciables, type Alcance } from "@/lib/silencios";
+import { leerSilencios, silenciar, reactivar, silenciables, silencioDeEquipo, type Alcance } from "@/lib/silencios";
 import { avisarPorSocket } from "@/lib/avisar";
 
 export const dynamic = "force-dynamic";
@@ -13,16 +13,24 @@ export const dynamic = "force-dynamic";
  * grabador o una cámara. El evento se sigue recibiendo y viendo; lo que no sale es el aviso.
  *
  *  GET    → { silencios, catalogo, puede }   (con sesión; un enlace de pantalla también lo lee)
+ *  GET ?equipo=<id> → { vigente, opciones, puede }   lo que calla a ese equipo y lo que se puede callar desde su ficha
  *  POST   { alcance, id, hasta }             → silenciar (hasta: ms, o null = hasta reactivar)
  *  DELETE ?alcance=&id=                      → reactivar
  * Cambiar pide «Armar y desarmar el sitio» (el middleware ya lo exige: permisos-api.ts).
  */
 const ALCANCES: Alcance[] = ["todo", "cliente", "area", "grabador", "camara"];
 
-export async function GET() {
+export async function GET(req: NextRequest) {
     const auth = await verifyApiAuth();
     if (!auth.authenticated) return unauthorizedResponse();
     const perms = permisosDeSesion((await getSession().catch(() => null)) as any);
+    // ?equipo=<id>: sólo lo de ese equipo (la ficha de la detección), sin el catálogo entero.
+    const equipo = req.nextUrl.searchParams.get("equipo");
+    if (equipo) {
+        if (!/^[\w-]{1,120}$/.test(equipo)) return NextResponse.json({ ok: false, error: "Equipo inválido." }, { status: 400 });
+        const e = await silencioDeEquipo(equipo);
+        return NextResponse.json({ ok: true, ...e, puede: !auth.pantalla && tieneAlguno(perms, "intrusion.armar") }, { headers: { "Cache-Control": "no-store" } });
+    }
     const [silencios, catalogo] = await Promise.all([leerSilencios(), silenciables()]);
     return NextResponse.json({ ok: true, silencios, catalogo, puede: !auth.pantalla && tieneAlguno(perms, "intrusion.armar") }, { headers: { "Cache-Control": "no-store" } });
 }

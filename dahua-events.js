@@ -217,7 +217,10 @@ async function onEvent(nvr, code, gtype, idx, data, origen = "dahua") {
         const det = await prisma.detection.create({ data: { deviceId, type: gtype, eventType: code, label: camId ? clase : (clase || `canal ${ch} sin mapear`), details: JSON.stringify(detalles), timestamp: new Date(),
             ...(arm.armado ? {} : { acknowledged: true, ackKind: "desarmado", ackAt: new Date() }) } });
         prisma.device.updateMany({ where: { id: { in: [deviceId, nvr.id] } }, data: { lastOnlinePush: new Date() } }).catch(() => { });
-        if (global.io && arm.armado) global.io.emit("general_detection", { id: det.id, deviceId: det.deviceId, deviceName: camName || nvr.name, type: gtype, eventType: code, label: clase, timestamp: det.timestamp, source: origen, nvr: nvr.name, channel: ch });
+        // Silenciado (lib-silencios): el evento entra a la cola y queda pendiente, pero no se impone
+        // (ni ventana ni sonido) — 11/12, Mauricio: «si están pausados, el popup no debe saltar».
+        const callado = arm.armado ? await require("./lib-silencios").deEvento(prisma, { deviceId, nvrId: nvr.id }).catch(() => null) : null;
+        if (global.io && arm.armado) global.io.emit("general_detection", { id: det.id, deviceId: det.deviceId, deviceName: camName || nvr.name, type: gtype, eventType: code, label: clase, timestamp: det.timestamp, source: origen, nvr: nvr.name, channel: ch, ...(callado ? { silenciada: true } : {}) });
         console.log(`[dahua-events] ${gtype} ${code} nvr=${nvr.name} ch=${ch} cam=${camName || "?"}${clase ? " " + clase : ""}${detalles.regla ? " regla=" + detalles.regla : ""}${arm.armado ? "" : " (desarmado: no avisa)"}`);
         const avisar = (foto) => !arm.armado ? Promise.resolve() : deps.notificarPorReglas({
             modulo: "INTRUSION", evento: gtype, deviceId, deviceName: camName || nvr.name, nvrId: nvr.id,

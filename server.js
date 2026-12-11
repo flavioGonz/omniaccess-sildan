@@ -1224,7 +1224,9 @@ const handleWebhook = async (req, res, logPrefix) => {
                     }
                     const det = await prisma.detection.create({ data: { deviceId: dev ? dev.id : null, type: genType, eventType: eventType || null, label: etiquetaCanal || targetClass, timestamp: new Date() } });
                     if (dev) { await prisma.device.update({ where: { id: dev.id }, data: { lastOnlinePush: new Date() } }).catch(() => {}); }
-                    if (global.io) global.io.emit("general_detection", { id: det.id, deviceId: det.deviceId, deviceName: dev ? dev.name : null, type: genType, eventType: eventType || null, label: targetClass, timestamp: det.timestamp });
+                    // Silenciado (lib-silencios): se ve en la cola, no se impone con ventana ni sonido (11/12).
+                    const callado = dev ? await require("./lib-silencios").deEvento(prisma, { deviceId: dev.id }).catch(() => null) : null;
+                    if (global.io) global.io.emit("general_detection", { id: det.id, deviceId: det.deviceId, deviceName: dev ? dev.name : null, type: genType, eventType: eventType || null, label: targetClass, timestamp: det.timestamp, ...(callado ? { silenciada: true } : {}) });
                     console.log(logPrefix + " 🟣 [ANALYTIC] " + genType + " (" + eventType + ") dev=" + (dev ? dev.name : "?"));
                     // Captura a MinIO (bucket intrusion) y recién después las reglas de notificación,
                     // para que el WhatsApp/Telegram salga con la foto y no con un enlace vacío. La foto
