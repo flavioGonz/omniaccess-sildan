@@ -62,14 +62,42 @@ export async function tramosPorRegistro(nvrId: string, ch: number, desdeMs: numb
  * `VideoAnalyseRule`): se leen las dos. null si el grabador no está conectado por P2P.
  */
 type Punto = { x: number; y: number };
+/*
+ * La tabla ENTERA de reglas de un equipo (todos sus canales), guardada 5 minutos y pedida una sola vez
+ * aunque la quieran veinte a la vez. 11/12, medido en SST con una grilla de 25 canales abierta: el
+ * monitor le pedía a cada grabador las reglas canal por canal, dos pedidos por canal, y lo que fallaba
+ * no se guardaba, así que se volvía a pedir en cada relectura — 20 pedidos por segundo por el mismo
+ * enlace P2P que trae el video. Una falla también se guarda (1 minuto): un equipo que no contesta no
+ * se vuelve a golpear en cada vuelta.
+ */
+const TABLA_MS = 5 * 60_000, TABLA_FALLO_MS = 60_000;
+const TABLAS = new Map<string, { tabla: any[] | null; ts: number }>();
+const TABLAS_EN_CURSO = new Map<string, Promise<any[] | null>>();
+/** Tras escribirle reglas a un equipo: lo guardado ya no vale. */
+export function olvidarReglasDe(nvrId: string) { for (const k of [...TABLAS.keys()]) if (k.startsWith(`${nvrId}|`)) TABLAS.delete(k); }
+async function tablaEnteraDeReglas(nvrId: string, nombre: string): Promise<any[] | null> {
+    const k = `${nvrId}|${nombre}`, g = TABLAS.get(k);
+    if (g && Date.now() - g.ts < (g.tabla ? TABLA_MS : TABLA_FALLO_MS)) return g.tabla;
+    const ya = TABLAS_EN_CURSO.get(k); if (ya) return ya;
+    const p = (async () => {
+        // null = el equipo no contestó (se reintenta al minuto); [] = contestó que no tiene esa tabla.
+        let tabla: any[] | null = null;
+        try {
+            const r = await fetch(`${REGISTRO}/rpc`, { method: "POST", body: JSON.stringify({ deviceId: nvrId, method: "configManager.getConfig", params: { name: nombre } }), cache: "no-store", signal: AbortSignal.timeout(10_000) });
+            if (r.ok) { const j: any = await r.json(); const t = j?.params?.table; tabla = Array.isArray(t) ? t : (j && "result" in j ? [] : null); }
+        } catch { tabla = null; }
+        TABLAS.set(k, { tabla, ts: Date.now() });
+        return tabla;
+    })().finally(() => TABLAS_EN_CURSO.delete(k));
+    TABLAS_EN_CURSO.set(k, p);
+    return p;
+}
 export async function reglasPorRegistro(nvrId: string, ch: number): Promise<{ lines: Punto[][]; fields: Punto[][] } | null> {
     const leer = async (nombre: string): Promise<any[] | null> => {
-        try {
-            const r = await fetch(`${REGISTRO}/rpc`, { method: "POST", body: JSON.stringify({ deviceId: nvrId, method: "configManager.getConfig", params: { name: `${nombre}[${ch - 1}]` } }), cache: "no-store", signal: AbortSignal.timeout(8000) });
-            if (!r.ok) return null;
-            const j: any = await r.json(); const t = j?.params?.table;
-            return Array.isArray(t) ? (Array.isArray(t[0]) ? t[0] : t) : [];
-        } catch { return null; }
+        const t = await tablaEnteraDeReglas(nvrId, nombre);
+        if (!t) return null;
+        const c = t[ch - 1];
+        return Array.isArray(c) ? c : [];
     };
     const [remotas, propias] = await Promise.all([leer("RemoteVideoAnalyseRule"), leer("VideoAnalyseRule")]);
     if (remotas == null && propias == null) return null;
@@ -99,6 +127,6 @@ export async function guardarTablaPorRegistro(nvrId: string, nombre: string, tab
     try {
         const r = await fetch(`${REGISTRO}/rpc`, { method: "POST", body: JSON.stringify({ deviceId: nvrId, method: "configManager.setConfig", params: { name: nombre, table: tabla, options: [] } }), cache: "no-store", signal: AbortSignal.timeout(12_000) });
         if (!r.ok) return false;
-        const j: any = await r.json(); return !!j?.result;
+        const j: any = await r.json(); if (j?.result) olvidarReglasDe(nvrId); return !!j?.result;
     } catch { return false; }
 }

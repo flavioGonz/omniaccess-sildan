@@ -170,6 +170,9 @@ const camToScreen = (p: { x: number; y: number }) => ({ x: p.x / 10, y: (1000 - 
 type GeomCacheEntry = { geom: Geom; ts: number };
 const GEOM_CACHE = new Map<string, GeomCacheEntry>();
 const GEOM_TTL = 5 * 60 * 1000;
+/** Cuándo falló por última vez la lectura de cada equipo, y cuánto se espera para volver a preguntarle. */
+const GEOM_FALLO = new Map<string, number>();
+const GEOM_FALLO_MS = 60_000;
 // Un único refresco en vuelo: con `rapido`, varias cargas (y el repique del monitor) no disparan
 // dos barridos de las ~68 cámaras a la vez (cada uno pega por ISAPI a cada cámara).
 let geomEnCurso: Promise<void> | null = null;
@@ -190,14 +193,20 @@ export async function getAnalyticsGeometryBatch(ids: string[], fresco = false, r
     for (const id of list) {
         const c = GEOM_CACHE.get(id);
         // `fresco`: se acaba de calibrar; el caché de 5 min mostraría la línea vieja (o la borrada).
-        if (!fresco && c && now - c.ts < GEOM_TTL) out[id] = c.geom; else stale.push(id);
+        if (!fresco && c && now - c.ts < GEOM_TTL) { out[id] = c.geom; continue; }
+        // Falló hace poco (11/12): no se le vuelve a preguntar al equipo en cada relectura. Con lo que
+        // fallaba sin guardarse, una grilla abierta le pedía las reglas a cada grabador veinte veces por
+        // segundo. Mientras tanto vale lo último que se supo, si se supo algo.
+        if (!fresco && now - (GEOM_FALLO.get(id) || 0) < GEOM_FALLO_MS) { if (c) out[id] = c.geom; continue; }
+        stale.push(id);
     }
     if (!stale.length) return out;
     const empty: Geom = { line: [], field: [], supported: false };
     const refrescar = async (pendientes: string[]) => {
         const devs = await prisma.device.findMany({ where: { id: { in: pendientes } }, select: { id: true, ip: true, username: true, password: true, authType: true, brand: true } });
         const one = async (d: any) => {
-            const store = (g: Geom) => { out[d.id] = g; GEOM_CACHE.set(d.id, { geom: g, ts: Date.now() }); };
+            const store = (g: Geom) => { out[d.id] = g; GEOM_CACHE.set(d.id, { geom: g, ts: Date.now() }); GEOM_FALLO.delete(d.id); };
+            const fallo = () => { GEOM_FALLO.set(d.id, Date.now()); const c = GEOM_CACHE.get(d.id); if (c) out[d.id] = c.geom; };
             /** Todas las líneas y zonas PRENDIDAS de un equipo Dahua (11/12: «puede tener varias, leélas todas»). */
             const dahuaTodas = async (conn: Parameters<typeof leerReglasDahua>[0], ch: number) => {
                 const r = await leerReglasDahua(conn, ch);
@@ -214,7 +223,10 @@ export async function getAnalyticsGeometryBatch(ids: string[], fresco = false, r
                         const { reglasPorRegistro } = await import("@/lib/registro-video");
                         const p2p = await reglasPorRegistro(cam.nvr.nvrId, cam.ch);
                         if (p2p && (p2p.lines.length || p2p.fields.length)) { store({ supported: true, line: p2p.lines[0] || [], field: p2p.fields[0] || [], lines: p2p.lines, fields: p2p.fields }); return; }
-                        if (String(cam.nvr.ip).startsWith("p2p:")) { if (p2p) store(empty); return; }
+                        // El registro contestó y no hay reglas prendidas: es la respuesta (trae las de la cámara y las
+                        // del grabador). No se le pregunta otra vez por su dirección, canal por canal (11/12).
+                        if (p2p) { store(empty); return; }
+                        if (String(cam.nvr.ip).startsWith("p2p:")) { fallo(); return; }
                     }
                     await dahuaTodas({ ip: cam.nvr.ip, user: cam.nvr.user, pass: cam.nvr.pass, nvrId: cam.nvr.nvrId }, cam.ch);
                     return;
@@ -237,7 +249,7 @@ export async function getAnalyticsGeometryBatch(ids: string[], fresco = false, r
                 const lines = (lineas?.reglas || []).filter((r) => r.enabled).map((r) => r.points.map(camToScreen));
                 const fields = (zonas?.reglas || []).filter((r) => r.enabled).map((r) => r.points.map(camToScreen));
                 store({ supported: true, line: lines[0] || [], field: fields[0] || [], lines, fields });
-            } catch { /* transitorio: no cachear, reintentar en la próxima carga */ }
+            } catch { fallo(); /* transitorio: no se guarda como respuesta, pero tampoco se reintenta antes de un minuto */ }
         };
         for (let i = 0; i < devs.length; i += 6) await Promise.all(devs.slice(i, i + 6).map(one));
     };
