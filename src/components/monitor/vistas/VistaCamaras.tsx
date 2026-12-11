@@ -463,6 +463,7 @@ export function VistaCamaras() {
     const [sigueCliente, setSigueCliente] = useState<string | null>(null);
     /** La cámara del evento que se verifica en la consola: va primera (la grande) en el mosaico de su cliente. */
     const [sigueCamara, setSigueCamara] = useState<string | null>(null);
+    const [dispAMano, setDispAMano] = useState<{ cliente: string; clave: string } | null>(null);
     const [hls, setHls] = useState(false);
     useEffect(() => { setH265(reproduceH265()); setHls(usaHls()); const l = leerPrefs(); setPrefsState(l.prefs); setCanalSolo(l.canalSolo); }, []);
     /*
@@ -686,7 +687,14 @@ export function VistaCamaras() {
         if (c) setCanalSolo(c.clave);
     }, [sigueCliente, sigueCamara, todos]);
     const delClienteSeguido = useMemo(() => (sigueCliente ? todos.filter((c) => c.clienteId === sigueCliente).length : 0), [todos, sigueCliente]);
-    const disp = modoVista === "auto" && delClienteSeguido > 0 ? disposicionPara(delClienteSeguido) : disposicionDe(modoVista === "solo" ? "1" : guardada ? guardada.disposicion : prefs?.disposicion);
+    /*
+     * Siguiendo a un cliente la grilla se arma sola según cuántas cámaras tiene… salvo que el operador
+     * elija otra (11/12, Mauricio: «no anda cambiar la grilla en el segundo monitor»: la automática
+     * pisaba siempre lo que se elegía en el menú). Lo elegido vale para ESE cliente; con el evento de
+     * otro cliente la grilla vuelve a armarse sola.
+     */
+    const elegidaAMano = dispAMano && dispAMano.cliente === sigueCliente ? dispAMano.clave : null;
+    const disp = modoVista === "auto" && delClienteSeguido > 0 ? (elegidaAMano ? disposicionDe(elegidaAMano) : disposicionPara(delClienteSeguido)) : disposicionDe(modoVista === "solo" ? "1" : guardada ? guardada.disposicion : prefs?.disposicion);
     /*
      * Uno o VARIOS grabadores a la vez (4/12, Nico, sobre el filtro de NVR: «permití selección múltiple»).
      * Van en el mismo ajuste de siempre (`nvr`), uno por renglón: una ventana que tenía guardado un solo
@@ -1141,7 +1149,7 @@ export function VistaCamaras() {
                                     <Flotante abierto={menu === "disposicion"} alCerrar={cerrarMenu} className="w-[264px]">
                                         <div className="grid grid-cols-3 gap-1">
                                             {DISPOSICIONES.map((d) => (
-                                                <button key={d.clave} type="button" onClick={() => { setPrefs({ disposicion: d.clave }); setPagina(0); setMenu(null); }} aria-pressed={disp.clave === d.clave}
+                                                <button key={d.clave} type="button" onClick={() => { if (sigueCliente) setDispAMano({ cliente: sigueCliente, clave: d.clave }); else setPrefs({ disposicion: d.clave }); setPagina(0); setMenu(null); }} aria-pressed={disp.clave === d.clave}
                                                     className={cn("flex flex-col items-center gap-1.5 rounded-[8px] py-2.5 transition-colors",
                                                         disp.clave === d.clave ? "bg-[color-mix(in_oklab,var(--accion-en-oscuro)_20%,transparent)] text-[var(--accion-en-oscuro)]" : "text-muted-foreground hover:bg-muted hover:text-foreground")}>
                                                     <Glifo d={d} tam={34} />
