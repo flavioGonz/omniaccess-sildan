@@ -427,6 +427,16 @@ async function handle(job) {
     // estado SENT y despachos la muestra como aviso, no como falla.
     let notaVideoFinal = null;
     try {
+        // El interruptor de WhatsApp de Notificaciones › Canales (DISPATCH_WHATSAPP_ENABLED). Se guardaba y
+        // NADIE lo leía (11/12, Mauricio: «siguen llegando las notificaciones a pesar de estar desactivado
+        // WhatsApp»): apagado, seguía saliendo todo. Se corta acá, que es por donde pasa todo lo que se
+        // manda (avisos, resúmenes, reportes), y el despacho queda anotado con el motivo. Sólo vale un
+        // «false» explícito: una instalación que nunca tocó el interruptor sigue como estaba. Las
+        // respuestas del bot no pasan por acá: se le puede seguir escribiendo.
+        if (dj.channel === "whatsapp" && (await getSetting("DISPATCH_WHATSAPP_ENABLED", "true")) === "false") {
+            await prisma.dispatchJob.update({ where: { id: dj.id }, data: { status: "CANCELLED", lastError: "No salió: el canal WhatsApp está apagado en Notificaciones › Canales." } });
+            return;
+        }
         if (dj.type === "ALERT") {
             const text = p.text || (
                 `🚨 ${p.ruleName || "Alerta de aforo"}\n` +
