@@ -112,6 +112,13 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
 } = {}) {
     const pathname = usePathname();
     const router = useRouter();
+    /**
+     * La detección salta en la ficha de intrusión (la ventana grande, con lo que vio OmniVision) y
+     * no en la ventana vieja de la pared (11/12, Mauricio: «ésta es la ventana que debe mostrarse en
+     * el wall cuando salta un evento; actualmente salta otra»). Vale para el panel y para la pared
+     * mirada por alguien con sesión y permiso de decidir.
+     */
+    const conFicha = !soloLectura || decide;
     const [alarmas, setAlarmas] = useState<Alarma[]>([]);
     const [nombres, setNombres] = useState<Record<string, string>>({});
     // El silencio es el de toda la pila de avisos (lib/avisos-pantalla): uno solo para LPR e intrusión.
@@ -195,11 +202,11 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
     const releerRef = useRef(releer);
     releerRef.current = releer;
     useEffect(() => {
-        if (!soloLectura) getIntrusionCameras().then((cams) => { setNombres(Object.fromEntries(cams.map((c: any) => [c.id, c.name]))); setCamsInfo(Object.fromEntries(cams.map((c) => [c.id, c]))); }).catch(() => { });
+        if (conFicha) getIntrusionCameras().then((cams) => { setNombres(Object.fromEntries(cams.map((c: any) => [c.id, c.name]))); setCamsInfo(Object.fromEntries(cams.map((c) => [c.id, c]))); }).catch(() => { });
         releer();
         const iv = setInterval(releer, soloLectura ? INTERVALO_RELECTURA_PARED_MS : INTERVALO_RELECTURA_MS);
         return () => clearInterval(iv);
-    }, [releer, soloLectura]);
+    }, [releer, soloLectura, conFicha]);
 
     useEffect(() => {
         let s: any = null;
@@ -239,9 +246,14 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
     const ajena = (clave: string) => { const o = ops[clave]; return (!!o?.operador && !o.soyYo) || pasadas.has(clave) || postergadas.has(clave); };
     const pendientesAjenas = soloLectura ? [] : porCamara.filter((c) => ajena(claveDe(c)));
     const porCamaraMias = soloLectura ? porCamara : porCamara.filter((c) => !ajena(claveDe(c)));
-    /** La ventana propia queda sólo para la pared; en el panel la detección salta en la ficha (alertaPanel). */
-    const visible = !ficha && soloLectura && (porCamara.length > 0 || confirmadasVisibles.length > 0);
-    const alertaPanel = !soloLectura && !ficha && !enMonitor && porCamaraMias.length > 0;
+    /**
+     * La ventana propia queda sólo para la pared que NO decide (un enlace de pantalla, sin sesión:
+     * la ficha necesita la sesión para leer la verificación, la gestión y el clip) y, en la que
+     * decide, para la intrusión confirmada sin resolver. La detección nueva salta en la ficha, en
+     * el panel y en la pared de quien decide (alertaPanel).
+     */
+    const visible = !ficha && soloLectura && (conFicha ? porCamara.length === 0 && confirmadasVisibles.length > 0 : (porCamara.length > 0 || confirmadasVisibles.length > 0));
+    const alertaPanel = conFicha && !ficha && !enMonitor && porCamaraMias.length > 0;
     /* La detección que salta en la ficha: el mismo objeto mientras sea la misma (si cambiara en cada
        render, la ficha volvería a esa detección cada vez que se lee algo y no se podría navegar). */
     const primeraId = alertaPanel ? porCamaraMias[0].lista[0].id : null;
@@ -257,7 +269,7 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
     const devPanel = detPanel?.deviceId;
     useEffect(() => { setGeomPanel(undefined); if (devPanel) getAnalyticsGeometryBatch([devPanel]).then((g) => setGeomPanel((g as any)?.[devPanel])).catch(() => { }); }, [devPanel]);
     /** Pared con la ventana cerrada a mano y la alarma todavía vigente: la píldora para volver a verla. */
-    const quedanOcultas = soloLectura && !visible && !enVistaIntrusion && (alarmas.length > 0 || confirmadas.length > 0);
+    const quedanOcultas = soloLectura && !visible && !alertaPanel && !enVistaIntrusion && (alarmas.length > 0 || confirmadas.length > 0);
     const cerrar = () => setOcultas((o) => new Set([...o, ...alarmas.map((a) => a.id), ...confirmadas.map(claveConfirmada)]));
 
     // Suena al aparecer y cada tanto mientras siga sin aceptar.
@@ -393,7 +405,12 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
             <div aria-hidden className="fixed inset-0 z-[2460] pointer-events-none respirar-intrusion" />
             <FichaDeteccion key={primeraPanel.id} det={detPanel!} cam={camsInfo[actualPanel.deviceId]} geom={geomPanel} zCapa={2450}
                 hasAlarm onResolveAlarm={(id, k) => { void resolver(id, k); }}
-                onClose={() => setPostergadas((p) => new Set(p).add(`d:${primeraPanel.id}`))}
+                onClose={() => {
+                    // En la pared no hay barra donde postergarla: se cierran las de ESA cámara (salta la
+                    // siguiente, si hay) y queda la píldora de abajo para volver a verlas.
+                    if (soloLectura) setOcultas((o) => new Set([...o, ...actualPanel.lista.map((a) => a.id)]));
+                    else setPostergadas((p) => new Set(p).add(`d:${primeraPanel.id}`));
+                }}
                 extraArriba={<>
                     {(actualPanel.lista.length > 1 || otrasPanel.length > 0) && (
                         <span className="hidden md:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full visor-vidrio text-[11px] font-semibold tabular-nums"
