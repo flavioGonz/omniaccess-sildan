@@ -16,8 +16,10 @@ RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 
 # Pocos hilos: la exportación corre en el mismo CT que la app; que tarde más y no la frene.
 ENV OMP_NUM_THREADS=3 MKL_NUM_THREADS=3
 WORKDIR /src
-COPY exportar.py detector.py motor.py atributos.py verificar_paridad.py ./
+COPY exportar.py detector.py motor.py atributos.py ./
 RUN python exportar.py /modelos
+# La comprobación se copia DESPUÉS de exportar: tocarla no vuelve a exportar (media hora de CPU).
+COPY verificar_paridad.py ./
 # Imágenes de prueba: la del README de rfdetr (perro, persona, mochila, auto) y una de COCO con
 # una persona entera, para comparar los puntos de la pose donde se ven.
 RUN curl -fsSL -o /tmp/prueba.jpg https://media.roboflow.com/dog.jpg \
