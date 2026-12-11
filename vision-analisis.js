@@ -292,6 +292,9 @@ function iniciar({ prisma, log, vision, estado, bajar, subir, permitidas = () =>
                 AND: [
                     ...(fuera.length ? [{ OR: [{ deviceId: null }, { deviceId: { notIn: fuera } }] }] : []),
                     ...(deOmni ? [deOmni] : []),
+                    // Sin placa no se gasta en lo que llegó con el sitio desarmado: nadie lo va a atender ni
+                    // avisa (en SST eran 9 de cada 10 eventos: 10.905 de 11.237 en dos días).
+                    ...(estado().calmo ? [{ OR: [{ ackKind: null }, { ackKind: { not: "desarmado" } }] }] : []),
                 ],
             },
             orderBy: { timestamp: "desc" }, select: { id: true, deviceId: true, snapshotPath: true, timestamp: true },
