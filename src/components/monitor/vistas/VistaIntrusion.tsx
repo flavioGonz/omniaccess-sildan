@@ -312,16 +312,29 @@ function FotoConCarga({ src, className, onDoubleClick }: { src: string; classNam
 function VivoConsola({ deviceId, alAmpliar }: { deviceId: string; alAmpliar: () => void }) {
     const [estado, setEstado] = useState<"abriendo" | "vivo" | "foto">("abriendo");
     const [k, setK] = useState(0);
+    /*
+     * El video se pide recién cuando la cámara lleva un momento elegida (11/12). Recorriendo la cola con
+     * las flechas, cada renglón abría un vivo y lo cortaba al instante, y go2rtc 1.9.15 tiene un error
+     * conocido: a veces se cae entero cuando un cliente corta un MP4 que recién arranca («panic on close
+     * stream»), y con él se cortan unos segundos TODOS los vivos de la sala. Menos aperturas inútiles,
+     * menos caídas. Mientras tanto se ve una foto de la cámara debajo del esqueleto.
+     */
+    const [arrancar, setArrancar] = useState(false);
+    useEffect(() => { const t = setTimeout(() => setArrancar(true), 1500); return () => clearTimeout(t); }, []);
     const src = useMemo(() => vivoDe(`lpr_${deviceId}`, !reproduceH265(), usaHls()), [deviceId]);
     useEffect(() => { if (estado !== "foto") return; const iv = setInterval(() => setK((x) => x + 1), SNAPSHOT_FICHA_MS); return () => clearInterval(iv); }, [estado]);
     // Si a los 12 s el video no dio señal, se pasa a la foto: un canal que no abre no puede quedar cargando para siempre.
-    useEffect(() => { if (estado !== "abriendo") return; const t = setTimeout(() => setEstado((e) => (e === "abriendo" ? "foto" : e)), 12_000); return () => clearTimeout(t); }, [estado]);
+    useEffect(() => { if (estado !== "abriendo" || !arrancar) return; const t = setTimeout(() => setEstado((e) => (e === "abriendo" ? "foto" : e)), 12_000); return () => clearTimeout(t); }, [estado, arrancar]);
     return (
         <button type="button" onClick={alAmpliar} className="absolute inset-0 text-left" title="La cámara ahora · clic para ver una foto grande">
-            {estado !== "foto" && <Vivo src={src} alResultado={(ok) => setEstado(ok ? "vivo" : "foto")} className="absolute inset-0 w-full h-full object-cover" />}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {estado === "abriendo" && <img src={`/api/snapshot/${deviceId}?w=960`} alt="" draggable={false} className="absolute inset-0 w-full h-full object-cover opacity-60" />}
+            {estado !== "foto" && arrancar && <Vivo src={src} alResultado={(ok) => setEstado(ok ? "vivo" : "foto")} className="absolute inset-0 w-full h-full object-cover" />}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {estado === "foto" && <img src={`/api/snapshot/${deviceId}?w=960&t=${k}`} alt="" draggable={false} className="absolute inset-0 w-full h-full object-cover" />}
-            <Cargando visto={estado !== "abriendo"} texto="Conectando" />
+            <span className={cn("absolute inset-0 grid place-items-center pointer-events-none transition-opacity duration-300", estado === "abriendo" ? "opacity-100" : "opacity-0")}>
+                <span className="flex flex-col items-center gap-2 px-5 py-3 rounded-2xl bg-black/55 backdrop-blur-md border border-white/15 text-white"><IsotipoAnimado size={40} titulo="Conectando" /><span className="text-[11px] font-bold uppercase tracking-[0.14em]">Conectando el vivo</span></span>
+            </span>
             <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/65 text-[10.5px] font-bold uppercase tracking-wider text-white">
                 <span className={cn("h-1.5 w-1.5 rounded-full", estado === "vivo" ? "bg-red-500 animate-pulse" : "bg-white/50")} /> {estado === "vivo" ? "En vivo" : estado === "foto" ? "Foto cada 2 s · sin video" : "En vivo"}
             </span>
