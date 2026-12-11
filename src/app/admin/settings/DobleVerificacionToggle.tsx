@@ -92,7 +92,7 @@ export default function DobleVerificacionToggle() {
                     {[
                         { ic: Cpu, t: "Con qué corre", d: !e.motor.instalado ? "Sin motor" : e.motor.placa === true ? "Placa de video (GPU)" : e.motor.placa === false ? "Procesador (sin placa): una foto por evento, sin análisis de video continuo" : "Motor instalado, todavía sin usar" },
                         { ic: Timer, t: "Cuánto tarda", d: e.ultimas24h.miradas ? `${seg(e.ultimas24h.msMirar)} en mirar un evento · ${seg(e.ultimas24h.msHastaVeredicto)} del evento al veredicto` : "Todavía no miró ningún evento" },
-                        { ic: ShieldCheck, t: "Últimas 24 h", d: `${e.ultimas24h.miradas} de ${e.ultimas24h.eventos} eventos mirados${e.ultimas24h.avisosRetenidos ? ` · ${e.ultimas24h.avisosRetenidos} avisos retenidos` : ""}` },
+                        { ic: ShieldCheck, t: "Últimas 24 h", d: `${e.ultimas24h.miradas} de ${e.ultimas24h.eventos} eventos con el sitio armado, mirados${e.ultimas24h.avisosRetenidos ? ` · ${e.ultimas24h.avisosRetenidos} avisos retenidos` : ""}` },
                     ].map(({ ic: Ic, t, d }) => (
                         <div key={t} className="rounded-xl border border-border bg-background/40 p-3">
                             <div className="flex items-center gap-1.5 text-xs font-bold text-foreground"><Ic size={13} className="text-muted-foreground" /> {t}</div>

@@ -37,7 +37,8 @@ async function estado() {
     const [inter, crudo, total, miradas, lentas, reglas, confirmadas, retenidos] = await Promise.all([
         leerInterruptores(),
         leerAjuste("VISION_REGISTRO_ESTADO"),
-        prisma.detection.count({ where: { timestamp: { gte: desde }, type: { in: TIPOS } } }),
+        // Los que llegaron con el sitio desarmado no cuentan: sin placa no se miran (vision-analisis.js).
+        prisma.detection.count({ where: { timestamp: { gte: desde }, type: { in: TIPOS }, OR: [{ ackKind: null }, { ackKind: { not: "desarmado" } }] } }),
         prisma.detection.count({ where: { timestamp: { gte: desde }, type: { in: TIPOS }, verifEstado: "OK" } }),
         prisma.detection.findMany({ where: { timestamp: { gte: desde }, type: { in: TIPOS }, verifEstado: "OK", verifMs: { not: null } }, orderBy: { timestamp: "desc" }, take: 200, select: { verifMs: true, verifAt: true, timestamp: true } }),
         prisma.notificationRule.count({ where: { modulo: "INTRUSION", enabled: true } }),
