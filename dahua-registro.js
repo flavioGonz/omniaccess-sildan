@@ -934,10 +934,15 @@ http.createServer((q, r) => {
             try {
                 const ok = await c.llamar("mediaFileFind.findFile", { condition: { Channel: Number(mt[2]) - 1, StartTime: await horaDelEquipo(c, Number(mt[3])), EndTime: await horaDelEquipo(c, Number(mt[4])), Types: ["dav"], Flags: ["*"], Events: ["*"] } }, buscador);
                 const aMs = (t) => Date.parse(String(t).replace(" ", "T") + "Z") - c.desfase.ms;
-                for (let vuelta = 0; ok.result && vuelta < 20; vuelta++) {
-                    const r = await c.llamar("mediaFileFind.findNextFile", { count: 100 }, buscador); const infos = (r.params && r.params.infos) || [];
+                // De a 48 y no de a 100 (11/12): la lista viaja en un solo mensaje y un XVR chico no manda
+                // uno de más de ~32 KB — con 100 archivos (canal con mucho movimiento) no contestaba
+                // nunca, el pedido vencía a los 15 s y el canal figuraba «sin grabación» teniendo el disco lleno.
+                const DE_A = 48;
+                for (let vuelta = 0; ok.result && vuelta < 60; vuelta++) {
+                    const r = await c.llamar("mediaFileFind.findNextFile", { count: DE_A }, buscador); const infos = (r.params && r.params.infos) || [];
+                    if (r.result === false) throw new Error((r.error && r.error.message) || "el equipo no devolvió la lista de grabaciones");
                     for (const i of infos) if (!/extra/i.test(i.VideoStream || "") && i.StartTime && i.EndTime) tramos.push([aMs(i.StartTime), aMs(i.EndTime)]);
-                    if (infos.length < 100) break;
+                    if (infos.length < DE_A) break;
                 }
             } finally { c.llamar("mediaFileFind.destroy", null, buscador); }
             tramos.sort((x, y) => x[0] - y[0]);
