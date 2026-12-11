@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { MonitorUp, Server, Clock, Camera, ShieldAlert, ShieldCheck, ShieldQuestion, PanelRightOpen, Maximize2, ChevronRight, ChevronLeft, Ban, PlayCircle, ScanEye } from "lucide-react";
+import { MonitorUp, Search, Megaphone, Server, Clock, Camera, ShieldAlert, ShieldCheck, ShieldQuestion, PanelRightOpen, Maximize2, ChevronRight, ChevronLeft, Ban, PlayCircle, ScanEye } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { useMarco, BarraDelMarco } from "@/components/monitor/MarcoMonitor";
 import { fondoDe, type TonoFondo } from "@/lib/monitor/fondos";
@@ -26,6 +26,8 @@ import type { Verificacion } from "@/lib/verificacion";
 import { TiraSitios, type SitiosVista } from "@/components/intrusion/TiraSitios";
 import { FichaDeteccion as FichaGrande } from "@/components/intrusion/FichaDeteccion";
 import { toast } from "@/lib/avisos";
+import { BotonDisuadir, Hablar } from "@/components/intrusion/Disuasion";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ventanaFichaActual } from "@/lib/clip-evento";
 import { IsotipoAnimado } from "@/components/brand/CargaOmni";
 import { Vivo, vivoDe, reproduceH265, usaHls } from "@/components/monitor/camaras/piezas";
@@ -315,7 +317,7 @@ function FotoConCarga({ src, className, onDoubleClick }: { src: string; classNam
  * video no arranca (cámara sin flujo, P2P caído) no queda negro: vuelve a la foto que se refresca,
  * y lo dice.
  */
-function VivoConsola({ deviceId, alAmpliar }: { deviceId: string; alAmpliar: () => void }) {
+function VivoConsola({ deviceId, alTocar, ayuda }: { deviceId: string; alTocar: () => void; ayuda: string }) {
     const [estado, setEstado] = useState<"abriendo" | "vivo" | "foto">("abriendo");
     const [k, setK] = useState(0);
     /*
@@ -332,7 +334,7 @@ function VivoConsola({ deviceId, alAmpliar }: { deviceId: string; alAmpliar: () 
     // Si a los 12 s el video no dio señal, se pasa a la foto: un canal que no abre no puede quedar cargando para siempre.
     useEffect(() => { if (estado !== "abriendo" || !arrancar) return; const t = setTimeout(() => setEstado((e) => (e === "abriendo" ? "foto" : e)), 12_000); return () => clearTimeout(t); }, [estado, arrancar]);
     return (
-        <button type="button" onClick={alAmpliar} className="absolute inset-0 text-left" title="La cámara ahora · clic para ver una foto grande">
+        <button type="button" onClick={alTocar} className="absolute inset-0 text-left" title={ayuda}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {estado === "abriendo" && <img src={`/api/snapshot/${deviceId}?w=960`} alt="" draggable={false} className="absolute inset-0 w-full h-full object-cover opacity-60" />}
             {estado !== "foto" && arrancar && <Vivo src={src} alResultado={(ok) => setEstado(ok ? "vivo" : "foto")} className="absolute inset-0 w-full h-full object-cover" />}
@@ -426,7 +428,7 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
      * abrir y cortar videos seguidos es lo que tira a go2rtc. La ventana, al abrir, pide el foco actual.
      */
     const foco = useRef<BroadcastChannel | null>(null);
-    const focoActual = useRef<{ deviceId: string; nombre: string | null; t: number } | null>(null);
+    const focoActual = useRef<{ deviceId: string | null; clienteId: string | null; nombre: string | null; t: number } | null>(null);
     useEffect(() => {
         try {
             const c = new BroadcastChannel("oa-intrusion-foco"); foco.current = c;
@@ -435,11 +437,21 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
         } catch { /* sin BroadcastChannel no hay segundo monitor enlazado */ }
     }, []);
     const camFoco = d?.deviceId || null, nombreFoco = d?.deviceName || null;
+    // Con un cliente elegido, el segundo monitor trae las cámaras de ese cliente; sin cliente, la cámara del evento.
     useEffect(() => {
-        if (!camFoco) return;
-        const t = setTimeout(() => { focoActual.current = { deviceId: camFoco, nombre: nombreFoco, t: Date.now() }; try { foco.current?.postMessage(focoActual.current); } catch { } }, 1200);
+        if (!camFoco && !cliente) return;
+        const t = setTimeout(() => { focoActual.current = { deviceId: camFoco, clienteId: cliente, nombre: nombreFoco, t: Date.now() }; try { foco.current?.postMessage(focoActual.current); } catch { } }, cliente ? 300 : 1200);
         return () => clearTimeout(t);
-    }, [camFoco, nombreFoco]);
+    }, [camFoco, nombreFoco, cliente]);
+    // Buscar un cliente por nombre (son más de los que entran en la tira). «/» abre el buscador.
+    const [buscando, setBuscando] = useState(false);
+    const [qCliente, setQCliente] = useState("");
+    const sinTildes = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const hallados = (datos?.sitios?.sitios || []).filter((x) => !qCliente.trim() || sinTildes(x.nombre).includes(sinTildes(qCliente.trim())));
+    const elegirCliente = (id: string | null) => { tocado.current = Date.now(); setCliente(id); setBuscando(false); setQCliente(""); };
+    // Qué va en el bloque grande: la captura (la evidencia) o el vivo. Vuelve a la captura al cambiar de cámara.
+    const [arriba, setArriba] = useState<"captura" | "vivo">("captura");
+    useEffect(() => { setArriba("captura"); }, [camFoco]);
     const abrirVideo = () => { try { window.open("/monitor/camaras?sigue=intrusion", "oa-video-verificacion", "popup=yes,width=1600,height=900"); } catch { } };
     const pendientesCam = d?.deviceId ? porCamara.get(d.deviceId) || [] : [];
     const confirmada = !!d?.deviceId && atendiendo.has(d.deviceId);
@@ -496,15 +508,16 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
     const mover = (paso: number) => { if (!visibles.length) return; const i = Math.max(0, visibles.findIndex((e) => e.clave === clave)); elegir(visibles[Math.min(visibles.length - 1, Math.max(0, i + paso))].clave); };
 
     // Teclado. No actúa mientras se escribe en un campo ni con una ventana abierta encima.
-    const acciones = useRef({ mover, decidir, tomar, silenciar, setFicha, verGrabacion, silencio, ficha, grabacion, d });
-    acciones.current = { mover, decidir, tomar, silenciar, setFicha, verGrabacion, silencio, ficha, grabacion, d };
+    const acciones = useRef({ mover, decidir, tomar, silenciar, setFicha, verGrabacion, silencio, ficha, grabacion, d, setBuscando });
+    acciones.current = { mover, decidir, tomar, silenciar, setFicha, verGrabacion, silencio, ficha, grabacion, d, setBuscando };
     useEffect(() => {
         const alTeclear = (ev: KeyboardEvent) => {
             const a = acciones.current, t = ev.target as HTMLElement | null;
             if (ev.ctrlKey || ev.metaKey || ev.altKey || (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable))) return;
             if (a.ficha || a.grabacion) return; // la ficha grande y la grabación tienen sus propias teclas
             const tecla = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
-            if (tecla === "ArrowDown" || tecla === "j") { ev.preventDefault(); a.mover(1); }
+            if (tecla === "/") { ev.preventDefault(); a.setBuscando(true); }
+            else if (tecla === "ArrowDown" || tecla === "j") { ev.preventDefault(); a.mover(1); }
             else if (tecla === "ArrowUp" || tecla === "k") { ev.preventDefault(); a.mover(-1); }
             else if (!a.d) return;
             else if (tecla === "a") a.decidir("real");
@@ -547,6 +560,31 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                     {fuertes || sinAtender ? <ShieldAlert size={15} /> : <ShieldCheck size={15} />}
                     {fuertes ? `${fuertes} con alguien · ${sinAtender} sin atender` : sinAtender ? `${sinAtender} sin atender` : "Todo atendido"}
                 </div>
+                <Popover open={buscando} onOpenChange={(a) => { setBuscando(a); if (!a) setQCliente(""); }}>
+                    <PopoverTrigger asChild>
+                        <button type="button" title="Buscar un cliente ( / )" className={cn("shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold", cliente ? "bg-[color-mix(in_oklab,var(--accion-en-oscuro)_22%,transparent)] text-foreground" : "bg-white/8 hover:bg-white/14 text-muted-foreground")}>
+                            <Search size={13} /> {cliente ? datos?.sitios?.sitios.find((x) => x.id === cliente)?.nombre || "Cliente" : "Cliente"}
+                        </button>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" sideOffset={8} className="w-[320px] p-2">
+                        <input autoFocus value={qCliente} onChange={(e) => setQCliente(e.target.value)} placeholder="Buscar un cliente…" aria-label="Buscar un cliente"
+                            onKeyDown={(e) => { if (e.key === "Enter" && hallados[0]) elegirCliente(hallados[0].id); }}
+                            className="w-full h-9 px-3 rounded-lg bg-muted/60 outline-none text-[13px] placeholder:text-muted-foreground focus:ring-2 focus:ring-[var(--accion)]/40" />
+                        <div className="mt-1.5 max-h-[320px] overflow-y-auto">
+                            <button type="button" onClick={() => elegirCliente(null)} className={cn("w-full flex items-center gap-2 px-2 h-9 rounded-md text-left text-[13px] hover:bg-muted/70", !cliente && "font-bold")}>Todos los clientes</button>
+                            {hallados.map((x) => (
+                                <button key={x.id} type="button" onClick={() => elegirCliente(x.id)} className={cn("w-full flex items-center gap-2 px-2 h-9 rounded-md text-left text-[13px] hover:bg-muted/70", cliente === x.id && "font-bold bg-muted/60")}>
+                                    <span className="w-2 h-2 rounded-full shrink-0" style={{ background: x.color || "#64748b" }} />
+                                    <span className="flex-1 truncate">{x.nombre}</span>
+                                    <span className={cn("text-[11px] shrink-0", x.armado.armado ? "text-emerald-500" : "text-amber-500")}>{x.armado.armado ? "armado" : "desarmado"}{x.silencio ? " · silenciado" : ""}</span>
+                                    {x.pendientes > 0 && <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--mal)] text-white text-[10.5px] font-bold tabular-nums grid place-items-center shrink-0">{x.pendientes}</span>}
+                                </button>
+                            ))}
+                            {!hallados.length && <p className="px-2 py-2 text-[12px] text-muted-foreground">Ningún cliente con ese nombre.</p>}
+                        </div>
+                        <p className="px-2 pt-1.5 text-[11px] text-muted-foreground border-t border-border mt-1.5">Acá se ven sus intrusiones; en el segundo monitor, sus cámaras.</p>
+                    </PopoverContent>
+                </Popover>
                 <div className="min-w-0 flex-1"><TiraSitios datos={datos?.sitios} puede={!!datos?.sitios?.puede} alCambiar={recargar} compacta elegido={cliente} alElegir={(id) => { tocado.current = Date.now(); setCliente(id); }} /></div>
                 <button type="button" onClick={abrirVideo} title="Abrir el video en otra ventana, para el segundo monitor: muestra en vivo y en grande la cámara del evento elegido acá"
                     className="shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-white/8 hover:bg-white/14 text-[12px] font-semibold"><MonitorUp size={14} /> <span className="hidden 2xl:inline">Video en otro monitor</span></button>
@@ -585,6 +623,13 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                         <div className="relative shrink w-full rounded-lg overflow-hidden bg-neutral-900" style={{ aspectRatio: "16 / 9", maxHeight: "72%" }}>
                             {fotoGrande(d) && <FotoConCarga src={fotoGrande(d)!} onDoubleClick={() => setAmpliada(fotoGrande(d))} className="object-cover" />}
                             {fotoGrande(d) && d.verif?.analisis && clip.estado === "no" && <CapaAnalisis analisis={d.verif.analisis} geom={geomDeIntrusion(geom)} ajuste="cover" />}
+                            {/* El vivo, arriba, cuando se lo tocó: tapa la captura, que pasa al cuadro de abajo. */}
+                            {arriba === "vivo" && d.deviceId && (
+                                <div className="absolute inset-0 z-20 bg-neutral-900">
+                                    <VivoConsola key={`g-${d.deviceId}`} deviceId={d.deviceId} alTocar={() => setArriba("captura")} ayuda="Clic para volver a la captura" />
+                                    <button type="button" onClick={() => setArriba("captura")} className="absolute bottom-2 left-2 h-7 px-2.5 rounded-full bg-black/65 border border-white/20 text-white text-[11.5px] font-semibold hover:bg-black/85">Volver a la captura</button>
+                                </div>
+                            )}
                             {/* La grabación del momento, en este mismo canal y en bucle. */}
                             {clip.estado === "listo" && clip.url && (
                                 <video key={clip.url} src={clip.url} autoPlay muted loop playsInline controls onError={() => setClip({ estado: "sin", motivo: "el navegador no pudo reproducirla" })}
@@ -623,8 +668,15 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                             </div>
                         </div>
                         <div className="flex-1 min-h-[120px] grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
+                            {/* Tocar el vivo lo sube al bloque grande (11/12, Mauricio); acá queda la captura para volver. */}
                             <div className="relative rounded-lg overflow-hidden bg-neutral-900">
-                                {d.deviceId && <VivoConsola key={d.deviceId} deviceId={d.deviceId} alAmpliar={() => setAmpliada(`/api/snapshot/${d.deviceId}?t=${Date.now()}`)} />}
+                                {arriba === "vivo" ? (
+                                    <button type="button" onClick={() => setArriba("captura")} className="absolute inset-0 text-left" title="Volver a poner la captura arriba">
+                                        {fotoGrande(d) && <FotoConCarga src={fotoGrande(d)!} className="object-cover" />}
+                                        {fotoGrande(d) && d.verif?.analisis && <CapaAnalisis analisis={d.verif.analisis} geom={geomDeIntrusion(geom)} ajuste="cover" etiquetas={false} />}
+                                        <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/65 text-[10.5px] font-bold uppercase tracking-wider text-white"><Camera size={11} /> Captura del evento</span>
+                                    </button>
+                                ) : d.deviceId && <VivoConsola key={d.deviceId} deviceId={d.deviceId} alTocar={() => setArriba("vivo")} ayuda="La cámara ahora · clic para verla en el bloque grande" />}
                             </div>
                             <div className="relative rounded-lg overflow-hidden bg-neutral-900">
                                 {d.verif?.analisis?.propio && fotoGrande(d) ? (<>
@@ -676,6 +728,15 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                                 <Boton que="clip" tecla="C" onClick={verGrabacion}><PlayCircle size={13} /> {clip.estado === "no" ? "Grabación" : "Foto"}</Boton>
                                 {puedeDecidir && <Boton que="ficha" tecla="↵" onClick={() => setFicha(true)}><PanelRightOpen size={13} /> Ficha</Boton>}
                             </div>
+                            {/* Disuasión: el altavoz que cubre esta cámara (un mensaje grabado, o hablar por el micrófono).
+                                Los dos botones se muestran solos si hay altavoz para la cámara y el rol lo permite. */}
+                            {d.deviceId && (
+                                <div className="flex items-center gap-2 flex-wrap pt-1 [&:not(:has(button))]:hidden">
+                                    <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground inline-flex items-center gap-1"><Megaphone size={12} /> Disuasión</span>
+                                    <BotonDisuadir camaraId={d.deviceId} clave={`d:${d.id}`} />
+                                    <Hablar camaraId={d.deviceId} clave={`d:${d.id}`} />
+                                </div>
+                            )}
                         </div>
 
                         {ruidoSel >= RUIDOSA_POR_HORA && !silencio && (

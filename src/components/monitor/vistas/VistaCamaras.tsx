@@ -424,6 +424,8 @@ export function VistaCamaras() {
     const [h265, setH265] = useState<boolean | null>(null);
     const [prefs, setPrefsState] = useState<Prefs | null>(null);
     const [canalSolo, setCanalSolo] = useState<string | null>(null);
+    /** El cliente que manda la consola de intrusión a esta ventana (?sigue=intrusion). No se guarda en las preferencias. */
+    const [sigueCliente, setSigueCliente] = useState<string | null>(null);
     const [hls, setHls] = useState(false);
     useEffect(() => { setH265(reproduceH265()); setHls(usaHls()); const l = leerPrefs(); setPrefsState(l.prefs); setCanalSolo(l.canalSolo); }, []);
     /*
@@ -440,7 +442,13 @@ export function VistaCamaras() {
         let canal: BroadcastChannel | null = null;
         try {
             canal = new BroadcastChannel("oa-intrusion-foco");
-            canal.onmessage = (ev) => { const id = ev.data?.deviceId; if (typeof id === "string" && /^[\w-]{6,60}$/.test(id)) setCanalSolo(`dev:${id}`); };
+            canal.onmessage = (ev) => {
+                const id = ev.data?.deviceId, cl = ev.data?.clienteId;
+                // Con un cliente elegido en la consola, acá van las cámaras de ESE cliente (el mosaico); sin
+                // cliente, la cámara del evento sola y en grande.
+                if (typeof cl === "string" && /^cl_[\w-]{4,40}$/.test(cl)) { setSigueCliente(cl); setCanalSolo(null); setPagina(0); }
+                else if (ev.data && "clienteId" in ev.data) { setSigueCliente(null); if (typeof id === "string" && /^[\w-]{6,60}$/.test(id)) setCanalSolo(`dev:${id}`); }
+            };
             canal.postMessage({ pide: true });
         } catch { /* sin BroadcastChannel: queda como una pared común */ }
         return () => { try { canal?.close(); } catch { } };
@@ -624,7 +632,7 @@ export function VistaCamaras() {
     const ministerioOn = useFuncion("LPR_MIN_INTERIOR") === true;
     const porClave = useMemo(() => new Map(todos.map((c) => [c.clave, c])), [todos]);
     const nvrs = useMemo(() => [...new Set(todos.map(grupoDe))], [todos]);
-    const guardada = prefs && prefs.vista !== AUTO ? datos?.vistas.find((v) => v.id === prefs.vista) || null : null;
+    const guardada = !sigueCliente && prefs && prefs.vista !== AUTO ? datos?.vistas.find((v) => v.id === prefs.vista) || null : null;
     const modoVista: "solo" | "guardada" | "auto" = canalSolo ? "solo" : guardada ? "guardada" : "auto";
     const disp = disposicionDe(modoVista === "solo" ? "1" : guardada ? guardada.disposicion : prefs?.disposicion);
     /*
@@ -640,7 +648,8 @@ export function VistaCamaras() {
      */
     /* Por cliente (7/12, Mauricio: «debe tener un filtro de clientes también»): el de la cámara o el de su grabador. */
     const clientes = datos?.clientes || [];
-    const clienteSel = prefs?.cliente && clientes.some((c) => c.id === prefs.cliente) ? prefs.cliente : "todos";
+    const clientePedido = sigueCliente || prefs?.cliente;
+    const clienteSel = clientePedido && clientes.some((c) => c.id === clientePedido) ? clientePedido : "todos";
     const areas = datos?.areas || [];
     const areaSel = prefs?.area && (prefs.area === "todas" || prefs.area === SIN_AREA || areas.some((a) => a.id === prefs.area)) ? prefs.area : "todas";
     const bajoArea = useMemo(() => {
