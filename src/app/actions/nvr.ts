@@ -430,7 +430,10 @@ export type CanalParaImportar = { channel: number; ip: string | null; name: stri
     /** Lo que la cámara dijo que sabe hacer (lib/capacidades-camara), si se le pudo preguntar. */
     capacidades?: import("@/lib/capacidades-camara").Capacidades | null };
 
-const ES_LPR = /\b(lpr|anpr)\b|matr[ií]cula|patente|entrada|salida|acceso|barrera/i;
+// Sólo palabras que hablan de MATRÍCULAS. «Entrada», «salida» y «acceso» estaban y se sacaron (11/12, SST): al
+// importar el grabador de un cliente, «ENTRADA DESDE GALPON», «ENTRADA REPUESTOS P.B.» y un portero
+// («PORTERO PUERTA ENTRADA») quedaron como cámaras LPR en una instalación que es sólo de intrusión.
+const ES_LPR = /\b(lpr|anpr)\b|matr[ií]cula|patente/i;
 export async function canalesParaImportar(nvrDeviceId: string): Promise<{ ok: boolean; error?: string; canales: CanalParaImportar[] }> {
     const { getSession } = await import("@/app/actions/auth");
     if (!(await getSession())) return { ok: false, error: "Hace falta una sesión del panel.", canales: [] };
