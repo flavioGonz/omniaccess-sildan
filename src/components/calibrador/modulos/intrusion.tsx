@@ -110,7 +110,8 @@ export function useIntrusion(deviceId: string, activo: boolean, esCamara: boolea
             const a = antes[tipo].find((x) => x.id === r.id);
             if (JSON.stringify(a) === JSON.stringify(r)) return [];
             if (r.vacia) return a && !a.vacia ? [{ id: r.id, borrar: true }] : [];
-            if (tipo === "lineas" && r.points.length !== 2) return [];
+            // Una línea quebrada (Dahua) tiene más de dos puntos: se guarda entera. Antes se descartaba sin decir nada.
+            if (tipo === "lineas" && r.points.length < 2) return [];
             return [{ id: r.id, points: r.points.map(aCamara), ...(tipo === "lineas" ? { direction: r.direction } : {}) }];
         });
         const lineas = cambios("lineas"), zonas = cambios("zonas");
@@ -160,7 +161,7 @@ export function useIntrusion(deviceId: string, activo: boolean, esCamara: boolea
                 ? <Vacio>La cámara no tiene nada dibujado: así no avisa nunca. Elegí <b className="text-foreground/80">Línea</b> o <b className="text-foreground/80">Zona</b> abajo y dibujá sobre la imagen.</Vacio>
                 : (
                     <div className="space-y-0.5">
-                        {dibujadas(cfg.lineas).map((l) => <TarjetaElemento key={`l${l.id}`} color={COLOR_INTR.linea} nombre={`Línea ${l.id}`} detalle={`Cruce · ${l.direction === "ab" ? "A→B" : l.direction === "ba" ? "B→A" : "ambos sentidos"}${l.enabled ? "" : " · apagada"}`} elegido={seleccion === `l${l.id}`} apagado={!l.enabled} alElegir={() => setSeleccion(`l${l.id}`)} />)}
+                        {dibujadas(cfg.lineas).map((l) => <TarjetaElemento key={`l${l.id}`} color={COLOR_INTR.linea} nombre={`Línea ${l.id}`} detalle={`Cruce · ${l.direction === "ab" ? "A→B" : l.direction === "ba" ? "B→A" : "ambos sentidos"}${l.points.length > 2 ? ` · quebrada, ${l.points.length} puntos` : ""}${l.enabled ? "" : " · apagada"}`} elegido={seleccion === `l${l.id}`} apagado={!l.enabled} alElegir={() => setSeleccion(`l${l.id}`)} />)}
                         {dibujadas(cfg.zonas).map((z) => <TarjetaElemento key={`z${z.id}`} color={COLOR_INTR.zona} nombre={`Zona ${z.id}`} detalle={`Intrusión · ${z.points.length} vértices${z.enabled ? "" : " · apagada"}`} elegido={seleccion === `z${z.id}`} apagado={!z.enabled} alElegir={() => setSeleccion(`z${z.id}`)} />)}
                     </div>
                 )}

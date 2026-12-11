@@ -197,10 +197,13 @@ export function Lienzo({ formas, seleccion, herramienta, lupa, alSeleccionar, al
                 style={{ cursor: herramienta ? "crosshair" : f.bloqueada ? "default" : sel ? "move" : "pointer", pointerEvents: f.bloqueada ? "none" : undefined }}>
                 {f.tipo === "linea" ? (<>
                     {/* La línea tiene un área de toque más ancha que su trazo: se agarra sin puntería. */}
-                    <line x1={px(f.puntos[0]).x} y1={px(f.puntos[0]).y} x2={px(f.puntos[1]).x} y2={px(f.puntos[1]).y} stroke="transparent" strokeWidth={18} onPointerDown={elegir(f)} />
-                    <line x1={px(f.puntos[0]).x} y1={px(f.puntos[0]).y} x2={px(f.puntos[1]).x} y2={px(f.puntos[1]).y} stroke={f.color} strokeWidth={trazo + 1} strokeDasharray={guion} strokeLinecap="round" style={{ filter: sel ? `drop-shadow(0 0 6px ${f.color})` : undefined, pointerEvents: "none" }} />
+                    {/* Una línea puede ser QUEBRADA (11/12: una Dahua con el cruce de línea dibujado en 9 puntos, todo
+                        el perímetro; el calibrador unía sólo los dos primeros y dejaba los otros siete sueltos). Se
+                        dibuja entera, tramo por tramo; A es donde empieza y B donde termina. */}
+                    <polyline points={ptsAttr(f.puntos)} fill="none" stroke="transparent" strokeWidth={18} strokeLinejoin="round" onPointerDown={elegir(f)} />
+                    <polyline points={ptsAttr(f.puntos)} fill="none" stroke={f.color} strokeWidth={trazo + 1} strokeDasharray={guion} strokeLinecap="round" strokeLinejoin="round" style={{ filter: sel ? `drop-shadow(0 0 6px ${f.color})` : undefined, pointerEvents: "none" }} />
                     {f.sentido && <FlechaSentido a={px(f.puntos[0])} b={px(f.puntos[1])} sentido={f.sentido} color={f.color} />}
-                    {(["A", "B"] as const).map((t, i) => { const q = px(f.puntos[i]); return <text key={t} x={q.x} y={q.y - 12} textAnchor="middle" fontSize={12} fontWeight={800} fill={f.color} stroke="#000" strokeWidth={3} paintOrder="stroke" style={{ pointerEvents: "none" }}>{t}</text>; })}
+                    {(["A", "B"] as const).map((t, i) => { const q = px(f.puntos[i === 0 ? 0 : f.puntos.length - 1]); return <text key={t} x={q.x} y={q.y - 12} textAnchor="middle" fontSize={12} fontWeight={800} fill={f.color} stroke="#000" strokeWidth={3} paintOrder="stroke" style={{ pointerEvents: "none" }}>{t}</text>; })}
                 </>) : (
                     <polygon points={ptsAttr(vs)} fill={f.color} fillOpacity={f.bloqueada ? 0.04 : sel ? 0.22 : hov ? 0.17 : 0.12} stroke={f.color} strokeWidth={trazo} strokeDasharray={guion} strokeLinejoin="round"
                         onPointerDown={elegir(f)} style={{ filter: sel ? `drop-shadow(0 0 6px ${f.color}aa)` : undefined }} />
@@ -231,11 +234,21 @@ export function Lienzo({ formas, seleccion, herramienta, lupa, alSeleccionar, al
                             </g>
                         );
                     })}
+                    {/* Una línea quebrada: «+» en cada tramo para sumarle un quiebre (hasta 20 puntos, el tope de Dahua). Una recta de dos puntos no los ofrece: hay cámaras que sólo aceptan dos. */}
+                    {f.tipo === "linea" && f.puntos.length > 2 && f.puntos.length < 20 && f.puntos.slice(0, -1).map((a, i) => {
+                        const b = f.puntos[i + 1]; const m = px({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+                        return (
+                            <g key={`ml${i}`} className="cursor-copy" onPointerDown={(e) => { e.stopPropagation(); const pts = f.puntos.slice(); pts.splice(i + 1, 0, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }); alCambiar(f.id, { puntos: pts }); (e.target as Element).setPointerCapture?.(e.pointerId); setArr({ tipo: "vertice", id: f.id, i: i + 1 }); }}>
+                                <circle cx={m.x} cy={m.y} r={7} fill="rgba(0,0,0,0.55)" stroke={f.color} strokeWidth={1.5} />
+                                <path d={`M${m.x - 3.2},${m.y} h6.4 M${m.x},${m.y - 3.2} v6.4`} stroke="#fff" strokeWidth={1.6} strokeLinecap="round" />
+                            </g>
+                        );
+                    })}
                     {(f.tipo === "rect" ? [f.puntos[0], f.puntos[1]] : f.puntos).map((q, i) => {
                         const v = px(q);
                         return <circle key={`v${i}`} cx={v.x} cy={v.y} r={7.5} fill="#fff" stroke={f.color} strokeWidth={3} className="cursor-grab active:cursor-grabbing"
                             onPointerDown={agarrar({ tipo: "vertice", id: f.id, i })}
-                            onDoubleClick={(e) => { e.stopPropagation(); if (f.tipo === "poligono" && f.puntos.length > 3) alCambiar(f.id, { puntos: f.puntos.filter((_, k) => k !== i) }); }} />;
+                            onDoubleClick={(e) => { e.stopPropagation(); if ((f.tipo === "poligono" && f.puntos.length > 3) || (f.tipo === "linea" && f.puntos.length > 2)) alCambiar(f.id, { puntos: f.puntos.filter((_, k) => k !== i) }); }} />;
                     })}
                     {f.flecha && (["a", "b"] as const).map((k) => { const v = px(f.flecha![k]); return <circle key={k} cx={v.x} cy={v.y} r={6} fill={f.color} stroke="#fff" strokeWidth={2.5} className="cursor-grab" onPointerDown={agarrar({ tipo: "flecha", id: f.id, punta: k })} />; })}
                 </>)}
