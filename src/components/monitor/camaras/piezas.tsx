@@ -201,7 +201,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
          * lo vuelve a intentar. `enRtc` cambia dos cosas de acá abajo: no hay colchón que medir (lo que
          * llega se muestra) y «llegó video» se sabe porque el reloj camina.
          */
-        let rtc: VivoRTC | null = null, enRtc = false, sinRtc = false;
+        let rtc: VivoRTC | null = null, enRtc = false, sinRtc = false, rtcConImagen = false, cortesRtc = 0;
         const soltarRtc = () => { if (rtc) { rtc.cerrar(); rtc = null; } enRtc = false; };
         const descongelar = () => {
             if (avisoT) { clearTimeout(avisoT); avisoT = null; }
@@ -246,7 +246,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
             ultimoT = -1; ultimoFin = -1; ultimoAvance = Date.now();
             const flujo = sinRtc ? null : flujoParaWebRTC(src);
             if (flujo) {
-                enRtc = true;
+                enRtc = true; rtcConImagen = false;
                 rtc = abrirWebRTC(v, flujo, (motivo, conectado) => {
                     if (!vivo) return;
                     // No llegó a conectar: este video va por MP4. Se cortó después de andar: se reintenta igual, por WebRTC.
@@ -271,6 +271,9 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
             anotarCorte(src, motivo);
             const teniaImagen = conImagen;
             if (teniaImagen) congelar();
+            // WebRTC que conectó y no mostró ni un cuadro (el navegador negoció H.265 y no lo decodifica), o que
+            // ya se cortó tres veces: ESTE video sigue por MP4. Sin esto reintentaría por WebRTC para siempre.
+            if (enRtc && (!rtcConImagen || ++cortesRtc >= 3)) sinRtc = true;
             soltarRtc();
             try { v.pause(); v.removeAttribute("src"); v.load(); } catch { }
             // Venía andando: el primer reintento sale enseguida. Si ese también falla, ya se espera cada vez más.
@@ -279,7 +282,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
         };
         const ok = () => {
             if (v.videoWidth) medir.current?.(v.videoWidth, v.videoHeight);
-            espera = REINTENTO_MIN_MS; ultimoAvance = Date.now(); conImagen = true;
+            espera = REINTENTO_MIN_MS; ultimoAvance = Date.now(); conImagen = true; if (enRtc) rtcConImagen = true;
             descongelar();
             if (abriendo.current) abriendo.current.style.opacity = "0";
             if (!avisado) { avisado = true; avisar.current?.(true); }
