@@ -7,6 +7,9 @@ import { inicioDelDia } from "@/lib/monitor/servidor";
 import { verificacionesDe } from "@/lib/verificacion";
 import { exigirFuncion } from "@/lib/funcion-servidor";
 
+import { estadoDeSitios } from "@/lib/sitios-intrusion";
+import { getSession } from "@/app/actions/auth";
+import { permisosDeSesion, tieneAlguno } from "@/lib/permisos";
 export const dynamic = "force-dynamic";
 
 /**
@@ -53,9 +56,14 @@ export async function GET() {
     // Se mira el barrido en vuelo, no la cuenta de claves: una cámara no-Hikvision no tiene horario
     // y contar claves la daría por «faltante» para siempre.
     const incompleto = (await geometriaRefrescando()) || horariosRefrescando();
+    // La tira de sitios: cómo está cada cliente (armado, silenciado, cuánto tiene sin atender).
+    const sitiosBase = await estadoDeSitios((pendientes as any[]).map((a) => a.deviceId)).catch(() => null);
+    // Qué puede hacer quien mira, para que la tira no ofrezca lo que la ruta va a rechazar (un enlace de pantalla, nada).
+    const puedeArmar = !p.auth.pantalla && tieneAlguno(permisosDeSesion((await getSession().catch(() => null)) as any), "intrusion.armar");
+    const sitios = sitiosBase ? { ...sitiosBase, puede: puedeArmar } : null;
     return NextResponse.json({
         camaras: camaras.map((c) => ({ ...c, geom: (geom as any)[c.id] || null, horarios: (horarios as any)[c.id] || null, ultima: conVerif(ultimaPorCamara[c.id]) || null })),
         pendientes, atendiendo, franja: franja.map(conVerif), ahora: new Date().toISOString(),
-        hoy: { total: hoyTotal, reales: hoyReales, falsas: hoyFalsas }, incompleto,
+        hoy: { total: hoyTotal, reales: hoyReales, falsas: hoyFalsas }, incompleto, sitios,
     }, { headers: SIN_CACHE });
 }

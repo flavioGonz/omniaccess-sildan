@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils";
 import { CapaAnalisis } from "@/components/vision/CapaAnalisis";
 import { geomDeIntrusion, VEREDICTOS } from "@/lib/vision-capa";
 import type { Verificacion } from "@/lib/verificacion";
+import { TiraSitios, type SitiosVista } from "@/components/intrusion/TiraSitios";
 
 /**
  * La vista Intrusión de la pared y de la pantalla táctil del puesto.
@@ -125,7 +126,39 @@ function Veredicto({ d, grande }: { d: Det; grande?: boolean }) {
 type Cam = { id: string; name: string; nvrName: string | null; ch: number | null; geom: Geom | null; horarios: any; ultima: Det | null };
 type Alarma = { deviceId: string; id: string; type: string; ts: string };
 type Hoy = { total: number; reales: number; falsas: number };
-type Datos = { camaras: Cam[]; pendientes: Alarma[]; atendiendo: string[]; franja: Det[]; ahora: string; hoy?: Hoy; incompleto?: boolean };
+type Datos = { camaras: Cam[]; pendientes: Alarma[]; atendiendo: string[]; franja: Det[]; ahora: string; hoy?: Hoy; incompleto?: boolean; sitios?: SitiosVista | null };
+
+/*
+ * La franja ya no es «todo, por hora» (11/12, Mauricio: mejorar mucho esta sección). Con 500 eventos
+ * por hora en los picos, una lista cronológica entierra en segundos lo que importa. Dos cambios:
+ *
+ *  · EPISODIOS: los disparos seguidos de una misma cámara son un solo renglón con su cuenta («×5 ·
+ *    09:44–09:49»). Lo representa el más fuerte según omni-vision y, a igualdad, el más nuevo.
+ *  · PRIORIDAD: arriba lo que está sin atender y omni-vision confirmó; después «hay alguien»; después
+ *    lo que todavía se está verificando; abajo, atenuado, lo que no muestra a nadie. Lo ya decidido
+ *    (real o falsa) va al final, por hora. omni-vision ordena y atenúa: nunca saca nada de la lista.
+ */
+/** Dos disparos de la misma cámara con menos de esto entre sí son el mismo episodio. */
+const EPISODIO_MS = 3 * 60_000;
+type Episodio = { clave: string; rep: Det; todos: Det[]; desde: string; hasta: string; rango: number };
+const FUERZA: Record<string, number> = { CONFIRMADA: 0, PRESENTE: 1, ANIMAL: 3, NADA: 3 };
+/** 0 confirmada · 1 hay alguien · 2 sin veredicto todavía · 3 no se ve a nadie (o un animal). */
+const fuerzaDe = (d: Det) => (d.verif?.veredicto ? FUERZA[d.verif.veredicto] ?? 2 : 2);
+function episodiosDe(lista: Det[]): Episodio[] {
+    const orden = [...lista].sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+    const abiertos = new Map<string, Det[]>(), grupos: Det[][] = [];
+    for (const d of orden) {
+        const k = d.deviceId || d.id, g = abiertos.get(k);
+        // Mismo episodio: misma cámara, pegado en el tiempo y con el mismo estado de atención (lo pendiente no se esconde detrás de lo ya decidido).
+        if (g && +new Date(g[g.length - 1].timestamp) - +new Date(d.timestamp) <= EPISODIO_MS && !!g[0].acknowledged === !!d.acknowledged) g.push(d);
+        else { const n = [d]; abiertos.set(k, n); grupos.push(n); }
+    }
+    return grupos.map((g) => {
+        const rep = [...g].sort((a, b) => fuerzaDe(a) - fuerzaDe(b) || b.timestamp.localeCompare(a.timestamp))[0];
+        // Lo decidido va al final (4); lo pendiente, por lo que vio omni-vision.
+        return { clave: g[0].id, rep, todos: g, desde: g[g.length - 1].timestamp, hasta: g[0].timestamp, rango: rep.acknowledged ? 4 : fuerzaDe(rep) };
+    }).sort((a, b) => a.rango - b.rango || b.hasta.localeCompare(a.hasta));
+}
 type Filtro = "todas" | "pendientes" | "reales" | "falsas" | "vision";
 
 const FILTROS: { v: Filtro; l: string }[] = [{ v: "todas", l: "Todas" }, { v: "pendientes", l: "Sin confirmar" }, { v: "vision", l: "Con alguien" }, { v: "reales", l: "Reales" }, { v: "falsas", l: "Falsas" }];
@@ -185,23 +218,26 @@ function Canal({ cam, pendientes, confirmada, grande, compacta, alTocar }: { cam
 }
 
 /** Un renglón de la franja: la captura, qué fue, de qué cámara, la hora exacta y su estado. */
-function Renglon({ d, geom, alTocar }: { d: Det; geom?: Geom | null; alTocar: () => void }) {
+function Renglon({ d, geom, alTocar, veces = 1, desde, hasta, tenue }: { d: Det; geom?: Geom | null; alTocar: () => void; veces?: number; desde?: string; hasta?: string; tenue?: boolean }) {
     const m = metaDe(d.type);
     const e = estadoDe(d);
     const foto = fotoDe(d, 400);
     return (
         <motion.button type="button" layout="position" onClick={alTocar} initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} transition={SUAVE}
-            className={cn("relative w-full rounded-xl overflow-hidden bg-neutral-900 ring-1 ring-white/10 aspect-[16/7] shrink-0 text-left", tocable)}>
+            className={cn("relative w-full rounded-xl overflow-hidden bg-neutral-900 ring-1 aspect-[16/7] shrink-0 text-left", tocable,
+                // Sin atender y con alguien a la vista: se nota desde lejos. Sin nadie: atenuado, pero sigue ahí.
+                !d.acknowledged && d.verif?.veredicto === "CONFIRMADA" ? "ring-2 ring-[var(--mal)]" : "ring-white/10", tenue && "opacity-55 saturate-50")}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {foto && <img src={foto} alt="" loading="lazy" draggable={false} className="absolute inset-0 w-full h-full object-cover" />}
             {foto && d.verif?.analisis && <CapaAnalisis analisis={d.verif.analisis} geom={geomDeIntrusion(geom)} ajuste="cover" etiquetas={false} />}
             <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
             <span className="absolute top-2 left-2"><Veredicto d={d} /></span>
             <span className={cn("absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-bold uppercase", e.c)}><e.Ic size={11} /> {e.t}</span>
-            <div className="absolute bottom-2 left-3 right-3">
+            <div className={cn("absolute bottom-2 left-3", veces > 1 ? "right-14" : "right-3")}>
                 <div className="flex items-center gap-1.5 text-[14px] font-bold text-white"><m.Icon size={14} className={m.cls.split(" ")[0]} /> {m.label}{d.label && CLASE[d.label] ? <span className="font-semibold text-white/70">· {CLASE[d.label]}</span> : null}</div>
-                <div className="text-[12.5px] text-white/75 truncate">{legible(d.deviceName) || "—"} · <span className="tabular-nums font-semibold text-white/90">{horaCorta(d.timestamp)}</span> · {hace(d.timestamp)}</div>
+                <div className="text-[12.5px] text-white/75 truncate">{legible(d.deviceName) || "—"} · <span className="tabular-nums font-semibold text-white/90">{veces > 1 && desde ? `${horaCorta(desde)}–` : ""}{horaCorta(hasta || d.timestamp)}</span> · {hace(hasta || d.timestamp)}</div>
             </div>
+            {veces > 1 && <span className="absolute bottom-2 right-2 min-w-[30px] h-[26px] px-2 rounded-full bg-black/70 border border-white/25 text-white text-[13px] font-bold tabular-nums grid place-items-center" title={`${veces} detecciones seguidas de esta cámara`}>×{veces}</span>}
         </motion.button>
     );
 }
@@ -261,8 +297,10 @@ export function VistaIntrusion() {
         const ids = new Set(base.map((x) => x.id));
         return [...nuevas.filter((x) => !ids.has(x.id)), ...base];
     }, [datos, nuevas]);
-    const visibles = useMemo(() => franja.filter((d) => pasa(d, filtro)), [franja, filtro]);
-    const cuenta = (f: Filtro) => franja.filter((d) => pasa(d, f)).length;
+    // Episodios por prioridad (ver arriba). Un episodio pasa un filtro si alguna de sus detecciones lo pasa.
+    const episodios = useMemo(() => episodiosDe(franja), [franja]);
+    const visibles = useMemo(() => episodios.filter((e) => e.todos.some((d) => pasa(d, filtro))), [episodios, filtro]);
+    const cuenta = (f: Filtro) => episodios.filter((e) => e.todos.some((d) => pasa(d, f))).length;
     const alternar = (f: Filtro) => setFiltro((x) => (x === f ? "todas" : f));
 
     // Sonido según el ajuste: una vez por alarma nueva, o repetir mientras haya pendientes.
@@ -299,6 +337,7 @@ export function VistaIntrusion() {
         <div className="absolute inset-0 flex flex-col p-4">
             <div className="flex-1 min-h-0 flex gap-4">
                 <div className="flex-1 min-w-0 flex flex-col gap-2">
+                    <TiraSitios datos={datos?.sitios} puede={!!datos?.sitios?.puede} alCambiar={recargar} />
                     <div ref={mosaicoRef} className="flex-1 min-h-0 relative">
                         {!datos && !error && <div className="absolute inset-0 grid place-items-center text-[20px] text-muted-foreground">Cargando cámaras…</div>}
                         {error && !datos && <div className="absolute inset-0 grid place-items-center text-[20px] text-[var(--mal-texto)]">No se pudo leer el monitor: {error}</div>}
@@ -328,7 +367,7 @@ export function VistaIntrusion() {
                 {/* La franja: se desliza con el dedo y se filtra. Cada detección abre su ficha. */}
                 <aside className="w-[340px] shrink-0 flex flex-col gap-2 min-h-0">
                     <div className="flex items-center justify-between px-1">
-                        <span className="text-[13px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Últimas detecciones</span>
+                        <span className="text-[13px] font-bold uppercase tracking-[0.14em] text-muted-foreground" title="Arriba lo que está sin atender y omni-vision confirmó; abajo, lo que no muestra a nadie y lo ya decidido.">Detecciones · por prioridad</span>
                         <span className="text-[13px] text-muted-foreground tabular-nums">{visibles.length}</span>
                     </div>
                     <div className="flex gap-1.5 overflow-x-auto [scrollbar-width:none] shrink-0 pb-1">
@@ -342,7 +381,8 @@ export function VistaIntrusion() {
                     </div>
                     <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col gap-2 pr-1 snap-y">
                         <AnimatePresence initial={false}>
-                            {visibles.map((d) => <Renglon key={d.id} d={d} geom={camaras.find((c) => c.id === d.deviceId)?.geom} alTocar={() => setDet(d)} />)}
+                            {visibles.map((e) => <Renglon key={e.clave} d={e.rep} veces={e.todos.length} desde={e.desde} hasta={e.hasta} tenue={e.rango === 3}
+                                geom={camaras.find((c) => c.id === e.rep.deviceId)?.geom} alTocar={() => setDet(e.rep)} />)}
                         </AnimatePresence>
                         {datos && visibles.length === 0 && <div className="text-[15px] text-muted-foreground px-1 py-4 inline-flex items-center gap-2"><Clock size={16} /> {filtro === "todas" ? "Sin detecciones recientes" : "Ninguna con este filtro"}</div>}
                     </div>
