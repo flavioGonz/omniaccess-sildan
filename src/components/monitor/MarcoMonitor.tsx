@@ -67,6 +67,12 @@ type Marco = {
      */
     barra: HTMLElement | null;
     setUsaBarra: (v: boolean) => void;
+    /**
+     * La vista necesita la barra en su propia fila, abajo, en vez de flotando arriba (la consola de
+     * intrusión: tiene columnas de trabajo hasta el borde y el mouse no para nunca, así que una barra
+     * flotante le taparía la cola todo el tiempo).
+     */
+    setBarraEnFila: (v: boolean) => void;
 };
 /**
  * Si la barra está guardada: en el navegador (para que dure al recargar) y en memoria (por si el
@@ -161,6 +167,7 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
     const [montado, setMontado] = useState(false);
     const [barra, setBarra] = useState<HTMLDivElement | null>(null);
     const [usaBarra, setUsaBarra] = useState(false);
+    const [barraEnFila, setBarraEnFila] = useState(false);
     /**
      * Una ventana desacoplada del panel (la del segundo monitor) usa el tema del panel, claro u oscuro
      * (4/12, Nico: «el monitor que abro aparte, para tener dos monitores, no se adapta al tema claro»).
@@ -219,7 +226,7 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
 
     const valor = useMemo<Marco>(() => ({
         barrio: marco?.barrio || "OmniAccess", ajustes: marco?.ajustes || null, funciones: marco?.funciones || null, pantalla: marco?.pantalla || null,
-        latir, tactil, conectado, setTitulo, setFondo, silencio, audioBloqueado: bloqueado, puedeDecidir, barra, setUsaBarra,
+        latir, tactil, conectado, setTitulo, setFondo, silencio, audioBloqueado: bloqueado, puedeDecidir, barra, setUsaBarra, setBarraEnFila,
     }), [marco, latir, tactil, conectado, silencio, bloqueado, puedeDecidir, barra]);
 
     const hora = new Date(ahora).toLocaleTimeString("es-UY", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZone: ZONA });
@@ -255,16 +262,19 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
                 {/* Encabezado: barrio, vista, vitalidad y reloj. En "sin datos" se pinta ENTERO de ámbar. */}
                 {/* En el panel (embebido) el encabezado se achica: se lee a 50 cm, no a 4 m, y el panel
                     ya tiene su menú y su marca. El tema es el del panel (claro u oscuro), no el oscuro fijo. */}
-                {/* SST (8/12, Mauricio: «que esté abajo al centro en vez de arriba»): la cápsula flota abajo. Con el dedo
-                    queda arriba, que abajo está el menú del celular. `data-abajo` hace que sus desplegables abran hacia arriba. */}
-                <header onPointerEnter={() => setSobreBarra(true)} onPointerLeave={() => setSobreBarra(false)} data-abajo={capsulas && !tactil ? "si" : undefined}
+                {/* SST (11/12, Mauricio: «subila arriba del todo, tipo overlay, sin que ocupe una fila como ahora, que le
+                    quita espacio a la grilla»): la cápsula FLOTA arriba, sobre la vista, y se esconde sola con el mouse
+                    quieto para no tapar los nombres de la primera fila. El 8/12 se había pedido abajo, y ocupaba su fila.
+                    Una vista que la necesita en fila la pide (`setBarraEnFila`, la consola de intrusión): ahí sigue abajo,
+                    y `data-abajo` hace que sus desplegables abran hacia arriba. */}
+                <header onPointerEnter={() => setSobreBarra(true)} onPointerLeave={() => setSobreBarra(false)} data-abajo={capsulas && !tactil && barraEnFila ? "si" : undefined}
                     className={capsulas
                         /* En cápsula (la pared de cámaras) el encabezado no tiene fondo: es el lugar donde flota la barra. */
                         ? cn("group/barra pointer-events-none shrink-0 flex items-center px-3 h-[64px]",
-                            !tactil && (autoOcultar ? "absolute inset-x-0 bottom-0 z-40 transition-[transform,opacity] duration-300" : "order-last"),
-                            autoOcultar && !tactil && quieto && !sobreBarra && !sinDatos && !barraGuardada && "translate-y-full opacity-0",
+                            !tactil && (barraEnFila ? "order-last" : "absolute inset-x-0 top-0 z-40 transition-[transform,opacity] duration-300 ease-out"),
+                            !barraEnFila && !tactil && quieto && !sobreBarra && !sinDatos && !barraGuardada && "-translate-y-full opacity-0",
                             // Guardada: no ocupa lugar ni se esconde sola; queda la pestaña, siempre a mano.
-                            barraGuardada && (tactil || !autoOcultar ? "!h-0 relative z-40" : "!h-0"))
+                            barraGuardada && (tactil || barraEnFila ? "!h-0 relative z-40" : "!h-0"))
                         : cn("shrink-0 flex items-center border-b transition-colors", embebido ? "gap-3 px-4 h-[52px]" : "gap-4 lg:gap-5 px-4 lg:px-6 h-[50px]",
                             sinDatos ? "bg-[var(--aviso)] text-[#16120a] border-transparent" : fondo ? "bg-black/20 border-white/15" : "bg-card/60 border-border",
                             autoOcultar && !tactil && "absolute inset-x-0 top-0 z-40 backdrop-blur-xl shadow-[var(--sombra-flotante)] transition-[transform,opacity] duration-300",
@@ -279,8 +289,8 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
                             en su lugar queda la pestaña para volver a sacarla. */}
                         {barraGuardada && (
                             <button type="button" onClick={() => guardarBarra(false)} title="Mostrar la barra" aria-label="Mostrar la barra"
-                                className={cn(VIDRIO_BARRA, "absolute left-1/2 grid h-6 w-12 -translate-x-1/2 place-items-center text-foreground/70 hover:text-foreground", tactil ? "top-0 rounded-b-[10px] border-t-0" : "bottom-0 rounded-t-[10px] border-b-0")}>
-                                {tactil ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+                                className={cn(VIDRIO_BARRA, "absolute left-1/2 grid h-6 w-12 -translate-x-1/2 place-items-center text-foreground/70 hover:text-foreground", tactil || !barraEnFila ? "top-0 rounded-b-[10px] border-t-0" : "bottom-0 rounded-t-[10px] border-b-0")}>
+                                {tactil || !barraEnFila ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
                             </button>
                         )}
                         <div className={cn(CAPSULA_BARRA, "mx-auto min-w-0 max-w-full", tactil && "h-auto min-h-12", barraGuardada && "hidden")}>

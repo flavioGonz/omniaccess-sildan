@@ -2,7 +2,7 @@
 
 import { lineasDe, zonasDe } from "@/lib/geom-intrusion";
 import { useEffect, useId, useRef, useState } from "react";
-import { Girando as Loader2 } from "@/components/brand/CargaOmni";
+import { Girando as Loader2, IsotipoAnimado } from "@/components/brand/CargaOmni";
 import type { Disposicion } from "@/lib/monitor/disposiciones";
 import { colaDeSiluetas, ritmoParaAtraso, primerDatoDeVideo, relojDeAtraso, sostenDeHuecos } from "@/lib/siluetas-sincronia";
 import { cn } from "@/lib/utils";
@@ -179,6 +179,8 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: 
     /** El último cuadro, mientras se reconecta, y el aviso de que eso no es el vivo. */
     const lienzo = useRef<HTMLCanvasElement>(null);
     const aviso = useRef<HTMLSpanElement>(null);
+    /** El esqueleto de «abriendo»: a la vista desde que se pide el video hasta su primer cuadro. */
+    const abriendo = useRef<HTMLSpanElement>(null);
     const avisar = useRef(alResultado); avisar.current = alResultado;
     const medir = useRef(alMedir); medir.current = alMedir;
     const darAtraso = useRef(alAtraso); darAtraso.current = alAtraso;
@@ -203,7 +205,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: 
                 c.width = v.videoWidth; c.height = v.videoHeight;
                 c.getContext("2d")?.drawImage(v, 0, 0, c.width, c.height);
                 c.style.display = "block";
-                avisoT = setTimeout(() => { if (aviso.current) aviso.current.style.display = "inline-flex"; }, AVISO_CONGELADO_MS);
+                avisoT = setTimeout(() => { if (aviso.current) aviso.current.style.display = "flex"; }, AVISO_CONGELADO_MS);
             } catch { /* sin cuadro guardado se ve el negro de antes */ }
         };
 
@@ -256,6 +258,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: 
             if (v.videoWidth) medir.current?.(v.videoWidth, v.videoHeight);
             espera = REINTENTO_MIN_MS; ultimoAvance = Date.now(); conImagen = true;
             descongelar();
+            if (abriendo.current) abriendo.current.style.opacity = "0";
             if (!avisado) { avisado = true; avisar.current?.(true); }
         };
         // Al padre se le avisa UNA vez (decide el modo de la baldosa con eso); reconectar, se sigue siempre.
@@ -324,8 +327,16 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: 
             <video ref={ref} muted playsInline autoPlay disablePictureInPicture className={className} />
             {/* El último cuadro mientras se reconecta: mismo lugar y mismo ajuste que el video. */}
             <canvas ref={lienzo} className={className} style={{ display: "none" }} aria-hidden />
-            <span ref={aviso} style={{ display: "none" }} className="absolute left-1/2 -translate-x-1/2 bottom-[14%] z-[1] items-center gap-1.5 h-7 px-2.5 rounded-full bg-black/65 text-white/90 text-[11.5px] font-semibold whitespace-nowrap pointer-events-none">
-                <Loader2 size={12} className="animate-spin" /> Reconectando el video…
+            {/* Abriendo: el esqueleto con el isotipo al centro, sobre lo que haya debajo (la foto del canal),
+                hasta el primer cuadro (11/12, Mauricio: «todos los loaders: el logo animado, en el centro, con
+                skeleton; no chips»). Sin fondo propio: no tapa la foto, la barre el brillo. */}
+            <span ref={abriendo} aria-hidden className="absolute inset-0 z-[1] grid place-items-center overflow-hidden esqueleto-brillo pointer-events-none transition-opacity duration-300 text-white [filter:drop-shadow(0_2px_8px_rgba(0,0,0,.8))]">
+                <IsotipoAnimado size={34} titulo="Abriendo el video" />
+            </span>
+            {/* Reconectando: lo mismo, sobre el último cuadro guardado, con su leyenda (ya no es una píldora). */}
+            <span ref={aviso} style={{ display: "none" }} role="status" className="absolute inset-0 z-[1] flex-col items-center justify-center gap-2 overflow-hidden esqueleto-brillo pointer-events-none text-white [filter:drop-shadow(0_2px_8px_rgba(0,0,0,.85))]">
+                <IsotipoAnimado size={34} titulo="Reconectando el video" />
+                <span className="text-[10.5px] font-bold uppercase tracking-[0.18em]">Reconectando</span>
             </span>
         </>
     );
@@ -345,7 +356,7 @@ export function Foto({ src, ms, className }: { src: string; ms: number; classNam
             {mostrada && <img src={mostrada} alt="" draggable={false} className={className} />}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img key={pedida} src={pedida} alt="" className="hidden" onLoad={() => { setMostrada(pedida); setFalla(false); }} onError={() => setFalla(true)} />
-            {!mostrada && !falla && <span className="absolute inset-0 grid place-items-center text-white/30"><Loader2 size={22} className="animate-spin" /></span>}
+            {!mostrada && !falla && <span className="absolute inset-0 grid place-items-center overflow-hidden bg-neutral-900 esqueleto-brillo text-white/55"><IsotipoAnimado size={34} titulo="Cargando la foto del canal" /></span>}
             {!mostrada && falla && <span className="absolute inset-0 grid place-items-center text-white/40 text-[13px]">Sin foto del canal</span>}
         </>
     );

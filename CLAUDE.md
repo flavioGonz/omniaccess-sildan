@@ -66,6 +66,9 @@ terminar el turno, y el bloqueo de los archivos que no se versionan.
 - Los comentarios cuentan **por qué**, con la fecha y lo que pasó cuando salió de un incidente.
 - Nada de controles que se dibujan y no hacen nada, ni datos inventados que parecen del servidor:
   lo que no se sabe se muestra como «no se sabe».
+- **Todo lo que carga se muestra igual**: el isotipo animado (`IsotipoAnimado`, `components/brand/CargaOmni`) al centro,
+  sobre un esqueleto con brillo (`esqueleto-brillo`). Nada de píldoras ni chips con un circulito girando, ni cajas de
+  fondo sobre la imagen. Las transiciones entre estados y pantallas van animadas y cuidadas.
 - Los errores no se tragan en silencio: si algo falla y el usuario lo necesita saber, se le dice.
 - Subagentes de revisión (sólo leen): `oa-verdad`, `oa-diseno`, `oa-drivers`.
 - Cómo llegar al servidor y desplegar: skill `omniaccess-despliegue`.

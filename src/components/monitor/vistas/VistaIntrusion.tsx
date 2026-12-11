@@ -410,6 +410,9 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
     datos: Datos | null | undefined; error: string | null | undefined; episodios: Episodio[]; filtro: Filtro; setFiltro: (f: Filtro) => void;
     camaras: Cam[]; porCamara: Map<string, Alarma[]>; atendiendo: Set<string>; puedeDecidir: boolean; recargar: () => void; quitarVivas: (deviceId: string) => void;
 }) {
+    // La consola trabaja hasta el borde y con el mouse siempre en movimiento: la barra del marco va en su fila, abajo, no flotando arriba.
+    const { setBarraEnFila } = useMarco();
+    useEffect(() => { setBarraEnFila(true); return () => setBarraEnFila(false); }, [setBarraEnFila]);
     // El cliente elegido en la tira: se ve sólo lo suyo (la cola, las cuentas y el resumen). El servidor ya
     // manda la cola de ese cliente; el filtro de acá cubre el instante entre el clic y la respuesta.
     const clienteDe = useMemo(() => new Map(camaras.map((c) => [c.id, c.clienteId || null])), [camaras]);

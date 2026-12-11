@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { FolderTree, Building2, Server, VideoOff, ChevronLeft, ChevronRight, ChevronDown, Cpu, MoreHorizontal, Zap, Image as ImageIcon, ShieldAlert, Car, Check, Plus, Pencil, AppWindow, Monitor, Timer, LogIn, LogOut, LayoutGrid, Rows3, Columns2, Gauge, X, Maximize2, History, Camera, ScanEye, Crosshair, ScanSearch } from "lucide-react";
-import { Girando as Loader2 } from "@/components/brand/CargaOmni";
+import { Girando as Loader2, IsotipoAnimado } from "@/components/brand/CargaOmni";
 import { useMarco, BarraDelMarco, CORTE_BARRA } from "@/components/monitor/MarcoMonitor";
 import { fondoDe, type TonoFondo } from "@/lib/monitor/fondos";
 import type { ClaseBusqueda } from "@/lib/vivo-menu";
@@ -1116,13 +1116,11 @@ export function VistaCamaras() {
                                 {paginas > 1 && (
                                     <div className="relative flex items-center shrink-0">
                                         <span className={CORTE_BARRA} />
-                                        <BotonBarra onClick={() => setPagina((p) => (p - 1 + paginas) % paginas)} titulo="Página anterior" className="px-2"><ChevronLeft size={16} /></BotonBarra>
                                         <BotonBarra onClick={() => alternar("paginas")} activo={menu === "paginas"} className="px-2"
                                             titulo={`Página ${pag + 1} de ${paginas}. ${pausada || hayAlerta ? "Queda fija" : `Pasa cada ${prefs?.pagSeg || 20} s`}. Tocá para cambiarlo.`}>
                                             <span className="tabular-nums">{pag + 1}/{paginas}</span>
                                             {!(pausada || hayAlerta) && <Timer size={12} className="opacity-60" />}
                                         </BotonBarra>
-                                        <BotonBarra onClick={() => setPagina((p) => (p + 1) % paginas)} titulo="Página siguiente" className="px-2"><ChevronRight size={16} /></BotonBarra>
                                         <Flotante abierto={menu === "paginas"} alCerrar={cerrarMenu} className="w-[200px] left-9">
                                             <OpcionMenu onClick={() => { setPrefs({ pausa: true }); setMenu(null); }} elegida={pausada}>Quedarse en esta página</OpcionMenu>
                                             {PAGINA_SEG.map((s) => <OpcionMenu key={s} onClick={() => { setPrefs({ pausa: false, pagSeg: s }); setMenu(null); }} elegida={!pausada && prefs?.pagSeg === s}>Pasar cada {s} s</OpcionMenu>)}
@@ -1283,6 +1281,13 @@ export function VistaCamaras() {
                 if (!movil) ops.push({ clave: "ventana", rotulo: "Abrir en otra ventana", Icono: AppWindow, alElegir: () => { if (!abrirVentana({ canal: c.clave }, `canal-${c.clave}`, null)) setAviso("El navegador bloqueó la ventana: permití las ventanas emergentes para este sitio."); } });
                 return <MenuCanal x={menuCanal.x} y={menuCanal.y} titulo={c.nombre} sub={l ? `${l.requerida ? "Requerida por la policía" : "Lista negra"} · ${l.plate}` : a ? metaDe(a.tipo).label : ubicacion(c)} opciones={ops} alCerrar={() => setMenuCanal(null)} />;
             })()}
+            {/* Pasar de página: una flecha a cada costado de la grilla, no en la barra (11/12, Mauricio). */}
+            {paginas > 1 && !abierta && (<>
+                <button type="button" onClick={() => setPagina((p) => (p - 1 + paginas) % paginas)} title={`Página anterior (${pag + 1} de ${paginas})`} aria-label="Página anterior"
+                    className={"visor-panel absolute top-1/2 -translate-y-1/2 z-10 grid h-14 w-11 place-items-center rounded-full text-white/85 hover:text-white hover:scale-105 active:scale-95 transition-[transform,opacity] duration-200 left-2 opacity-55 hover:opacity-100"}><ChevronLeft size={24} /></button>
+                <button type="button" onClick={() => setPagina((p) => (p + 1) % paginas)} title={`Página siguiente (${pag + 1} de ${paginas})`} aria-label="Página siguiente"
+                    className={"visor-panel absolute top-1/2 -translate-y-1/2 z-10 grid h-14 w-11 place-items-center rounded-full text-white/85 hover:text-white hover:scale-105 active:scale-95 transition-[transform,opacity] duration-200 right-2 opacity-55 hover:opacity-100"}><ChevronRight size={24} /></button>
+            </>)}
             {consultaMin && <MinInteriorDialog plate={consultaMin} open onOpenChange={(o) => { if (!o) setConsultaMin(null); }} />}
             {retirando && (
                 <ConfirmarAccion id={retirando.plate} open onOpenChange={(o) => { if (!o) setRetirando(null); }}
@@ -1391,10 +1396,12 @@ function Esqueleto({ casillas, movil }: { casillas: number; movil: boolean }) {
             <span className="sr-only" role="status">Cargando las cámaras</span>
             <AnimatePresence>
                 {lento && (
-                    <motion.div className="pointer-events-none absolute left-1/2 bottom-6 -translate-x-1/2 z-20"
-                        initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.3 }}>
-                        <div className="flex items-center gap-2 rounded-full border border-border bg-background/85 backdrop-blur px-3.5 py-1.5 text-[12.5px] text-muted-foreground shadow-[var(--sombra-flotante)]">
-                            <Loader2 size={13} className="animate-spin" /> Leyendo los canales de los grabadores…
+                    <motion.div className="pointer-events-none absolute inset-0 z-20 grid place-items-center"
+                        initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}>
+                        {/* Al centro, con el isotipo, sin píldora (11/12, Mauricio: los loaders no son chips). */}
+                        <div className="flex flex-col items-center gap-2.5 text-foreground/80">
+                            <IsotipoAnimado size={52} titulo="Leyendo los canales de los grabadores" />
+                            <span className="text-[11.5px] font-bold uppercase tracking-[0.18em]">Leyendo los canales de los grabadores</span>
                         </div>
                     </motion.div>
                 )}

@@ -735,15 +735,20 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
                      * competían con la hora que sobreimprime la cámara; abajo chocaban con la regla de
                      * la grabación y las últimas lecturas. En pantallas angostas van debajo del nombre.
                      */}
-                    <div className={cn("absolute inset-x-0 z-10 flex justify-center px-3 pointer-events-none transition-opacity duration-300 top-[84px] sm:top-[92px] lg:top-5",
+                    {/* Pasar de canal: una flecha a cada costado, como en un carrusel (11/12, Mauricio: «no deben
+                        estar en la barra; flechas tipo slide, una a la derecha y otra a la izquierda»). */}
+                    {alMover && (<>
+                        <button type="button" onClick={() => alMover(-1)} title="Canal anterior  ( ← )" aria-label="Canal anterior"
+                            className={cn("visor-panel absolute top-1/2 -translate-y-1/2 z-10 grid h-14 w-11 place-items-center rounded-full text-white/85 hover:text-white hover:scale-105 active:scale-95 transition-[transform,opacity] duration-200", "left-3", !visibles && "opacity-0 pointer-events-none")}><ChevronLeft size={24} /></button>
+                        <button type="button" onClick={() => alMover(1)} title="Canal siguiente  ( → )" aria-label="Canal siguiente"
+                            className={cn("visor-panel absolute top-1/2 -translate-y-1/2 z-10 grid h-14 w-11 place-items-center rounded-full text-white/85 hover:text-white hover:scale-105 active:scale-95 transition-[transform,opacity] duration-200", "right-3", !visibles && "opacity-0 pointer-events-none")}><ChevronRight size={24} /></button>
+                    </>)}
+                    {/* 11/12 (Mauricio): en el vivo la barra va ABAJO, al centro. Con la grabación abierta vuelve
+                        arriba: abajo está la regla del tiempo, que es por lo que se había subido el 16/10. */}
+                    <div className={cn("absolute inset-x-0 z-10 flex justify-center px-3 pointer-events-none transition-[opacity,top,bottom] duration-300",
+                        grabacion == null ? "bottom-5" : "top-[84px] sm:top-[92px] lg:top-5",
                         !visibles && "opacity-0 [&_*]:pointer-events-none")}>
                         <div className="flex items-center gap-2 max-w-full overflow-x-auto pointer-events-auto">
-                            {alMover && (
-                                <span className="visor-panel rounded-full p-1 flex items-center gap-0.5">
-                                    <Icono onClick={() => alMover(-1)} titulo="Canal anterior  ( ← )"><ChevronLeft size={20} /></Icono>
-                                    <Icono onClick={() => alMover(1)} titulo="Canal siguiente  ( → )"><ChevronRight size={20} /></Icono>
-                                </span>
-                            )}
                             <span className="visor-panel rounded-full p-1 flex items-center gap-0.5">
                                 {h265 && c.online !== false && grabacion == null && (
                                     <Icono onClick={() => { if (unSoloFlujo) return; HD_CAIDOS.delete(c.clave); if (hdListoRef.current) setSdListo(false); setHd((x) => !x); setFallo(false); setHdListo(false); }} activo={enHd || (unSoloFlujo && h265)} titulo={unSoloFlujo ? "Esta cámara manda un solo flujo, y es el de alta calidad: no hay otro para cambiar" : enHd ? "Alta calidad · cambiar al subflujo, más liviano" : "Subflujo · cambiar a alta calidad"}>
@@ -751,7 +756,7 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
                                     </Icono>
                                 )}
                                 {grabacion == null && c.online !== false && (
-                                    <MenuDeCapas valor={vis} alCambiar={setVis} filas={filasDeCapas} abre="abajo"
+                                    <MenuDeCapas valor={vis} alCambiar={setVis} filas={filasDeCapas} abre="arriba"
                                         estado={!verSiluetas ? "OmniVision no está mirando este canal: no hay ninguna de sus capas prendida" : estadoSil === "vivo" ? `Siluetas en vivo${msSil.current != null ? ` · ${msSil.current} ms por cuadro` : ""}` : estadoSil === "ocupado" ? "Ocupado: ya hay dos canales con siluetas abiertos" : estadoSil === "conectando" ? "Conectando con OmniVision…" : estadoSil === "error" ? "OmniVision no contesta" : null}
                                         claseBoton={(activo) => cn("w-11 h-11 rounded-full grid place-items-center transition-colors", activo ? "bg-white text-black" : "text-white/85 hover:text-white hover:bg-white/15")} />
                                 )}

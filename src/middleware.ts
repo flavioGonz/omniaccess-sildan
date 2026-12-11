@@ -157,13 +157,18 @@ export async function middleware(request: NextRequest) {
         const esHls = lee && GO2RTC_HLS.includes(sub) && GO2RTC_ID_HLS.test(q.get('id') || '') && !q.has('src') && !q.has('name')
         const esVivo = lee && GO2RTC_REPRODUCIR.includes(sub) && src.length === 1 && GO2RTC_NOMBRE_STREAM.test(src[0]) && !q.has('name')
         if (!esHls && !esVivo) return new NextResponse('No disponible', { status: 403 })
-        if (process.env.GO2RTC_PUBLICO === '1') return NextResponse.next()
+        // El vivo no se guarda en ningún colchón del camino (11/12, «el video se tranca»): el proxy de
+        // adelante (nginx) junta la respuesta en bloques antes de mandarla, y en un subflujo quieto —unos
+        // pocos KB por segundo entre cuadro clave y cuadro clave— eso es video que llega de a tirones.
+        // `X-Accel-Buffering: no` le dice a nginx que lo pase como viene.
+        const pasarVideo = () => { const r = NextResponse.next(); r.headers.set('X-Accel-Buffering', 'no'); r.headers.set('Cache-Control', 'no-store'); return r }
+        if (process.env.GO2RTC_PUBLICO === '1') return pasarVideo()
         // Quién lo pide: la misma cuenta que los medios (ver más abajo el porqué de «interno»).
         const xff = (request.headers.get('x-forwarded-for') || '').trim()
-        if (!request.headers.get('x-real-ip') && (!xff || LOOPBACK.has(xff))) return NextResponse.next()
-        if (await firmaValida(request.cookies.get('session')?.value)) return NextResponse.next()
-        if (await firmaValida(request.cookies.get('guardia')?.value, 'guardia')) return NextResponse.next()
-        if (await firmaValida(request.cookies.get(COOKIE_PANTALLA)?.value, 'pantalla')) return NextResponse.next()
+        if (!request.headers.get('x-real-ip') && (!xff || LOOPBACK.has(xff))) return pasarVideo()
+        if (await firmaValida(request.cookies.get('session')?.value)) return pasarVideo()
+        if (await firmaValida(request.cookies.get('guardia')?.value, 'guardia')) return pasarVideo()
+        if (await firmaValida(request.cookies.get(COOKIE_PANTALLA)?.value, 'pantalla')) return pasarVideo()
         return new NextResponse('No autorizado', { status: 401 })
     }
 
