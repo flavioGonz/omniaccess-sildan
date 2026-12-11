@@ -55,6 +55,9 @@ const PROPIO_MAX_MS = 20_000;
 /** La foto puede llegar a MinIO unos segundos después del evento. */
 const FOTO_ESPERA_MS = 90_000;
 const PAUSA_MS = 400;
+/** Sin placa: desde cuándo un evento es «atrasado» y cuánto se descansa después de mirar uno. */
+const ATRASADO_MS = 120_000;
+const PAUSA_ATRASADO_MS = 2500;
 const OCIOSO_MS = 3000;
 /** Más puntos por silueta no se ven y pesan en la base (el mismo tope que src/lib/vision-capa.ts). */
 const PUNTOS_SILUETA_MAX = 80;
@@ -318,6 +321,9 @@ function iniciar({ prisma, log, vision, estado, bajar, subir, permitidas = () =>
             await prisma.detection.update({ where: { id: d.id }, data: { verifEstado: "OK", verifAnalisis: a, verifAt: new Date(), verifMs: Date.now() - t0, verifError: null } });
             contadores.verificadas++; contadores.msUltima = Date.now() - t0;
             emitir("detection_verified", { id: d.id });
+            // Sin placa (CPU), lo atrasado no corre: entre un evento viejo y el siguiente se deja respirar
+            // al servidor. Lo reciente no espera (la cola es «lo más nuevo primero»).
+            if (estado().calmo && Date.now() - d.timestamp.getTime() > ATRASADO_MS) await dormir(PAUSA_ATRASADO_MS);
         } catch (e) {
             await prisma.detection.update({ where: { id: d.id }, data: { verifEstado: "ERROR", verifAt: new Date(), verifError: String(e.message).slice(0, 300) } }).catch(() => null);
             contadores.errores++; contadores.ultimoError = e.message;
