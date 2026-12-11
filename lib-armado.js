@@ -30,20 +30,38 @@ function limpiar(c) {
 }
 
 /** Día de la semana (1-7) y minutos del día, en la hora del sitio. */
+// El formateador se arma UNA vez: construirlo es lo caro de Intl, y esto se llama por cada evento.
+const FORMATO_ZONA = new Intl.DateTimeFormat("en-US", { timeZone: ZONA, hourCycle: "h23", weekday: "short", hour: "2-digit", minute: "2-digit" });
 function enZona(ms) {
-    const p = new Intl.DateTimeFormat("en-US", { timeZone: ZONA, hourCycle: "h23", weekday: "short", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(ms));
+    const p = FORMATO_ZONA.formatToParts(new Date(ms));
     const v = (t) => (p.find((x) => x.type === t) || {}).value;
     return { dia: { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 }[v("weekday")] || 1, min: Number(v("hour")) * 60 + Number(v("minute")) };
 }
 const aMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
-const porHorario = (c, ms) => { const { dia, min } = enZona(ms); return !(c.desarmado[dia] || []).some((f) => min >= aMin(f[0]) && min < aMin(f[1])); };
+const enFranja = (c, dia, min) => (c.desarmado[dia] || []).some((f) => min >= aMin(f[0]) && min < aMin(f[1]));
+const porHorario = (c, ms) => { const { dia, min } = enZona(ms); return !enFranja(c, dia, min); };
 
-/** Cuándo cambia el horario la próxima vez (ms), o null si no cambia en una semana. */
+/**
+ * Cuándo cambia el horario la próxima vez (ms), o null si no cambia en una semana.
+ *
+ * 11/12/2026, la web de SST colgada: esto preguntaba la hora del sitio (Intl) minuto por minuto, hasta
+ * 11.520 veces, y con un horario prendido que NO cambia en la semana (sin franjas, o lo manual que cae
+ * en un tramo sin cambios) las recorría todas: cerca de un segundo de CPU por llamada, en el único hilo
+ * de la web, y /api/intrusion/armado se pide por cada cliente en pantalla. Medido con el perfil del
+ * proceso: 84 % del tiempo acá, el login sin contestar en 10 s. Ahora la hora del sitio se pregunta una
+ * vez y los minutos se cuentan a mano (en un cambio de hora oficial puede errar por una hora ese día;
+ * Uruguay no lo tiene).
+ */
 function proximoCambio(c, ms) {
     if (!c.activo) return null;
-    const ahora = porHorario(c, ms);
+    if (!Object.values(c.desarmado).some((f) => f && f.length)) return null;      // sin franjas no cambia nunca
     const base = Math.floor(ms / 60000) * 60000;
-    for (let i = 1; i <= 8 * 24 * 60; i++) if (porHorario(c, base + i * 60000) !== ahora) return base + i * 60000;
+    const { dia, min } = enZona(base);
+    const ahora = !enFranja(c, dia, min);
+    for (let i = 1; i <= 8 * 24 * 60; i++) {
+        const m = min + i;
+        if (!enFranja(c, ((dia - 1 + Math.floor(m / 1440)) % 7) + 1, m % 1440) !== ahora) return base + i * 60000;
+    }
     return null;
 }
 
