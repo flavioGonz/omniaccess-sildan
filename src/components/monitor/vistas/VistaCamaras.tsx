@@ -395,21 +395,24 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
                 {/* OmniVision la analiza: queda a la vista siempre, no sólo al pasar el mouse. */}
                 {c.vision?.analiza && (
                     <span title={`OmniVision analiza esta cámara${c.vision.porSeg != null ? ` · ${c.vision.porSeg.toLocaleString("es-UY", { maximumFractionDigits: 2 })} análisis por segundo` : ""}`}
-                        className="inline-flex items-center gap-1 h-7 px-2 rounded-full bg-[color-mix(in_oklab,var(--accion-en-oscuro)_30%,rgba(0,0,0,0.55))] text-white text-[11px] font-semibold shrink-0 [@media(hover:hover)]:group-hover:opacity-0 transition-opacity">
+                        className="inline-flex items-center gap-1 h-7 px-2 rounded-full bg-[color-mix(in_oklab,var(--accion-en-oscuro)_30%,rgba(0,0,0,0.55))] text-white text-[11px] font-semibold shrink-0">
                         <ScanEye size={13} /> Omni
                         {/* Recién agregada: el motor la toma en su próxima vuelta y la medición tarda. */}
                         {!(c.vision.porSeg && c.vision.porSeg > 0) && <span className="w-1.5 h-1.5 rounded-full bg-[var(--accion-en-oscuro)] animate-pulse" aria-label="arrancando" />}
                     </span>
                 )}
                 {c.funcion && (
-                    <span title={c.funcion === "lpr" ? "Lee matrículas" : "Vigila una línea o una zona"} className="grid h-7 w-7 place-items-center rounded-full bg-black/55 text-white/80 shrink-0 [@media(hover:hover)]:group-hover:opacity-0 transition-opacity">
+                    <span title={c.funcion === "lpr" ? "Lee matrículas" : "Vigila una línea o una zona"} className="grid h-7 w-7 place-items-center rounded-full bg-black/55 text-white/80 shrink-0">
                         {c.funcion === "lpr" ? <Car size={14} /> : <ShieldAlert size={14} />}
                     </span>
                 )}
             </div>
             {/* Los controles de la baldosa: aparecen al pasar el mouse, como los de la ficha. Con el
                 dedo no hay «pasar»: tocar la baldosa abre la ficha, que los tiene todos. */}
-            <div className={cn("absolute top-2 right-2 hidden [@media(hover:hover)]:flex items-center gap-0.5 rounded-full visor-panel p-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity", editandoSeg && "[@media(hover:hover)]:hidden")}>
+            {/* 11/12 (Mauricio): abajo al centro, UNA sola barra. Arriba a la derecha tapaba lo que el canal dice de
+                sí (OmniVision, si vigila una línea o una zona), que ahora queda siempre a la vista. Sube apenas
+                al aparecer; va por encima de la fila de la hora del evento. */}
+            <div className={cn("absolute bottom-10 left-1/2 -translate-x-1/2 z-[8] hidden [@media(hover:hover)]:flex items-center gap-0.5 rounded-full visor-panel p-0.5 opacity-0 translate-y-1.5 group-hover:opacity-100 group-hover:translate-y-0 group-focus-within:opacity-100 group-focus-within:translate-y-0 transition-[opacity,transform] duration-200 ease-out", editandoSeg && "[@media(hover:hover)]:hidden")}>
                 <AccionBaldosa titulo="Abrir a pantalla completa" onClick={alTocar}><Maximize2 size={15} /></AccionBaldosa>
                 {alGrabacion && <AccionBaldosa titulo="Ver la grabación" onClick={alGrabacion}><History size={15} /></AccionBaldosa>}
                 {conAltavoz && <BotonDisuadir compacto="baldosa" camaraId={c?.equipoId} />}
