@@ -71,18 +71,18 @@ export function TiraSitios({ datos, puede, alCambiar, compacta = false, elegido,
         const id = clave === "general" ? null : clave, activo = (elegido ?? null) === id;
         return (
             <span className={cn("shrink-0 inline-flex items-stretch h-8 rounded-full border text-[12px] font-semibold whitespace-nowrap overflow-hidden transition-colors",
-                activo ? "border-[var(--accion-en-oscuro)] bg-[color-mix(in_oklab,var(--accion-en-oscuro)_20%,transparent)]" : "border-white/12 bg-white/[0.04]", !a.armado && !activo && "opacity-75")}>
+                activo ? "border-[var(--accion-en-oscuro)] bg-[color-mix(in_oklab,var(--accion-en-oscuro)_20%,transparent)]" : "border-foreground/12 bg-foreground/[0.04]", !a.armado && !activo && "opacity-75")}>
                 <button type="button" onClick={() => alElegir!(activo && id ? null : id)} aria-pressed={activo} title={id ? (activo ? `Viendo sólo ${nombre}. Clic para ver todos.` : `Ver sólo ${nombre}`) : "Ver todos los clientes"}
-                    className="inline-flex items-center gap-1.5 pl-1.5 pr-2 hover:bg-white/[0.08]">
+                    className="inline-flex items-center gap-1.5 pl-1.5 pr-2 hover:bg-foreground/[0.08]">
                     <span className="w-5 h-5 rounded-full grid place-items-center shrink-0" style={{ background: color ? `${color}33` : "rgba(255,255,255,.1)", color: color || "currentColor" }}><Icono size={11} /></span>
                     <span className="max-w-[150px] truncate text-foreground">{nombre}</span>
                     {pendientes > 0 && <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--mal)] text-white text-[10.5px] font-bold tabular-nums grid place-items-center">{pendientes}</span>}
                 </button>
                 <PopoverTrigger asChild>
                     <button type="button" aria-label={`${nombre}: ${a.armado ? "armado" : "desarmado"}${sil ? ", avisos silenciados" : ""}. Armar y silenciar.`} title={`${a.armado ? "Armado" : "Desarmado"}${sil ? " · avisos silenciados" : ""} — clic para armar, desarmar o silenciar`}
-                        className={cn("inline-flex items-center gap-1 px-2 border-l border-white/12 hover:bg-white/[0.1]", abierto === clave && "bg-white/10")}>
-                        {a.armado ? <ShieldCheck size={14} className="text-emerald-400" /> : <ShieldOff size={14} className="text-amber-400" />}
-                        {(sil || adentro > 0) && <BellOff size={13} className={sil ? "text-amber-400" : "text-muted-foreground"} />}
+                        className={cn("inline-flex items-center gap-1 px-2 border-l border-foreground/12 hover:bg-foreground/[0.1]", abierto === clave && "bg-foreground/10")}>
+                        {a.armado ? <ShieldCheck size={14} className="text-[var(--bien-texto)]" /> : <ShieldOff size={14} className="text-[var(--aviso-texto)]" />}
+                        {(sil || adentro > 0) && <BellOff size={13} className={sil ? "text-[var(--aviso-texto)]" : "text-muted-foreground"} />}
                     </button>
                 </PopoverTrigger>
             </span>
@@ -92,12 +92,12 @@ export function TiraSitios({ datos, puede, alCambiar, compacta = false, elegido,
         <PopoverTrigger asChild>
             <button type="button" aria-label={`${nombre}: ${a.armado ? "armado" : "desarmado"}${sil ? ", avisos silenciados" : ""}`}
                 className={cn("shrink-0 inline-flex items-center gap-2 rounded-full border font-semibold whitespace-nowrap transition-colors active:scale-[0.98]", compacta ? "h-8 pl-1.5 pr-2.5 text-[12px]" : "h-11 pl-2.5 pr-3 text-[13.5px]",
-                    abierto === clave ? "border-[var(--accion-en-oscuro)] bg-white/10" : "border-white/12 bg-white/[0.04] hover:bg-white/[0.08]",
+                    abierto === clave ? "border-[var(--accion-en-oscuro)] bg-foreground/10" : "border-foreground/12 bg-foreground/[0.04] hover:bg-foreground/[0.08]",
                     !a.armado && "opacity-75")}>
                 <span className="w-6 h-6 rounded-full grid place-items-center shrink-0" style={{ background: color ? `${color}33` : "rgba(255,255,255,.1)", color: color || "currentColor" }}><Icono size={13} /></span>
                 <span className="max-w-[160px] truncate text-foreground">{nombre}</span>
-                {a.armado ? <ShieldCheck size={15} className="text-emerald-400 shrink-0" /> : <ShieldOff size={15} className="text-amber-400 shrink-0" />}
-                {(sil || adentro > 0) && <span className={cn("inline-flex items-center gap-0.5 shrink-0", sil ? "text-amber-400" : "text-muted-foreground")}><BellOff size={14} />{!sil && adentro > 0 ? <span className="text-[11px] tabular-nums">{adentro}</span> : null}</span>}
+                {a.armado ? <ShieldCheck size={15} className="text-[var(--bien-texto)] shrink-0" /> : <ShieldOff size={15} className="text-[var(--aviso-texto)] shrink-0" />}
+                {(sil || adentro > 0) && <span className={cn("inline-flex items-center gap-0.5 shrink-0", sil ? "text-[var(--aviso-texto)]" : "text-muted-foreground")}><BellOff size={14} />{!sil && adentro > 0 ? <span className="text-[11px] tabular-nums">{adentro}</span> : null}</span>}
                 {pendientes > 0 && <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-[var(--mal)] text-white text-[12px] font-bold tabular-nums grid place-items-center shrink-0">{pendientes}</span>}
             </button>
         </PopoverTrigger>
@@ -165,7 +165,7 @@ export function TiraSitios({ datos, puede, alCambiar, compacta = false, elegido,
                 {pastilla("general", "Todos", null, datos.general, datos.silencioTodo, 0, 0, Globe2)}
                 {cuerpo("Todos los sitios", datos.general, datos.silencioTodo, 0, { cliente: null, propio: true, alcance: "todo", id: "todo", notaArmado: notaGeneral })}
             </Popover>
-            <span className="w-px h-6 bg-white/12 shrink-0" />
+            <span className="w-px h-6 bg-foreground/12 shrink-0" />
             {datos.sitios.map((s) => (
                 <Popover key={s.id} open={abierto === s.id} onOpenChange={(a) => setAbierto(a ? s.id : null)}>
                     {pastilla(s.id, s.nombre, s.color, s.armado, s.silencio, s.silenciosAdentro, s.pendientes, Building2)}

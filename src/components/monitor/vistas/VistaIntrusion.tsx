@@ -284,7 +284,9 @@ function Renglon({ d, geom, alTocar, veces = 1, desde, hasta, tenue }: { d: Det;
  * La vista táctil de arriba queda para las pantallas que se tocan (useMarco().tactil).
  * ───────────────────────────────────────────────────────────────────────────────────────────── */
 const SIGUE_SOLA_MS = 30_000;
-const TECLA = "inline-grid place-items-center min-w-[18px] h-[18px] px-1 rounded border border-white/20 bg-white/5 text-[10px] font-bold text-white/70 leading-none";
+/** El color del ícono del tipo de evento sobre un PANEL (no sobre imagen): los de `metaDe` son tonos claros pensados para ir encima de la foto y en tema claro no se leen. */
+const TINTA_EN_PANEL: Record<string, string> = { "text-red-300": "text-[var(--mal-texto)]", "text-amber-300": "text-[var(--aviso-texto)]", "text-sky-300": "text-[var(--info-texto)]", "text-slate-300": "text-muted-foreground" };
+const TECLA = "inline-grid place-items-center min-w-[18px] h-[18px] px-1 rounded border border-foreground/20 bg-foreground/5 text-[10px] font-bold text-foreground/70 leading-none";
 
 /**
  * El esqueleto de carga de un canal o de una captura: el fondo con brillo y el isotipo animado al
@@ -378,8 +380,8 @@ function RenglonCola({ e, elegido, alElegir, alMenu, sitio, porHora }: { e: Epis
     return (
         <button ref={ref} type="button" onClick={alElegir} onContextMenu={(ev) => { ev.preventDefault(); alElegir(); alMenu(ev.clientX, ev.clientY); }} aria-current={elegido}
             className={cn("oa-caso-nuevo group relative w-full flex items-center gap-2.5 pl-2.5 pr-2 py-1.5 rounded-lg text-left border transition-colors",
-                elegido ? "bg-white/10 border-white/25" : "border-transparent hover:bg-white/[0.05]", e.rango === 3 && !elegido && "opacity-55")}>
-            <span className={cn("absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full", e.rango === 0 ? "bg-[var(--mal)]" : e.rango === 1 ? "bg-amber-400" : e.rango === 2 ? "bg-white/30" : "bg-transparent")} />
+                elegido ? "bg-foreground/10 border-foreground/25" : "border-transparent hover:bg-foreground/[0.05]", e.rango === 3 && !elegido && "opacity-55")}>
+            <span className={cn("absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full", e.rango === 0 ? "bg-[var(--mal)]" : e.rango === 1 ? "bg-amber-400" : e.rango === 2 ? "bg-foreground/30" : "bg-transparent")} />
             <span className="relative w-[76px] h-[43px] rounded-md overflow-hidden bg-neutral-800 shrink-0">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 {foto && <img src={foto} alt="" loading="lazy" draggable={false} className="absolute inset-0 w-full h-full object-cover" />}
@@ -387,19 +389,19 @@ function RenglonCola({ e, elegido, alElegir, alMenu, sitio, porHora }: { e: Epis
             </span>
             <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
-                    <m.Icon size={12} className={cn("shrink-0", m.cls.split(" ")[0])} /><span className="truncate">{legible(d.deviceName) || "—"}</span>
+                    <m.Icon size={12} className={cn("shrink-0", TINTA_EN_PANEL[m.cls.split(" ")[0]] || "text-muted-foreground")} /><span className="truncate">{legible(d.deviceName) || "—"}</span>
                 </span>
                 <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground mt-0.5">
                     <span className="truncate">{sitio ? `${sitio} · ` : ""}{m.label}{d.label && CLASE[d.label] ? ` · ${CLASE[d.label]}` : ""}</span>
                     <span className="tabular-nums shrink-0">· {e.todos.length > 1 ? `${horaCorta(e.desde)}–` : ""}{horaCorta(e.hasta)}</span>
-                    {!!porHora && <span className="shrink-0 px-1 rounded bg-amber-500/15 text-amber-400 text-[10px] font-bold tabular-nums" title={`Esta cámara disparó ${porHora} veces en la última hora`}>{porHora}/h</span>}
+                    {!!porHora && <span className="shrink-0 px-1 rounded bg-amber-500/15 text-[var(--aviso-texto)] text-[10px] font-bold tabular-nums" title={`Esta cámara disparó ${porHora} veces en la última hora`}>{porHora}/h</span>}
                 </span>
             </span>
             <span className="flex flex-col items-end gap-1 shrink-0">
                 <Veredicto d={d} />
                 {d.acknowledged
                     ? <span className={cn("text-[10px] font-bold uppercase", d.ackKind === "real" || !d.ackKind ? "tono-mal" : "text-muted-foreground")}>{d.ackKind === "false" ? "Falsa" : d.ackKind === "desarmado" ? "Desarmado" : "Real"}</span>
-                    : <span className={cn("text-[10.5px] font-bold tabular-nums", esperaMin >= 5 ? "tono-mal animate-pulse" : esperaMin >= 2 ? "text-amber-400" : "text-muted-foreground")}>{esperaMin < 1 ? "recién" : esperaMin < 60 ? `${esperaMin} min` : `${Math.floor(esperaMin / 60)} h`}</span>}
+                    : <span className={cn("text-[10.5px] font-bold tabular-nums", esperaMin >= 5 ? "tono-mal animate-pulse" : esperaMin >= 2 ? "text-[var(--aviso-texto)]" : "text-muted-foreground")}>{esperaMin < 1 ? "recién" : esperaMin < 60 ? `${esperaMin} min` : `${Math.floor(esperaMin / 60)} h`}</span>}
             </span>
         </button>
     );
@@ -411,8 +413,10 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
     camaras: Cam[]; porCamara: Map<string, Alarma[]>; atendiendo: Set<string>; puedeDecidir: boolean; recargar: () => void; quitarVivas: (deviceId: string) => void;
 }) {
     // La consola trabaja hasta el borde y con el mouse siempre en movimiento: la barra del marco va en su fila, abajo, no flotando arriba.
-    const { setBarraEnFila } = useMarco();
-    useEffect(() => { setBarraEnFila(true); return () => setBarraEnFila(false); }, [setBarraEnFila]);
+    const { setBarraEnFila, setSigueTema } = useMarco();
+    // La consola sigue el tema del operador (11/12, Mauricio: «que se adapte a light theme»): el marco deja de
+    // forzar el oscuro mientras está abierta. Lo que va SOBRE imagen o video sigue blanco sobre negro, a propósito.
+    useEffect(() => { setBarraEnFila(true); setSigueTema(true); return () => { setBarraEnFila(false); setSigueTema(false); }; }, [setBarraEnFila, setSigueTema]);
     // El cliente elegido en la tira: se ve sólo lo suyo (la cola, las cuentas y el resumen). El servidor ya
     // manda la cola de ese cliente; el filtro de acá cubre el instante entre el clic y la respuesta.
     const clienteDe = useMemo(() => new Map(camaras.map((c) => [c.id, c.clienteId || null])), [camaras]);
@@ -591,7 +595,7 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
     const Boton = ({ que, onClick, tecla, children, tono, disabled }: { que: string; onClick: () => void; tecla?: string; children: React.ReactNode; tono?: "mal" | "bien" | "aviso"; disabled?: boolean }) => (
         <button type="button" onClick={onClick} disabled={disabled || !!ocupado}
             className={cn("h-8 px-3 rounded-lg text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 transition-colors",
-                tono === "mal" ? "bg-[var(--mal)] text-white hover:brightness-110" : tono === "bien" ? "bg-emerald-600 text-white hover:bg-emerald-500" : tono === "aviso" ? "bg-amber-500/15 text-amber-400 hover:bg-amber-500/25" : "bg-white/8 text-foreground hover:bg-white/14")}>
+                tono === "mal" ? "bg-[var(--mal)] text-white hover:brightness-110" : tono === "bien" ? "bg-emerald-600 text-white hover:bg-emerald-500" : tono === "aviso" ? "bg-amber-500/15 text-[var(--aviso-texto)] hover:bg-amber-500/25" : "bg-foreground/8 text-foreground hover:bg-foreground/14")}>
             {ocupado === que ? <Loader2 size={13} className="animate-spin" /> : children}{tecla && <span className={TECLA}>{tecla}</span>}
         </button>
     );
@@ -602,13 +606,13 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                 le quita espacio»): eran dos filas arriba —la del marco y la de la consola— y ahora es una. */}
             <BarraDelMarco>
             <div className="flex items-center gap-2.5 min-w-0 w-full pl-3 pr-2">
-                <div className={cn("shrink-0 inline-flex items-center gap-2 h-8 px-2.5 rounded-lg text-[12px] font-bold", fuertes ? "bg-[var(--mal)] text-white" : sinAtender ? "bg-amber-500/15 text-amber-400" : "bg-emerald-500/12 text-emerald-400")}>
+                <div className={cn("shrink-0 inline-flex items-center gap-2 h-8 px-2.5 rounded-lg text-[12px] font-bold", fuertes ? "bg-[var(--mal)] text-white" : sinAtender ? "bg-amber-500/15 text-[var(--aviso-texto)]" : "bg-emerald-500/12 text-[var(--bien-texto)]")}>
                     {fuertes || sinAtender ? <ShieldAlert size={15} /> : <ShieldCheck size={15} />}
                     {fuertes ? `${fuertes} con alguien · ${sinAtender} sin atender` : sinAtender ? `${sinAtender} sin atender` : "Todo atendido"}
                 </div>
                 <Popover open={buscando} onOpenChange={(a) => { setBuscando(a); if (!a) setQCliente(""); }}>
                     <PopoverTrigger asChild>
-                        <button type="button" title="Buscar un cliente ( / )" className={cn("shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold", cliente ? "bg-[color-mix(in_oklab,var(--accion-en-oscuro)_22%,transparent)] text-foreground" : "bg-white/8 hover:bg-white/14 text-muted-foreground")}>
+                        <button type="button" title="Buscar un cliente ( / )" className={cn("shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold", cliente ? "bg-[color-mix(in_oklab,var(--accion-en-oscuro)_22%,transparent)] text-foreground" : "bg-foreground/8 hover:bg-foreground/14 text-muted-foreground")}>
                             <Search size={13} /> {cliente ? datos?.sitios?.sitios.find((x) => x.id === cliente)?.nombre || "Cliente" : "Cliente"}
                         </button>
                     </PopoverTrigger>
@@ -633,17 +637,17 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                 </Popover>
                 <div className="min-w-0 flex-1"><TiraSitios datos={datos?.sitios} puede={!!datos?.sitios?.puede} alCambiar={recargar} compacta elegido={cliente} alElegir={(id) => { tocado.current = Date.now(); setCliente(id); }} /></div>
                 <button type="button" onClick={abrirVideo} title="Abrir el video en otra ventana, para el segundo monitor: muestra en vivo y en grande la cámara del evento elegido acá"
-                    className="shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-white/8 hover:bg-white/14 text-[12px] font-semibold"><MonitorUp size={14} /> <span className="hidden 2xl:inline">Video en otro monitor</span></button>
+                    className="shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-foreground/8 hover:bg-foreground/14 text-[12px] font-semibold"><MonitorUp size={14} /> <span className="hidden 2xl:inline">Video en otro monitor</span></button>
             </div>
             </BarraDelMarco>
 
             <div className="flex-1 min-h-0 grid gap-3" style={{ gridTemplateColumns: "minmax(300px, 340px) minmax(0, 1fr) minmax(260px, 300px)" }}>
                 {/* ── La cola ── */}
-                <section className="min-h-0 flex flex-col rounded-xl border border-white/10 bg-white/[0.025]" aria-label="Cola de eventos">
-                    <div className="shrink-0 flex items-center gap-1 p-1.5 border-b border-white/10 overflow-x-auto [scrollbar-width:none]">
+                <section className="min-h-0 flex flex-col rounded-xl border border-foreground/10 bg-foreground/[0.025]" aria-label="Cola de eventos">
+                    <div className="shrink-0 flex items-center gap-1 p-1.5 border-b border-foreground/10 overflow-x-auto [scrollbar-width:none]">
                         {FILTROS.map((f) => (
                             <button key={f.v} type="button" onClick={() => setFiltro(f.v)} aria-pressed={filtro === f.v}
-                                className={cn("h-7 px-2.5 rounded-md text-[11.5px] font-semibold whitespace-nowrap", filtro === f.v ? "bg-white/12 text-foreground" : "text-muted-foreground hover:text-foreground")}>
+                                className={cn("h-7 px-2.5 rounded-md text-[11.5px] font-semibold whitespace-nowrap", filtro === f.v ? "bg-foreground/12 text-foreground" : "text-muted-foreground hover:text-foreground")}>
                                 {f.l} <span className="tabular-nums opacity-60">{cuenta(f.v)}</span>
                             </button>
                         ))}
@@ -655,13 +659,13 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                         {error && !datos && <p className="p-3 text-[12.5px] tono-mal">No se pudo leer el monitor: {error}</p>}
                         {datos && !visibles.length && <p className="p-3 text-[12.5px] text-muted-foreground">{cliente ? `Sin detecciones recientes de ${datos.sitios?.sitios.find((x) => x.id === cliente)?.nombre || "este cliente"}${filtro === "todas" ? "" : " con este filtro"}.` : filtro === "todas" ? "Sin detecciones recientes." : "Ninguna con este filtro."}</p>}
                     </div>
-                    <div className="shrink-0 px-2.5 py-1.5 border-t border-white/10 text-[10.5px] text-muted-foreground flex items-center gap-1.5 flex-wrap">
+                    <div className="shrink-0 px-2.5 py-1.5 border-t border-foreground/10 text-[10.5px] text-muted-foreground flex items-center gap-1.5 flex-wrap">
                         <span className={TECLA}>↑</span><span className={TECLA}>↓</span> recorrer · clic derecho: acciones · ordenadas por prioridad
                     </div>
                 </section>
 
                 {/* ── El evento elegido ── */}
-                <section className={cn("min-h-0 flex flex-col gap-2 rounded-xl border p-2", d && !d.acknowledged && sel!.rango === 0 ? "border-[var(--mal)]" : "border-white/10")} aria-label="Evento elegido">
+                <section className={cn("min-h-0 flex flex-col gap-2 rounded-xl border p-2", d && !d.acknowledged && sel!.rango === 0 ? "border-[var(--mal)]" : "border-foreground/10")} aria-label="Evento elegido">
                     {!d ? <div className="flex-1 grid place-items-center text-[14px] text-muted-foreground">Elegí un evento de la cola.</div> : (
                     /* Al cambiar de evento, el centro entra con un fundido corto: se nota que es OTRO sin marear. */
                     <motion.div key={sel!.clave} initial={{ opacity: 0, scale: 0.985, y: 6 }} animate={{ opacity: 1, scale: 1, y: 0 }} transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }} className="flex-1 min-h-0 flex flex-col gap-2">
@@ -740,7 +744,7 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                 {/* ── Contexto y decisión ── */}
                 <section className="min-h-0 flex flex-col gap-2 overflow-y-auto" aria-label="Decisión">
                     {d && (<>
-                        <motion.div key={`dato-${sel!.clave}`} initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }} className="rounded-xl border border-white/10 bg-white/[0.025] p-3">
+                        <motion.div key={`dato-${sel!.clave}`} initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }} className="rounded-xl border border-foreground/10 bg-foreground/[0.025] p-3">
                             <div className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">{metaDe(d.type).label}{d.label && CLASE[d.label] ? ` · ${CLASE[d.label]}` : ""}</div>
                             <div className="text-[17px] font-bold leading-tight mt-0.5 break-words">{legible(d.deviceName) || "—"}</div>
                             {(cam?.nvrName || d.nvrName) && <div className="text-[12px] text-muted-foreground inline-flex items-center gap-1 mt-0.5"><Server size={11} /> {cam?.nvrName || d.nvrName}{(cam?.ch ?? d.ch) != null ? ` · CH ${cam?.ch ?? d.ch}` : ""}</div>}
@@ -748,12 +752,12 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                             <div className="text-[12px] text-muted-foreground mt-1.5 leading-snug">
                                 {v ? <><b className="text-foreground">{v.rotulo}.</b> {v.explica}</> : d.verif?.estado === "SIN_FOTO" ? "Sin captura: OmniVision no pudo mirarla." : "OmniVision todavía no la miró."} Es una ayuda: decide una persona.
                             </div>
-                            {silencio && <div className="text-[12px] text-amber-400 font-semibold mt-1.5 inline-flex items-center gap-1"><Ban size={12} /> Avisos de esta cámara silenciados</div>}
+                            {silencio && <div className="text-[12px] text-[var(--aviso-texto)] font-semibold mt-1.5 inline-flex items-center gap-1"><Ban size={12} /> Avisos de esta cámara silenciados</div>}
                         </motion.div>
 
-                        <div className="rounded-xl border border-white/10 bg-white/[0.025] p-3 space-y-2">
+                        <div className="rounded-xl border border-foreground/10 bg-foreground/[0.025] p-3 space-y-2">
                             {!puedeDecidir ? <p className="text-[12px] text-muted-foreground">Esta pantalla sólo muestra. Para decidir, entrá al panel con el permiso de atender intrusión.</p> : confirmada && !pendientesCam.length ? (<>
-                                <div className="text-[12px] font-semibold text-amber-400">Intrusión confirmada · sin resolver</div>
+                                <div className="text-[12px] font-semibold text-[var(--aviso-texto)]">Intrusión confirmada · sin resolver</div>
                                 <div className="grid grid-cols-2 gap-2">
                                     <Boton que="falsa" onClick={() => cerrarAtencion("falsa")}><Ban size={13} /> Era falsa</Boton>
                                     <Boton que="resuelta" tono="bien" onClick={() => cerrarAtencion("resuelta")}><ShieldCheck size={13} /> Resuelta</Boton>
@@ -785,7 +789,7 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
 
                         {ruidoSel >= RUIDOSA_POR_HORA && !silencio && (
                             <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.07] p-3">
-                                <div className="text-[12.5px] font-semibold text-amber-400">Cámara ruidosa · {ruidoSel} disparos en la última hora</div>
+                                <div className="text-[12.5px] font-semibold text-[var(--aviso-texto)]">Cámara ruidosa · {ruidoSel} disparos en la última hora</div>
                                 <p className="text-[11.5px] text-muted-foreground mt-0.5 leading-snug">Suele ser la regla mal calibrada, viento o gente trabajando. Silenciala un rato o revisá su línea en el calibrador.</p>
                                 {puedeSilenciar && <div className="grid grid-cols-2 gap-2 mt-2">
                                     <Boton que="silenciar" tono="aviso" onClick={() => silenciar(Date.now() + 3_600_000)}>Silenciar 1 h</Boton>
@@ -794,15 +798,15 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                             </div>
                         )}
                         {sitioSel && (
-                            <div className="rounded-xl border border-white/10 bg-white/[0.025] p-3">
+                            <div className="rounded-xl border border-foreground/10 bg-foreground/[0.025] p-3">
                                 <div className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Cliente</div>
                                 <div className="flex items-center gap-2 mt-0.5">
                                     <span className="text-[14px] font-bold truncate flex-1">{sitioSel.nombre}</span>
                                     {!cliente && <button type="button" onClick={() => { tocado.current = Date.now(); setCliente(sitioSel.id); }} className="text-[11.5px] font-semibold text-[var(--accion-en-oscuro)] hover:underline shrink-0">Ver sólo este</button>}
                                 </div>
                                 <div className="text-[12px] mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
-                                    <span className={sitioSel.armado.armado ? "text-emerald-400 font-semibold" : "text-amber-400 font-semibold"}>{sitioSel.armado.armado ? "Armado" : "Desarmado"}<span className="font-normal text-muted-foreground"> · {sitioSel.armado.motivo}</span></span>
-                                    <span className={sitioSel.silencio ? "text-amber-400 font-semibold" : "text-muted-foreground"}>{sitioSel.silencio ? "Avisos silenciados" : "Avisa"}{sitioSel.pendientes ? ` · ${sitioSel.pendientes} sin atender` : ""}</span>
+                                    <span className={sitioSel.armado.armado ? "text-[var(--bien-texto)] font-semibold" : "text-[var(--aviso-texto)] font-semibold"}>{sitioSel.armado.armado ? "Armado" : "Desarmado"}<span className="font-normal text-muted-foreground"> · {sitioSel.armado.motivo}</span></span>
+                                    <span className={sitioSel.silencio ? "text-[var(--aviso-texto)] font-semibold" : "text-muted-foreground"}>{sitioSel.silencio ? "Avisos silenciados" : "Avisa"}{sitioSel.pendientes ? ` · ${sitioSel.pendientes} sin atender` : ""}</span>
                                 </div>
                                 {puedeSilenciar && <div className="grid grid-cols-2 gap-2 mt-2">
                                     {sitioSel.silencio
@@ -815,10 +819,10 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                             </div>
                         )}
                         {otras.length > 0 && (
-                            <div className="rounded-xl border border-white/10 bg-white/[0.025] p-2">
+                            <div className="rounded-xl border border-foreground/10 bg-foreground/[0.025] p-2">
                                 <div className="px-1 pb-1 text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Más de esta cámara</div>
                                 {otras.map((e) => (
-                                    <button key={e.clave} type="button" onClick={() => elegir(e.clave)} className="w-full flex items-center gap-2 px-1.5 py-1 rounded-md text-left hover:bg-white/[0.06]">
+                                    <button key={e.clave} type="button" onClick={() => elegir(e.clave)} className="w-full flex items-center gap-2 px-1.5 py-1 rounded-md text-left hover:bg-foreground/[0.06]">
                                         <span className="text-[12px] tabular-nums font-semibold shrink-0">{horaCorta(e.hasta)}</span>
                                         <span className="text-[11.5px] text-muted-foreground truncate flex-1">{metaDe(e.rep.type).label}{e.todos.length > 1 ? ` ×${e.todos.length}` : ""}</span>
                                         <Veredicto d={e.rep} />
@@ -831,7 +835,7 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
             </div>
 
             {menu && d && (
-                <div className="fixed z-[2600] min-w-[190px] rounded-lg border border-white/15 bg-neutral-900 p-1 text-[12.5px] shadow-xl" style={{ left: Math.min(menu.x, window.innerWidth - 200), top: Math.min(menu.y, window.innerHeight - 220) }} role="menu">
+                <div className="fixed z-[2600] min-w-[190px] rounded-lg border border-border bg-popover text-popover-foreground p-1 text-[12.5px] shadow-xl" style={{ left: Math.min(menu.x, window.innerWidth - 200), top: Math.min(menu.y, window.innerHeight - 220) }} role="menu">
                     {([
                         puedeDecidir && ["Es real", "A", () => decidir("real")], puedeDecidir && ["Falsa alarma", "F", () => decidir("false")], puedeDecidir && ["Tomar", "T", tomar],
                         puedeSilenciar && [silencio ? "Reactivar avisos de la cámara" : "Silenciar la cámara 1 h", "S", () => silenciar(silencio ? false : Date.now() + 3_600_000)],
@@ -839,7 +843,7 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                         puedeEditar && ["Editar la línea o la zona", "E", editar],
                         [clip.estado === "no" ? "Ver la grabación acá" : "Volver a la foto", "C", verGrabacion], puedeDecidir && ["Abrir la ficha", "↵", () => setFicha(true)],
                     ].filter(Boolean) as [string, string, () => void][]).map(([t, tecla, f]) => (
-                        <button key={t} type="button" role="menuitem" onClick={f} className="w-full flex items-center justify-between gap-4 px-2.5 h-8 rounded-md text-left hover:bg-white/10">{t}{tecla && <span className={TECLA}>{tecla}</span>}</button>
+                        <button key={t} type="button" role="menuitem" onClick={f} className="w-full flex items-center justify-between gap-4 px-2.5 h-8 rounded-md text-left hover:bg-foreground/10">{t}{tecla && <span className={TECLA}>{tecla}</span>}</button>
                     ))}
                 </div>
             )}

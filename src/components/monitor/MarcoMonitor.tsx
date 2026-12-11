@@ -73,6 +73,8 @@ type Marco = {
      * flotante le taparía la cola todo el tiempo).
      */
     setBarraEnFila: (v: boolean) => void;
+    /** La vista sabe verse en claro: el marco deja de forzar el tema oscuro y sigue el del operador. */
+    setSigueTema: (v: boolean) => void;
 };
 /**
  * Si la barra está guardada: en el navegador (para que dure al recargar) y en memoria (por si el
@@ -168,6 +170,7 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
     const [barra, setBarra] = useState<HTMLDivElement | null>(null);
     const [usaBarra, setUsaBarra] = useState(false);
     const [barraEnFila, setBarraEnFila] = useState(false);
+    const [sigueTema, setSigueTema] = useState(false);
     /**
      * Una ventana desacoplada del panel (la del segundo monitor) usa el tema del panel, claro u oscuro
      * (4/12, Nico: «el monitor que abro aparte, para tener dos monitores, no se adapta al tema claro»).
@@ -226,7 +229,7 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
 
     const valor = useMemo<Marco>(() => ({
         barrio: marco?.barrio || "OmniAccess", ajustes: marco?.ajustes || null, funciones: marco?.funciones || null, pantalla: marco?.pantalla || null,
-        latir, tactil, conectado, setTitulo, setFondo, silencio, audioBloqueado: bloqueado, puedeDecidir, barra, setUsaBarra, setBarraEnFila,
+        latir, tactil, conectado, setTitulo, setFondo, silencio, audioBloqueado: bloqueado, puedeDecidir, barra, setUsaBarra, setBarraEnFila, setSigueTema,
     }), [marco, latir, tactil, conectado, silencio, bloqueado, puedeDecidir, barra]);
 
     const hora = new Date(ahora).toLocaleTimeString("es-UY", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZone: ZONA });
@@ -250,7 +253,7 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
 
     return (
         <Ctx.Provider value={valor}>
-            <div ref={raiz} className={cn("overflow-hidden relative", embebido ? "h-full" : cn("h-[100dvh]", !delPanel && "dark"), " bg-background text-foreground flex flex-col select-none overscroll-none touch-manipulation [-webkit-tap-highlight-color:transparent] transition-[background-color] duration-700", quieto && !tactil && !embebido && "cursor-none")}
+            <div ref={raiz} className={cn("overflow-hidden relative", embebido ? "h-full" : cn("h-[100dvh]", !delPanel && !sigueTema && "dark"), " bg-background text-foreground flex flex-col select-none overscroll-none touch-manipulation [-webkit-tap-highlight-color:transparent] transition-[background-color] duration-700", quieto && !tactil && !embebido && "cursor-none")}
                 style={fondo ? ({
                     // Con una lectura en pantalla, TODA la interfaz toma su color: el fondo y también cada
                     // panel (card, muted, borde), que pasan a ser velos claros sobre ese color en vez de negro.
