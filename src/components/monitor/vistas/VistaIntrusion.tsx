@@ -26,6 +26,8 @@ import type { Verificacion } from "@/lib/verificacion";
 import { TiraSitios, type SitiosVista } from "@/components/intrusion/TiraSitios";
 import { FichaDeteccion as FichaGrande } from "@/components/intrusion/FichaDeteccion";
 import { toast } from "@/lib/avisos";
+import { IsotipoAnimado } from "@/components/brand/CargaOmni";
+import { Vivo, vivoDe, reproduceH265, usaHls } from "@/components/monitor/camaras/piezas";
 
 /**
  * La vista Intrusión de la pared y de la pantalla táctil del puesto.
@@ -271,6 +273,59 @@ function Renglon({ d, geom, alTocar, veces = 1, desde, hasta, tenue }: { d: Det;
 const SIGUE_SOLA_MS = 30_000;
 const TECLA = "inline-grid place-items-center min-w-[18px] h-[18px] px-1 rounded border border-white/20 bg-white/5 text-[10px] font-bold text-white/70 leading-none";
 
+/**
+ * El esqueleto de carga de un canal o de una captura: el fondo con brillo y el isotipo animado al
+ * centro (11/12, Mauricio: «skeleton loader premium con el logo animado cada vez que recarga un
+ * canal»). Se va con un fundido cuando lo de abajo ya tiene imagen.
+ */
+function Cargando({ visto, texto }: { visto: boolean; texto?: string }) {
+    return (
+        <span aria-hidden={visto} className={cn("absolute inset-0 grid place-items-center bg-neutral-900 esqueleto-brillo overflow-hidden transition-opacity duration-300 pointer-events-none", visto ? "opacity-0" : "opacity-100")}>
+            <span className="flex flex-col items-center gap-2 text-white/55">
+                <IsotipoAnimado size={46} />
+                {texto && <span className="text-[11px] font-semibold uppercase tracking-[0.14em]">{texto}</span>}
+            </span>
+        </span>
+    );
+}
+/** Una foto que entra con su esqueleto: mientras baja se ve el isotipo, y aparece con un fundido. */
+function FotoConCarga({ src, className, onDoubleClick }: { src: string; className?: string; onDoubleClick?: () => void }) {
+    const [lista, setLista] = useState(false);
+    const [rota, setRota] = useState(false);
+    useEffect(() => { setLista(false); setRota(false); }, [src]);
+    return (<>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {!rota && <img src={src} alt="" draggable={false} onLoad={() => setLista(true)} onError={() => setRota(true)} onDoubleClick={onDoubleClick}
+            className={cn("absolute inset-0 w-full h-full transition-opacity duration-300", lista ? "opacity-100" : "opacity-0", className)} />}
+        {rota ? <span className="absolute inset-0 grid place-items-center text-[12px] text-muted-foreground">Sin imagen</span> : <Cargando visto={lista} />}
+    </>);
+}
+/**
+ * La cámara AHORA, en video (11/12, Mauricio: «debe ser video en vivo, ¿no?»). Era una foto cada 2 s.
+ * El vivo es el de go2rtc (`lpr_<cámara>`), en H.265 tal cual si el navegador lo reproduce. Si el
+ * video no arranca (cámara sin flujo, P2P caído) no queda negro: vuelve a la foto que se refresca,
+ * y lo dice.
+ */
+function VivoConsola({ deviceId, alAmpliar }: { deviceId: string; alAmpliar: () => void }) {
+    const [estado, setEstado] = useState<"abriendo" | "vivo" | "foto">("abriendo");
+    const [k, setK] = useState(0);
+    const src = useMemo(() => vivoDe(`lpr_${deviceId}`, !reproduceH265(), usaHls()), [deviceId]);
+    useEffect(() => { if (estado !== "foto") return; const iv = setInterval(() => setK((x) => x + 1), SNAPSHOT_FICHA_MS); return () => clearInterval(iv); }, [estado]);
+    // Si a los 12 s el video no dio señal, se pasa a la foto: un canal que no abre no puede quedar cargando para siempre.
+    useEffect(() => { if (estado !== "abriendo") return; const t = setTimeout(() => setEstado((e) => (e === "abriendo" ? "foto" : e)), 12_000); return () => clearTimeout(t); }, [estado]);
+    return (
+        <button type="button" onClick={alAmpliar} className="absolute inset-0 text-left" title="La cámara ahora · clic para ver una foto grande">
+            {estado !== "foto" && <Vivo src={src} alResultado={(ok) => setEstado(ok ? "vivo" : "foto")} className="absolute inset-0 w-full h-full object-cover" />}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {estado === "foto" && <img src={`/api/snapshot/${deviceId}?w=960&t=${k}`} alt="" draggable={false} className="absolute inset-0 w-full h-full object-cover" />}
+            <Cargando visto={estado !== "abriendo"} texto="Conectando" />
+            <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/65 text-[10.5px] font-bold uppercase tracking-wider text-white">
+                <span className={cn("h-1.5 w-1.5 rounded-full", estado === "vivo" ? "bg-red-500 animate-pulse" : "bg-white/50")} /> {estado === "vivo" ? "En vivo" : estado === "foto" ? "Foto cada 2 s · sin video" : "En vivo"}
+            </span>
+        </button>
+    );
+}
+
 function RenglonCola({ e, elegido, alElegir, alMenu }: { e: Episodio; elegido: boolean; alElegir: () => void; alMenu: (x: number, y: number) => void }) {
     const d = e.rep, m = metaDe(d.type), foto = fotoDe(d, 200);
     const esperaMin = Math.max(0, Math.floor((Date.now() - +new Date(e.desde)) / 60_000));
@@ -278,7 +333,7 @@ function RenglonCola({ e, elegido, alElegir, alMenu }: { e: Episodio; elegido: b
     useEffect(() => { if (elegido) ref.current?.scrollIntoView({ block: "nearest" }); }, [elegido]);
     return (
         <button ref={ref} type="button" onClick={alElegir} onContextMenu={(ev) => { ev.preventDefault(); alElegir(); alMenu(ev.clientX, ev.clientY); }} aria-current={elegido}
-            className={cn("group relative w-full flex items-center gap-2.5 pl-2.5 pr-2 py-1.5 rounded-lg text-left border transition-colors",
+            className={cn("oa-caso-nuevo group relative w-full flex items-center gap-2.5 pl-2.5 pr-2 py-1.5 rounded-lg text-left border transition-colors",
                 elegido ? "bg-white/10 border-white/25" : "border-transparent hover:bg-white/[0.05]", e.rango === 3 && !elegido && "opacity-55")}>
             <span className={cn("absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full", e.rango === 0 ? "bg-[var(--mal)]" : e.rango === 1 ? "bg-amber-400" : e.rango === 2 ? "bg-white/30" : "bg-transparent")} />
             <span className="relative w-[76px] h-[43px] rounded-md overflow-hidden bg-neutral-800 shrink-0">
@@ -340,8 +395,6 @@ function Consola({ datos, error, episodios, filtro, setFiltro, cuenta, camaras, 
     const [grabacion, setGrabacion] = useState(false);
     const [ampliada, setAmpliada] = useState<string | null>(null);
     const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-    const [k, setK] = useState(0);
-    useEffect(() => { const iv = setInterval(() => setK((x) => x + 1), SNAPSHOT_FICHA_MS); return () => clearInterval(iv); }, []);
     useEffect(() => { setGrabacion(false); setFicha(false); }, [clave]);
 
     const correr = async (que: string, f: () => Promise<unknown>) => { if (ocupado) return; setOcupado(que); tocado.current = Date.now(); try { await f(); } catch { toast.error("No se pudo hacer"); } finally { setOcupado(null); recargar(); } };
@@ -442,29 +495,28 @@ function Consola({ datos, error, episodios, filtro, setFiltro, cuenta, camaras, 
 
                 {/* ── El evento elegido ── */}
                 <section className={cn("min-h-0 flex flex-col gap-2 rounded-xl border p-2", d && !d.acknowledged && sel!.rango === 0 ? "border-[var(--mal)]" : "border-white/10")} aria-label="Evento elegido">
-                    {!d ? <div className="flex-1 grid place-items-center text-[14px] text-muted-foreground">Elegí un evento de la cola.</div> : (<>
-                        <div className="relative flex-1 min-h-0 rounded-lg overflow-hidden bg-black">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            {fotoGrande(d) && <img src={fotoGrande(d)!} alt="" draggable={false} onDoubleClick={() => setAmpliada(fotoGrande(d))} className="absolute inset-0 w-full h-full object-contain" />}
-                            {fotoGrande(d) && d.verif?.analisis && <CapaAnalisis analisis={d.verif.analisis} geom={geomDeIntrusion(geom)} />}
+                    {!d ? <div className="flex-1 grid place-items-center text-[14px] text-muted-foreground">Elegí un evento de la cola.</div> : (
+                    /* Al cambiar de evento, el centro entra con un fundido corto: se nota que es OTRO sin marear. */
+                    <motion.div key={sel!.clave} initial={{ opacity: 0, scale: 0.985, y: 6 }} animate={{ opacity: 1, scale: 1, y: 0 }} transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }} className="flex-1 min-h-0 flex flex-col gap-2">
+                        {/* La captura ocupa el ancho en 16:9 (como sale de la cámara) y lo de abajo se queda con el resto: sin franjas negras. */}
+                        <div className="relative shrink w-full rounded-lg overflow-hidden bg-neutral-900" style={{ aspectRatio: "16 / 9", maxHeight: "72%" }}>
+                            {fotoGrande(d) && <FotoConCarga src={fotoGrande(d)!} onDoubleClick={() => setAmpliada(fotoGrande(d))} className="object-cover" />}
+                            {fotoGrande(d) && d.verif?.analisis && <CapaAnalisis analisis={d.verif.analisis} geom={geomDeIntrusion(geom)} ajuste="cover" />}
                             <div className="absolute top-2 left-2 flex items-center gap-1.5"><Veredicto d={d} grande /></div>
                             <div className="absolute top-2 right-2 flex items-center gap-1.5">
                                 {sel!.todos.length > 1 && <span className="h-7 px-2 rounded-full bg-black/65 border border-white/20 text-white text-[12px] font-bold tabular-nums inline-flex items-center">×{sel!.todos.length} · {horaCorta(sel!.desde)}–{horaCorta(sel!.hasta)}</span>}
                                 <button type="button" onClick={() => setAmpliada(fotoGrande(d))} title="Ver la captura grande (doble clic)" className="w-7 h-7 rounded-full bg-black/65 border border-white/20 text-white grid place-items-center hover:bg-black/85"><Maximize2 size={13} /></button>
                             </div>
                         </div>
-                        <div className="shrink-0 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2 h-[30%] min-h-[120px]">
-                            <button type="button" onClick={() => d.deviceId && setAmpliada(`/api/snapshot/${d.deviceId}?t=${Date.now()}`)} className="relative rounded-lg overflow-hidden bg-neutral-900 text-left" title="La cámara ahora">
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                {d.deviceId && <img src={`/api/snapshot/${d.deviceId}?w=640&t=${k}`} alt="" draggable={false} className="absolute inset-0 w-full h-full object-cover" />}
-                                <GeomOverlay geom={geom || null} alert={false} />
-                                <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/65 text-[10.5px] font-bold uppercase tracking-wider text-white"><span className="h-1.5 w-1.5 rounded-full bg-red-500 animate-pulse" /> Ahora</span>
-                            </button>
+                        <div className="flex-1 min-h-[120px] grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
+                            <div className="relative rounded-lg overflow-hidden bg-neutral-900">
+                                {d.deviceId && <VivoConsola key={d.deviceId} deviceId={d.deviceId} alAmpliar={() => setAmpliada(`/api/snapshot/${d.deviceId}?t=${Date.now()}`)} />}
+                            </div>
                             <div className="relative rounded-lg overflow-hidden bg-neutral-900">
                                 {d.verif?.analisis?.propio && fotoGrande(d) ? (<>
                                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img src={`/api/monitor/intrusion/verificacion/${d.id}`} alt="" draggable={false} onDoubleClick={() => setAmpliada(`/api/monitor/intrusion/verificacion/${d.id}`)} className="absolute inset-0 w-full h-full object-contain bg-black" />
-                                    <CapaAnalisis analisis={d.verif.analisis.propio} geom={geomDeIntrusion(geom)} etiquetas={false} />
+                                    <FotoConCarga src={`/api/monitor/intrusion/verificacion/${d.id}`} onDoubleClick={() => setAmpliada(`/api/monitor/intrusion/verificacion/${d.id}`)} className="object-cover" />
+                                    <CapaAnalisis analisis={d.verif.analisis.propio} geom={geomDeIntrusion(geom)} ajuste="cover" etiquetas={false} />
                                     <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/65 text-[10.5px] font-bold uppercase tracking-wider text-white"><ScanEye size={11} /> Segunda mirada · {d.verif.propio?.despuesS ?? "?"} s después</span>
                                 </>) : (
                                     <button type="button" onClick={() => setGrabacion(true)} className="absolute inset-0 grid place-items-center text-muted-foreground hover:text-foreground hover:bg-white/5">
@@ -473,13 +525,13 @@ function Consola({ datos, error, episodios, filtro, setFiltro, cuenta, camaras, 
                                 )}
                             </div>
                         </div>
-                    </>)}
+                    </motion.div>)}
                 </section>
 
                 {/* ── Contexto y decisión ── */}
                 <section className="min-h-0 flex flex-col gap-2 overflow-y-auto" aria-label="Decisión">
                     {d && (<>
-                        <div className="rounded-xl border border-white/10 bg-white/[0.025] p-3">
+                        <motion.div key={`dato-${sel!.clave}`} initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }} className="rounded-xl border border-white/10 bg-white/[0.025] p-3">
                             <div className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">{metaDe(d.type).label}{d.label && CLASE[d.label] ? ` · ${CLASE[d.label]}` : ""}</div>
                             <div className="text-[17px] font-bold leading-tight mt-0.5 break-words">{legible(d.deviceName) || "—"}</div>
                             {(cam?.nvrName || d.nvrName) && <div className="text-[12px] text-muted-foreground inline-flex items-center gap-1 mt-0.5"><Server size={11} /> {cam?.nvrName || d.nvrName}{(cam?.ch ?? d.ch) != null ? ` · CH ${cam?.ch ?? d.ch}` : ""}</div>}
@@ -488,7 +540,7 @@ function Consola({ datos, error, episodios, filtro, setFiltro, cuenta, camaras, 
                                 {v ? <><b className="text-foreground">{v.rotulo}.</b> {v.explica}</> : d.verif?.estado === "SIN_FOTO" ? "Sin captura: OmniVision no pudo mirarla." : "OmniVision todavía no la miró."} Es una ayuda: decide una persona.
                             </div>
                             {silencio && <div className="text-[12px] text-amber-400 font-semibold mt-1.5 inline-flex items-center gap-1"><Ban size={12} /> Avisos de esta cámara silenciados</div>}
-                        </div>
+                        </motion.div>
 
                         <div className="rounded-xl border border-white/10 bg-white/[0.025] p-3 space-y-2">
                             {!puedeDecidir ? <p className="text-[12px] text-muted-foreground">Esta pantalla sólo muestra. Para decidir, entrá al panel con el permiso de atender intrusión.</p> : confirmada && !pendientesCam.length ? (<>
