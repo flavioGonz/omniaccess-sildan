@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Building2, Plus, Pencil, Trash2, RefreshCw, HardDrive, Phone, Inbox, ArrowRight } from "lucide-react";
+import { Building2, Plus, Pencil, Trash2, RefreshCw, HardDrive, Phone, Inbox, ArrowRight, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Tabla, type ColumnaTabla } from "@/components/ui/tabla";
@@ -12,6 +12,9 @@ import { Momento, Nada } from "@/components/ui/celdas";
 import { useConfirmar } from "@/components/ui/use-confirmar";
 import { EditarCliente, type BorradorCliente } from "@/components/clientes/EditarCliente";
 import type { ClienteBandeja, ClienteGuardado, Asignables } from "@/lib/bandeja";
+import type { Sitio } from "@/lib/sitios-intrusion";
+import { ArmadoDeFila } from "@/components/clientes/ArmadoDeCliente";
+import { useTiempoReal } from "@/lib/tiempo-real";
 
 /**
  * Clientes (SST, 1/12, Mauricio: «Intrusión debe tener un elemento del menú Clientes para poder
@@ -23,7 +26,7 @@ import type { ClienteBandeja, ClienteGuardado, Asignables } from "@/lib/bandeja"
  * para convertirlos en cliente sin tener que buscarlos.
  */
 type Actividad = { pendientes: number; total: number; ultimo: string | null };
-type Datos = { clientes: ClienteBandeja[]; guardados: ClienteGuardado[]; asignables: Asignables; actividad: Record<string, Actividad> };
+type Datos = { clientes: ClienteBandeja[]; guardados: ClienteGuardado[]; asignables: Asignables; actividad: Record<string, Actividad>; sitios?: Sitio[]; puedeArmar?: boolean };
 
 export default function ClientesPagina() {
     const [datos, setDatos] = useState<Datos | null>(null);
@@ -38,6 +41,9 @@ export default function ClientesPagina() {
             .finally(() => setCargando(false));
     }, []);
     useEffect(() => { traer(); }, [traer]);
+    // Alguien armó, desarmó o silenció desde otra pantalla: la columna «Armado» no queda vieja.
+    useTiempoReal("intrusion_armado", traer);
+    useTiempoReal("intrusion_silencios", traer);
 
     const [busqueda, setBusqueda] = useState("");
     const [editando, setEditando] = useState<BorradorCliente | null>(null);
@@ -48,6 +54,7 @@ export default function ClientesPagina() {
     const guardados = datos?.guardados || [];
     const nombres = useMemo(() => Object.fromEntries(guardados.map((c) => [c.id, c.nombre])), [guardados]);
     const equiposDe = useMemo(() => new Map((datos?.clientes || []).map((c) => [c.id, c.equipos])), [datos]);
+    const sitioDe = useMemo(() => new Map((datos?.sitios || []).map((x) => [x.id, x])), [datos]);
     const t = busqueda.trim().toLowerCase();
     const filas = useMemo(() => guardados.filter((c) => !t || `${c.nombre} ${c.direccion} ${c.contactos.map((k) => k.nombre).join(" ")}`.toLowerCase().includes(t)), [guardados, t]);
     const sugeridos = (datos?.clientes || []).filter((c) => c.origen !== "cargado");
@@ -73,6 +80,8 @@ export default function ClientesPagina() {
             const partes = [c.grabadores.length ? `${c.grabadores.length} ${c.grabadores.length === 1 ? "grabador" : "grabadores"}` : null, c.areas.length ? `${c.areas.length} ${c.areas.length === 1 ? "área" : "áreas"}` : null].filter(Boolean).join(" · ");
             return <div><div className="tabular-nums font-semibold">{n}</div><div className="text-[11.5px] text-muted-foreground">{partes}</div></div>;
         } },
+        { clave: "armado", titulo: "Armado", icono: ShieldCheck, ancho: 236, valor: (c) => { const x = sitioDe.get(c.id); return x ? `${x.armado.armado ? "1" : "0"}${x.silencio ? "s" : ""}` : ""; },
+            celda: (c) => <ArmadoDeFila sitio={sitioDe.get(c.id)} puede={!!datos?.puedeArmar} alCambiar={traer} confirmar={confirmar} /> },
         { clave: "contacto", titulo: "A quién llamar", icono: Phone, valor: (c) => c.contactos[0]?.nombre || "", celda: (c) => {
             const k = c.contactos[0];
             if (!k) return <Nada />;
@@ -89,7 +98,7 @@ export default function ClientesPagina() {
                 <Button variant="ghost" size="sm" aria-label={`Quitar ${c.nombre}`} onClick={(e) => { e.stopPropagation(); void quitar(c); }}><Trash2 size={14} /></Button>
             </div>
         ) },
-    ], [datos, equiposDe]); // eslint-disable-line react-hooks/exhaustive-deps
+    ], [datos, equiposDe, sitioDe, confirmar, traer]); // eslint-disable-line react-hooks/exhaustive-deps
 
     return (
         <div className="h-full flex flex-col">

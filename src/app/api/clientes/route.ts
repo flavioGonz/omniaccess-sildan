@@ -28,7 +28,13 @@ export async function GET() {
             hoy.set(c, x);
         }
         const actividad = Object.fromEntries(hoy.entries());
-        return NextResponse.json({ clientes, guardados, asignables, actividad }, { headers: SIN_CACHE });
+        // Cómo está cada cliente ahora (armado, silenciado) y si quien mira puede cambiarlo: la columna «Armado» de la tabla (11/12).
+        const { estadoDeSitios } = await import("@/lib/sitios-intrusion");
+        const { getSession } = await import("@/app/actions/auth");
+        const { permisosDeSesion, tieneAlguno } = await import("@/lib/permisos");
+        const sitios = await estadoDeSitios().catch(() => null);
+        const puedeArmar = tieneAlguno(permisosDeSesion((await getSession().catch(() => null)) as any), "intrusion.armar");
+        return NextResponse.json({ clientes, guardados, asignables, actividad, sitios: sitios?.sitios || [], silencioTodo: sitios?.silencioTodo || null, puedeArmar }, { headers: SIN_CACHE });
     } catch (e: any) {
         console.error("[clientes]", e?.message || e);
         return NextResponse.json({ error: "No se pudieron leer los clientes." }, { status: 500, headers: SIN_CACHE });

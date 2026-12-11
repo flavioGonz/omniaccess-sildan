@@ -425,8 +425,12 @@ export async function tomarGestion(clave: string, deviceId?: string | null): Pro
  * cada usuario, tipo inbox, con los casos tomados»). Sale de quién opera cada alarma
  * (AlarmaAtendida.operador), así que es la misma verdad que ven los demás.
  */
-export type MiCaso = { clave: string; titulo: string; camara: string | null; deviceId: string | null; foto: string | null; ts: string | null; desde: string | null; clase: string | null };
-export async function misCasos(): Promise<{ yo: string | null; casos: MiCaso[] }> {
+export type MiCaso = { clave: string; titulo: string; camara: string | null; deviceId: string | null; foto: string | null; ts: string | null; desde: string | null; clase: string | null;
+    /** El cliente cargado de esa cámara (Intrusión › Clientes); null si el equipo todavía no es de ninguno. */
+    cliente: string | null };
+/** Cómo está cada cliente de «Mis casos» ahora: para agrupar los casos por cliente y decir si está armado y si avisa (11/12). */
+export type ClienteDeCasos = { nombre: string; color: string | null; armado: boolean; silenciado: boolean };
+export async function misCasos(): Promise<{ yo: string | null; casos: MiCaso[]; clientes?: Record<string, ClienteDeCasos> }> {
     const yo = await quienOpera();
     if (!yo) return { yo: null, casos: [] };
     const filas = await prisma.alarmaAtendida.findMany({ where: { operador: yo, atendida: false }, orderBy: { operadorDesde: "desc" }, take: 40, select: { clave: true, operadorDesde: true } }).catch(() => []);
@@ -444,10 +448,25 @@ export async function misCasos(): Promise<{ yo: string | null; casos: MiCaso[] }
         return {
             clave: f.clave, titulo: d ? TITULO[d.type] || "Evento" : f.clave.startsWith("c:") ? "Intrusión en curso" : f.clave.startsWith("a:") ? "Aviso" : "Alarma",
             camara: deviceId ? nombre.get(deviceId) || null : null, deviceId, foto: d?.snapshotPath || null, ts: d?.timestamp?.toISOString() || null,
-            desde: f.operadorDesde?.toISOString() || null, clase: d?.label || null,
+            desde: f.operadorDesde?.toISOString() || null, clase: d?.label || null, cliente: null,
         };
     });
-    return { yo, casos };
+    // De quién es cada caso y cómo está ese cliente. Si no se puede saber, los casos salen igual, sin agrupar.
+    const clientes: Record<string, ClienteDeCasos> = {};
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const L = require("../../../lib-clientes.js");
+        for (const c of casos) {
+            if (!c.deviceId) continue;
+            const cl = await L.clienteDe(prisma, c.deviceId, /^nvrch-(.+)-\d+$/.exec(c.deviceId)?.[1] || null);
+            if (cl) c.cliente = cl.id;
+        }
+        if (casos.some((c) => c.cliente)) {
+            const { estadoDeSitios } = await import("@/lib/sitios-intrusion");
+            for (const x of (await estadoDeSitios()).sitios) clientes[x.id] = { nombre: x.nombre, color: x.color, armado: x.armado.armado, silenciado: !!x.silencio };
+        }
+    } catch { /* sin clientes: la lista plana de siempre */ }
+    return { yo, casos, clientes };
 }
 
 /** Pasarla: queda libre para otro compañero. */

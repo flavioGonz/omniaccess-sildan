@@ -11,9 +11,8 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Chip } from "@/components/ui/estados";
 import { Cajon, CajonContenido, CajonSeccion } from "@/components/ui/cajon";
-import { EstadoArmado } from "@/components/intrusion/EstadoArmado";
+import { ArmadoEnFicha } from "@/components/clientes/ArmadoDeCliente";
 import { COLORES_CLIENTE, type ClienteGuardado, type ContactoCliente, type Asignables } from "@/lib/bandeja";
 
 const MapaPunto = dynamic(() => import("@/components/mapa/MapaPunto"), { ssr: false, loading: () => <div className="h-[240px] w-full animate-pulse rounded-[10px] bg-muted" /> });
@@ -66,18 +65,6 @@ export function EditarCliente({ inicial, asignables, nombres, alCerrar, alGuarda
         avisos: (inicial.avisos || []).join("\n"),
         retencionDias: inicial.retencionDias ? String(inicial.retencionDias) : "",
     }));
-    // Horario de armado: sólo de un cliente ya guardado. null = todavía no se sabe.
-    const [horarioPropio, setHorarioPropio] = useState<boolean | null>(null);
-    const [puedeHorario, setPuedeHorario] = useState(false);
-    useEffect(() => {
-        if (!inicial.id) return;
-        fetch(`/api/intrusion/armado?cliente=${encodeURIComponent(inicial.id)}`, { cache: "no-store" }).then((r) => r.json()).then((j) => { if (j?.ok) { setHorarioPropio(!!j.propio); setPuedeHorario(!!j.puede?.horario); } }).catch(() => { });
-    }, [inicial.id]);
-    const cambiarHorarioPropio = async (propio: boolean) => {
-        if (!inicial.id) return;
-        const j = await fetch(`/api/intrusion/armado?cliente=${encodeURIComponent(inicial.id)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ propio }) }).then((r) => r.json()).catch(() => null);
-        if (j?.ok) setHorarioPropio(propio); else setError(j?.error || "No se pudo cambiar el horario de este cliente.");
-    };
     const [guardando, setGuardando] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const poner = (cambio: Partial<typeof f>) => setF((x) => ({ ...x, ...cambio }));
@@ -149,10 +136,11 @@ export function EditarCliente({ inicial, asignables, nombres, alCerrar, alGuarda
                         <span className="grid h-14 w-14 shrink-0 place-items-center rounded-[14px] text-[19px] font-bold text-white" style={{ backgroundColor: f.color }} aria-hidden>{iniciales(f.nombre)}</span>
                         <div className="min-w-0 flex-1">
                             <div className="truncate text-[19px] font-bold leading-tight tracking-tight">{f.nombre.trim() || "Sin nombre"}</div>
-                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                                <Chip tono={f.grabadores.length || f.areas.length ? "info" : "aviso"} icono={HardDrive}>{f.grabadores.length || f.areas.length ? `${f.grabadores.length} ${f.grabadores.length === 1 ? "grabador" : "grabadores"} · ${f.areas.length} ${f.areas.length === 1 ? "área" : "áreas"}` : "Sin equipos"}</Chip>
-                                <Chip tono={f.contactos.length ? "neutro" : "aviso"} icono={Phone}>{f.contactos.length ? `${f.contactos.length} ${f.contactos.length === 1 ? "contacto" : "contactos"}` : "Sin contactos"}</Chip>
-                                <Chip tono={f.geo ? "neutro" : "aviso"} icono={MapPin}>{f.geo ? "Ubicado" : "Sin ubicar"}</Chip>
+                            {/* Lo que tiene cargado, en un renglón de texto: sin etiquetas con borde (11/12, Mauricio). Lo que falta, en ámbar. */}
+                            <div className="mt-1 flex flex-wrap items-center gap-x-3.5 gap-y-0.5 text-[12.5px] text-muted-foreground">
+                                <span className={cn("inline-flex items-center gap-1.5", !(f.grabadores.length || f.areas.length) && "tono-aviso")}><HardDrive size={13} />{f.grabadores.length || f.areas.length ? [f.grabadores.length ? `${f.grabadores.length} ${f.grabadores.length === 1 ? "grabador" : "grabadores"}` : null, f.areas.length ? `${f.areas.length} ${f.areas.length === 1 ? "área" : "áreas"}` : null].filter(Boolean).join(" y ") : "Sin equipos"}</span>
+                                <span className={cn("inline-flex items-center gap-1.5", !f.contactos.length && "tono-aviso")}><Phone size={13} />{f.contactos.length ? `${f.contactos.length} ${f.contactos.length === 1 ? "contacto" : "contactos"}` : "Sin contactos"}</span>
+                                <span className={cn("inline-flex items-center gap-1.5", !f.geo && "tono-aviso")}><MapPin size={13} />{f.geo ? "Ubicado en el mapa" : "Sin ubicar"}</span>
                             </div>
                         </div>
                     </div>
@@ -306,18 +294,8 @@ export function EditarCliente({ inicial, asignables, nombres, alCerrar, alGuarda
                     </div>
                 </CajonSeccion>
 
-                <CajonSeccion titulo="Horario de armado" icono={Clock} ayuda="Con horario propio, este cliente se arma y desarma por su cuenta: el horario general y el armado a mano del sitio no lo tocan.">
-                    {!inicial.id ? <p className="text-[12.5px] text-muted-foreground">Guardá el cliente para darle un horario propio.</p>
-                        : horarioPropio === null ? <p className="text-[12.5px] text-muted-foreground">Leyendo el horario…</p>
-                        : (
-                            <div className="space-y-3">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <Chip tono={horarioPropio ? "info" : "neutro"} icono={Clock}>{horarioPropio ? "Horario propio" : "Sigue el horario general"}</Chip>
-                                    {puedeHorario && <Button type="button" variant="outline" size="sm" onClick={() => cambiarHorarioPropio(!horarioPropio)}>{horarioPropio ? "Volver al general" : "Darle horario propio"}</Button>}
-                                </div>
-                                {horarioPropio && <EstadoArmado cliente={inicial.id} />}
-                            </div>
-                        )}
+                <CajonSeccion titulo="Armado" icono={Clock} ayuda="Si se arma y desarma junto con el sitio o por su cuenta, cómo está ahora y su horario de trabajo.">
+                    {!inicial.id ? <p className="text-[12.5px] text-muted-foreground">Guardá el cliente para decidir cómo se arma.</p> : <ArmadoEnFicha cliente={inicial.id} />}
                 </CajonSeccion>
             </CajonContenido>
         </Cajon>

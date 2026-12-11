@@ -48,12 +48,24 @@ export async function POST(req: NextRequest) {
         const cfg = await leerArmado(cl.id);
         return NextResponse.json({ ok: true, cfg, estado: estadoDe(cfg), propio: b.propio });
     }
+    /*
+     * Armar o desarmar a UN cliente que todavía sigue al general (11/12, Mauricio: «en cada fila un botón
+     * para armar o desarmar el cliente»). Con `separar`, pasa a manejarse aparte —arranca con una copia del
+     * horario general— y recién ahí se lo arma o desarma: el general y los demás clientes no se tocan.
+     * Es el mismo permiso que armar y desarmar; no cambia ningún horario, sólo de quién es.
+     */
+    if (cl.id && b?.separar === true && (b?.accion === "armar" || b?.accion === "desarmar") && !(await armadoEsPropio(cl.id))) {
+        const no = await rechazoPorPermiso("intrusion.armar", "armar o desarmar un cliente"); if (no) return no;
+        const g = await leerArmado();
+        await guardarArmado({ activo: g.activo, desarmado: g.desarmado, manual: null } as any, cl.id);
+    }
     // Lo que sigue, con cliente, toca SU horario sólo si tiene uno propio; si no, no se toca el general desde su ficha.
     if (cl.id && !(await armadoEsPropio(cl.id))) return NextResponse.json({ ok: false, error: "Este cliente sigue el horario general. Dale un horario propio para cambiarlo desde acá." }, { status: 409 });
     if (b?.accion === "armar" || b?.accion === "desarmar") {
         const no = await rechazoPorPermiso("intrusion.armar", "armar o desarmar el sitio"); if (no) return no;
         const r = await armarAMano(b.accion === "armar" ? "armado" : "desarmado", por, cl.id);
-        if (!cl.id) avisarPorSocket("intrusion_armado", { ...r.estado, por });
+        // Con cliente también se avisa (con su id): la consola y las tablas releen sin esperar su vuelta.
+        avisarPorSocket("intrusion_armado", { ...r.estado, por, ...(cl.id ? { cliente: cl.id } : {}) });
         return NextResponse.json({ ok: true, ...r });
     }
     if (typeof b?.activo !== "boolean" || typeof b?.desarmado !== "object") return NextResponse.json({ ok: false, error: "Falta el horario." }, { status: 400 });
