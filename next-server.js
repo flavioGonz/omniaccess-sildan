@@ -44,6 +44,10 @@ app.prepare().then(() => {
             // Let Next.js handle its own HMR WebSocket upgrades
             return;
         }
+        // 11/12: el WebSocket de go2rtc quedaba abierto a cualquiera — un «upgrade» no pasa por el
+        // middleware, que es donde se pide la sesión para el video. La aplicación no lo usa (reproduce
+        // por MP4 y HLS), así que se cierra. GO2RTC_WS=1 lo vuelve a abrir si alguna pantalla lo necesitara.
+        if (process.env.GO2RTC_WS !== "1") { try { socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"); } catch (e) {} socket.destroy(); return; }
 
         wss.handleUpgrade(req, socket, head, (clientWs) => {
             const targetPath = req.url.replace(/^\/go2rtc/, "");

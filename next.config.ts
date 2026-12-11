@@ -47,6 +47,9 @@ const nextConfig = {
   },
   async headers() {
     return [
+      // El vivo no se junta en el colchón del proxy de adelante (nginx): en un subflujo quieto son
+      // pocos KB por segundo, y con colchón llega de a tirones (11/12).
+      { source: "/go2rtc/:path*", headers: [{ key: "X-Accel-Buffering", value: "no" }, { key: "Cache-Control", value: "no-store" }] },
       {
         source: "/api/:path*",
         headers: [

@@ -166,7 +166,9 @@ function anotarCorte(src: string, motivo: string) {
  * (Se probó si dos <video> con la misma dirección —la baldosa y la ficha del mismo canal—
  * compartían la descarga y se pisaban al cerrar una: no, cada uno abre la suya.)
  */
-export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: string; alResultado?: (ok: boolean) => void; className?: string;
+export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = true }: { src: string; alResultado?: (ok: boolean) => void; className?: string;
+    /** false: quien lo monta ya muestra su propia carga (la consola de intrusión, el HD sobre el SD): un solo isotipo por cuadro, nunca dos. */
+    carga?: boolean;
     /** El tamaño real del video, cuando se sabe: lo usan las siluetas para caer donde van. */
     alMedir?: (ancho: number, alto: number) => void;
     /**
@@ -330,9 +332,9 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso }: { src: 
             {/* Abriendo: el esqueleto con el isotipo al centro, sobre lo que haya debajo (la foto del canal),
                 hasta el primer cuadro (11/12, Mauricio: «todos los loaders: el logo animado, en el centro, con
                 skeleton; no chips»). Sin fondo propio: no tapa la foto, la barre el brillo. */}
-            <span ref={abriendo} aria-hidden className="absolute inset-0 z-[1] grid place-items-center overflow-hidden esqueleto-brillo pointer-events-none transition-opacity duration-300 text-white [filter:drop-shadow(0_2px_8px_rgba(0,0,0,.8))]">
+            {carga && <span ref={abriendo} aria-hidden className="absolute inset-0 z-[1] grid place-items-center overflow-hidden esqueleto-brillo pointer-events-none transition-opacity duration-300 text-white [filter:drop-shadow(0_2px_8px_rgba(0,0,0,.8))]">
                 <IsotipoAnimado size={34} titulo="Abriendo el video" />
-            </span>
+            </span>}
             {/* Reconectando: lo mismo, sobre el último cuadro guardado, con su leyenda (ya no es una píldora). */}
             <span ref={aviso} style={{ display: "none" }} role="status" className="absolute inset-0 z-[1] flex-col items-center justify-center gap-2 overflow-hidden esqueleto-brillo pointer-events-none text-white [filter:drop-shadow(0_2px_8px_rgba(0,0,0,.85))]">
                 <IsotipoAnimado size={34} titulo="Reconectando el video" />

@@ -684,7 +684,7 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
                                     className={cn(sdApretado ? "absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 object-fill w-[min(100vw,177.78vh)] h-[min(100vh,56.25vw)]" : "absolute inset-0 w-full h-full object-contain", !sdListo && "opacity-0")} />
                             )}
                             {enHd && (
-                                <Vivo key={`${c.clave}-hd`} src={vivoDe(`${c.stream}_hd`, false, hls)}
+                                <Vivo key={`${c.clave}-hd`} carga={false} src={vivoDe(`${c.stream}_hd`, false, hls)}
                                     alResultado={(ok) => { if (ok) setHdListo(true); else { HD_CAIDOS.set(c.clave, Date.now()); setFallo(true); } }}
                                     alMedir={(w, h) => setTamVideo({ w, h })} alAtraso={(m) => { atrasoHd.current = m; }}
                                     className={cn("absolute inset-0 w-full h-full object-contain", !hdListo && "opacity-0")} />

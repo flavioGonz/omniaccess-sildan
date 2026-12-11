@@ -353,7 +353,7 @@ function VivoConsola({ deviceId, alTocar, ayuda }: { deviceId: string; alTocar: 
         <button type="button" onClick={alTocar} className="absolute inset-0 text-left" title={ayuda}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {estado === "abriendo" && <img src={`/api/snapshot/${deviceId}?w=960`} alt="" draggable={false} className="absolute inset-0 w-full h-full object-cover opacity-60" />}
-            {estado !== "foto" && arrancar && <Vivo src={src} alResultado={(ok) => setEstado(ok ? "vivo" : "foto")} className="absolute inset-0 w-full h-full object-cover" />}
+            {estado !== "foto" && arrancar && <Vivo carga={false} src={src} alResultado={(ok) => setEstado(ok ? "vivo" : "foto")} className="absolute inset-0 w-full h-full object-cover" />}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {estado === "foto" && <img src={`/api/snapshot/${deviceId}?w=960&t=${k}`} alt="" draggable={false} className="absolute inset-0 w-full h-full object-cover" />}
             <span className={cn("absolute inset-0 grid place-items-center pointer-events-none transition-opacity duration-300", estado === "abriendo" ? "opacity-100" : "opacity-0")}>
