@@ -118,6 +118,8 @@ type Det = { id: string; deviceId: string | null; deviceName: string | null; nvr
 const VERIFICANDO_MS = 2 * 60_000;
 
 /** El veredicto de omni-vision, como pastilla. Nunca decide: la alarma la acepta una persona. */
+/** omni-vision todavía la está mirando: sin veredicto, con foto posible y dentro del plazo. */
+const verificando = (d: Det) => !d.verif?.veredicto && d.verif?.estado !== "SIN_FOTO" && d.verif?.estado !== "ERROR" && Date.now() - +new Date(d.timestamp) <= VERIFICANDO_MS;
 function Veredicto({ d, grande }: { d: Det; grande?: boolean }) {
     const v = d.verif?.veredicto ? VEREDICTOS[d.verif.veredicto] : null;
     const cls = grande ? "px-3 py-1 text-[13px]" : "px-2 py-0.5 text-[11px]";
@@ -502,7 +504,16 @@ function Consola({ datos, error, episodios, filtro, setFiltro, cuenta, camaras, 
                         <div className="relative shrink w-full rounded-lg overflow-hidden bg-neutral-900" style={{ aspectRatio: "16 / 9", maxHeight: "72%" }}>
                             {fotoGrande(d) && <FotoConCarga src={fotoGrande(d)!} onDoubleClick={() => setAmpliada(fotoGrande(d))} className="object-cover" />}
                             {fotoGrande(d) && d.verif?.analisis && <CapaAnalisis analisis={d.verif.analisis} geom={geomDeIntrusion(geom)} ajuste="cover" />}
-                            <div className="absolute top-2 left-2 flex items-center gap-1.5"><Veredicto d={d} grande /></div>
+                            {/* Mientras omni-vision la mira, se dice en el centro de la imagen y con el isotipo, no en una
+                                pastilla chica en la esquina (11/12, Mauricio). La foto se sigue viendo detrás. */}
+                            {verificando(d) ? (
+                                <div className="absolute inset-0 grid place-items-center pointer-events-none">
+                                    <div className="flex flex-col items-center gap-2.5 px-6 py-4 rounded-2xl bg-black/55 backdrop-blur-md border border-white/15 text-white">
+                                        <IsotipoAnimado size={52} titulo="Verificando" />
+                                        <span className="text-[12px] font-bold uppercase tracking-[0.16em]">OmniVision está verificando</span>
+                                    </div>
+                                </div>
+                            ) : <div className="absolute top-2 left-2 flex items-center gap-1.5"><Veredicto d={d} grande /></div>}
                             <div className="absolute top-2 right-2 flex items-center gap-1.5">
                                 {sel!.todos.length > 1 && <span className="h-7 px-2 rounded-full bg-black/65 border border-white/20 text-white text-[12px] font-bold tabular-nums inline-flex items-center">×{sel!.todos.length} · {horaCorta(sel!.desde)}–{horaCorta(sel!.hasta)}</span>}
                                 <button type="button" onClick={() => setAmpliada(fotoGrande(d))} title="Ver la captura grande (doble clic)" className="w-7 h-7 rounded-full bg-black/65 border border-white/20 text-white grid place-items-center hover:bg-black/85"><Maximize2 size={13} /></button>
