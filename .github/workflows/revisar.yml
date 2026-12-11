@@ -1,0 +1,30 @@
+# Lo mínimo antes de desplegar: que compile de tipos y que los procesos sueltos se puedan leer.
+# En el servidor de SST un error de tipos se descubre recién a los 6–8 minutos de compilación, con el
+# equipo cargado; acá se ve en el push. Las pruebas corren y se informan, pero todavía no bloquean:
+# hay dos que fallan desde antes en esta rama (tests/funciones y tests/permisos). Cuando estén en
+# verde, sacar el `continue-on-error`.
+name: Revisar
+on:
+  push:
+    branches: [sst, main, lab]
+  pull_request:
+jobs:
+  revisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Cliente de Prisma
+        run: npx prisma generate
+      - name: Tipos
+        run: npm run typecheck
+      - name: Sintaxis de los procesos sueltos
+        run: for f in *.js scripts/*.js; do node --check "$f" || exit 1; done
+      - name: Pruebas de las librerías
+        run: npm run test:libs
+        continue-on-error: true

@@ -169,6 +169,8 @@ export const ACCIONES: Record<string, Archivo> = {
     queue: { defecto: P("filas.config"), por: { retryDispatchJob: P("filas", "filas.config"), enqueueReportDispatch: P("filas", "filas.config") } },
     registrations: { defecto: P("usuarios.editar"), por: { submitRegistrationSuggestion: S } },
     registro: { defecto: S },
+    // El almacén de eventos de intrusión (Ajustes › Almacenamiento). Las dos acciones además lo exigen por dentro.
+    "almacen-intrusion": { defecto: P("ajustes"), por: { leerAlmacenIntrusion: P("ajustes", "intrusion.reglas") } },
     "roles-camaras": { defecto: S },
     search: { defecto: S },
     settings: {

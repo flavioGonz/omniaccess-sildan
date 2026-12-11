@@ -222,6 +222,8 @@ function Renglon({ d, geom, alTocar, veces = 1, desde, hasta, tenue }: { d: Det;
     const m = metaDe(d.type);
     const e = estadoDe(d);
     const foto = fotoDe(d, 400);
+    // Desde el primer disparo del episodio (usarReloj, arriba, vuelve a pintar cada tanto).
+    const esperaMin = Math.max(0, Math.floor((Date.now() - +new Date(desde || d.timestamp)) / 60_000));
     return (
         <motion.button type="button" layout="position" onClick={alTocar} initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} transition={SUAVE}
             className={cn("relative w-full rounded-xl overflow-hidden bg-neutral-900 ring-1 aspect-[16/7] shrink-0 text-left", tocable,
@@ -232,7 +234,13 @@ function Renglon({ d, geom, alTocar, veces = 1, desde, hasta, tenue }: { d: Det;
             {foto && d.verif?.analisis && <CapaAnalisis analisis={d.verif.analisis} geom={geomDeIntrusion(geom)} ajuste="cover" etiquetas={false} />}
             <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
             <span className="absolute top-2 left-2"><Veredicto d={d} /></span>
-            <span className={cn("absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-bold uppercase", e.c)}><e.Ic size={11} /> {e.t}</span>
+            {d.acknowledged ? (
+                <span className={cn("absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-bold uppercase", e.c)}><e.Ic size={11} /> {e.t}</span>
+            ) : (
+                // El reloj de atención: cuánto lleva sin que nadie decida. Sube de tono solo (2 y 5 minutos).
+                <span className={cn("absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-bold uppercase tabular-nums",
+                    esperaMin >= 5 ? "chip-mal animate-pulse" : esperaMin >= 2 ? "chip-aviso" : e.c)}><Clock size={11} /> sin atender{esperaMin >= 1 ? ` · ${esperaMin < 60 ? `${esperaMin} min` : `${Math.floor(esperaMin / 60)} h`}` : ""}</span>
+            )}
             <div className={cn("absolute bottom-2 left-3", veces > 1 ? "right-14" : "right-3")}>
                 <div className="flex items-center gap-1.5 text-[14px] font-bold text-white"><m.Icon size={14} className={m.cls.split(" ")[0]} /> {m.label}{d.label && CLASE[d.label] ? <span className="font-semibold text-white/70">· {CLASE[d.label]}</span> : null}</div>
                 <div className="text-[12.5px] text-white/75 truncate">{legible(d.deviceName) || "—"} · <span className="tabular-nums font-semibold text-white/90">{veces > 1 && desde ? `${horaCorta(desde)}–` : ""}{horaCorta(hasta || d.timestamp)}</span> · {hace(hasta || d.timestamp)}</div>
@@ -391,6 +399,14 @@ export function VistaIntrusion() {
 
             <FichaCamara cam={camAbierta} pendientes={camAbierta ? porCamara.get(camAbierta.id) || [] : []} confirmada={!!camAbierta && atendiendo.has(camAbierta.id)}
                 alCerrar={() => setCamId(null)} alAmpliar={setAmpliada} alVerDeteccion={(d) => { setCamId(null); setDet(d); }}
+                silencio={camAbierta ? datos?.sitios?.camarasSilenciadas?.find((s) => s.id === camAbierta.id) : undefined}
+                silenciar={datos?.sitios?.puede ? async (hasta) => {
+                    if (!camAbierta) return;
+                    const r = hasta === false
+                        ? await fetch(`/api/intrusion/silencios?alcance=camara&id=${encodeURIComponent(camAbierta.id)}`, { method: "DELETE" })
+                        : await fetch("/api/intrusion/silencios", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ alcance: "camara", id: camAbierta.id, hasta }) });
+                    if (r.ok) recargar();
+                } : undefined}
                 decidir={puedeDecidir ? async (accion) => {
                     if (!camAbierta) return;
                     const id = camAbierta.id;
@@ -425,11 +441,17 @@ function Cifras({ items }: { items: { l: string; v: number | null; c?: string }[
  */
 type Decision = "real" | "false" | "resuelta" | "era-falsa";
 
-function FichaCamara({ cam, pendientes, confirmada, alCerrar, alAmpliar, alVerDeteccion, decidir }: {
+function FichaCamara({ cam, pendientes, confirmada, alCerrar, alAmpliar, alVerDeteccion, decidir, silencio, silenciar }: {
     cam: Cam | null; pendientes: Alarma[]; confirmada: boolean; alCerrar: () => void; alAmpliar: (f: string) => void; alVerDeteccion: (d: Det) => void;
     /** Sólo con sesión del panel y permiso de intrusión (ver monitor/layout). Sin esto, la ficha no decide. */
     decidir?: (accion: Decision) => Promise<void>;
+    /** Esta cámara está callada una por una (lib-silencios): hasta cuándo. undefined = avisa. */
+    silencio?: { hasta: number | null };
+    /** Callar o volver a avisar SÓLO esta cámara. Sólo con sesión y permiso de armar. `false` = reactivar. */
+    silenciar?: (hasta: number | null | false) => Promise<void>;
 }) {
+    const [callando, setCallando] = useState(false);
+    const callar = async (h: number | null | false) => { if (!silenciar) return; setCallando(true); try { await silenciar(h); } finally { setCallando(false); } };
     const [haciendo, setHaciendo] = useState<Decision | null>(null);
     const hacer = async (a: Decision) => { if (!decidir) return; setHaciendo(a); try { await decidir(a); } finally { setHaciendo(null); } };
     const [info, setInfo] = useState<{ detecciones: Det[]; hoy: Hoy } | null>(null);
@@ -481,6 +503,24 @@ function FichaCamara({ cam, pendientes, confirmada, alCerrar, alAmpliar, alVerDe
                                 <BotonDecision onClick={() => hacer("era-falsa")} cargando={haciendo === "era-falsa"} Icono={Ban} texto="Era falsa alarma" />
                                 <BotonDecision onClick={() => hacer("resuelta")} cargando={haciendo === "resuelta"} Icono={ShieldCheck} texto="Resuelta" tono="accion" />
                             </>)}
+                        </div>
+                    )}
+                    {(silencio || silenciar) && (
+                        <div className="rounded-xl bg-neutral-900 px-4 py-3">
+                            <div className="text-[12px] font-bold uppercase tracking-[0.14em] text-white/55 mb-1.5">Avisos de esta cámara</div>
+                            {silencio ? (
+                                <div className="flex items-center gap-3">
+                                    <span className="flex-1 text-[15px] font-semibold text-amber-400">Silenciada {silencio.hasta ? `hasta ${new Date(silencio.hasta).toLocaleString("es-UY", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false })}` : "hasta que la reactiven"}</span>
+                                    {silenciar && <button type="button" disabled={callando} onClick={() => callar(false)} className={cn("h-11 px-4 rounded-xl text-[14px] font-bold bg-emerald-600 text-white disabled:opacity-40", tocable)}>Volver a avisar</button>}
+                                </div>
+                            ) : (
+                                <div className="grid grid-cols-3 gap-2">
+                                    {([["1 h", () => Date.now() + 3_600_000], ["4 h", () => Date.now() + 4 * 3_600_000], ["Hasta reactivar", () => null]] as [string, () => number | null][]).map(([r, h]) => (
+                                        <button key={r} type="button" disabled={callando} onClick={() => callar(h())} className={cn("h-11 rounded-xl text-[14px] font-semibold bg-white/8 text-white hover:bg-amber-500/20 disabled:opacity-40", tocable)}>Silenciar {r}</button>
+                                    ))}
+                                </div>
+                            )}
+                            <p className="text-[12.5px] text-white/55 mt-1.5">Silenciada, sus eventos siguen saltando acá; lo que no sale es el aviso{(info?.hoy.total ?? 0) >= 20 ? ` · hoy lleva ${info!.hoy.total} detecciones` : ""}.</p>
                         </div>
                     )}
                     {cam.horarios && <div className="rounded-xl bg-neutral-900 px-4 py-3 [&_span]:!text-[13px]"><div className="text-[12px] font-bold uppercase tracking-[0.14em] text-white/55 mb-1">Armado</div><ResumenArmado h={cam.horarios} /></div>}

@@ -20,7 +20,8 @@ export type Sitio = {
     silenciosAdentro: number;
     pendientes: number;
 };
-export type EstadoSitios = { general: EstadoArmado; silencioTodo: Silencio | null; sitios: Sitio[] };
+/** `camarasSilenciadas`: las cámaras calladas una por una (para la ficha de cada cámara en la pared). */
+export type EstadoSitios = { general: EstadoArmado; silencioTodo: Silencio | null; sitios: Sitio[]; camarasSilenciadas: { id: string; hasta: number | null }[] };
 
 export async function estadoDeSitios(pendientesPorEquipo: string[] = []): Promise<EstadoSitios> {
     const [clientes, silencios, general] = await Promise.all([leerClientes().catch(() => [] as any[]), leerSilencios().catch(() => [] as Silencio[]), estadoArmado()]);
@@ -47,5 +48,5 @@ export async function estadoDeSitios(pendientesPorEquipo: string[] = []): Promis
             silenciosAdentro: adentro[c.id] || 0, pendientes: cuenta[c.id] || 0,
         });
     }
-    return { general, silencioTodo: todo, sitios };
+    return { general, silencioTodo: todo, sitios, camarasSilenciadas: silencios.filter((s) => s.alcance === "camara").map((s) => ({ id: s.id, hasta: s.hasta })) };
 }
