@@ -37,7 +37,8 @@ const PLAZOS: { r: string; hasta: () => number | null }[] = [
  * `puede`: quien mira entró con sesión y tiene «Armar y desarmar el sitio». Un enlace de pantalla
  * ve el estado y nada más. `alCambiar`: para que la vista relea enseguida.
  */
-export function TiraSitios({ datos, puede, alCambiar }: { datos: SitiosVista | null | undefined; puede: boolean; alCambiar: () => void }) {
+/** `compacta`: tamaños de escritorio (la consola), en vez de los de una pantalla que se toca. */
+export function TiraSitios({ datos, puede, alCambiar, compacta = false }: { datos: SitiosVista | null | undefined; puede: boolean; alCambiar: () => void; compacta?: boolean }) {
     const [ocupado, setOcupado] = useState(false);
     const [abierto, setAbierto] = useState<string | null>(null);
     if (!datos || (datos.sitios.length === 0)) return null;
@@ -61,7 +62,7 @@ export function TiraSitios({ datos, puede, alCambiar }: { datos: SitiosVista | n
     const pastilla = (clave: string, nombre: string, color: string | null, a: Armado, sil: Silencio | null, adentro: number, pendientes: number, Icono: any) => (
         <PopoverTrigger asChild>
             <button type="button" aria-label={`${nombre}: ${a.armado ? "armado" : "desarmado"}${sil ? ", avisos silenciados" : ""}`}
-                className={cn("shrink-0 inline-flex items-center gap-2 h-11 pl-2.5 pr-3 rounded-full border text-[13.5px] font-semibold whitespace-nowrap transition-colors active:scale-[0.98]",
+                className={cn("shrink-0 inline-flex items-center gap-2 rounded-full border font-semibold whitespace-nowrap transition-colors active:scale-[0.98]", compacta ? "h-9 pl-2 pr-2.5 text-[12.5px]" : "h-11 pl-2.5 pr-3 text-[13.5px]",
                     abierto === clave ? "border-[var(--accion-en-oscuro)] bg-white/10" : "border-white/12 bg-white/[0.04] hover:bg-white/[0.08]",
                     !a.armado && "opacity-75")}>
                 <span className="w-6 h-6 rounded-full grid place-items-center shrink-0" style={{ background: color ? `${color}33` : "rgba(255,255,255,.1)", color: color || "currentColor" }}><Icono size={13} /></span>

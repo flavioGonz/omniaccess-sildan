@@ -137,6 +137,14 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
     const [ocultas, setOcultas] = useState<Set<string>>(() => new Set());
     /** En la vista Intrusión cada canal ya muestra su alarma: ahí la ventana sólo salta por una detección nueva. */
     const enVistaIntrusion = soloLectura && !!pathname?.startsWith("/monitor/intrusion");
+    /**
+     * La consola de escritorio de /monitor/intrusion (11/12) ya ES la cola: el evento nuevo entra ahí,
+     * suena ahí y se decide ahí. Una ventana encima le tapaba la pantalla a quien está trabajando otro.
+     * «Escritorio» = puntero fino (mouse), lo mismo que mira el marco del monitor para no ser táctil.
+     */
+    const [punteroFino, setPunteroFino] = useState(false);
+    useEffect(() => { try { const mq = window.matchMedia("(any-pointer: coarse)"); const leer = () => setPunteroFino(!mq.matches); leer(); mq.addEventListener("change", leer); return () => mq.removeEventListener("change", leer); } catch { } }, []);
+    const enConsola = enVistaIntrusion && punteroFino;
 
     /** Pared: las confirmadas sin resolver también se imponen (en el panel ya las muestra el monitor). */
     const [confirmadas, setConfirmadas] = useState<{ deviceId: string; deviceName: string; id: string | null; type: string; label?: string | null; ts: string | null; snapshotPath: string | null; clave?: string }[]>([]);
@@ -252,8 +260,8 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
      * decide, para la intrusión confirmada sin resolver. La detección nueva salta en la ficha, en
      * el panel y en la pared de quien decide (alertaPanel).
      */
-    const visible = !ficha && soloLectura && (conFicha ? porCamara.length === 0 && confirmadasVisibles.length > 0 : (porCamara.length > 0 || confirmadasVisibles.length > 0));
-    const alertaPanel = conFicha && !ficha && !enMonitor && porCamaraMias.length > 0;
+    const visible = !enConsola && !ficha && soloLectura && (conFicha ? porCamara.length === 0 && confirmadasVisibles.length > 0 : (porCamara.length > 0 || confirmadasVisibles.length > 0));
+    const alertaPanel = conFicha && !enConsola && !ficha && !enMonitor && porCamaraMias.length > 0;
     /* La detección que salta en la ficha: el mismo objeto mientras sea la misma (si cambiara en cada
        render, la ficha volvería a esa detección cada vez que se lee algo y no se podría navegar). */
     const primeraId = alertaPanel ? porCamaraMias[0].lista[0].id : null;
@@ -269,14 +277,15 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
     const devPanel = detPanel?.deviceId;
     useEffect(() => { setGeomPanel(undefined); if (devPanel) getAnalyticsGeometryBatch([devPanel]).then((g) => setGeomPanel((g as any)?.[devPanel])).catch(() => { }); }, [devPanel]);
     /** Pared con la ventana cerrada a mano y la alarma todavía vigente: la píldora para volver a verla. */
-    const quedanOcultas = soloLectura && !visible && !alertaPanel && !enVistaIntrusion && (alarmas.length > 0 || confirmadas.length > 0);
+    const quedanOcultas = soloLectura && !enConsola && !visible && !alertaPanel && !enVistaIntrusion && (alarmas.length > 0 || confirmadas.length > 0);
     const cerrar = () => setOcultas((o) => new Set([...o, ...alarmas.map((a) => a.id), ...confirmadas.map(claveConfirmada)]));
 
     // Suena al aparecer y cada tanto mientras siga sin aceptar.
     const ultimaCantidad = useRef(0);
     // Apagada en esta pantalla (Avisos en pantalla → Intrusión): la barra no sale, así que tampoco suena.
     const apagadaAca = usePrefsAvisos().apagados.includes("intrusion");
-    const suena = (visible || alertaPanel) && !apagadaAca;
+    // En la consola no hay ventana, pero lo pendiente sigue sonando como cuando la había.
+    const suena = (visible || alertaPanel || (enConsola && porCamara.length > 0)) && !apagadaAca;
     useEffect(() => {
         if (!suena) { ultimaCantidad.current = 0; return; }
         if (!silencio && alarmas.length > ultimaCantidad.current) pitido(true);
