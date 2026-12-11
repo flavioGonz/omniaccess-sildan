@@ -426,6 +426,25 @@ export function VistaCamaras() {
     const [canalSolo, setCanalSolo] = useState<string | null>(null);
     const [hls, setHls] = useState(false);
     useEffect(() => { setH265(reproduceH265()); setHls(usaHls()); const l = leerPrefs(); setPrefsState(l.prefs); setCanalSolo(l.canalSolo); }, []);
+    /*
+     * El segundo monitor de la consola de intrusión (11/12, Mauricio: «en un monitor la bandeja de
+     * intrusión y en el otro el módulo CCTV para video verificar»). Abierta con ?sigue=intrusion, esta
+     * ventana muestra sola, en grande y en vivo, la cámara del evento que está elegido en la consola:
+     * la consola lo avisa por un canal entre pestañas del mismo navegador (BroadcastChannel). Al abrir
+     * pide el foco actual, así no arranca vacía. No guarda nada: es el estado de esta ventana.
+     */
+    useEffect(() => {
+        let sigue = false;
+        try { sigue = new URLSearchParams(window.location.search).get("sigue") === "intrusion"; } catch { }
+        if (!sigue) return;
+        let canal: BroadcastChannel | null = null;
+        try {
+            canal = new BroadcastChannel("oa-intrusion-foco");
+            canal.onmessage = (ev) => { const id = ev.data?.deviceId; if (typeof id === "string" && /^[\w-]{6,60}$/.test(id)) setCanalSolo(`dev:${id}`); };
+            canal.postMessage({ pide: true });
+        } catch { /* sin BroadcastChannel: queda como una pared común */ }
+        return () => { try { canal?.close(); } catch { } };
+    }, []);
 
     // El códec de origen de cada stream (de go2rtc), para que cada baldosa diga qué trae la cámara.
     // El modo GPU/CPU lo decide este navegador; el códec no se puede saber del lado del cliente.

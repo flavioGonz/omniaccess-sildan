@@ -256,7 +256,11 @@ export type DetHistItem = { id: string; deviceId: string | null; deviceName: str
 const VENTANA_VEREDICTO = 2000;
 
 /** Historial paginado de detecciones (para la vista tipo /admin/history de intrusión). */
-export async function getDetectionHistory(opts: { page?: number; pageSize?: number; type?: string; deviceId?: string; from?: string; to?: string; ack?: "pending" | "done" | "all"; vision?: FiltroVision; conVeredicto?: boolean } = {}): Promise<{ items: DetHistItem[]; total: number; page: number; pageSize: number; truncado?: number }> {
+export async function getDetectionHistory(opts: { page?: number; pageSize?: number; type?: string; deviceId?: string; from?: string; to?: string; ack?: "pending" | "done" | "all"; vision?: FiltroVision; conVeredicto?: boolean;
+    /** Sin lo que llegó con el sitio desarmado (la consola de intrusión: eso nadie lo atiende y tapaba lo que sí). */
+    sinDesarmado?: boolean;
+    /** Sólo de estos equipos (las cámaras de un cliente). */
+    deviceIds?: string[] } = {}): Promise<{ items: DetHistItem[]; total: number; page: number; pageSize: number; truncado?: number }> {
     const page = Math.max(0, opts.page ?? 0);
     const size = Math.min(100, opts.pageSize ?? 40);
     const where: any = {};
@@ -265,6 +269,8 @@ export async function getDetectionHistory(opts: { page?: number; pageSize?: numb
         else where.type = opts.type;
     }
     if (opts.deviceId) where.deviceId = opts.deviceId;
+    if (opts.deviceIds) where.deviceId = { in: opts.deviceIds };
+    if (opts.sinDesarmado) where.AND = [{ OR: [{ ackKind: null }, { ackKind: { not: "desarmado" } }] }];
     if (opts.ack === "pending") where.acknowledged = false;
     else if (opts.ack === "done") where.acknowledged = true;
     const _ts: any = {};

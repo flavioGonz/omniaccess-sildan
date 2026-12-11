@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Server, Clock, Camera, ShieldAlert, ShieldCheck, ShieldQuestion, PanelRightOpen, Maximize2, ChevronRight, ChevronLeft, Ban, PlayCircle, ScanEye } from "lucide-react";
+import { MonitorUp, Server, Clock, Camera, ShieldAlert, ShieldCheck, ShieldQuestion, PanelRightOpen, Maximize2, ChevronRight, ChevronLeft, Ban, PlayCircle, ScanEye } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { useMarco, BarraDelMarco } from "@/components/monitor/MarcoMonitor";
 import { fondoDe, type TonoFondo } from "@/lib/monitor/fondos";
@@ -133,7 +133,11 @@ function Veredicto({ d, grande }: { d: Det; grande?: boolean }) {
 type Cam = { clienteId?: string | null; id: string; name: string; nvrName: string | null; ch: number | null; geom: Geom | null; horarios: any; ultima: Det | null };
 type Alarma = { deviceId: string; id: string; type: string; ts: string };
 type Hoy = { total: number; reales: number; falsas: number };
-type Datos = { camaras: Cam[]; pendientes: Alarma[]; atendiendo: string[]; franja: Det[]; ahora: string; hoy?: Hoy; incompleto?: boolean; sitios?: SitiosVista | null };
+type Datos = { camaras: Cam[]; pendientes: Alarma[]; atendiendo: string[]; franja: Det[]; ahora: string; hoy?: Hoy; incompleto?: boolean; sitios?: SitiosVista | null;
+    /** Cuántas veces disparó cada cámara en la última hora con el sitio armado (sólo la consola). */
+    ruido?: Record<string, number> };
+/** Desde cuántos disparos por hora una cámara se marca como ruidosa. */
+const RUIDOSA_POR_HORA = 8;
 
 /*
  * La franja ya no es «todo, por hora» (11/12, Mauricio: mejorar mucho esta sección). Con 500 eventos
@@ -174,9 +178,11 @@ const CLASE: Record<string, string> = { human: "Persona", vehicle: "Vehículo" }
 /** El estado de una detección, en el mismo idioma que el panel. */
 const estadoDe = (d: Det) => !d.acknowledged
     ? { t: "Sin confirmar", c: "chip-aviso", Ic: ShieldQuestion }
-    : d.ackKind === "false" ? { t: "Falsa", c: "chip-quieto", Ic: Ban } : { t: "Real", c: "chip-mal", Ic: ShieldAlert };
+    : d.ackKind === "false" ? { t: "Falsa", c: "chip-quieto", Ic: Ban }
+        // Lo que llegó con el sitio desarmado se guarda «aceptado», pero nadie lo confirmó: no es «real» (11/12).
+        : d.ackKind === "desarmado" ? { t: "Desarmado", c: "chip-quieto", Ic: ShieldQuestion } : { t: "Real", c: "chip-mal", Ic: ShieldAlert };
 /** «Con alguien»: omni-vision vio una persona o un vehículo (confirmada o «hay alguien»). */
-const pasa = (d: Det, f: Filtro) => f === "todas" ? true : f === "vision" ? d.verif?.veredicto === "CONFIRMADA" || d.verif?.veredicto === "PRESENTE" : f === "pendientes" ? !d.acknowledged : f === "reales" ? d.acknowledged && d.ackKind !== "false" : d.acknowledged && d.ackKind === "false";
+const pasa = (d: Det, f: Filtro) => f === "todas" ? true : f === "vision" ? d.verif?.veredicto === "CONFIRMADA" || d.verif?.veredicto === "PRESENTE" : f === "pendientes" ? !d.acknowledged : f === "reales" ? d.acknowledged && d.ackKind !== "false" && d.ackKind !== "desarmado" : d.acknowledged && d.ackKind === "false";
 /** La captura de la detección al ancho en que se ve; si no tiene, la foto de la cámara. */
 const fotoDe = (d: Det, ancho = 480) => conAncho(getImagePath(d.snapshotPath), ancho) || (d.deviceId ? `/api/snapshot/${d.deviceId}?w=${ancho}&t=${d.id}` : null);
 const fotoGrande = (d: Det) => getImagePath(d.snapshotPath) || (d.deviceId ? `/api/snapshot/${d.deviceId}?t=${d.id}` : null);
@@ -342,7 +348,11 @@ function VivoConsola({ deviceId, alAmpliar }: { deviceId: string; alAmpliar: () 
     );
 }
 
-function RenglonCola({ e, elegido, alElegir, alMenu }: { e: Episodio; elegido: boolean; alElegir: () => void; alMenu: (x: number, y: number) => void }) {
+function RenglonCola({ e, elegido, alElegir, alMenu, sitio, porHora }: { e: Episodio; elegido: boolean; alElegir: () => void; alMenu: (x: number, y: number) => void;
+    /** El cliente de la cámara (no se muestra si ya se está viendo uno solo). */
+    sitio?: string | null;
+    /** Disparos de la cámara en la última hora, si pasa de ruidosa. */
+    porHora?: number }) {
     const d = e.rep, m = metaDe(d.type), foto = fotoDe(d, 200);
     const esperaMin = Math.max(0, Math.floor((Date.now() - +new Date(e.desde)) / 60_000));
     const ref = useRef<HTMLButtonElement>(null);
@@ -362,26 +372,28 @@ function RenglonCola({ e, elegido, alElegir, alMenu }: { e: Episodio; elegido: b
                     <m.Icon size={12} className={cn("shrink-0", m.cls.split(" ")[0])} /><span className="truncate">{legible(d.deviceName) || "—"}</span>
                 </span>
                 <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground mt-0.5">
-                    <span className="truncate">{m.label}{d.label && CLASE[d.label] ? ` · ${CLASE[d.label]}` : ""}</span>
+                    <span className="truncate">{sitio ? `${sitio} · ` : ""}{m.label}{d.label && CLASE[d.label] ? ` · ${CLASE[d.label]}` : ""}</span>
                     <span className="tabular-nums shrink-0">· {e.todos.length > 1 ? `${horaCorta(e.desde)}–` : ""}{horaCorta(e.hasta)}</span>
+                    {!!porHora && <span className="shrink-0 px-1 rounded bg-amber-500/15 text-amber-400 text-[10px] font-bold tabular-nums" title={`Esta cámara disparó ${porHora} veces en la última hora`}>{porHora}/h</span>}
                 </span>
             </span>
             <span className="flex flex-col items-end gap-1 shrink-0">
                 <Veredicto d={d} />
                 {d.acknowledged
-                    ? <span className={cn("text-[10px] font-bold uppercase", d.ackKind === "false" ? "text-muted-foreground" : "tono-mal")}>{d.ackKind === "false" ? "Falsa" : "Real"}</span>
+                    ? <span className={cn("text-[10px] font-bold uppercase", d.ackKind === "real" || !d.ackKind ? "tono-mal" : "text-muted-foreground")}>{d.ackKind === "false" ? "Falsa" : d.ackKind === "desarmado" ? "Desarmado" : "Real"}</span>
                     : <span className={cn("text-[10.5px] font-bold tabular-nums", esperaMin >= 5 ? "tono-mal animate-pulse" : esperaMin >= 2 ? "text-amber-400" : "text-muted-foreground")}>{esperaMin < 1 ? "recién" : esperaMin < 60 ? `${esperaMin} min` : `${Math.floor(esperaMin / 60)} h`}</span>}
             </span>
         </button>
     );
 }
 
-function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, porCamara, atendiendo, puedeDecidir, recargar, quitarVivas }: {
+function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, porCamara, atendiendo, puedeDecidir, recargar, quitarVivas, cliente, setCliente }: {
+    cliente: string | null; setCliente: (id: string | null) => void;
     datos: Datos | null | undefined; error: string | null | undefined; episodios: Episodio[]; filtro: Filtro; setFiltro: (f: Filtro) => void;
     camaras: Cam[]; porCamara: Map<string, Alarma[]>; atendiendo: Set<string>; puedeDecidir: boolean; recargar: () => void; quitarVivas: (deviceId: string) => void;
 }) {
-    // El cliente elegido en la tira: se ve sólo lo suyo (la cola, las cuentas y el resumen).
-    const [cliente, setCliente] = useState<string | null>(null);
+    // El cliente elegido en la tira: se ve sólo lo suyo (la cola, las cuentas y el resumen). El servidor ya
+    // manda la cola de ese cliente; el filtro de acá cubre el instante entre el clic y la respuesta.
     const clienteDe = useMemo(() => new Map(camaras.map((c) => [c.id, c.clienteId || null])), [camaras]);
     const delCliente = useMemo(() => (cliente ? todos.filter((e) => e.rep.deviceId && clienteDe.get(e.rep.deviceId) === cliente) : todos), [todos, cliente, clienteDe]);
     const episodios = delCliente;
@@ -408,6 +420,27 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
 
     const d = sel?.rep || null;
     const cam = d ? camaras.find((c) => c.id === d.deviceId) || null : null;
+    /*
+     * El segundo monitor (11/12): la consola le dice a la ventana de video qué cámara mirar. Se avisa
+     * cuando el evento lleva un momento elegido —no en cada flecha—, por lo mismo que el vivo de acá:
+     * abrir y cortar videos seguidos es lo que tira a go2rtc. La ventana, al abrir, pide el foco actual.
+     */
+    const foco = useRef<BroadcastChannel | null>(null);
+    const focoActual = useRef<{ deviceId: string; nombre: string | null; t: number } | null>(null);
+    useEffect(() => {
+        try {
+            const c = new BroadcastChannel("oa-intrusion-foco"); foco.current = c;
+            c.onmessage = (ev) => { if (ev.data?.pide && focoActual.current) c.postMessage(focoActual.current); };
+            return () => { foco.current = null; c.close(); };
+        } catch { /* sin BroadcastChannel no hay segundo monitor enlazado */ }
+    }, []);
+    const camFoco = d?.deviceId || null, nombreFoco = d?.deviceName || null;
+    useEffect(() => {
+        if (!camFoco) return;
+        const t = setTimeout(() => { focoActual.current = { deviceId: camFoco, nombre: nombreFoco, t: Date.now() }; try { foco.current?.postMessage(focoActual.current); } catch { } }, 1200);
+        return () => clearTimeout(t);
+    }, [camFoco, nombreFoco]);
+    const abrirVideo = () => { try { window.open("/monitor/camaras?sigue=intrusion", "oa-video-verificacion", "popup=yes,width=1600,height=900"); } catch { } };
     const pendientesCam = d?.deviceId ? porCamara.get(d.deviceId) || [] : [];
     const confirmada = !!d?.deviceId && atendiendo.has(d.deviceId);
     const silencio = d?.deviceId ? datos?.sitios?.camarasSilenciadas?.find((s) => s.id === d.deviceId) : undefined;
@@ -486,6 +519,11 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
     }, []);
     useEffect(() => { if (!menu) return; const c = () => setMenu(null); window.addEventListener("click", c); window.addEventListener("keydown", c); return () => { window.removeEventListener("click", c); window.removeEventListener("keydown", c); }; }, [menu]);
 
+    const nombreSitio = (deviceId: string | null) => { const id = deviceId ? clienteDe.get(deviceId) : null; return id ? datos?.sitios?.sitios.find((x) => x.id === id)?.nombre || null : null; };
+    // El cliente del evento elegido, con su estado: para callarlo o desarmarlo sin ir a buscarlo a la tira.
+    const sitioSel = d?.deviceId ? datos?.sitios?.sitios.find((x) => x.id === clienteDe.get(d.deviceId!)) || null : null;
+    const ruidoSel = d?.deviceId ? datos?.ruido?.[d.deviceId] || 0 : 0;
+    const delSitio = (que: string, url: string, init: RequestInit, hecho: string) => correr(que, async () => { const r = await fetch(url, { ...init, headers: { "content-type": "application/json" } }); const j = await r.json().catch(() => ({})); if (j?.ok) toast.success(hecho); else toast.error(j?.error || "No se pudo cambiar"); });
     const sinAtender = episodios.filter((e) => !e.rep.acknowledged).length;
     const fuertes = episodios.filter((e) => e.rango <= 1).length;
     const v = d?.verif?.veredicto ? VEREDICTOS[d.verif.veredicto] : null;
@@ -510,6 +548,8 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                     {fuertes ? `${fuertes} con alguien · ${sinAtender} sin atender` : sinAtender ? `${sinAtender} sin atender` : "Todo atendido"}
                 </div>
                 <div className="min-w-0 flex-1"><TiraSitios datos={datos?.sitios} puede={!!datos?.sitios?.puede} alCambiar={recargar} compacta elegido={cliente} alElegir={(id) => { tocado.current = Date.now(); setCliente(id); }} /></div>
+                <button type="button" onClick={abrirVideo} title="Abrir el video en otra ventana, para el segundo monitor: muestra en vivo y en grande la cámara del evento elegido acá"
+                    className="shrink-0 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-white/8 hover:bg-white/14 text-[12px] font-semibold"><MonitorUp size={14} /> <span className="hidden 2xl:inline">Video en otro monitor</span></button>
             </div>
             </BarraDelMarco>
 
@@ -525,7 +565,8 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                         ))}
                     </div>
                     <div className="flex-1 min-h-0 overflow-y-auto p-1 flex flex-col gap-0.5">
-                        {visibles.map((e) => <RenglonCola key={e.clave} e={e} elegido={e.clave === sel?.clave} alElegir={() => elegir(e.clave)} alMenu={(x, y) => setMenu({ x, y })} />)}
+                        {visibles.map((e) => <RenglonCola key={e.clave} e={e} elegido={e.clave === sel?.clave} alElegir={() => elegir(e.clave)} alMenu={(x, y) => setMenu({ x, y })}
+                            sitio={cliente ? null : nombreSitio(e.rep.deviceId)} porHora={e.rep.deviceId && (datos?.ruido?.[e.rep.deviceId] || 0) >= RUIDOSA_POR_HORA ? datos!.ruido![e.rep.deviceId] : undefined} />)}
                         {!datos && !error && <p className="p-3 text-[12.5px] text-muted-foreground">Cargando…</p>}
                         {error && !datos && <p className="p-3 text-[12.5px] tono-mal">No se pudo leer el monitor: {error}</p>}
                         {datos && !visibles.length && <p className="p-3 text-[12.5px] text-muted-foreground">{cliente ? `Sin detecciones recientes de ${datos.sitios?.sitios.find((x) => x.id === cliente)?.nombre || "este cliente"}${filtro === "todas" ? "" : " con este filtro"}.` : filtro === "todas" ? "Sin detecciones recientes." : "Ninguna con este filtro."}</p>}
@@ -637,6 +678,37 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                             </div>
                         </div>
 
+                        {ruidoSel >= RUIDOSA_POR_HORA && !silencio && (
+                            <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.07] p-3">
+                                <div className="text-[12.5px] font-semibold text-amber-400">Cámara ruidosa · {ruidoSel} disparos en la última hora</div>
+                                <p className="text-[11.5px] text-muted-foreground mt-0.5 leading-snug">Suele ser la regla mal calibrada, viento o gente trabajando. Silenciala un rato o revisá su línea en el calibrador.</p>
+                                {puedeSilenciar && <div className="grid grid-cols-2 gap-2 mt-2">
+                                    <Boton que="silenciar" tono="aviso" onClick={() => silenciar(Date.now() + 3_600_000)}>Silenciar 1 h</Boton>
+                                    <Boton que="silenciar4" tono="aviso" onClick={() => silenciar(Date.now() + 4 * 3_600_000)}>Silenciar 4 h</Boton>
+                                </div>}
+                            </div>
+                        )}
+                        {sitioSel && (
+                            <div className="rounded-xl border border-white/10 bg-white/[0.025] p-3">
+                                <div className="text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Cliente</div>
+                                <div className="flex items-center gap-2 mt-0.5">
+                                    <span className="text-[14px] font-bold truncate flex-1">{sitioSel.nombre}</span>
+                                    {!cliente && <button type="button" onClick={() => { tocado.current = Date.now(); setCliente(sitioSel.id); }} className="text-[11.5px] font-semibold text-[var(--accion-en-oscuro)] hover:underline shrink-0">Ver sólo este</button>}
+                                </div>
+                                <div className="text-[12px] mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+                                    <span className={sitioSel.armado.armado ? "text-emerald-400 font-semibold" : "text-amber-400 font-semibold"}>{sitioSel.armado.armado ? "Armado" : "Desarmado"}<span className="font-normal text-muted-foreground"> · {sitioSel.armado.motivo}</span></span>
+                                    <span className={sitioSel.silencio ? "text-amber-400 font-semibold" : "text-muted-foreground"}>{sitioSel.silencio ? "Avisos silenciados" : "Avisa"}{sitioSel.pendientes ? ` · ${sitioSel.pendientes} sin atender` : ""}</span>
+                                </div>
+                                {puedeSilenciar && <div className="grid grid-cols-2 gap-2 mt-2">
+                                    {sitioSel.silencio
+                                        ? <Boton que="sitio-avisa" tono="bien" onClick={() => delSitio("sitio-avisa", `/api/intrusion/silencios?alcance=${sitioSel.silencio!.alcance}&id=${encodeURIComponent(sitioSel.silencio!.id)}`, { method: "DELETE" }, `${sitioSel.nombre} vuelve a avisar`)}>Volver a avisar</Boton>
+                                        : <Boton que="sitio-calla" tono="aviso" onClick={() => delSitio("sitio-calla", "/api/intrusion/silencios", { method: "POST", body: JSON.stringify({ alcance: "cliente", id: sitioSel.id, hasta: Date.now() + 3_600_000 }) }, `${sitioSel.nombre}: avisos silenciados 1 h`)}>Silenciar 1 h</Boton>}
+                                    {sitioSel.propio
+                                        ? <Boton que="sitio-arma" onClick={() => delSitio("sitio-arma", `/api/intrusion/armado?cliente=${encodeURIComponent(sitioSel.id)}`, { method: "POST", body: JSON.stringify({ accion: sitioSel.armado.armado ? "desarmar" : "armar" }) }, `${sitioSel.nombre}: ${sitioSel.armado.armado ? "desarmado" : "armado"}`)}>{sitioSel.armado.armado ? "Desarmar" : "Armar"}</Boton>
+                                        : <span className="text-[11px] text-muted-foreground self-center leading-tight">Sigue el horario general</span>}
+                                </div>}
+                            </div>
+                        )}
                         {otras.length > 0 && (
                             <div className="rounded-xl border border-white/10 bg-white/[0.025] p-2">
                                 <div className="px-1 pb-1 text-[11px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Más de esta cámara</div>
@@ -681,7 +753,9 @@ export function VistaIntrusion() {
     const { latir, setTitulo, setFondo, ajustes, silencio, puedeDecidir, tactil } = useMarco();
     useEffect(() => { setTitulo("Intrusión"); }, [setTitulo]);
     usarReloj();
-    const { datos, error, recargar } = usarDatos<Datos>("/api/monitor/intrusion", INTERVALO_MS, latir);
+    // El cliente elegido en la tira de la consola: la cola se pide ya filtrada al servidor.
+    const [cliente, setCliente] = useState<string | null>(null);
+    const { datos, error, recargar } = usarDatos<Datos>(tactil ? "/api/monitor/intrusion" : `/api/monitor/intrusion?consola=1${cliente ? `&cliente=${encodeURIComponent(cliente)}` : ""}`, INTERVALO_MS, latir);
     const [vivas, setVivas] = useState<Alarma[]>([]);
     const [nuevas, setNuevas] = useState<Det[]>([]);
     const [filtro, setFiltro] = useState<Filtro>("todas");
@@ -770,7 +844,7 @@ export function VistaIntrusion() {
     }, [paginas, quieto]);
 
     // Sin dedo, la consola de escritorio (ver arriba). La pantalla que se toca sigue con el mosaico.
-    if (!tactil) return <Consola datos={datos} error={error} episodios={episodios} filtro={filtro} setFiltro={setFiltro} camaras={camaras} porCamara={porCamara} atendiendo={atendiendo}
+    if (!tactil) return <Consola datos={datos} error={error} episodios={episodios} filtro={filtro} setFiltro={setFiltro} camaras={camaras} cliente={cliente} setCliente={setCliente} porCamara={porCamara} atendiendo={atendiendo}
         puedeDecidir={puedeDecidir} recargar={recargar} quitarVivas={(id) => setVivas((p) => p.filter((a) => a.deviceId !== id))} />;
 
     return (
