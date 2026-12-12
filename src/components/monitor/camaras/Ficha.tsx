@@ -649,7 +649,7 @@ export function FichaCanal({ lista = null, alAlertaLista, tecladoAjeno = false, 
         <AnimatePresence>
             {c && (
                 <motion.div key="ficha" role="dialog" aria-label={c.nombre} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={SUAVE}
-                    className={cn("fixed inset-0 z-[2900] bg-black", !conPuntero && "cursor-none")}>
+                    className={cn("fixed inset-0 z-[2900] bg-neutral-200 dark:bg-black", !conPuntero && "cursor-none")}>
                     {grabacion != null ? (
                         <Grabacion c={c} h265={h265} hls={hls} desdeMs={grabacion} visibles={visibles} alVivo={() => { setNotaLlegada(null); setGrabacionDesde(null); }}
                             nota={notaLlegada} vis={vis} alVis={setVis}

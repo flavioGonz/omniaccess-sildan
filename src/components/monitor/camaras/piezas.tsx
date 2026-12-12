@@ -244,6 +244,10 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
             reloj.reiniciar();
             reintento = null; conImagen = false;
             ultimoT = -1; ultimoFin = -1; ultimoAvance = Date.now();
+            // Hasta el primer cuadro el <video> no se pinta (12/12, Mauricio: «sigo teniendo canales oscuros en tema claro»):
+            // con un flujo de WebRTC enchufado y todavía sin imagen, el navegador dibuja el recuadro NEGRO, y tapaba
+            // el fondo de la casilla y la foto del canal. Vuelve a verse en ok(), con el primer cuadro.
+            v.style.visibility = "hidden";
             const flujo = sinRtc ? null : flujoParaWebRTC(src);
             if (flujo) {
                 enRtc = true; rtcConImagen = false;
@@ -285,7 +289,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
         };
         const ok = () => {
             if (v.videoWidth) medir.current?.(v.videoWidth, v.videoHeight);
-            espera = REINTENTO_MIN_MS; ultimoAvance = Date.now(); conImagen = true; if (enRtc) rtcConImagen = true;
+            espera = REINTENTO_MIN_MS; ultimoAvance = Date.now(); conImagen = true; if (enRtc) rtcConImagen = true; v.style.visibility = "";
             descongelar();
             if (abriendo.current) abriendo.current.style.opacity = "0";
             if (!avisado) { avisado = true; avisar.current?.(true); }
