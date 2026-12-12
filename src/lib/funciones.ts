@@ -19,7 +19,7 @@ import type { ModuleId } from "@/lib/module-definitions";
 
 export type FuncionId = "LPR_ESTADIAS" | "LPR_OCUPACION" | "LPR_MARCAS" | "LPR_PLAZAS" | "LPR_BUSQUEDA" | "LPR_MIN_INTERIOR"
     | "FUNC_INTRUSION" | "FUNC_ALARMAS_RECEPCION" | "FUNC_ALARMAS_GESTION" | "EQUIPOS_USUARIOS" | "PADRON_CENSO"
-    | "FUNC_FACE" | "FACE_DOBLE_VERIFICACION" | "FUNC_GPS" | "GPS_DIRECCIONES" | "GPS_POR_CALLE" | "FUNC_MAPA";
+    | "FUNC_FACE" | "FACE_DOBLE_VERIFICACION" | "FUNC_GPS" | "GPS_DIRECCIONES" | "GPS_POR_CALLE" | "FUNC_MAPA" | "FUNC_TIMELAPSE";
 
 export interface Funcion {
     id: FuncionId;
@@ -180,6 +180,15 @@ export const FUNCIONES: Funcion[] = [
         siSeApaga: "Desaparece «Mapa» del menú y su pantalla dice que está apagada. Lo que ya está ubicado (cámaras, zonas, lotes) no se borra: al prenderla otra vez vuelve como estaba.",
         // Prendida de fábrica: es como estaba antes de ser una característica (8/12, SST: «debe ser un feature activable»).
         porDefecto: true,
+    },
+    {
+        id: "FUNC_TIMELAPSE",
+        alcance: "instalacion",
+        nombre: "Timelapse",
+        que: "OmniAccess saca una foto de las cámaras que se elijan cada tanto (cualquier marca: por dirección, por P2P o por ISUP) y las guarda para armar un video de una obra, un día o una temporada. La entrada «Timelapse» del menú Video.",
+        siSeApaga: "Desaparece «Timelapse» del menú y se dejan de sacar fotos. Los timelapses y las fotos ya guardadas no se borran: al prenderla otra vez siguen desde ahí.",
+        // Apagada de fábrica (12/12, Mauricio: «nuevo módulo activable»): sacar fotos ocupa disco y CPU, se prende a propósito.
+        porDefecto: false,
     },
     {
         id: "FUNC_GPS",

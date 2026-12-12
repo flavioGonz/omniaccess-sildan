@@ -2681,3 +2681,45 @@ model ServicioLote {
   @@index([chapa])
   @@index([chapa, autorizado])
 }
+
+
+/// Un timelapse (12/12, openspec timelapse, etapa 1): OmniAccess saca una foto de cada cámara cada
+/// tanto y con ellas arma un video. Las fotos viven en el almacén (cubo `timelapse`).
+model Timelapse {
+  id        String          @id @default(cuid())
+  nombre    String
+  /// Ids de equipo (cámaras). Cualquier marca y cualquier vía: la foto sale del vivo que ya tiene cada una.
+  camaras   String[]        @default([])
+  /// Cada cuántos segundos se saca una foto de cada cámara.
+  cadaSeg   Int             @default(300)
+  /// Franja del día en que saca fotos («07:00» a «19:00»). Sin franja: todo el día.
+  desde     String?
+  hasta     String?
+  /// Días de la semana en que saca fotos (1 = lunes … 7 = domingo).
+  dias      Int[]           @default([1, 2, 3, 4, 5, 6, 7])
+  activo    Boolean         @default(true)
+  creadoPor String?
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  fotos     TimelapseFoto[]
+}
+
+/// Una foto de un timelapse, o el hueco donde debió haber una (estado FALTA, con el motivo).
+model TimelapseFoto {
+  id          String    @id @default(cuid())
+  timelapseId String
+  timelapse   Timelapse @relation(fields: [timelapseId], references: [id], onDelete: Cascade)
+  deviceId    String
+  /// El instante de la grilla al que corresponde (no el momento exacto de la captura).
+  instante    DateTime
+  /// OK | FALTA
+  estado      String    @default("OK")
+  /// El objeto en el cubo `timelapse`.
+  clave       String?
+  bytes       Int?
+  motivo      String?
+  createdAt   DateTime  @default(now())
+
+  @@unique([timelapseId, deviceId, instante])
+  @@index([timelapseId, instante])
+}

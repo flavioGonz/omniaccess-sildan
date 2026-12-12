@@ -194,7 +194,7 @@
             "out_file": "./logs/gps-out.log",
             "log_date_format": "YYYY-MM-DD HH:mm:ss Z",
             "merge_logs": true
-                },
+        },
         {
             "name": "dahua-puente",
             "script": "dahua-puente.js",
@@ -221,6 +221,23 @@
             "max_memory_restart": "400M",
             "error_file": "./logs/hik-registro-error.log",
             "out_file": "./logs/hik-registro-out.log",
+            "log_date_format": "YYYY-MM-DD HH:mm:ss Z",
+            "merge_logs": true
+        },
+        {
+            "name": "timelapse-worker",
+            "script": "timelapse-worker.js",
+            "cwd": "./",
+            "instances": 1,
+            "exec_mode": "fork",
+            "autorestart": true,
+            "watch": false,
+            "max_memory_restart": "256M",
+            "env": {
+                "NODE_ENV": "production"
+            },
+            "error_file": "./logs/timelapse-error.log",
+            "out_file": "./logs/timelapse-out.log",
             "log_date_format": "YYYY-MM-DD HH:mm:ss Z",
             "merge_logs": true
         }

@@ -87,6 +87,11 @@ const SECCIONES: Seccion[] = [
         ["monitores.config", "configurar", "Configurar monitores", "Crear y revocar enlaces de pantalla, diseñar las vistas de cámaras, el sonido y la rotación.", [],
             "Un enlace de pantalla abre una vista sin usuario y sin vencimiento hasta que alguien lo revoque."],
     ] },
+    { modulo: "operacion", seccion: "timelapse", nombre: "Timelapse", permisos: [
+        ["timelapse", "ver", "Timelapse", "Ver los timelapses, sus fotos y sus huecos.", ["/admin/timelapse"]],
+        ["timelapse.editar", "configurar", "Editar timelapses", "Crear, cambiar, pausar y borrar timelapses (borrar uno borra sus fotos).", [],
+            "Borrar un timelapse borra para siempre todas las fotos que sacó."],
+    ] },
     // ── LPR ──
     { modulo: "lpr", seccion: "lpr", nombre: "Monitor LPR", permisos: [
         ["lpr", "ver", "Monitor LPR", "El monitor de matrículas en vivo: lecturas, capturas y decisiones.", ["/admin/monitor-lpr"]],

@@ -63,7 +63,7 @@ export type ContextoMenu = {
     /** Las funciones prendidas que cambian el menú. */
     func: { intrusion: boolean; recepcion: boolean; amarilla: boolean; censo: boolean; plazas: boolean;
         /** Las características Face y Rastreo GPS (25/11). Sin dato, prendidas: es como era antes de existir el interruptor. */
-        face?: boolean; gps?: boolean; mapa?: boolean };
+        face?: boolean; gps?: boolean; mapa?: boolean; timelapse?: boolean };
     /** Lo que sólo aparece si hay de eso en la instalación. */
     hay: { accesos: boolean; gps: boolean };
     /** Las cuentas de las insignias. */
@@ -160,6 +160,8 @@ export function armarMenu(c: ContextoMenu): SeccionMenu[] {
         ...grupo("video", "Video", "video", [
             ...hoja(!m.filas, { id: "video-cctv", rotulo: "Monitor CCTV", href: "/admin/monitor-cctv" }),
             ...hoja(true, { id: "video-pared", rotulo: "Pared de monitores", href: "/admin/monitores", unico: "Pared de monitores" }),
+            // Timelapse es una característica (12/12): apagada, no está en el menú.
+            ...hoja(f.timelapse === true, { id: "video-timelapse", rotulo: "Timelapse", href: "/admin/timelapse" }),
         ]),
         /* Sus cinco pestañas, cada una con su dirección: del menú se llega derecho a Comandos. */
         ...(c.hay.gps && f.gps !== false ? grupo("gps", "Rastreo GPS", "gps", [

@@ -51,6 +51,7 @@ export default function AdminLayout({
     const faceOn = useFuncion("FUNC_FACE");
     const gpsOn = useFuncion("FUNC_GPS");
     const mapaOn = useFuncion("FUNC_MAPA");
+    const timelapseOn = useFuncion("FUNC_TIMELAPSE") === true;
     // Intrusión y alarmas son funciones de la instalación, no del modo (openspec alarmas-como-funciones):
     // valen igual en Matrículas, Rostro y Filas. `null` (todavía no se sabe) cuenta como apagada.
     const intrusionOn = useFuncion("FUNC_INTRUSION") === true;
@@ -116,7 +117,7 @@ export default function AdminLayout({
        Se arma en cada dibujo: son cincuenta renglones, y memorizarlo pediría que `puede` no cambiara. */
     const arbol = armarMenu({
         modos: { lpr: modules.MODULE_LPR, rostro: modules.MODULE_FACE, filas: modules.MODULE_QUEUE, guardia: modules.MODULE_GUARD },
-        func: { intrusion: intrusionOn, recepcion: recepcionOn, amarilla: amarillaOn, censo: censoOn, plazas: plazasOn === true, face: faceOn !== false, gps: gpsOn !== false, mapa: mapaOn !== false },
+        func: { intrusion: intrusionOn, recepcion: recepcionOn, amarilla: amarillaOn, censo: censoOn, plazas: plazasOn === true, face: faceOn !== false, gps: gpsOn !== false, mapa: mapaOn !== false, timelapse: timelapseOn },
         hay: { accesos: hayAccesos, gps: hayGps },
         cuentas: { negra: enListaNegraN, amarilla: enListaAmarillaN, censo: censoPendienteN },
         puede, tiene,

@@ -7,7 +7,7 @@
 
 ## 2. Datos y reglas (etapa 1)
 
-- [ ] 2.1 Modelos `Timelapse`, `TimelapseFoto` (única por timelapse, cámara e instante) y `TimelapseVideo` en `prisma/schema.prisma`, con su migración
+- [x] 2.1 Modelos `Timelapse`, `TimelapseFoto` (única por timelapse, cámara e instante) y `TimelapseVideo` en `prisma/schema.prisma`, con su migración
 - [ ] 2.2 `src/lib/timelapse.ts` sin base de datos: la grilla de instantes (intervalo, horario, días, zona de Montevideo), qué toca ahora, qué huecos reintentar y cuándo darlos por irrecuperables
 - [ ] 2.3 Pruebas de esas reglas en `tests/` (grilla que cruza la medianoche, horario partido, pausa, espera creciente)
 - [ ] 2.4 Permisos `timelapse.ver`, `timelapse.editar`, `timelapse.equipos` en el catálogo de permisos y en `lib/permisos-api`
@@ -16,7 +16,7 @@
 
 - [ ] 3.1 `src/lib/timelapse-fotos.ts`: `fotoAhora` y `fotoDelInstante` sobre lo que ya existe (dirección, registro P2P, ISUP), devolviendo origen, vía o el motivo de la falta
 - [ ] 3.2 Ruta interna `/api/timelapse/vuelta` (con `x-tracking-token`): saca las fotos que tocan, anota huecos con su motivo, recupera hasta 6 huecos por equipo desde la grabación
-- [ ] 3.3 `timelapse-worker.js` y su entrada en `ecosystem.config.json`; `node --check`
+- [x] 3.3 `timelapse-worker.js` y su entrada en `ecosystem.config.json`; `node --check`
 - [ ] 3.4 Pasada de espacio: borrar las fotos más viejas ya incluidas en un video al pasar el tope; frenar y avisar si no hay qué borrar
 - [ ] 3.5 Medir en SST: una cámara por dirección, una Dahua por P2P y un canal Hikvision por ISUP sacando foto cada 5 minutos durante una hora; anotar tamaño, demora y fallas
 
@@ -29,10 +29,10 @@
 
 ## 5. Panel (etapa 1)
 
-- [ ] 5.1 Página `/admin/timelapse`: lista de timelapses con su estado, en la tabla del sistema, y entrada en el menú de Intrusión
-- [ ] 5.2 Cajón para crear y editar (cámaras, intervalo, horario, días, fin, video diario)
+- [x] 5.1 Página `/admin/timelapse`: lista de timelapses con su estado, en la tabla del sistema, y entrada en el menú de Intrusión
+- [x] 5.2 Cajón para crear y editar (cámaras, intervalo, horario, días, fin, video diario)
 - [ ] 5.3 Ficha de un timelapse: por cámara, fotos, huecos, recuperadas y de dónde, próxima foto, espacio y último error; tira de miniaturas del día; lista de videos con su avance
-- [ ] 5.4 Estados de carga con el isotipo y esqueleto, sin píldoras; transiciones animadas
+- [x] 5.4 Estados de carga con el isotipo y esqueleto, sin píldoras; transiciones animadas
 - [ ] 5.5 Revisar con los subagentes `oa-permisos`, `oa-verdad` y `oa-diseno`
 
 ## 6. Multicámara y diario (etapa 2)
@@ -58,3 +58,19 @@
 - [ ] 8.2 Desplegar con `scripts/compilar-sin-corte.sh` hasta `BUILD_OK`; `pm2 start ecosystem.config.json --only timelapse-worker` y `pm2 save`
 - [ ] 8.3 `/login` y `/admin/timelapse` en 200; todos los procesos en línea; siguen entrando eventos (filas de `Detection` de los últimos diez minutos)
 - [ ] 8.4 Un timelapse real corriendo una hora: fotos por las tres vías, un corte provocado apagando el timelapse o esperando uno real, huecos recuperados, y el video de una cámara abierto y mirado
+
+
+## Avance (12/12/2026)
+
+Primera entrega de la etapa 1, desplegada en SST: característica `FUNC_TIMELAPSE` (apagada de fábrica), entrada
+«Timelapse» en el menú Video, modelos `Timelapse` y `TimelapseFoto` (el de video queda para cuando se arme),
+reglas en `lib-timelapse.js`, el proceso `timelapse-worker.js` y la página con lista, cajón y detalle por día.
+
+Distinto de lo diseñado, a propósito y por ahora:
+- La foto sale SIEMPRE del vivo de go2rtc (`lpr_<id>_hd`, y si no, el subflujo): una sola vía que ya cubre
+  dirección, P2P e ISUP. `fotoDelInstante` (recuperar huecos de la grabación) no está hecho: los huecos se anotan.
+- El worker habla directo con la base y el almacén; no existe `/api/timelapse/vuelta`.
+- Permisos: `timelapse` (ver) y `timelapse.editar`. `timelapse.equipos` llega con la etapa 3.
+- El menú es Video, no Intrusión (Mauricio, 12/12).
+- El disco NO se agrandó (1.1 sigue pendiente de su sí): el tope queda en 10 GB y al llegar deja de sacar fotos.
+- No hay pasada que borre fotos viejas (3.4): al llegar al tope frena y lo dice.
