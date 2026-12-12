@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { X, Search, Save, Trash2, Server, Plus, ShieldAlert, Car, GripVertical, Globe, TriangleAlert } from "lucide-react";
+import { X, Search, Save, Trash2, Server, Plus, ShieldAlert, Car, GripVertical, Globe, TriangleAlert, Layers } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { Button } from "@/components/ui/button";
 import { DISPOSICIONES, disposicionDe, NOMBRE_VISTA_MAX, type VistaCamaras } from "@/lib/monitor/disposiciones";
@@ -24,6 +24,10 @@ import { esClaveWeb, PREFIJO_WEB, type FuenteWeb } from "@/lib/monitor/fuentes-w
 /** Cada cuánto se renueva la foto de una casilla mientras se diseña. */
 const FOTO_EDITOR_MS = 30_000;
 const ARRASTRE = "text/omni-canal";
+/** Las cuadrículas parejas, de menor a mayor: a éstas crece sola la vista cuando lo que se agrega no entra. */
+const PAREJAS = ["1", "4", "9", "16", "25"];
+const TOPE_CASILLAS = 25;
+const parejaPara = (n: number) => PAREJAS.find((k) => disposicionDe(k).casillas.length >= n) || "25";
 
 export function EditorVista({ inicial, canales, fuentes = [], alSalir }: {
     inicial: VistaCamaras;
@@ -58,15 +62,48 @@ export function EditorVista({ inicial, canales, fuentes = [], alSalir }: {
         canales[i] = clave;
         return { ...x, canales };
     });
+    /*
+     * AGREGAR, de a uno o un grabador entero (12/12, Mauricio: «debe poder agrupar NVR enteros en una
+     * grilla… y no me deja agregar más cámaras cuando no entran, ¿no se puede crear una segunda grilla
+     * para el mismo cliente?»). Antes, con la vista llena, cada canal que se tocaba PISABA la casilla
+     * elegida. Ahora lo que se agrega:
+     *   1. ocupa las casillas vacías (desde la elegida o desde donde se soltó);
+     *   2. si no alcanzan, la vista crece sola a la cuadrícula pareja que entre (hasta 5×5);
+     *   3. y lo que ni así entra queda en «sin lugar»: al guardar va a vistas nuevas, «Nombre · 2», «· 3»…
+     * Nada se pisa sin que se lo pida: para reemplazar una casilla se arrastra el canal encima.
+     */
+    const [resto, setResto] = useState<string[]>([]);
+    const agregar = (claves: string[], desde = sel) => {
+        const nuevas = claves.filter((k, i) => claves.indexOf(k) === i && !b.canales.includes(k) && !resto.includes(k));
+        if (!nuevas.length) return;
+        let disposicion = b.disposicion;
+        let canales = [...b.canales];
+        const ocupadas = canales.filter(Boolean).length;
+        if (ocupadas + nuevas.length > canales.length && canales.length < TOPE_CASILLAS) {
+            disposicion = parejaPara(Math.min(TOPE_CASILLAS, ocupadas + nuevas.length));
+            const n = disposicionDe(disposicion).casillas.length;
+            // Crecer no desordena: cada canal sigue en su número de casilla.
+            if (n > canales.length) canales = Array.from({ length: n }, (_, i) => canales[i] ?? null); else disposicion = b.disposicion;
+        }
+        const vacias = canales.map((c, i) => (c ? -1 : i)).filter((i) => i >= 0);
+        const orden = [...vacias.filter((i) => i >= desde), ...vacias.filter((i) => i < desde)];
+        const puestas = nuevas.slice(0, orden.length);
+        puestas.forEach((k, j) => { canales[orden[j]] = k; });
+        setB((x) => ({ ...x, disposicion, canales }));
+        if (nuevas.length > puestas.length) setResto((r) => [...r, ...nuevas.slice(puestas.length)]);
+        const sig = canales.findIndex((c) => !c);
+        if (sig >= 0) setSel(sig); else if (puestas.length) setSel(orden[puestas.length - 1]);
+    };
     const elegir = (clave: string) => {
-        poner(sel, clave);
-        const sig = b.canales.findIndex((x, i) => i > sel && !x);
-        if (sig >= 0) setSel(sig);
+        // Ya está en la vista: se mueve a la casilla elegida (como siempre).
+        if (b.canales.includes(clave)) { poner(sel, clave); return; }
+        agregar([clave]);
     };
     const soltar = (i: number, e: React.DragEvent) => {
         e.preventDefault();
         const dato = e.dataTransfer.getData(ARRASTRE);
         if (!dato) return;
+        if (dato.startsWith("grupo:")) { agregar((porGrupo.get(dato.slice(6)) || []).map((c) => c.clave), i); return; }
         if (dato.startsWith("casilla:")) {
             const j = Number(dato.slice(8));
             setB((x) => { const c = [...x.canales]; [c[i], c[j]] = [c[j], c[i]]; return { ...x, canales: c }; });
@@ -84,11 +121,32 @@ export function EditorVista({ inicial, canales, fuentes = [], alSalir }: {
         return [...m.entries()];
     }, [canales, buscar]);
 
+    /** Todos los canales de cada grabador o grupo, sin el filtro de la búsqueda: «agregar todo» es TODO. */
+    const porGrupo = useMemo(() => {
+        const m = new Map<string, Canal[]>();
+        for (const c of canales) m.set(grupoDe(c), [...(m.get(grupoDe(c)) || []), c]);
+        return m;
+    }, [canales]);
+    /** Cuántas vistas más hacen falta para lo que quedó sin lugar (de a 25, la última a su medida). */
+    const vistasExtra = Math.ceil(resto.length / TOPE_CASILLAS);
+    const nombreExtra = (k: number) => `${b.nombre.trim().slice(0, NOMBRE_VISTA_MAX - 5)} · ${k + 2}`;
+
     const guardar = async () => {
         setGuardando(true); setError(null);
         try {
             const r = await guardarVistaCamaras(b);
-            if (r.ok) alSalir(r.vista); else setError(r.error);
+            if (!r.ok) { setError(r.error); return; }
+            // La principal quedó guardada: si una de las que siguen falla, reintentar no la duplica.
+            setB(r.vista);
+            let quedan = [...resto];
+            for (let k = 0; quedan.length; k++) {
+                const tanda = quedan.slice(0, TOPE_CASILLAS);
+                const e = await guardarVistaCamaras({ id: "", nombre: nombreExtra(k), disposicion: parejaPara(tanda.length), canales: tanda });
+                if (!e.ok) { setResto(quedan); setError(`«${r.vista.nombre}» quedó guardada, pero «${nombreExtra(k)}» no: ${e.error}`); return; }
+                quedan = quedan.slice(TOPE_CASILLAS);
+            }
+            setResto([]);
+            alSalir(r.vista);
         } catch (e: any) { setError(e?.message || "No se pudo guardar"); } finally { setGuardando(false); }
     };
     const confirmarBorrar = async () => {
@@ -138,7 +196,7 @@ export function EditorVista({ inicial, canales, fuentes = [], alSalir }: {
                                 <span className="absolute inset-0 grid place-items-center text-[13px] text-white/45 text-center px-3">{esClaveWeb(b.canales[i]) ? "Esta página web ya no existe" : "Este canal ya no está en la lista"}</span>
                             ) : (
                                 <span className="absolute inset-0 grid place-items-center text-white/35">
-                                    <span className="flex flex-col items-center gap-1 text-[13px]"><Plus size={20} />{sel === i ? "Elegí un canal de la lista" : "Vacía"}</span>
+                                    <span className="flex flex-col items-center gap-1 text-[13px]"><Plus size={20} />{sel === i ? "Elegí un canal o arrastrá un grabador" : "Vacía"}</span>
                                 </span>
                             )}
                             <span className="absolute bottom-2 left-2 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-white/70 tabular-nums">{i + 1}</span>
@@ -194,7 +252,25 @@ export function EditorVista({ inicial, canales, fuentes = [], alSalir }: {
                     )}
                     {grupos.map(([g, lista]) => (
                         <div key={g} className="mb-2">
-                            <div className="sticky top-0 bg-card py-1 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground inline-flex items-center gap-1"><Server size={10} /> {g}</div>
+                            {(() => {
+                                const todos = porGrupo.get(g) || lista;
+                                const faltan = todos.filter((c) => !usados.has(c.clave) && !resto.includes(c.clave)).length;
+                                return (
+                                    <div draggable={faltan > 0} onDragStart={(e) => e.dataTransfer.setData(ARRASTRE, `grupo:${g}`)}
+                                        title={faltan ? "Arrastralo a la grilla para poner el grabador entero" : undefined}
+                                        className={cn("sticky top-0 z-[1] flex items-center gap-1.5 bg-card py-1", faltan > 0 && "cursor-grab active:cursor-grabbing")}>
+                                        <Server size={11} className="shrink-0 text-muted-foreground" />
+                                        <span className="min-w-0 flex-1 truncate text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">{g}</span>
+                                        <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{todos.length - faltan}/{todos.length}</span>
+                                        {faltan > 0 && (
+                                            <button type="button" onClick={() => agregar(todos.map((c) => c.clave))}
+                                                className="shrink-0 inline-flex items-center gap-1 rounded-[6px] px-1.5 h-6 text-[11.5px] font-semibold text-[var(--accion)] hover:bg-muted transition-colors">
+                                                <Plus size={12} /> {faltan === todos.length ? "Todo" : `Los ${faltan} que faltan`}
+                                            </button>
+                                        )}
+                                    </div>
+                                );
+                            })()}
                             {lista.map((c) => {
                                 const en = b.canales.indexOf(c.clave);
                                 return (
@@ -208,6 +284,7 @@ export function EditorVista({ inicial, canales, fuentes = [], alSalir }: {
                                         {c.funcion === "intrusion" && <ShieldAlert size={14} className="text-muted-foreground shrink-0" aria-label="Intrusión" />}
                                         {c.funcion === "lpr" && <Car size={14} className="text-muted-foreground shrink-0" aria-label="Lee matrículas" />}
                                         {en >= 0 && <span className="rounded-full bg-muted px-1.5 text-[11px] font-semibold tabular-nums">{en + 1}</span>}
+                                        {en < 0 && resto.includes(c.clave) && <span className="text-[11px] font-semibold text-[var(--aviso-texto)]">vista 2+</span>}
                                     </button>
                                 );
                             })}
@@ -215,6 +292,16 @@ export function EditorVista({ inicial, canales, fuentes = [], alSalir }: {
                     ))}
                     {!grupos.length && !fuentesVisibles.length && <p className="text-[13px] text-muted-foreground p-2">Ningún canal con ese nombre.</p>}
                 </div>
+                {resto.length > 0 && (
+                    <div className="flex items-start gap-2.5 rounded-[10px] border border-border bg-muted/50 px-3 py-2.5 animate-in fade-in slide-in-from-bottom-1 duration-200">
+                        <Layers size={16} className="mt-0.5 shrink-0 text-[var(--accion)]" />
+                        <div className="min-w-0 flex-1 text-[12.5px] leading-snug">
+                            <div className="font-semibold">{resto.length === 1 ? "1 canal no entra" : `${resto.length} canales no entran`} en esta vista</div>
+                            <div className="text-muted-foreground">Al guardar {vistasExtra === 1 ? <>se crea <b className="text-foreground">«{b.nombre.trim() ? nombreExtra(0) : "… · 2"}»</b> con {resto.length === 1 ? "él" : "ellos"}</> : <>se crean {vistasExtra} vistas más (<b className="text-foreground">«{b.nombre.trim() ? nombreExtra(0) : "… · 2"}»</b> en adelante)</>}.</div>
+                        </div>
+                        <button type="button" onClick={() => setResto([])} className="shrink-0 text-[12px] font-semibold text-muted-foreground hover:text-foreground transition-colors">Quitar</button>
+                    </div>
+                )}
                 {error && <p className="text-[13px] tono-mal">{error}</p>}
                 <div className="flex items-center gap-2">
                     {b.id && (borrar

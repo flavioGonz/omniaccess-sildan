@@ -51,6 +51,8 @@ type Marco = {
     latir: () => void;
     /** Hay un dedo y no un mouse: las vistas agrandan lo tocable y no dependen del hover. */
     tactil: boolean;
+    /** La vista está dentro del panel (con su menú al costado), no en una pared. */
+    embebido: boolean;
     conectado: boolean;
     /** El nombre de la vista para el encabezado; lo pone cada vista. */
     setTitulo: (t: string) => void;
@@ -229,8 +231,8 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
 
     const valor = useMemo<Marco>(() => ({
         barrio: marco?.barrio || "OmniAccess", ajustes: marco?.ajustes || null, funciones: marco?.funciones || null, pantalla: marco?.pantalla || null,
-        latir, tactil, conectado, setTitulo, setFondo, silencio, audioBloqueado: bloqueado, puedeDecidir, barra, setUsaBarra, setBarraEnFila, setSigueTema,
-    }), [marco, latir, tactil, conectado, silencio, bloqueado, puedeDecidir, barra]);
+        latir, tactil, embebido, conectado, setTitulo, setFondo, silencio, audioBloqueado: bloqueado, puedeDecidir, barra, setUsaBarra, setBarraEnFila, setSigueTema,
+    }), [marco, latir, tactil, embebido, conectado, silencio, bloqueado, puedeDecidir, barra]);
 
     const hora = new Date(ahora).toLocaleTimeString("es-UY", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZone: ZONA });
     const fecha = new Date(ahora).toLocaleDateString("es-UY", { weekday: "long", day: "numeric", month: "long", timeZone: ZONA });
@@ -306,7 +308,8 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
                             {sinDatos ? <span className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--aviso)] px-2.5 text-[11.5px] font-bold text-[#16120a]"><AlertTriangle size={14} /> Sin datos hace {minutosSin} min</span>
                                 : reconectando ? <span className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap px-1.5 text-[11.5px] font-bold text-[var(--aviso-texto)]"><RefreshCw size={13} className="animate-spin" /> Reconectando</span>
                                     : <span title="En vivo" aria-label="En vivo" className="grid h-9 w-5 shrink-0 place-items-center"><span className="h-2 w-2 rounded-full bg-[var(--bien)] animate-pulse" /></span>}
-                            <span className="shrink-0 px-1.5 text-[14px] font-bold leading-none tabular-nums" suppressHydrationWarning>{montado ? hora : "--:--:--"}</span>
+                            {/* En el panel la hora no va (12/12, Mauricio: compactar la barra del Monitor CCTV): ahí está el reloj de la computadora. */}
+                            {!embebido && <span className="shrink-0 px-1.5 text-[14px] font-bold leading-none tabular-nums" suppressHydrationWarning>{montado ? hora : "--:--:--"}</span>}
                             <button onClick={alternarSilencio} title={silencio ? "Activar sonido" : "Silenciar esta pantalla"} aria-label={silencio ? "Activar sonido" : "Silenciar"}
                                 className={cn("grid shrink-0 place-items-center rounded-full text-foreground/65 hover:bg-foreground/[0.08] hover:text-foreground active:scale-95 transition-transform duration-150", tactil ? "h-12 w-12" : "h-9 w-9")}>{silencio ? <VolumeX size={tactil ? 22 : 16} /> : <Volume2 size={tactil ? 22 : 16} />}</button>
                             <button onClick={alternarLleno} title={lleno ? "Salir de pantalla completa" : "Pantalla completa"} aria-label="Pantalla completa"
@@ -339,7 +342,7 @@ export function MarcoMonitor({ children, puedeDecidir = false, embebido = false,
                     </div>
                     <div className="flex items-baseline gap-3 tabular-nums">
                         {!embebido && <span className={cn("hidden text-[14px] capitalize whitespace-nowrap", usaBarra ? "min-[2200px]:inline" : "lg:inline", sinDatos ? "opacity-80" : "text-muted-foreground")} suppressHydrationWarning>{montado ? fecha : ""}</span>}
-                        <span className={cn("font-bold leading-none", embebido ? "text-[17px]" : "text-[22px] lg:text-[24px]")} suppressHydrationWarning>{montado ? hora : "--:--:--"}</span>
+                        {!embebido && <span className="font-bold leading-none text-[22px] lg:text-[24px]" suppressHydrationWarning>{montado ? hora : "--:--:--"}</span>}
                     </div>
                     <div className={cn("flex items-center gap-1 transition-opacity duration-300", quieto && !tactil && !embebido ? "opacity-0" : "opacity-100")}>
                         <button onClick={alternarSilencio} title={silencio ? "Activar sonido" : "Silenciar esta pantalla"} aria-label={silencio ? "Activar sonido" : "Silenciar"}

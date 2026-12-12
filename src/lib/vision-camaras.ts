@@ -44,7 +44,9 @@ export const TOPE_POR_SEG_DEFECTO = 12;
  */
 const COSTO_MINIMO_POR_SEG = 0.05;
 
-export type CargaVision = { total: number; tope: number; porCamara: Record<string, number>; medido: boolean };
+export type CargaVision = { total: number; tope: number; porCamara: Record<string, number>; medido: boolean;
+    /** OmniVision corre sin placa de video: no mira ninguna cámara de corrido, sólo «por evento» (vision-worker, mirarPlaca). */
+    sinPlaca?: boolean };
 
 /** La carga medida por vision-worker (lo que escribe en VISION_REGISTRO_ESTADO cada 15 s). */
 export async function cargaVision(): Promise<CargaVision> {
@@ -56,7 +58,7 @@ export async function cargaVision(): Promise<CargaVision> {
         for (const [id, v] of Object.entries<any>(e.camaras || {})) if (typeof v?.porSeg === "number") porCamara[id] = v.porSeg;
         // Un estado viejo (worker caído) no es una medida: se dice que no hay.
         const fresco = e.t && Date.now() - Date.parse(e.t) < 2 * 60_000;
-        return { total: fresco && typeof e.carga?.total === "number" ? e.carga.total : 0, tope: e.carga?.tope || tope, porCamara, medido: !!(fresco && e.carga) };
+        return { total: fresco && typeof e.carga?.total === "number" ? e.carga.total : 0, tope: e.carga?.tope || tope, porCamara, medido: !!(fresco && e.carga), sinPlaca: e.sinPlaca === true };
     } catch { return { total: 0, tope, porCamara: {}, medido: false }; }
 }
 

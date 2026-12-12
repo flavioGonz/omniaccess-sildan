@@ -65,28 +65,7 @@ export function GpuPulso({ collapsed }: { collapsed?: boolean }) {
      * la CPU, que es donde corre todo. El color lo decide también la ESPERA por CPU: que algo esté
      * haciendo cola por un núcleo es lo que frena los videos, aunque el uso no haya llegado a 100.
      */
-    if (p && !p.hay && p.motivo === "sin-placa" && p.cpu) {
-        const c = p.cpu, gb = (mb: number | null) => (mb == null ? "—" : (mb / 1024).toFixed(1));
-        const tonoCpu = c.uso == null ? "bg-muted-foreground/40" : c.uso >= 85 || (c.espera ?? 0) >= 40 ? "bg-[var(--mal)]" : c.uso >= 60 || (c.espera ?? 0) >= 15 ? "bg-[var(--aviso)]" : "bg-[var(--bien)]";
-        const texto = (
-            <span className="block space-y-1 text-[12px] leading-snug tabular-nums">
-                <span className="flex justify-between gap-6"><span className="text-muted-foreground">Uso de CPU</span><b>{c.uso == null ? "—" : `${Math.round(c.uso)} %`} <span className="font-normal text-muted-foreground">de {c.nucleos} núcleos</span></b></span>
-                <span className="flex justify-between gap-6"><span className="text-muted-foreground">Esperando CPU</span><b>{c.espera == null ? "—" : `${Math.round(c.espera)} %`} <span className="font-normal text-muted-foreground">del tiempo</span></b></span>
-                <span className="flex justify-between gap-6"><span className="text-muted-foreground">Memoria</span><b>{gb(c.memUsada)} <span className="font-normal text-muted-foreground">de {gb(c.memTotal)} GB</span></b></span>
-                <span className="block pt-0.5 text-muted-foreground">Este servidor no tiene placa de video: todo corre en la CPU.</span>
-            </span>
-        );
-        return (
-            <Pista titulo="CPU del servidor" texto={texto} ancho={270}>
-                <Link href="/admin/vision/entrenar/salud" aria-label={`CPU ${c.uso == null ? "sin dato" : `${Math.round(c.uso)} por ciento`}`}
-                    className={cn("flex items-center gap-1.5 rounded-lg border border-border bg-card/60 px-2 py-1.5 shrink-0 transition-colors hover:bg-accent", collapsed && "px-1.5")}>
-                    <span className={cn("h-2 w-2 rounded-full shrink-0 transition-colors duration-500", tonoCpu)} />
-                    {!collapsed && <span className="text-xs font-semibold tabular-nums"><span className="text-[10px] mr-1 opacity-75">CPU</span>{c.uso == null ? "—" : `${Math.round(c.uso)} %`}</span>}
-                    {collapsed && <Cpu size={13} className="text-muted-foreground" />}
-                </Link>
-            </Pista>
-        );
-    }
+    if (p && !p.hay && p.motivo === "sin-placa" && p.cpu) return <PulsoCpu c={p.cpu} collapsed={!!collapsed} />;
     if (p && !p.hay) {
         const sinDriver = p.motivo !== "sin-placa";
         const texto = (
@@ -156,6 +135,66 @@ export function GpuPulso({ collapsed }: { collapsed?: boolean }) {
                     </span>
                 )}
                 {collapsed && <Cpu size={13} className="text-muted-foreground" />}
+            </Link>
+        </Pista>
+    );
+}
+
+
+type CpuDelPulso = NonNullable<Vivo["cpu"]>;
+type RecursosDelServidor = { cpu?: { temp: number | null }; video?: { directos: number; convertidos: number; espectadores: number } | null; vision?: { total: number; tope: number; medido: boolean } | null };
+
+/** Un renglón del detalle: rótulo, valor y su barra. Sin dato, la barra queda vacía y el valor en «—». */
+function Renglon({ rotulo, valor, nota, pct, tono }: { rotulo: string; valor: string; nota?: string; pct?: number | null; tono?: string }) {
+    return (
+        <span className="block">
+            <span className="flex items-baseline justify-between gap-6"><span className="text-muted-foreground">{rotulo}</span><span><b>{valor}</b>{nota && <span className="text-muted-foreground"> {nota}</span>}</span></span>
+            {pct !== undefined && <span className="mt-1 block h-[3px] rounded-full bg-border overflow-hidden"><span className="block h-full rounded-full transition-[width] duration-700" style={{ width: `${Math.max(0, Math.min(100, pct ?? 0))}%`, background: tono || "var(--muted-foreground)" }} /></span>}
+        </span>
+    );
+}
+
+/**
+ * El indicador del menú en un servidor SIN placa de video (12/12, Mauricio: los recursos salen de la
+ * barra del Monitor CCTV —«ya los tenemos en el sidebar, mejóralo»—): acá queda todo lo que mostraba
+ * aquel botón. Uso de CPU con su barra, espera por CPU, memoria, temperatura, cuántos vivos hay
+ * abiertos (y cuántos se están convirtiendo en el servidor, que es lo que más CPU gasta) y la carga de
+ * OmniVision. Lo que no se pudo leer va en «—».
+ */
+function PulsoCpu({ c, collapsed }: { c: CpuDelPulso; collapsed: boolean }) {
+    const [r, setR] = useState<RecursosDelServidor | null>(null);
+    useEffect(() => {
+        let vivo = true;
+        const pedir = () => { if (document.visibilityState !== "visible") return; fetch("/api/monitor/camaras/recursos", { cache: "no-store" }).then((x) => (x.ok ? x.json() : null)).then((j) => { if (vivo && j) setR(j); }).catch(() => { }); };
+        pedir(); const iv = setInterval(pedir, 10_000);
+        return () => { vivo = false; clearInterval(iv); };
+    }, []);
+    const gb = (mb: number | null) => (mb == null ? "—" : (mb / 1024).toFixed(1));
+    const nivel = c.uso == null ? null : c.uso >= 85 || (c.espera ?? 0) >= 40 ? "mal" : c.uso >= 60 || (c.espera ?? 0) >= 15 ? "aviso" : "bien";
+    const color = nivel ? `var(--${nivel})` : "var(--muted-foreground)";
+    const memPct = c.memUsada != null && c.memTotal ? (c.memUsada / c.memTotal) * 100 : null;
+    const temp = r?.cpu?.temp ?? null;
+    const v = r?.video, vi = r?.vision;
+    const texto = (
+        <span className="block space-y-2 text-[12px] leading-snug tabular-nums">
+            <Renglon rotulo="Uso de CPU" valor={c.uso == null ? "—" : `${Math.round(c.uso)} %`} nota={`de ${c.nucleos} núcleos${temp != null ? ` · ${Math.round(temp)} °C` : ""}`} pct={c.uso} tono={color} />
+            <Renglon rotulo="Esperando CPU" valor={c.espera == null ? "—" : `${Math.round(c.espera)} %`} nota="del tiempo" pct={c.espera} tono={(c.espera ?? 0) >= 40 ? "var(--mal)" : (c.espera ?? 0) >= 15 ? "var(--aviso)" : "var(--bien)"} />
+            <Renglon rotulo="Memoria" valor={gb(c.memUsada)} nota={`de ${gb(c.memTotal)} GB`} pct={memPct} tono={(memPct ?? 0) >= 90 ? "var(--mal)" : (memPct ?? 0) >= 75 ? "var(--aviso)" : "var(--bien)"} />
+            <span className="block h-px bg-border" />
+            <Renglon rotulo="Video en vivo" valor={v ? String(v.directos + v.convertidos) : "—"} nota={v ? `abiertos · ${v.convertidos} convirtiéndose acá` : undefined} />
+            <Renglon rotulo="OmniVision" valor={vi ? `${vi.total}/${vi.tope}` : "—"} nota={vi ? "cámaras analizadas" : undefined} />
+            <span className="block text-muted-foreground">Sin placa de video: todo corre en la CPU. Tocá para ver la historia.</span>
+        </span>
+    );
+    return (
+        <Pista titulo="Recursos del servidor" texto={texto} ancho={290}>
+            <Link href="/admin/vision/entrenar/salud" aria-label={`CPU ${c.uso == null ? "sin dato" : `${Math.round(c.uso)} por ciento`}`}
+                className={cn("relative flex items-center gap-1.5 overflow-hidden rounded-lg border border-border bg-card/60 px-2 py-1.5 shrink-0 transition-colors hover:bg-accent", collapsed && "px-1.5")}>
+                <span className="h-2 w-2 rounded-full shrink-0 transition-colors duration-500" style={{ background: color }} />
+                {!collapsed && <span className="text-xs font-semibold tabular-nums"><span className="text-[10px] mr-1 opacity-75">CPU</span>{c.uso == null ? "—" : `${Math.round(c.uso)} %`}</span>}
+                {collapsed && <Cpu size={13} className="text-muted-foreground" />}
+                {/* La barra del uso, al pie del botón: se ve la carga sin leer el número. */}
+                <span className="absolute inset-x-0 bottom-0 h-[2px] bg-border"><span className="block h-full transition-[width] duration-700" style={{ width: `${Math.max(0, Math.min(100, c.uso ?? 0))}%`, background: color }} /></span>
             </Link>
         </Pista>
     );

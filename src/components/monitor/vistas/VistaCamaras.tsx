@@ -100,7 +100,7 @@ const CAPTURA_EN_BALDOSA_MS = 15_000;
 
 type Datos = {
     /** OmniVision: carga medida contra su tope, cuántas cámaras analiza, y si quien mira puede cambiarlo. */
-    vision?: { total: number; tope: number; medido: boolean; cuantas: number; puedeCambiar: boolean; /** false: OmniVision no contesta en esta instalación (no se ofrece buscar parecidos). */ viva?: boolean };
+    vision?: { total: number; tope: number; medido: boolean; sinPlaca?: boolean; cuantas: number; puedeCambiar: boolean; /** false: OmniVision no contesta en esta instalación (no se ofrece buscar parecidos). */ viva?: boolean };
     canales: Canal[]; errores: { nvr: string; error: string }[]; go2rtc: boolean;
     /** Las áreas de Dispositivos, en el orden del árbol. */
     /** Chapas de la lista negra a la vista y sin atender (api/monitor/camaras). */
@@ -451,7 +451,7 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
 const VEREDICTO_CONFIRMADO = "PRESENTE";
 
 export function VistaCamaras() {
-    const { latir, setTitulo, setFondo, pantalla } = useMarco();
+    const { latir, setTitulo, setFondo, pantalla, embebido } = useMarco();
     usarReloj(5000);
     const { datos, error, recargar } = usarDatos<Datos>("/api/monitor/camaras", INTERVALO_MS, latir);
 
@@ -836,7 +836,8 @@ export function VistaCamaras() {
     // Menús de la barra.
     const [menu, setMenu] = useState<null | "vista" | "disposicion" | "nvr" | "cliente" | "area" | "paginas" | "ventanas" | "recursos">(null);
     // Los recursos del servidor, para el resumen de la barra y su desplegable (una sola consulta para los dos).
-    const medida = useMedida(!movil);
+    // En el panel los recursos no van en la barra (12/12, Mauricio): están en el menú del costado, y ni se piden.
+    const medida = useMedida(!movil && !embebido);
     const recursos = resumenDeRecursos(medida.m, medida.error, h265, directosOk, directosMal);
     const cerrarMenu = useCallback(() => setMenu(null), []);
     const alternar = (m: NonNullable<typeof menu>) => setMenu((x) => (x === m ? null : m));
@@ -846,6 +847,13 @@ export function VistaCamaras() {
      * Va por /api/monitor/camaras, que también abre a un enlace de pantalla (decisión de Nico, 23/10);
      * con enlace, el resultado se queda en la foto (la grabación y compartir piden una persona).
      */
+    /*
+     * «Buscar parecidos» sólo se ofrece donde hay en qué buscar (12/12, Mauricio: «si no está activo en la
+     * instancia, no debe mostrarlo»): OmniVision tiene que contestar Y estar mirando las cámaras de corrido.
+     * En SST corre en CPU y sólo mira «por evento»: ninguna cámara deja registro continuo, y el botón
+     * abría una búsqueda que no podía encontrar nada.
+     */
+    const puedeBuscar = datos?.vision?.viva !== false && !datos?.vision?.sinPlaca;
     const rutasBuscar = useMemo<RutasParecidos>(() => ({
         buscar: "/api/monitor/camaras/buscar", imagen: "/api/monitor/camaras/imagen",
         chapas: pantalla ? null : "/api/vision/parecidos/chapas", limitado: !!pantalla,
@@ -1200,10 +1208,10 @@ export function VistaCamaras() {
                             </>)}
                             <span className={CORTE_BARRA} />
                         </>)}
-                        {datos?.vision?.viva !== false && <BotonBarra onClick={() => setBuscar({ canal: null })} activo={!!buscar} className="px-2.5" titulo="Buscar parecidos: una persona, un vehículo, un objeto o un animal, desde un canal o una foto del celular">
+                        {puedeBuscar && <BotonBarra onClick={() => setBuscar({ canal: null })} activo={!!buscar} className="px-2.5" titulo="Buscar parecidos: una persona, un vehículo, un objeto o un animal, desde un canal o una foto del celular">
                             <ScanSearch size={16} className="text-[var(--accion)]" />
                         </BotonBarra>}
-                        <div className="relative shrink-0">
+                        {!embebido && <div className="relative shrink-0">
                             <BotonBarra onClick={() => alternar("recursos")} activo={menu === "recursos"} titulo={recursos.titulo} className="px-2.5">
                                 <Cpu size={15} className="opacity-60" /> <span className="tabular-nums">{recursos.cpu}</span>
                                 {(recursos.tono === "aviso" || recursos.tono === "mal") && <span className="h-2 w-2 rounded-full" style={{ background: `var(--${recursos.tono})` }} />}
@@ -1212,7 +1220,7 @@ export function VistaCamaras() {
                                 <p className="pb-2 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Recursos del servidor</p>
                                 <Recursos h265={h265} directosOk={directosOk} directosMal={directosMal} envolver medida={medida} />
                             </Flotante>
-                        </div>
+                        </div>}
                         {editandoSeg && (
                             <BotonBarra onClick={() => setEditandoSeg(false)} activo titulo="Terminar de editar el seguimiento visual"><Crosshair size={15} /> Listo</BotonBarra>
                         )}
@@ -1303,7 +1311,7 @@ export function VistaCamaras() {
                         ...(modoVista === "auto" ? [{ k: "area", Icono: FolderTree, rotulo: nombreArea || "Áreas", activo: menu === "area", onClick: () => alternar("area") }] : []),
                         ...(modoVista === "auto" && clientes.length > 0 ? [{ k: "cliente", Icono: Building2, rotulo: nombreCliente || "Clientes", activo: menu === "cliente", onClick: () => alternar("cliente") }] : []),
                         ...(modoVista === "auto" && hayNvrs ? [{ k: "nvr", Icono: Server, rotulo: filtro === "todos" ? "NVR" : filtro, activo: menu === "nvr", onClick: () => alternar("nvr"), punto: nvrsCaidos.length > 0 }] : []),
-                        { k: "buscar", Icono: ScanSearch, rotulo: "Buscar", activo: !!buscar, onClick: () => setBuscar({ canal: null }) },
+                        ...(puedeBuscar ? [{ k: "buscar", Icono: ScanSearch, rotulo: "Buscar", activo: !!buscar, onClick: () => setBuscar({ canal: null }) }] : []),
                         { k: "recursos", Icono: Gauge, rotulo: "Servidor", activo: menu === "recursos", onClick: () => alternar("recursos") },
                     ]} />
             )}
@@ -1393,7 +1401,7 @@ export function VistaCamaras() {
                 alSoltarOrigen={() => setOrigenClave(null)}
                 alVision={datos?.vision?.puedeCambiar && abierta ? () => ponerEnVision(abierta) : undefined}
                 pasoVision={abierta ? pasosVision[abierta.clave] || null : null} alCerrarPaso={abierta ? () => ponerPaso(abierta.clave, null) : undefined}
-                alBuscar={abierta && datos?.vision?.viva !== false ? (de) => setBuscar({ canal: abierta, clase: de?.clase, caja: de?.caja }) : undefined}
+                alBuscar={abierta && puedeBuscar ? (de) => setBuscar({ canal: abierta, clase: de?.clase, caja: de?.caja }) : undefined}
                 alVentana={!movil && abierta ? () => { if (!abrirVentana({ canal: abierta.clave }, `canal-${abierta.clave}`, null)) setAviso("El navegador bloqueó la ventana: permití las ventanas emergentes para este sitio."); } : undefined} />
 
             <BuscarEnPared abierto={!!buscar} canalInicial={buscar?.canal || null} claseInicial={buscar?.clase || null} cajaInicial={buscar?.caja || null} rutas={rutasBuscar} alCerrar={() => setBuscar(null)}
