@@ -456,6 +456,86 @@ const AYUDA_PERSONAL = [
     ["alertas", "Reglas que avisan por Telegram"],
     ["ayuda", "Este menú"],
 ];
+/*
+ * UNA INSTALACIÓN SÓLO DE INTRUSIÓN (12/12/2026, SST, Mauricio: «debes configurar el bot de Telegram también…
+ * poder armar o no un cliente entero… sacarle el jugo a los botones»). Con Intrusión prendida y ninguna
+ * lectora de matrículas cargada, el bot no ofrece accesos, matrículas ni lista negra —acá no existen— y
+ * sí lo del centro de eventos: los últimos eventos, las cámaras, y el ARMADO de cada cliente con un
+ * botón por cliente, que edita el mismo mensaje con cómo quedó.
+ */
+let soloIntrusion = false;
+async function mirarModo() {
+    try {
+        const intr = (await ajuste("FUNC_INTRUSION")) === "true";
+        const lectoras = await prisma.device.count({ where: { deviceType: { in: ["LPR_CAMERA", "LPR_INTERIOR"] } } });
+        soloIntrusion = intr && lectoras === 0;
+    } catch { /* se queda como estaba */ }
+    return soloIntrusion;
+}
+const AYUDA_INTRUSION = [
+    ["eventos", "Últimos eventos de intrusión, con fotos"],
+    ["sitio", "Cómo está cada cliente: armar y desarmar con un botón"],
+    ["armar", "Armar un cliente: /armar nombre (o todos)"],
+    ["desarmar", "Desarmar un cliente: /desarmar nombre (o todos)"],
+    ["camaras", "Ver una cámara ahora o un clip de 10 s"],
+    ["estado", "Equipos en línea y sin señal"],
+    ["alertas", "Reglas que avisan por Telegram"],
+    ["ayuda", "Este menú"],
+];
+const ayudaPersonal = () => (soloIntrusion ? AYUDA_INTRUSION : AYUDA_PERSONAL);
+
+// ── El armado, por cliente ──
+const ARMADO = require("./lib-armado"), CLIENTES = require("./lib-clientes");
+const avisarPanel = (data) => axios.post("http://127.0.0.1:10000/internal/emit", { __event: "intrusion_armado", ...data }, { timeout: 4000 }).catch(() => { });
+/** Arma o desarma a UN cliente (si seguía al horario general, pasa a manejarse aparte: no se toca a los demás) o al general. */
+async function armarCliente(clienteId, quiere, por) {
+    if (clienteId && !(await ARMADO.esPropio(prisma, clienteId))) {
+        const g = await ARMADO.leer(prisma, true, null);
+        await ARMADO.guardar(prisma, { activo: g.activo, desarmado: g.desarmado, fechas: g.fechas || [], manual: null }, clienteId);
+    }
+    const r = await ARMADO.aMano(prisma, quiere, por, clienteId || null);
+    avisarPanel({ ...r.estado, por, ...(clienteId ? { cliente: clienteId } : {}) });
+    return r.estado;
+}
+const renglonArmado = (nombre, e) => `${e.armado ? "🛡️" : "🟡"} <b>${esc(nombre)}</b> · ${e.armado ? "armado" : "desarmado"} <i>(${esc(e.motivo)}${e.hasta ? `, hasta ${diaHora(e.hasta)}` : ""})</i>`;
+/** El panel del sitio: cada cliente con cómo está y su botón; se edita en el lugar. */
+async function sitio(ctx, mensajeId = null, nota = "") {
+    const lista = (await CLIENTES.clientes(prisma, true)).slice().sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), "es"));
+    const filas = [], botones = [];
+    for (const c of lista) {
+        const e = ARMADO.estadoDe(await ARMADO.leer(prisma, true, c.id));
+        filas.push(renglonArmado(c.nombre, e));
+        botones.push([boton(`${e.armado ? "🔓 Desarmar" : "🔒 Armar"} ${String(c.nombre).slice(0, 28)}`, `arm:${e.armado ? "d" : "a"}:${c.id}`)]);
+    }
+    const general = ARMADO.estadoDe(await ARMADO.leer(prisma, true, null));
+    const html = `🛡️ <b>Armado del sitio</b>
+━━━━━━━━━━━━━━━━━━━━
+${filas.join("\n") || "No hay clientes cargados."}
+
+${renglonArmado("Lo que no es de ningún cliente", general)}${nota ? `
+
+${nota}` : ""}
+
+<i>Actualizado ${fh(Date.now(), { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</i>`;
+    const reply_markup = teclado([...botones.slice(0, 40), [boton("🔒 Armar todos", "arm:a:todos"), boton("🔓 Desarmar todos", "arm:d:todos")], [boton("🔄 Actualizar", "arm:u")]]);
+    return mensajeId ? editar(ctx.chatId, mensajeId, html, { reply_markup }).catch(() => { }) : texto(ctx.chatId, html, { reply_markup });
+}
+/** /armar y /desarmar: con un nombre, ese cliente; con «todos», todos; sin nada, el panel. */
+async function armarPorNombre(ctx, quiere, args) {
+    const dicho = String(args || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+    if (!dicho) return sitio(ctx);
+    const por = firmaQuien(ctx);
+    const lista = await CLIENTES.clientes(prisma, true);
+    if (/^(todos|todo|sitio)$/.test(dicho)) { await armarCliente(null, quiere, por); for (const c of lista) await armarCliente(c.id, quiere, por); return sitio(ctx, null, `${quiere === "armado" ? "🔒 Armados" : "🔓 Desarmados"} todos por ${esc(por)}.`); }
+    const sinT = (x) => String(x).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const cand = lista.filter((c) => sinT(c.nombre).includes(dicho));
+    if (!cand.length) return texto(ctx.chatId, `No encontré ningún cliente que se llame «${esc(args)}».`, { reply_markup: teclado([[boton("🛡️ Ver los clientes", "c:sitio")]]) });
+    if (cand.length > 1) return texto(ctx.chatId, `Hay ${cand.length} clientes que coinciden con «${esc(args)}»: tocá el que es.`, { reply_markup: teclado(cand.slice(0, 12).map((c) => [boton(`${quiere === "armado" ? "🔒 Armar" : "🔓 Desarmar"} ${String(c.nombre).slice(0, 28)}`, `arm:${quiere === "armado" ? "a" : "d"}:${c.id}`)])) });
+    const e = await armarCliente(cand[0].id, quiere, por);
+    return texto(ctx.chatId, `${renglonArmado(cand[0].nombre, e)}
+${e.armado ? "Sus eventos vuelven a saltar y a avisar." : "Sus eventos se guardan pero no saltan ni avisan."}`, { reply_markup: teclado([[boton("🛡️ Ver todos", "c:sitio")]]) });
+}
+
 const AYUDA_RESIDENTE = [["invitar", "Crear un pase de visita con QR"], ["pases", "Mis pases activos"], ["ayuda", "Ayuda"]];
 const AYUDA_SIN_NUMERO = [["start", "Empezar"], ["ayuda", "Ayuda"]];
 
@@ -463,6 +543,14 @@ async function ayuda(ctx) {
     if (ctx.rol === "residente") {
         return texto(ctx.chatId, `🤖 <b>Asistente OmniAccess</b>\n\nHola ${esc(ctx.host?.name || ctx.nombre)}. Desde acá podés crear un <b>pase de visita</b>: tu invitado recibe un QR para mostrar en la garita.`,
             { reply_markup: teclado([[boton("🎟️ Invitar a alguien", "c:invitar")], [boton("📋 Mis pases", "c:pases")]]) });
+    }
+    if (soloIntrusion) {
+        return texto(ctx.chatId, `🤖 <b>Asistente OmniAccess</b>\n━━━━━━━━━━━━━━━━━━━━\n${AYUDA_INTRUSION.map(([c, d]) => `/${c} — ${esc(d)}`).join("\n")}`, {
+            reply_markup: teclado([
+                [boton("🚨 Eventos", "c:eventos"), boton("🛡️ Armado", "c:sitio")],
+                [boton("📹 Cámaras", "c:camaras"), boton("📡 Equipos", "c:estado")],
+            ]),
+        });
     }
     const lineas = AYUDA_PERSONAL.map(([c, d]) => `/${c} — ${esc(d)}`).join("\n");
     return texto(ctx.chatId, `🤖 <b>Asistente OmniAccess</b>\n━━━━━━━━━━━━━━━━━━━━\n${lineas}\n\n💡 En privado también podés escribir una matrícula sola (ej. <code>ABC1234</code>) o las palabras de WhatsApp (<i>ultimo</i>, <i>entradas</i>, <i>estado</i>…). En el grupo, usá los comandos del menú <b>/</b>.`, {
@@ -871,7 +959,7 @@ async function alContacto(ctx, m) {
 }
 /** El menú de comandos de Telegram de cada persona, según su rol (scope de ese chat). */
 async function menuDe(chatId, rol) {
-    const lista = rol === "personal" ? AYUDA_PERSONAL : rol === "residente" ? AYUDA_RESIDENTE : AYUDA_SIN_NUMERO;
+    const lista = rol === "personal" ? ayudaPersonal() : rol === "residente" ? AYUDA_RESIDENTE : AYUDA_SIN_NUMERO;
     await tg("setMyCommands", { scope: { type: "chat", chat_id: chatId }, commands: lista.map(([command, description]) => ({ command, description })) });
 }
 
@@ -889,6 +977,9 @@ function palabras(txt) {
     if (/^(?:mis pases|pases)\b/.test(t)) return { cmd: "pases", args: "" };
     if (/^(?:eventos?|intrusi[oó]n(?:es)?|cruces?|zonas?)\b/.test(t)) return { cmd: "eventos", args: "" };
     if (/^c[aá]maras?\b/.test(t)) return { cmd: "camaras", args: "" };
+    // Armado (12/12): «armar farming», «desarmar todos», «sitio». «Estado del sitio» es el panel de armado, no el de equipos.
+    if ((m = t.match(/^(armar|desarmar)\b\s*(?:el |la |al |a )?(?:cliente |sitio )?(.*)$/))) return { cmd: m[1], args: m[2] || "" };
+    if (/^(?:sitio|armado|estado del sitio|como esta el sitio)\b/.test(t)) return { cmd: "sitio", args: "" };
     if (/^(?:estado|equipos)\b/.test(t)) return { cmd: "estado", args: "" };
     if (/^(?:entradas)\b/.test(t)) return { cmd: "entradas", args: "" };
     if (/^(?:salidas)\b/.test(t)) return { cmd: "salidas", args: "" };
@@ -928,6 +1019,9 @@ async function ejecutar(ctx, cmd, args, m) {
         case "ultimo": case "entradas": case "salidas": case "accesos": return accesos(ctx, cmd);
         case "matricula": return args ? matricula(ctx, args) : preguntarMatricula(ctx, "m");
         case "eventos": return eventos(ctx);
+        case "sitio": return sitio(ctx);
+        case "armar": return armarPorNombre(ctx, "armado", args);
+        case "desarmar": return armarPorNombre(ctx, "desarmado", args);
         case "camaras": return camaras(ctx);
         case "estado": return estado(ctx);
         case "alertas": return alertas(ctx);
@@ -1000,6 +1094,16 @@ async function alBoton(q) {
     responder();
     switch (tipo) {
         case "x": borrarSesion(ctx); return editar(ctx.chatId, msg.message_id, "👌 Cancelado.").catch(() => { });
+        // El armado: arm:a:<cliente|todos> arma, arm:d:… desarma, arm:u sólo actualiza. El panel se edita en el lugar.
+        case "arm": {
+            if (a === "u") return sitio(ctx, msg.message_id);
+            const quiere = a === "a" ? "armado" : "desarmado", por = firmaQuien(ctx);
+            if (b === "todos") { await armarCliente(null, quiere, por); for (const c of await CLIENTES.clientes(prisma, true)) await armarCliente(c.id, quiere, por); return sitio(ctx, msg.message_id, `${quiere === "armado" ? "🔒 Armados" : "🔓 Desarmados"} todos por ${esc(por)}.`); }
+            const c = (await CLIENTES.clientes(prisma, true)).find((x) => x.id === b);
+            if (!c) return sitio(ctx, msg.message_id, "Ese cliente ya no existe.");
+            await armarCliente(c.id, quiere, por);
+            return sitio(ctx, msg.message_id, `${quiere === "armado" ? "🔒 Armado" : "🔓 Desarmado"} <b>${esc(c.nombre)}</b> por ${esc(por)}.`);
+        }
         case "c": return ejecutar(ctx, a, "");
         case "acc": return accesos(ctx, a, Math.max(0, Number(b) || 0), msg.message_id);
         case "accf": return albumAccesos(ctx, a, Math.max(0, Number(b) || 0));
@@ -1068,10 +1172,11 @@ async function preparar() {
     // Si alguna vez se configuró un webhook, getUpdates da 409: se quita (las actualizaciones pendientes se conservan).
     await tg("deleteWebhook", { drop_pending_updates: false }).catch(() => { });
     const cmds = (l) => l.map(([command, description]) => ({ command, description }));
-    await tg("setMyCommands", { scope: { type: "all_group_chats" }, commands: cmds(AYUDA_PERSONAL) });
+    await tg("setMyCommands", { scope: { type: "all_group_chats" }, commands: cmds(ayudaPersonal()) });
     await tg("setMyCommands", { scope: { type: "all_private_chats" }, commands: cmds(AYUDA_SIN_NUMERO) });
-    await tg("setMyShortDescription", { short_description: "Asistente de control de acceso OmniAccess: accesos, matrículas, cámaras y pases de visita." }).catch(() => { });
-    await tg("setMyDescription", { description: "Asistente de OmniAccess.\n\n• Personal: accesos, matrículas, intrusión, cámaras en vivo, lista negra y alertas.\n• Residentes: pases de visita con QR.\n\nTocá Iniciar y compartí tu número para que sepa quién sos." }).catch(() => { });
+    await tg("setMyShortDescription", { short_description: soloIntrusion ? "Centro de eventos OmniAccess: intrusión, armado de cada cliente y cámaras." : "Asistente de control de acceso OmniAccess: accesos, matrículas, cámaras y pases de visita." }).catch(() => { });
+    if (soloIntrusion) await tg("setMyDescription", { description: "Centro de eventos de OmniAccess.\n\n• Los eventos de intrusión con su foto o su clip.\n• Armar y desarmar cada cliente con un botón.\n• Ver una cámara ahora o pedir un clip." }).catch(() => { });
+    else await tg("setMyDescription", { description: "Asistente de OmniAccess.\n\n• Personal: accesos, matrículas, intrusión, cámaras en vivo, lista negra y alertas.\n• Residentes: pases de visita con QR.\n\nTocá Iniciar y compartí tu número para que sepa quién sos." }).catch(() => { });
     log(`listo como @${bot.username} · grupo ${cfg.chat || "(sin grupo)"} · lee todo el grupo: ${bot.can_read_all_group_messages ? "sí" : "no (sólo comandos, menciones y respuestas)"}`);
 }
 
@@ -1105,6 +1210,7 @@ async function escuchar() {
 
 if (require.main === module) (async () => {
     cfg = await leerCfg();
+    await mirarModo(); setInterval(mirarModo, 5 * 60_000).unref();
     if (!cfg.token) log("sin TELEGRAM_BOT_TOKEN: espero a que se configure (Ajustes → Notificaciones → Telegram)");
     setInterval(async () => { try { const n = await leerCfg(); cfg = n; } catch { } }, RELEER_CFG_MS);
     await escuchar();
