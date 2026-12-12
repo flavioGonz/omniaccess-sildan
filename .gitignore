@@ -99,6 +99,7 @@ go2rtc.yaml.bak.*
 
 # Entrenamientos del detector propio (fotos y modelos de cada barrio)
 /entrenamientos/
+/telemetria/
 
 # Índice de fotos del vocabulario abierto (omni-vision /indice): datos de cada barrio
 /vocab-indice/
