@@ -64,6 +64,8 @@ export function EditarCliente({ inicial, asignables, nombres, alCerrar, alGuarda
         contactos: (inicial.contactos || []).map((k) => ({ ...k })), grabadores: [...(inicial.grabadores || [])], areas: [...(inicial.areas || [])],
         geo: inicial.geo ? { ...inicial.geo } : null as { lat: number; lng: number } | null,
         avisos: (inicial.avisos || []).join("\n"),
+        avisosCorreo: (inicial.avisosCorreo || []).join("\n"),
+        avisosTelegram: (inicial.avisosTelegram || []).join("\n"),
         retencionDias: inicial.retencionDias ? String(inicial.retencionDias) : "",
     }));
     const [guardando, setGuardando] = useState(false);
@@ -116,13 +118,14 @@ export function EditarCliente({ inicial, asignables, nombres, alCerrar, alGuarda
         if (!f.nombre.trim()) { setError("El cliente necesita un nombre."); return; }
         setGuardando(true); setError(null);
         try {
-            const r = await fetch("/api/clientes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...f, retencionDias: Number(f.retencionDias) || 0, avisos: f.avisos.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean), id: inicial.id }) });
+            const r = await fetch("/api/clientes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...f, retencionDias: Number(f.retencionDias) || 0, avisos: lista(f.avisos), avisosCorreo: lista(f.avisosCorreo), avisosTelegram: lista(f.avisosTelegram), id: inicial.id }) });
             const j = await r.json().catch(() => null);
             if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
             alGuardado(j.cliente);
         } catch (e: any) { setError(e?.message || "No se pudo guardar el cliente."); }
         finally { setGuardando(false); }
     };
+    const lista = (t: string) => t.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean);
     const deOtro = (cliente: string | null) => (cliente && cliente !== inicial.id ? nombres[cliente] || "otro cliente" : null);
     const sinEquipos = !asignables.grabadores.length && !asignables.areas.length;
     const camaras = asignables.grabadores.filter((g) => f.grabadores.includes(g.id)).reduce((n, g) => n + g.canales, 0);
@@ -261,9 +264,20 @@ export function EditarCliente({ inicial, asignables, nombres, alCerrar, alGuarda
                     <p className="mt-1.5 text-right text-[11px] tabular-nums text-muted-foreground">{f.directivas.length} / 2000</p>
                 </CajonSeccion>
 
-                <CajonSeccion titulo="Avisos de este cliente" icono={MessageCircle} ayuda="A quién de WhatsApp le llegan los eventos de ESTE cliente, además de los destinatarios generales. Un destino por renglón: un número con código de país (598…) o el identificador de un grupo (…@g.us).">
-                    <Textarea value={f.avisos} rows={3} placeholder={"59899123456\n120363000000000000@g.us"} onChange={(e) => poner({ avisos: e.target.value })} />
-                    <p className="mt-1.5 text-[11.5px] text-muted-foreground">Vacío: los eventos de este cliente van sólo a los destinatarios generales.</p>
+                <CajonSeccion titulo="Avisos de este cliente" icono={MessageCircle} ayuda="A quién le llegan los eventos de ESTE cliente, además de los destinatarios generales: por WhatsApp, por correo y por Telegram. Un destino por renglón.">
+                    <div className="grid gap-3">
+                        {([
+                            { k: "avisos", rotulo: "WhatsApp", ayuda: "Un número con código de país (598…) o el identificador de un grupo (…@g.us).", ej: "59899123456\n120363000000000000@g.us" },
+                            { k: "avisosCorreo", rotulo: "Correo", ayuda: "Direcciones de correo. Sale por el servidor de correo de Ajustes → Notificaciones.", ej: "seguridad@cliente.com" },
+                            { k: "avisosTelegram", rotulo: "Telegram", ayuda: "El número del chat o del grupo (los grupos empiezan con «-»), o un canal «@nombre». El bot tiene que estar en ese chat.", ej: "-1001234567890" },
+                        ] as const).map((c) => (
+                            <div key={c.k}>
+                                <div className="mb-1 flex items-baseline gap-2"><span className="text-[12.5px] font-semibold">{c.rotulo}</span><span className="text-[11.5px] text-muted-foreground">{c.ayuda}</span></div>
+                                <Textarea value={f[c.k]} rows={2} placeholder={c.ej} onChange={(e) => poner({ [c.k]: e.target.value } as any)} />
+                            </div>
+                        ))}
+                    </div>
+                    <p className="mt-1.5 text-[11.5px] text-muted-foreground">Todo vacío: los eventos de este cliente van sólo a los destinatarios generales. Lo que no tenga forma de destino válido no se guarda.</p>
                 </CajonSeccion>
 
                 <CajonSeccion titulo="Cuánto se guardan sus fotos" icono={Archive} ayuda="Las fotos de los eventos de este cliente se borran pasados estos días (el evento queda, sin foto). Sirve para guardar MENOS que el general; para guardar más, subí el general en Ajustes → Almacenamiento.">

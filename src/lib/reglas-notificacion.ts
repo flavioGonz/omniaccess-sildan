@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { limpiarAvisos } from "@/lib/bandeja";
+import { limpiarAvisos, limpiarCorreos, limpiarTelegram } from "@/lib/bandeja";
 import { esperarVeredicto, anotarAviso, AVISAN } from "@/lib/doble-verificacion";
 import { VEREDICTOS, type Veredicto } from "@/lib/vision-capa";
 import { enqueueDispatch } from "@/lib/dispatch-queue";
@@ -198,6 +198,8 @@ export async function notificarEvento(ev: EventoNotificable): Promise<number> {
 
         let encolados = 0;
         let delCliente: string[] = [];
+        /** Los destinos propios del cliente por los otros canales (12/12): correo y Telegram. */
+        const delClientePor: Record<string, string[]> = { email: [], telegram: [] };
         let donde = "";
         if (ev.modulo === "INTRUSION" && ev.deviceId) {
             try {
@@ -205,6 +207,8 @@ export async function notificarEvento(ev: EventoNotificable): Promise<number> {
                 const L = require("../../lib-clientes.js");
                 const c = await L.clienteDe(prisma, ev.deviceId, (ev as any).nvrId || null);
                 delCliente = limpiarAvisos(c?.avisos).map((x) => (x.endsWith("@g.us") ? x : `${x}@c.us`));
+                delClientePor.email = limpiarCorreos(c?.avisosCorreo);
+                delClientePor.telegram = limpiarTelegram(c?.avisosTelegram);
                 // De quién es y dónde queda, para el texto del aviso y su botonera (3/12).
                 donde = (await L.ubicacion(prisma, { deviceId: ev.deviceId, nvrId: (ev as any).nvrId || null })).texto || "";
             } catch { /* sin cliente: sólo los generales */ }
@@ -221,8 +225,17 @@ export async function notificarEvento(ev: EventoNotificable): Promise<number> {
         const encolar = async (regla: (typeof reglas)[number], veredicto?: string | null): Promise<number> => {
             let n = 0;
             const canales = String(regla.channels || "telegram").split(",").map((c) => c.trim().toLowerCase()).filter(Boolean);
+            /*
+             * Los destinos propios de un cliente reciben sus eventos por el canal que eligieron aunque la regla
+             * no lo tenga marcado (12/12, Mauricio: «debe permitir correo y Telegram también»): cargarle un correo
+             * a un cliente y que no llegara nada porque la regla general sólo dice WhatsApp no se entendía. Por
+             * esos canales agregados va SÓLO a los del cliente, no a los destinatarios generales.
+             */
+            const soloCliente = new Set<string>();
+            if (delCliente.length && !canales.includes("whatsapp")) soloCliente.add("whatsapp");
+            for (const k of ["email", "telegram"]) if (delClientePor[k].length && !canales.includes(k)) soloCliente.add(k);
 
-            for (const canal of canales) {
+            for (const canal of [...canales, ...soloCliente]) {
                 const plantilla = plantillas.find((t) => t.channel === canal) || plantillas.find((t) => t.channel === "all");
                 // La hora del texto es la del evento, no la de encolado: con el clip la alerta sale unos segundos después.
                 // Si se esperó a omni-vision, el aviso lo dice: quien lo recibe sabe que no es una sombra.
@@ -231,9 +244,10 @@ export async function notificarEvento(ev: EventoNotificable): Promise<number> {
                 // Un despacho por destinatario de ese canal; si no hay ninguno,
                 // uno solo y que el worker use el destino por defecto.
                 const suyos = destinatarios.filter((d) => d.enabled !== false && d.channel === canal && d.address);
-                const generales: (string | null)[] = suyos.length ? suyos.map((d) => d.address) : [null];
+                const generales: (string | null)[] = soloCliente.has(canal) ? [] : suyos.length ? suyos.map((d) => d.address) : [null];
                 // Los del CLIENTE de ese equipo (Intrusión → Clientes → Avisos): reciben sólo lo suyo, además de los generales.
-                const objetivos: (string | null)[] = canal === "whatsapp" ? [...generales, ...delCliente.filter((x) => !generales.includes(x))] : generales;
+                const suyosDelCliente = canal === "whatsapp" ? delCliente : delClientePor[canal] || [];
+                const objetivos: (string | null)[] = [...generales, ...suyosDelCliente.filter((x) => !generales.includes(x))];
 
                 for (const destino of objetivos) {
                     await enqueueDispatch({
