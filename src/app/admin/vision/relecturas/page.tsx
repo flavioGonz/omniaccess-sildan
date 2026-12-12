@@ -214,7 +214,7 @@ export default function RelecturasVision() {
     const { abrirRegistro, marcarNegra, cajones } = useRegistrarDesdeCaptura(() => { void cargar(); });
 
     if (!datos && error) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><ErrorEstado mensaje={error} alReintentar={cargar} /></div>;
-    if (!datos) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><Cargando texto="Trayendo las relecturas…" /></div>;
+    if (!datos) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><Cargando pantalla texto="Trayendo las relecturas…" /></div>;
 
     const c = datos.conteo;
     const sugeridas = c.leidas + c.dudosas;

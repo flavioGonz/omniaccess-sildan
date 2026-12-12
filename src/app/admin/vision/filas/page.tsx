@@ -436,7 +436,7 @@ export default function FilasVision() {
     }, [datos, aforoVivo]);
 
     if (!datos && error) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><ErrorEstado mensaje={error} alReintentar={cargar} /></div>;
-    if (!datos) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><Cargando texto="Trayendo las filas…" /></div>;
+    if (!datos) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><Cargando pantalla texto="Trayendo las filas…" /></div>;
 
     const aforoDe = (f: Fila) => f.aforo;
     const vivas = filas.filter((f) => f.activa);

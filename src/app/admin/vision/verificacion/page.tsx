@@ -415,7 +415,7 @@ export default function VerificacionVision() {
     };
 
     if (!datos && error) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><ErrorEstado mensaje={error} alReintentar={cargar} /></div>;
-    if (!datos) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><Cargando texto="Cruzando lo que vio omni-vision con lo que decidió la guardia…" /></div>;
+    if (!datos) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><Cargando pantalla texto="Cruzando lo que vio omni-vision con lo que decidió la guardia…" /></div>;
 
     // Los números de la tira: todo el rango, todas las cámaras (la matriz cuenta todo, las filas no).
     const t = datos.camaras.reduce((acc, c) => {

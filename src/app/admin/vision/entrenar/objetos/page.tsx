@@ -112,7 +112,7 @@ export default function ObjetosPropios() {
     };
 
     if (!estado && error) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><ErrorEstado mensaje={error} alReintentar={cargar} /></div>;
-    if (!estado) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><Cargando texto="Trayendo el conjunto…" /></div>;
+    if (!estado) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><Cargando pantalla texto="Trayendo el conjunto…" /></div>;
 
     const negMeta = Math.ceil(estado.fotos.revisadas * NEGATIVAS_FRACCION);
     const vistas = [

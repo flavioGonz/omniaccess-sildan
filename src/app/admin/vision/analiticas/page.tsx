@@ -126,7 +126,7 @@ export default function AnaliticasVision() {
     }
 
     if (!estado && error) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><ErrorEstado mensaje={error} alReintentar={cargar} /></div>;
-    if (!estado) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><Cargando texto="Trayendo las analíticas…" /></div>;
+    if (!estado) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><Cargando pantalla texto="Trayendo las analíticas…" /></div>;
 
     const visibles = ANALITICAS.filter((a) => !modo || a.modo === modo);
     const corren = visibles.filter((a) => a.estado === "corre");

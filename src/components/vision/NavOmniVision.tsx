@@ -65,7 +65,7 @@ export function NavOmniVision() {
         return () => { window.removeEventListener("pointerdown", fuera); window.removeEventListener("keydown", esc); };
     }, [abierto]);
     const faceOn = useFuncion("FUNC_FACE");
-    const pestana = (on: boolean) => cn("inline-flex items-center gap-1.5 h-10 px-3 -mb-px border-b-2 text-[13px] font-semibold shrink-0 transition-colors",
+    const pestana = (on: boolean) => cn("inline-flex items-center gap-1.5 h-10 px-3 border-b-2 text-[13px] font-semibold shrink-0 transition-colors",
         on ? "border-[var(--accion)] text-foreground" : "border-transparent text-muted-foreground hover:text-foreground");
     /*
      * Sin segunda fila de submenú (21/10, Nico: «ese menú no debe estar ahí fijo, ya tenemos
@@ -76,7 +76,10 @@ export function NavOmniVision() {
         <div ref={caja}>
             <nav className="relative flex items-center gap-1 border-b border-border" aria-label="OmniVision">
                 <span className="inline-flex items-center gap-1.5 pr-3 mr-1 text-[13px] font-bold shrink-0"><ScanEye size={16} /> OmniVision</span>
-                <div className="flex items-center gap-1 overflow-x-auto">
+                {/* 12/12: las pestañas se montaban 1 px sobre el borde (`-mb-px`) DENTRO de la caja con desplazamiento
+                    horizontal, y ese píxel de más hacía aparecer una barrita vertical con flechas al final del menú.
+                    Ahora la que se monta sobre el borde es la caja, y su barra de desplazamiento no se dibuja. */}
+                <div className="-mb-px flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                     {/* Con la característica Face apagada (25/11), su sección no se ofrece. */}
                     {SECCIONES_OMNIVISION.filter((s) => faceOn !== false || s.href !== "/admin/vision/rostros").map((s) => {
                         const on = activa(ruta, s);

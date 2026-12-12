@@ -40,6 +40,7 @@ async function cuidarAlmacen(prisma) {
     const p = await s3.podarPorTamano("intrusion", r.topeGb * 1e9);
     if (p.borrados) dicho.push(`pasó el tope de ${r.topeGb} GB: se borraron los ${p.borrados} archivos más viejos (${(p.liberados / 1e6).toFixed(0)} MB)`);
     dicho.push(...(await porCliente(prisma).catch((e) => [`retención por cliente: ${e && e.message}`])));
+    dicho.push(...(await deDesarmados(prisma).catch((e) => [`retención de lo desarmado: ${e && e.message}`])));
     return { ...r, bucket: d.bucket, objetos: p.n, bytes: p.bytes, dicho };
 }
 
@@ -84,4 +85,39 @@ async function porCliente(prisma) {
     return dicho;
 }
 
-module.exports = { porCliente, AJUSTE_DIAS, AJUSTE_TOPE_GB, DIAS_DEFECTO, TOPE_GB_DEFECTO, leerRetencion, cuidarAlmacen };
+/**
+ * Lo que llegó con el sitio DESARMADO se guarda poco (12/12, Mauricio: «si está desarmado, no queremos
+ * esos eventos guardados cuando no estamos monitoreando, ¿no?» — eligió: guardarlos fuera de la vista y
+ * con retención corta). Medido ese día en SST: unos 4.000 eventos desarmados por día contra 1.400
+ * armados; tres de cada cuatro fotos del almacén eran de horas en que nadie mira, y como el que manda
+ * es el tope de 10 GB, esas fotos le estaban sacando días a las que sí importan.
+ *
+ * Pasados los días de INTRUSION_DESARMADOS_DIAS (7 si no se puso otro) se borra la foto, la ficha y el
+ * entorno de cada evento desarmado. El evento queda en la base, sin foto. De a tandas: la primera vez
+ * hay mucho atrasado, y esto corre en el proceso que recibe los eventos.
+ */
+const AJUSTE_DESARMADOS = "INTRUSION_DESARMADOS_DIAS", DESARMADOS_DEFECTO = 7, TANDA_DESARMADOS = 2500;
+async function deDesarmados(prisma) {
+    const fila = await prisma.setting.findUnique({ where: { key: AJUSTE_DESARMADOS } }).catch(() => null);
+    const dias = acotar(fila && fila.value, 1, 90, DESARMADOS_DEFECTO);
+    const s3 = require("./lib-s3");
+    const { s3: cli } = await s3.clienteS3();
+    const bucket = await s3.bucketDe("intrusion");
+    const { ListObjectsV2Command, DeleteObjectsCommand } = require("@aws-sdk/client-s3");
+    const viejos = await prisma.detection.findMany({
+        where: { ackKind: "desarmado", snapshotPath: { startsWith: `/api/files/${bucket}/` }, timestamp: { lt: new Date(Date.now() - dias * 86_400_000) } },
+        select: { id: true, snapshotPath: true }, orderBy: { timestamp: "asc" }, take: TANDA_DESARMADOS,
+    });
+    let archivos = 0;
+    for (const d of viejos) {
+        const prefijo = d.snapshotPath.slice(`/api/files/${bucket}/`.length).replace(/\.[a-z0-9]+$/i, "");
+        if (!prefijo.endsWith(d.id)) continue;
+        const l = await cli.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefijo })).catch(() => null);
+        const objs = (l && l.Contents || []).map((o) => ({ Key: o.Key }));
+        if (objs.length) { await cli.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: objs, Quiet: true } })).catch(() => { }); archivos += objs.length; }
+        await prisma.detection.update({ where: { id: d.id }, data: { snapshotPath: null } }).catch(() => { });
+    }
+    return viejos.length ? [`eventos que llegaron desarmados, de más de ${dias} días: ${viejos.length} sin foto, ${archivos} archivos borrados${viejos.length === TANDA_DESARMADOS ? " (quedan más: sigue en la próxima vuelta)" : ""}`] : [];
+}
+
+module.exports = { porCliente, deDesarmados, AJUSTE_DIAS, AJUSTE_TOPE_GB, DIAS_DEFECTO, TOPE_GB_DEFECTO, leerRetencion, cuidarAlmacen };

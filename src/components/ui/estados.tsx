@@ -30,9 +30,10 @@ import { cn } from "@/lib/utils";
  * el isotipo animado (components/brand/CargaOmni) y asoma con una demora corta: lo que carga rápido
  * no dibuja un destello.
  */
-export function Cargando({ texto = "Cargando…", className }: { texto?: string; className?: string }) {
+/** `pantalla`: es TODO lo que hay en la página mientras carga, así que va al centro de la pantalla y no pegado arriba (12/12, Mauricio: «el loader al centro»). */
+export function Cargando({ texto = "Cargando…", className, pantalla = false }: { texto?: string; className?: string; pantalla?: boolean }) {
     return (
-        <div role="status" aria-live="polite" className={cn("oa-carga-asoma flex flex-col items-center justify-center gap-3 py-12 text-muted-foreground", className)}>
+        <div role="status" aria-live="polite" className={cn("oa-carga-asoma flex flex-col items-center justify-center gap-3 py-12 text-muted-foreground", pantalla && "min-h-[calc(100dvh-240px)]", className)}>
             <IsotipoAnimado size={36} className="text-foreground/80" />
             <span className="text-[12px]">{texto}</span>
         </div>

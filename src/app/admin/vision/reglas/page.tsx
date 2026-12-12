@@ -191,7 +191,7 @@ export default function ReglasVision() {
     };
 
     if (!datos && error) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><ErrorEstado mensaje={error} alReintentar={cargar} /></div>;
-    if (!datos) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><Cargando texto="Trayendo las reglas…" /></div>;
+    if (!datos) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><Cargando pantalla texto="Trayendo las reglas…" /></div>;
 
     const est = datos.estado;
     const sinSenal = !est || Date.now() - new Date(est.t).getTime() > 60_000;

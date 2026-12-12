@@ -111,10 +111,15 @@ const MAX_POR_FUENTE = 400;
 const NOMBRE_CENTRAL: Record<string, string> = { ROBO: "Robo", PANICO: "Pánico", INCENDIO: "Incendio", SABOTAJE: "Sabotaje", COACCION: "Coacción", MEDICA: "Emergencia médica", GAS: "Gas", AGUA: "Pérdida de agua", TEMPERATURA: "Temperatura", GENERAL: "Alarma" };
 const NOMBRE_INTRUSION: Record<string, string> = { CENTRAL: "Alarma de central", LINECROSS: "Cruce de línea", INTRUSION: "Intrusión", REGION_ENTER: "Entra a zona", REGION_EXIT: "Sale de zona", OTHER: "Evento de cámara" };
 
-export async function listarAlarmas(horas: number): Promise<Alarma[]> {
+/**
+ * `conDesarmados`: también lo que llegó con el sitio desarmado. Por defecto NO (12/12, Mauricio: lo
+ * desarmado se guarda «fuera de la vista»): eran tres de cada cuatro eventos, nadie los atiende, y
+ * ocupaban casi todo el cupo de MAX_POR_FUENTE que estas listas traen. Siguen en el historial de intrusión.
+ */
+export async function listarAlarmas(horas: number, { conDesarmados = false }: { conDesarmados?: boolean } = {}): Promise<Alarma[]> {
     const desde = new Date(Date.now() - horas * 3_600_000);
     const [dets, avisos, vigiladas, gpsEvs] = await Promise.all([
-        prisma.detection.findMany({ where: { timestamp: { gte: desde }, type: { not: "MOTION" } }, orderBy: { timestamp: "desc" }, take: MAX_POR_FUENTE }).catch(() => []),
+        prisma.detection.findMany({ where: { timestamp: { gte: desde }, type: { not: "MOTION" }, ...(conDesarmados ? {} : { OR: [{ ackKind: null }, { ackKind: { not: "desarmado" } }] }) }, orderBy: { timestamp: "desc" }, take: MAX_POR_FUENTE }).catch(() => []),
         prisma.avisoGuardia.findMany({ where: { creado: { gte: desde }, tipo: { notIn: AVISOS_QUE_NO_SON_ALARMA } }, orderBy: { creado: "desc" }, take: MAX_POR_FUENTE }).catch(() => []),
         prisma.plateWatch.findMany({ where: { active: true, category: { in: ["BLACKLISTED", "SEARCH"] } }, select: { plate: true, category: true, motivo: true, label: true } }).catch(() => []),
         // Los eventos de rastreadores que abren un caso: los que el receptor guardó con prioridad.

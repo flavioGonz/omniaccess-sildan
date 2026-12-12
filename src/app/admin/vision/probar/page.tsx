@@ -345,7 +345,7 @@ export default function VisionLab() {
     if (!estado && errorCarga) {
         return <div className="p-6 lg:p-8 max-w-[1400px] mx-auto"><ErrorEstado mensaje={errorCarga} alReintentar={cargar} /></div>;
     }
-    if (!estado) return <div className="p-6 lg:p-8 max-w-[1400px] mx-auto"><Cargando texto="Preguntándole a omni-vision…" /></div>;
+    if (!estado) return <div className="p-6 lg:p-8 max-w-[1400px] mx-auto"><Cargando pantalla texto="Preguntándole a omni-vision…" /></div>;
 
     const s = estado.salud;
     const apagadas = estado.tareasApagadas || [];

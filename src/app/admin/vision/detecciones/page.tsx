@@ -159,7 +159,7 @@ export default function DeteccionesVision() {
     }, [abierta]);
 
     if (!datos && error) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><ErrorEstado mensaje={error} alReintentar={cargar} /></div>;
-    if (!datos) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><Cargando texto="Trayendo lo que vio el detector…" /></div>;
+    if (!datos) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><Cargando pantalla texto="Trayendo lo que vio el detector…" /></div>;
 
     const est = datos.estado;
     const sinSenal = !est || Date.now() - new Date(est.t).getTime() > SIN_SENAL_MS;

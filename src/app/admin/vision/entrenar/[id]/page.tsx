@@ -249,7 +249,7 @@ export default function ZonaEntrenable() {
     ] : [], [zona]);
 
     if (error && !zona) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><ErrorEstado mensaje={error} alReintentar={cargar} /></div>;
-    if (!zona) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><Cargando texto="Trayendo la analítica…" /></div>;
+    if (!zona) return <div className="p-6 lg:p-8 max-w-[1500px] mx-auto"><Cargando pantalla texto="Trayendo la analítica…" /></div>;
 
     const e = zona.estado;
     const puedeEntrenar = zona.conteo.pos >= MIN_POR_CLASE && zona.conteo.neg >= MIN_POR_CLASE;

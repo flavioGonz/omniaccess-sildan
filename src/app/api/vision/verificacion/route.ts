@@ -37,7 +37,9 @@ export async function GET(req: NextRequest) {
     const h = RANGOS_H.has(hq) ? hq : 24;
     const desde = new Date(Date.now() - h * 3600_000);
     const dets = await prisma.detection.findMany({
-        where: { timestamp: { gte: desde }, type: { in: TIPOS } },
+        // Lo que llegó con el sitio desarmado no entra (12/12): no se verifica (sin placa, vision-analisis.js) ni lo decide
+        // nadie, y acá aparecía como «sin analizar» con la decisión «real», que no era ninguna de las dos cosas.
+        where: { timestamp: { gte: desde }, type: { in: TIPOS }, OR: [{ ackKind: null }, { ackKind: { not: "desarmado" } }] },
         orderBy: { timestamp: "desc" },
         select: { id: true, deviceId: true, type: true, label: true, snapshotPath: true, timestamp: true, acknowledged: true, ackKind: true, ackAt: true, verifAt: true, verifAviso: true, verifEstado: true, verifMs: true, verifError: true },
     });

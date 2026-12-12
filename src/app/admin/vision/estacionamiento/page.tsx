@@ -120,7 +120,7 @@ function Estacionamiento() {
     ], []);
 
     if (error && !datos) return <div className="p-6"><ErrorEstado mensaje={error} alReintentar={cargar} /></div>;
-    if (!datos) return <div className="p-6"><Cargando texto="Trayendo los lugares…" /></div>;
+    if (!datos) return <div className="p-6"><Cargando pantalla texto="Trayendo los lugares…" /></div>;
     const libres = Math.max(0, totales.lugares - totales.ocupados);
 
     return (
