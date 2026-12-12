@@ -140,10 +140,8 @@ export default function SaludEquipo() {
             {/* Sin GPU: qué pasa y qué hacer, no el comando que falló. En el lab el driver no
                 cargaba (Secure Boot) y esta pantalla mostraba «nvidia-smi: Command failed: …»
                 cortado, con los medidores en «—» sin decir por qué. */}
-            {a?.error && (a.gpuFalla === "sin-placa" ? (
-                <div className="rounded-[10px] border border-border bg-card px-4 py-3 text-[12.5px] flex items-start gap-2.5"><Cpu size={15} className="mt-0.5 text-muted-foreground" />
-                    <span>Este servidor no tiene placa de video: todo corre en la CPU, y eso es lo que se mide acá. Se guarda una muestra cada medio minuto, 30 días: elegí un rango para ver la historia, o bajá el reporte.</span></div>
-            ) : (
+            {/* Sin placa de video no es un error: la nota va al pie de la página (12/12, Mauricio: «va abajo, no arriba del todo»). */}
+            {a?.error && (a.gpuFalla === "sin-placa" ? null : (
                 <div className="rounded-[10px] border chip-mal px-4 py-3 text-[12.5px] flex items-start gap-2.5">
                     <AlertTriangle size={16} className="mt-0.5 shrink-0" />
                     <div className="space-y-1 min-w-0">
@@ -199,7 +197,7 @@ export default function SaludEquipo() {
                     </div>
                 ) : (
                     sinPlaca ? (
-                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
                         <Grafico {...g} titulo="Uso de CPU" icono={Gauge} unidad="%"
                             series={[{ nombre: "Uso", color: COLOR.mem, valor: (p) => p.cu ?? null }]} dominio={[0, 100]} rayas={[{ v: 85, rotulo: "lleno 85", color: COLOR.mem }]} />
                         <Grafico {...g} titulo="Esperando CPU" icono={Activity} unidad="%"
@@ -212,7 +210,7 @@ export default function SaludEquipo() {
                             rayas={L ? [{ v: L.cpu.enfriar, rotulo: `congela ${L.cpu.enfriar}`, color: COLOR.cpu }, { v: L.cpu.cortar, rotulo: `corta ${L.cpu.cortar}`, color: COLOR.cpu, fuerte: true }] : []} />
                     </div>
                     ) : (
-                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
                         <Grafico {...g} titulo="Temperatura" icono={Thermometer} unidad="°C"
                             series={[{ nombre: "GPU", color: COLOR.gpu, valor: (p) => p.gt }, { nombre: "CPU", color: COLOR.cpu, valor: (p) => p.ct }]}
                             dominio={[30, 100]}
@@ -286,6 +284,10 @@ export default function SaludEquipo() {
                         <p className="text-muted-foreground">Además: tope de 3 horas por entrenamiento, 4 núcleos y 6 GB de memoria para el contenedor. El vigilante del host (watchdog) no mira temperaturas: reinicia el equipo sólo si se cuelga del todo; las mediciones quedan escritas en disco hasta el último momento para saber qué pasó.</p>
                     </div>
                 </details>
+            )}
+            {sinPlaca && (
+                <p className="flex items-start gap-2 px-1 pt-1 text-[12px] leading-snug text-muted-foreground"><Cpu size={14} className="mt-0.5 shrink-0" />
+                    <span>Este servidor no tiene placa de video: todo corre en la CPU, y eso es lo que se mide acá. Se guarda una muestra cada medio minuto, 30 días: elegí un rango para ver la historia, o bajá el reporte.</span></p>
             )}
         </div>
     );
@@ -379,7 +381,7 @@ function curvaSuave(xs: number[], ys: number[]): { d: string; en: (x: number) =>
     return { d, en };
 }
 
-const ALTO = 132;
+const ALTO = 78;
 /** En vivo el gráfico va este rato atrás del reloj: así la medida nueva ya llegó cuando le toca entrar por la derecha, y la línea no pega saltos. */
 const RETRASO_VIVO_MS = VIVO_MS + 700;
 
@@ -478,26 +480,29 @@ function Grafico({ titulo, icono: Ico, unidad, desde, hasta, puntos, series, dom
     const corrido = vivo ? ((Date.now() - ancla) / span) * 1000 : 0;
 
     return (
-        <section className="rounded-[14px] border border-border bg-card px-4 pt-3.5 pb-2.5 min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-                <span className="flex items-center gap-1.5 text-[13px] font-semibold"><Ico size={14} className="text-muted-foreground" /> {titulo}</span>
-                <span className="ml-auto flex items-center gap-3 text-[12px] tabular-nums">
-                    {series.map((s) => { const v = mostrado ? s.valor(mostrado) : null; return (
-                        <span key={s.nombre} className="inline-flex items-center gap-1.5">
-                            <span className="w-2.5 h-[3px] rounded-full" style={{ background: s.color }} />
-                            {series.length > 1 && <span className="text-muted-foreground">{s.nombre}</span>}
-                            <b className="text-[13px]">{v != null ? `${Math.round(v * 10) / 10} ${unidad}` : "—"}</b>
-                        </span>); })}
-                    {enCursor ? <span className="text-muted-foreground">{horaSeg(enCursor.ts)}</span> : vivo ? <span className="text-muted-foreground">ahora</span> : null}
-                </span>
+        /* 12/12, Mauricio: «compactalas y cambiales el estilo». Cada medida es una ficha: el número grande arriba y
+           el gráfico de borde a borde abajo, sin eje al costado (la escala va adentro, chica). Entran las cuatro en una fila. */
+        <section className="relative min-w-0 overflow-hidden rounded-[14px] border border-border bg-card">
+            <div className="flex items-start gap-2 px-3.5 pt-3">
+                <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-muted-foreground"><Ico size={13} /> {titulo}</div>
+                    <div className="mt-0.5 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 tabular-nums">
+                        {series.map((s) => { const v = mostrado ? s.valor(mostrado) : null; return (
+                            <span key={s.nombre} className="inline-flex items-baseline gap-1.5">
+                                <span className="text-[22px] font-bold leading-none tracking-[-0.02em]" style={{ color: series.length > 1 ? s.color : undefined }}>{v != null ? Math.round(v * 10) / 10 : "—"}</span>
+                                <span className="text-[12px] font-semibold text-muted-foreground">{unidad}{series.length > 1 ? ` ${s.nombre}` : ""}</span>
+                            </span>); })}
+                    </div>
+                </div>
+                <span className="shrink-0 pt-0.5 text-[11px] tabular-nums text-muted-foreground">{enCursor ? horaSeg(enCursor.ts) : vivo ? "ahora" : ultimo ? hora(ultimo.ts) : ""}</span>
             </div>
-            <div className="mt-2.5 pl-6">
+            <div className="mt-2">
                 <div ref={caja} className="relative" style={{ height: ALTO }} onMouseMove={(e) => setCursor(tiempoEn(e.clientX))} onMouseLeave={() => setCursor(null)}>
                     <svg viewBox={`0 0 1000 ${ALTO}`} preserveAspectRatio="none" className="absolute inset-0 w-full h-full">
                         <defs>
                             {series.map((s, i) => (
                                 <linearGradient key={i} id={`rel-${id}-${i}`} x1="0" y1="0" x2="0" y2="1">
-                                    <stop offset="0%" stopColor={s.color} stopOpacity={series.length > 1 ? 0.2 : 0.32} />
+                                    <stop offset="0%" stopColor={s.color} stopOpacity={series.length > 1 ? 0.16 : 0.26} />
                                     <stop offset="100%" stopColor={s.color} stopOpacity={0} />
                                 </linearGradient>
                             ))}
@@ -515,13 +520,13 @@ function Grafico({ titulo, icono: Ico, unidad, desde, hasta, puntos, series, dom
                             {trazos.map((tramos, i) => tramos.map((t, j) => (
                                 <g key={`${i}-${j}`}>
                                     {t.area && <path d={t.area} fill={`url(#rel-${id}-${i})`} />}
-                                    <path d={t.d} fill="none" stroke={series[i].color} strokeWidth={2.25} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                                    <path d={t.d} fill="none" stroke={series[i].color} strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
                                 </g>
                             )))}
                             {enCursor && <line x1={x(enCursor.ts)} x2={x(enCursor.ts)} y1={0} y2={ALTO} stroke="var(--foreground)" strokeOpacity={0.3} strokeWidth={1} vectorEffect="non-scaling-stroke" />}
                         </g>
                     </svg>
-                    {ticks.map((t) => <span key={t} className="absolute -left-1.5 -translate-x-full -translate-y-1/2 text-[10px] text-muted-foreground tabular-nums" style={{ top: `${(y(t) / ALTO) * 100}%` }}>{t}</span>)}
+                    {ticks.slice(1).map((t) => <span key={t} className="absolute left-2 -translate-y-1/2 rounded bg-card/70 px-0.5 text-[9.5px] text-muted-foreground/80 tabular-nums" style={{ top: `${(y(t) / ALTO) * 100}%` }}>{t}</span>)}
                     {rayas.filter((r) => r.v >= y0 && r.v <= y1).map((r) => (
                         <span key={r.rotulo} className={cn("absolute -translate-y-full text-[9.5px] tabular-nums", r.izq ? "left-1" : "right-1")} style={{ top: `${(y(r.v) / ALTO) * 100}%`, color: r.color }}>{r.rotulo}</span>
                     ))}
@@ -529,16 +534,15 @@ function Grafico({ titulo, icono: Ico, unidad, desde, hasta, puntos, series, dom
                     {!enCursor && ultimo && series.map((s, i) => { const v = s.valor(ultimo); return v == null ? null : (
                         <span key={s.nombre} ref={(el) => { puntosAhora.current[i] = el; }} className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
                             style={vivo ? { opacity: 0 } : { left: `${x(ultimo.ts) / 10}%`, top: `${(y(v) / ALTO) * 100}%` }}>
-                            {vivo && <span className="absolute -inset-1.5 rounded-full animate-ping opacity-40" style={{ background: s.color }} />}
-                            <span className="relative block w-2.5 h-2.5 rounded-full border-2 border-card" style={{ background: s.color, boxShadow: `0 0 10px ${s.color}` }} />
+                            <span className="relative block w-2 h-2 rounded-full border-2 border-card" style={{ background: s.color, boxShadow: `0 0 0 3px color-mix(in oklab, ${s.color} 22%, transparent)` }} />
                         </span>); })}
                     {enCursor && series.map((s) => { const v = s.valor(enCursor); return v == null ? null : (
                         <span key={s.nombre} className="absolute w-2.5 h-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-card pointer-events-none"
                             style={{ left: `${(x(enCursor.ts) - corrido) / 10}%`, top: `${(y(v) / ALTO) * 100}%`, background: s.color }} />); })}
                 </div>
-                <div className="relative h-4 mt-1 overflow-hidden">
+                <div className="relative h-4 overflow-hidden border-t border-border/60 bg-muted/20">
                     <div ref={marcas} className="absolute inset-0">
-                        {marcasX.map((t) => <span key={t} className="absolute -translate-x-1/2 text-[10px] text-muted-foreground tabular-nums" style={{ left: `${x(t) / 10}%` }}>{span > 86_400_000 * 1.5 ? fechaCorta(t) : hora(t)}</span>)}
+                        {marcasX.map((t) => <span key={t} className="absolute -translate-x-1/2 text-[9.5px] leading-4 text-muted-foreground tabular-nums" style={{ left: `${x(t) / 10}%` }}>{span > 86_400_000 * 1.5 ? fechaCorta(t) : hora(t)}</span>)}
                     </div>
                 </div>
             </div>
