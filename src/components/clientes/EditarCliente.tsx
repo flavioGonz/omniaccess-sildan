@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Cajon, CajonContenido, CajonSeccion } from "@/components/ui/cajon";
 import { ArmadoEnFicha } from "@/components/clientes/ArmadoDeCliente";
+import { CamarasDeCliente } from "@/components/clientes/CamarasDeCliente";
 import { COLORES_CLIENTE, type ClienteGuardado, type ContactoCliente, type Asignables } from "@/lib/bandeja";
 
 const MapaPunto = dynamic(() => import("@/components/mapa/MapaPunto"), { ssr: false, loading: () => <div className="h-[240px] w-full animate-pulse rounded-[10px] bg-muted" /> });
@@ -221,31 +222,9 @@ export function EditarCliente({ inicial, asignables, nombres, alCerrar, alGuarda
                     </div>
                 </CajonSeccion>
 
-                <CajonSeccion titulo="Sus equipos" icono={Cctv} ayuda="Los eventos de estos grabadores y de estas áreas son de este cliente. Un grabador o un área es de un solo cliente.">
+                <CajonSeccion titulo="Sus equipos" icono={Cctv} ayuda="Buscá y marcá sus grabadores y sus áreas: los eventos de lo marcado son de este cliente. Un grabador o un área es de un solo cliente; marcar un área incluye sus sub-áreas.">
                     {sinEquipos ? <p className="text-[12.5px] text-muted-foreground">Todavía no hay grabadores ni áreas cargados en Dispositivos.</p> : (
-                        <div className="flex flex-col gap-4">
-                            {asignables.grabadores.length > 0 && (
-                                <div>
-                                    <div className="mb-1.5 flex items-center gap-1.5 text-[11.5px] font-semibold text-muted-foreground"><HardDrive size={12} /> Grabadores{camaras > 0 && <span className="ml-auto font-medium tabular-nums">{camaras} cámaras elegidas</span>}</div>
-                                    <div className="grid gap-1.5 sm:grid-cols-2">
-                                        {asignables.grabadores.map((g) => (
-                                            <Tarjeta key={g.id} marcado={f.grabadores.includes(g.id)} alCambiar={() => alternar("grabadores", g.id)} icono={HardDrive} rotulo={g.nombre} sub={`${g.canales} ${g.canales === 1 ? "cámara" : "cámaras"}`} aviso={deOtro(g.cliente)} />
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-                            {asignables.areas.length > 0 && (
-                                <div>
-                                    <div className="mb-1.5 flex items-center gap-1.5 text-[11.5px] font-semibold text-muted-foreground"><FolderTree size={12} /> Áreas de Dispositivos{equiposArea > 0 && <span className="ml-auto font-medium tabular-nums">{equiposArea} equipos elegidos</span>}</div>
-                                    <div className="overflow-hidden rounded-[10px] border border-border">
-                                        {asignables.areas.map((a) => (
-                                            <Tilde key={a.id} marcado={f.areas.includes(a.id)} alCambiar={() => alternar("areas", a.id)} rotulo={a.nombre} sub={`${a.equipos} ${a.equipos === 1 ? "equipo" : "equipos"}`} aviso={deOtro(a.cliente)} sangria={a.nivel} />
-                                        ))}
-                                    </div>
-                                    <p className="mt-1.5 text-[11.5px] text-muted-foreground">Marcar un área incluye sus sub-áreas.</p>
-                                </div>
-                            )}
-                        </div>
+                        <ElegirEquipos asignables={asignables} grabadores={f.grabadores} areas={f.areas} alternar={alternar} deOtro={deOtro} resumen={[camaras > 0 ? `${camaras} ${camaras === 1 ? "cámara" : "cámaras"} por grabador` : "", equiposArea > 0 ? `${equiposArea} ${equiposArea === 1 ? "equipo" : "equipos"} por área` : ""].filter(Boolean).join(" · ")} />
                     )}
                 </CajonSeccion>
 
@@ -297,6 +276,12 @@ export function EditarCliente({ inicial, asignables, nombres, alCerrar, alGuarda
                 <CajonSeccion titulo="Armado" icono={Clock} ayuda="Si se arma y desarma junto con el sitio o por su cuenta, cómo está ahora y su horario de trabajo.">
                     {!inicial.id ? <p className="text-[12.5px] text-muted-foreground">Guardá el cliente para decidir cómo se arma.</p> : <ArmadoEnFicha cliente={inicial.id} />}
                 </CajonSeccion>
+
+                {inicial.id && (
+                    <CajonSeccion titulo="Sus cámaras, una por una" icono={Cctv} ayuda="Apagá los avisos de una cámara sin tocar al cliente, o dale su propio horario y sus días especiales. La que no tiene nada propio hace lo que el cliente.">
+                        <CamarasDeCliente cliente={inicial.id} />
+                    </CajonSeccion>
+                )}
             </CajonContenido>
         </Cajon>
     );
@@ -326,5 +311,68 @@ function Tilde({ marcado, alCambiar, rotulo, sub, aviso, sangria = 0 }: { marcad
             {aviso && !marcado && <span className="shrink-0 text-[11px] tono-aviso">hoy es de {aviso}</span>}
             {sub && <span className="shrink-0 text-[11.5px] tabular-nums text-muted-foreground">{sub}</span>}
         </label>
+    );
+}
+
+
+/**
+ * Los equipos de un cliente en UNA sola lista (12/12, Mauricio: «grabadores y áreas debe ser una cosa
+ * sola… todo en una búsqueda pro, selección múltiple, más compacto»). Antes eran dos bloques —tarjetas
+ * de grabadores y árbol de áreas— y con diez clientes cargados había que recorrer los dos para encontrar
+ * algo. Ahora: un buscador, lo elegido arriba de todo, y abajo lo demás, cada renglón con su tipo.
+ * Lo que hoy es de otro cliente se puede marcar igual: al guardar pasa a éste, y el renglón lo avisa.
+ */
+function ElegirEquipos({ asignables, grabadores, areas, alternar, deOtro, resumen }: {
+    asignables: Asignables; grabadores: string[]; areas: string[];
+    alternar: (lista: "grabadores" | "areas", id: string) => void; deOtro: (cliente: string | null) => string | undefined | null; resumen: string;
+}) {
+    const [q, setQ] = useState("");
+    const [solo, setSolo] = useState<"todo" | "grabadores" | "areas">("todo");
+    const filas = useMemo(() => [
+        ...asignables.grabadores.map((g) => ({ lista: "grabadores" as const, id: g.id, nombre: g.nombre, sub: `Grabador · ${g.canales} ${g.canales === 1 ? "cámara" : "cámaras"}`, nivel: 0, cliente: g.cliente, marcado: grabadores.includes(g.id) })),
+        ...asignables.areas.map((a) => ({ lista: "areas" as const, id: a.id, nombre: a.nombre, sub: `Área · ${a.equipos} ${a.equipos === 1 ? "equipo" : "equipos"}`, nivel: a.nivel, cliente: a.cliente, marcado: areas.includes(a.id) })),
+    ], [asignables, grabadores, areas]);
+    const t = q.trim().toLowerCase();
+    const pasa = (x: (typeof filas)[number]) => (solo === "todo" || x.lista === solo) && (!t || x.nombre.toLowerCase().includes(t));
+    // Lo elegido primero y sin sangría; lo demás en su orden (el árbol de áreas se lee por la sangría), que al buscar se aplana.
+    const elegidas = filas.filter((x) => x.marcado && pasa(x)), resto = filas.filter((x) => !x.marcado && pasa(x));
+    const total = grabadores.length + areas.length;
+    const fila = (x: (typeof filas)[number], plano: boolean) => {
+        const aviso = deOtro(x.cliente);
+        const Icono = x.lista === "grabadores" ? HardDrive : FolderTree;
+        return (
+            <button key={`${x.lista}:${x.id}`} type="button" role="checkbox" aria-checked={x.marcado} onClick={() => alternar(x.lista, x.id)}
+                className={cn("flex h-10 w-full items-center gap-2.5 px-3 text-left transition-colors hover:bg-muted/60", x.marcado && "bg-[color-mix(in_oklab,var(--accion)_7%,transparent)]")}
+                style={{ paddingLeft: 12 + (plano ? 0 : x.nivel * 16) }}>
+                <span className={cn("grid h-[18px] w-[18px] shrink-0 place-items-center rounded-[5px] border transition-colors", x.marcado ? "border-[var(--accion)] bg-[var(--accion)] text-white" : "border-border bg-background")}>{x.marcado && <Check size={12} strokeWidth={3} />}</span>
+                <Icono size={14} className="shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{x.nombre}</span>
+                <span className={cn("shrink-0 truncate text-[11.5px] tabular-nums", aviso ? "text-[var(--aviso-texto)]" : "text-muted-foreground")}>{aviso ? `${x.marcado ? "era" : "hoy es"} de ${aviso}` : x.sub}</span>
+            </button>
+        );
+    };
+    return (
+        <div className="space-y-2">
+            <div className="flex items-center gap-2">
+                <div className="relative min-w-0 flex-1">
+                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                    <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar un grabador o un área" aria-label="Buscar equipos"
+                        className="h-9 w-full rounded-lg border border-border bg-background pl-9 pr-8 text-[13px] outline-none focus:ring-2 focus:ring-[var(--accion)]" />
+                    {q && <button type="button" onClick={() => setQ("")} aria-label="Borrar la búsqueda" className="absolute right-1.5 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:text-foreground"><X size={13} /></button>}
+                </div>
+                <div role="radiogroup" aria-label="Qué mostrar" className="inline-flex shrink-0 rounded-lg bg-muted/60 p-0.5">
+                    {([["todo", "Todo"], ["grabadores", "Grabadores"], ["areas", "Áreas"]] as const).map(([v, r]) => (
+                        <button key={v} type="button" role="radio" aria-checked={solo === v} onClick={() => setSolo(v)}
+                            className={cn("rounded-md px-2.5 py-1.5 text-[12px] font-semibold transition-colors", solo === v ? "bg-background text-foreground shadow-sm ring-1 ring-border" : "text-muted-foreground hover:text-foreground")}>{r}</button>
+                    ))}
+                </div>
+            </div>
+            <div className="max-h-[340px] divide-y divide-border overflow-y-auto overscroll-contain rounded-xl border border-border">
+                {elegidas.map((x) => fila(x, true))}
+                {resto.map((x) => fila(x, !!t || solo === "grabadores"))}
+                {!elegidas.length && !resto.length && <p className="px-3 py-4 text-[12.5px] text-muted-foreground">Nada con ese nombre.</p>}
+            </div>
+            <p className="text-[11.5px] text-muted-foreground tabular-nums">{total ? `${total} ${total === 1 ? "elegido" : "elegidos"}${resumen ? ` · ${resumen}` : ""}` : "Todavía no elegiste ninguno."}</p>
+        </div>
     );
 }

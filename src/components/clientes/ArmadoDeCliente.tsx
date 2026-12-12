@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Girando } from "@/components/brand/CargaOmni";
 import { useTiempoReal } from "@/lib/tiempo-real";
 import type { Sitio } from "@/lib/sitios-intrusion";
+import { EditorDeHorario, type Fecha } from "@/components/clientes/CamarasDeCliente";
 
 const suave = { duration: 0.22, ease: [0.22, 1, 0.36, 1] as const };
 const cuando = (ms: number | null | undefined) => {
@@ -85,9 +86,8 @@ export function ArmadoDeFila({ sitio, puede, alCambiar, confirmar }: {
 }
 
 type Franja = [string, string];
-type Cfg = { activo: boolean; desarmado: Record<string, Franja[]>; manual: { estado: string; hasta: number | null; por: string | null } | null };
+type Cfg = { activo: boolean; desarmado: Record<string, Franja[]>; fechas?: Fecha[]; manual: { estado: string; hasta: number | null; por: string | null } | null };
 type Estado = { armado: boolean; motivo: string; hasta: number | null; manual: boolean; horario: boolean };
-const DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
 
 /**
  * El armado de un cliente DENTRO de su ficha (11/12, Mauricio: «más sólido en criterio, sin ventanas
@@ -132,9 +132,7 @@ export function ArmadoEnFicha({ cliente }: { cliente: string }) {
     if (falla && !estado) return <p className="text-[12.5px] text-muted-foreground">No se pudo leer el armado de este cliente.</p>;
     if (!estado || !cfg || !borrador || propio === null) return <div className="h-24 rounded-xl bg-muted/40 esqueleto-brillo relative overflow-hidden" aria-label="Leyendo el armado" />;
 
-    const franja = (d: number): Franja | null => (borrador.desarmado[String(d)] || [])[0] || null;
-    const poner = (d: number, f: Franja | null) => setBorrador({ ...borrador, desarmado: { ...borrador.desarmado, [String(d)]: f ? [f] : [] } });
-    const cambio = JSON.stringify({ a: borrador.activo, d: borrador.desarmado }) !== JSON.stringify({ a: cfg.activo, d: cfg.desarmado });
+    const cambio = JSON.stringify({ a: borrador.activo, d: borrador.desarmado, f: borrador.fechas || [] }) !== JSON.stringify({ a: cfg.activo, d: cfg.desarmado, f: cfg.fechas || [] });
     const modos: { v: boolean; r: string; ayuda: string }[] = [
         { v: false, r: "Sigue al general", ayuda: "Se arma y desarma junto con el sitio." },
         { v: true, r: "Se maneja aparte", ayuda: "Tiene su propio horario y su propio armado a mano." },
@@ -184,38 +182,15 @@ export function ArmadoEnFicha({ cliente }: { cliente: string }) {
             <AnimatePresence initial={false}>
                 {propio && (
                     <motion.div key="horario" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={suave} className="overflow-hidden">
-                        <div className="flex items-center justify-between gap-3">
-                            <div>
-                                <div className="text-[13px] font-semibold">Horario de trabajo</div>
-                                <div className="text-[11.5px] text-muted-foreground">En estas horas queda desarmado solo; fuera de ellas, armado.</div>
-                            </div>
-                            <Switch checked={borrador.activo} disabled={!puede.horario} onCheckedChange={(v) => setBorrador({ ...borrador, activo: v })} aria-label="Usar un horario de trabajo" />
-                        </div>
-                        <div className={cn("mt-2.5 divide-y divide-border rounded-xl border border-border transition-opacity", (!borrador.activo || !puede.horario) && "opacity-50 pointer-events-none")}>
-                            {DIAS.map((nombre, i) => {
-                                const d = i + 1, f = franja(d);
-                                return (
-                                    <div key={d} className="flex h-11 items-center gap-3 px-3.5 text-[13px]">
-                                        <Switch checked={!!f} onCheckedChange={(v) => poner(d, v ? ["08:00", "18:00"] : null)} aria-label={`${nombre}: hay horario de trabajo`} />
-                                        <span className={cn("w-[84px] font-medium", !f && "text-muted-foreground")}>{nombre}</span>
-                                        {f ? (
-                                            <span className="ml-auto inline-flex items-center gap-2 tabular-nums">
-                                                <input type="time" value={f[0]} onChange={(e) => poner(d, [e.target.value, f[1]])} aria-label={`${nombre}, desde`} className="h-8 rounded-lg border border-border bg-background px-2 text-[13px]" />
-                                                <span className="text-muted-foreground">a</span>
-                                                <input type="time" value={f[1]} onChange={(e) => poner(d, [f[0], e.target.value])} aria-label={`${nombre}, hasta`} className="h-8 rounded-lg border border-border bg-background px-2 text-[13px]" />
-                                            </span>
-                                        ) : <span className="ml-auto text-[12.5px] text-muted-foreground">Armado todo el día</span>}
-                                    </div>
-                                );
-                            })}
-                        </div>
+                        <EditorDeHorario deshabilitado={!puede.horario} valor={{ activo: borrador.activo, desarmado: borrador.desarmado, fechas: borrador.fechas || [] }}
+                            alCambiar={(h) => setBorrador({ ...borrador, ...h })} />
                         <AnimatePresence initial={false}>
                             {cambio && puede.horario && (
                                 <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={suave} className="overflow-hidden">
                                     <div className="mt-3 flex items-center justify-end gap-2">
                                         <span className="mr-auto text-[12px] text-muted-foreground">El horario cambió y todavía no se guardó.</span>
                                         <Button type="button" size="sm" variant="ghost" disabled={!!ocupado} onClick={() => setBorrador(cfg)}>Descartar</Button>
-                                        <Button type="button" size="sm" disabled={!!ocupado} onClick={() => mandar("horario", { activo: borrador.activo, desarmado: borrador.desarmado }, "Horario guardado")}>
+                                        <Button type="button" size="sm" disabled={!!ocupado} onClick={() => mandar("horario", { activo: borrador.activo, desarmado: borrador.desarmado, fechas: borrador.fechas || [] }, "Horario guardado")}>
                                             {ocupado === "horario" ? <Girando size={14} /> : null} Guardar horario
                                         </Button>
                                     </div>

@@ -211,7 +211,8 @@ async function onEvent(nvr, code, gtype, idx, data, origen = "dahua") {
     // Sitio desarmado (lib-armado): el evento se guarda con su foto, pero no salta ni avisa ni queda pendiente.
     // El horario es el del CLIENTE de ese equipo si tiene uno propio; si no, el general.
     const cliente = await require("./lib-clientes").clienteDe(prisma, nvr.id, camId).catch(() => null);
-    const arm = await require("./lib-armado").estado(prisma, cliente && cliente.id).catch(() => ({ armado: true }));
+    // Y si la CÁMARA tiene lo suyo (apagada, o con horario y calendario propios, 12/12), eso entra en la cuenta: estadoDeEquipo.
+    const arm = await require("./lib-armado").estadoDeEquipo(prisma, cliente && cliente.id, camId || deviceId).catch(() => ({ armado: true }));
     if (!arm.armado) detalles.desarmado = arm.motivo || "desarmado";
     try {
         const det = await prisma.detection.create({ data: { deviceId, type: gtype, eventType: code, label: camId ? clase : (clase || `canal ${ch} sin mapear`), details: JSON.stringify(detalles), timestamp: new Date(),

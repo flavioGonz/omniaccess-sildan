@@ -5,7 +5,7 @@ import { bytesDeImagen } from "@/lib/imagen-bytes";
 import { clipDeInstante } from "@/lib/clip-instante";
 import { leerAjuste, guardarAjuste } from "@/lib/ajustes-db";
 import { gestionarAlarma } from "@/lib/alarmas";
-import { estadoArmado, armarAMano, armadoEsPropio, type EstadoArmado } from "@/lib/armado";
+import { estadoArmado, armarAMano, armadoEsPropio, leerArmado, guardarArmado, type EstadoArmado } from "@/lib/armado";
 import { leerClientes } from "@/lib/bandeja";
 import { leerSilencios, silenciar, reactivar, silenciables, buscarSilenciable, hastaCuando, ROTULO, type Silencio } from "@/lib/silencios";
 import { disuadir } from "@/lib/disuasion";
@@ -527,7 +527,17 @@ export async function atenderIntrusion(chat: string, texto: string, ctx: Context
             const lineas: string[] = [];
             const esPropio = nombrado ? propios.some((c) => c.id === nombrado.id) : false;
             if (nombrado && esPropio) lineas.push(renglon(nombrado.nombre, (await armarAMano(quiere, q.rotulo, nombrado.id)).estado));
-            else if (nombrado) lineas.push(renglon(`${nombrado.nombre} (sigue al horario general, junto con los que no tienen uno propio)`, (await armarAMano(quiere, q.rotulo)).estado));
+            else if (nombrado) {
+                /*
+                 * 12/12, Mauricio: el bot «debe ser más inteligente y poder armar o no un cliente entero». Nombrar a un
+                 * cliente que seguía al general armaba o desarmaba el GENERAL —y con él a todos los que lo siguen—.
+                 * Ahora ese cliente pasa a manejarse aparte (arranca con una copia del horario general, igual que el
+                 * botón de la tabla de Clientes) y se lo arma o desarma sólo a él.
+                 */
+                const g = await leerArmado();
+                await guardarArmado({ activo: g.activo, desarmado: g.desarmado, fechas: g.fechas || [], manual: null }, nombrado.id);
+                lineas.push(renglon(`${nombrado.nombre} (desde ahora se maneja aparte del resto)`, (await armarAMano(quiere, q.rotulo, nombrado.id)).estado));
+            }
             else {
                 lineas.push(renglon(generalEs, (await armarAMano(quiere, q.rotulo)).estado));
                 for (const c of propios) lineas.push(renglon(c.nombre, (await armarAMano(quiere, q.rotulo, c.id)).estado));

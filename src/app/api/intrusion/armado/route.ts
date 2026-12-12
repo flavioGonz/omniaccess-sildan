@@ -72,7 +72,8 @@ export async function POST(req: NextRequest) {
     const no = await rechazoPorPermiso("intrusion.reglas", "horario de armado"); if (no) return no;
     const previo = await leerArmado(cl.id);
     // Cambiar el horario deja sin efecto lo que se había forzado a mano: manda el horario nuevo.
-    const cfg = await guardarArmado({ activo: b.activo, desarmado: b.desarmado, manual: null } as any, cl.id);
+    // `fechas` (días especiales) sólo se pisan si vienen: un panel viejo que no las manda no las borra.
+    const cfg = await guardarArmado({ activo: b.activo, desarmado: b.desarmado, fechas: Array.isArray(b.fechas) ? b.fechas : previo.fechas || [], manual: null } as any, cl.id);
     void previo;
     if (!cl.id) avisarPorSocket("intrusion_armado", { ...estadoDe(cfg), por });
     return NextResponse.json({ ok: true, cfg, estado: estadoDe(cfg) });
