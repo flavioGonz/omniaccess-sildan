@@ -342,7 +342,7 @@ function Baldosa({ celda, modo, codec, senal, alerta, lecturas, destello, alToca
     return (
         <motion.div role="button" tabIndex={0} layout="position" onClick={alTocar} onKeyDown={(e) => { if (e.key === "Enter") alTocar(); }} transition={SUAVE}
             onContextMenu={alMenu ? (e) => { e.preventDefault(); alMenu(e.clientX, e.clientY); } : undefined} aria-label={`Abrir ${c.nombre}`} style={libre ? undefined : estiloCasilla(celda.casilla)}
-            className={cn("group relative rounded-[10px] overflow-hidden bg-neutral-950 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accion-en-oscuro)]", libre ? "aspect-video w-full" : "min-h-0", tocable,
+            className={cn("group relative rounded-[10px] overflow-hidden bg-neutral-200 dark:bg-neutral-950 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accion-en-oscuro)]", libre ? "aspect-video w-full" : "min-h-0", tocable,
                 alerta ? "ring-4 ring-[var(--mal)]" : destello ? (okDestello ? "ring-4 ring-[var(--bien)]" : "ring-4 ring-[var(--mal)]") : "ring-1 ring-white/10")}>
             {caido ? (
                 <span className="absolute inset-0 grid place-items-center text-white/45">

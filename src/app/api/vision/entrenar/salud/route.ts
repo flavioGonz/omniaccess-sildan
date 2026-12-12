@@ -21,8 +21,12 @@ const RANGOS_HORAS = [1, 6, 24, 72, 168];
 const PUNTOS_MAX = 900;
 /** Sin muestra en este rato, se dibuja un hueco (el entrenador no estaba corriendo, o el equipo se colgó). */
 const HUECO_MS = 3 * 60_000;
+/** ?csv=1: el rango entero, muestra por muestra, para abrir en una planilla. */
+const csv = (v: number | null) => (v == null ? "" : String(v).replace(".", ","));
 
-type Punto = { ts: number; gt: number | null; ct: number | null; w: number | null; wMax: number | null; uso: number | null; mem: number | null; memTotal: number | null; estado: string; motivos: string[] };
+type Punto = { ts: number; gt: number | null; ct: number | null; w: number | null; wMax: number | null; uso: number | null; mem: number | null; memTotal: number | null; estado: string; motivos: string[];
+    /** La CPU y la memoria del servidor (12/12, las guarda el vigía): uso %, espera %, memoria usada en GB. */
+    cu: number | null; ce: number | null; cm: number | null };
 
 export async function GET(req: NextRequest) {
     const e = await puedeMirar(); if (e) return e;
@@ -56,11 +60,23 @@ export async function GET(req: NextRequest) {
                 crudas.push({
                     ts, gt: m.gpu?.t ?? null, ct: m.cpu?.t ?? null, w: m.gpu?.w ?? null, wMax: m.gpu?.wMax ?? null, uso: m.gpu?.uso ?? null,
                     mem: m.gpu?.mem ?? null, memTotal: m.gpu?.memTotal ?? null, estado: m.estado || "reposo", motivos: m.gpu?.motivos || [],
+                    cu: m.cpu?.uso ?? null, ce: m.cpu?.espera ?? null, cm: m.cpu?.memUsada != null ? Math.round((m.cpu.memUsada / 1024) * 10) / 10 : null,
                 });
             } catch { }
         }
     }
     crudas.sort((a, b) => a.ts - b.ts);
+
+    // El reporte: todas las muestras del rango (no las achicadas), con «;» y coma decimal, que es como las abre una planilla en español.
+    if (req.nextUrl.searchParams.get("csv") === "1") {
+        const filas = ["fecha;hora;uso de CPU %;esperando CPU %;memoria GB;temperatura CPU °C;temperatura GPU °C;consumo GPU W;uso GPU %;estado"];
+        for (const x of crudas) {
+            const d = new Date(x.ts);
+            filas.push([d.toLocaleDateString("es-UY", { timeZone: "America/Montevideo" }), d.toLocaleTimeString("es-UY", { timeZone: "America/Montevideo", hour12: false }), csv(x.cu), csv(x.ce), csv(x.cm), csv(x.ct), csv(x.gt), csv(x.w), csv(x.uso), x.estado].join(";"));
+        }
+        const nombre = `salud-del-equipo-${new Date(desde).toISOString().slice(0, 10)}-a-${new Date(hasta).toISOString().slice(0, 10)}.csv`;
+        return new NextResponse("\ufeff" + filas.join("\r\n"), { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${nombre}"`, "Cache-Control": "no-store" } });
+    }
 
     // Achicar sin esconder picos: de cada tramo, lo PEOR (máximo de temperatura y consumo).
     const paso = Math.max(1, Math.ceil(crudas.length / PUNTOS_MAX));
@@ -76,6 +92,8 @@ export async function GET(req: NextRequest) {
             uso: prom(g.map((x) => x.uso)), mem: max(g.map((x) => x.mem)), memTotal: g[0].memTotal,
             estado: g.reduce((a, x) => (GRAVEDAD[x.estado] > GRAVEDAD[a] ? x.estado : a), "reposo"),
             motivos: [...new Set(g.flatMap((x) => x.motivos))],
+            // De cada tramo, lo PEOR: un pico de CPU de medio minuto no se pierde por mirar 7 días.
+            cu: max(g.map((x) => x.cu)), ce: max(g.map((x) => x.ce)), cm: max(g.map((x) => x.cm)),
         });
     }
 
@@ -92,6 +110,7 @@ export async function GET(req: NextRequest) {
     const resumen = {
         muestras: crudas.length,
         gpuMax: max(crudas.map((x) => x.gt)), cpuMax: max(crudas.map((x) => x.ct)), wMax: max(crudas.map((x) => x.w)),
+        usoMax: max(crudas.map((x) => x.cu)), usoProm: prom(crudas.map((x) => x.cu)), esperaMax: max(crudas.map((x) => x.ce)), esperaProm: prom(crudas.map((x) => x.ce)), memMax: max(crudas.map((x) => x.cm)),
         segEntrenando: Math.round(crudas.filter((x) => x.estado !== "reposo").length * 5),
         segEnfriando: Math.round(crudas.filter((x) => x.estado === "enfriando").length * 5),
     };

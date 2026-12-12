@@ -441,6 +441,26 @@ async function avisar(nombre, caido, detalle, minutos) {
 }
 
 /** Para la franja del panel: un resumen chico, que sobrevive a que el vigia se reinicie. */
+/*
+ * La historia de los recursos del servidor (12/12, Mauricio: Salud del equipo «parece que no guarda…
+ * sólo en vivo»). La telemetría la escribía sólo el entrenador, que en una instalación sin placa no
+ * corre: no había historia de nada. Ahora el vigía guarda una muestra cada medio minuto —uso de CPU,
+ * espera por CPU, memoria y temperatura— en la misma carpeta, y la pantalla la lee como siempre.
+ * Si el entrenador está corriendo y midiendo (su latido es reciente), no se duplica: escribe él.
+ */
+const recursos = require("./lib-recursos");
+const medirRecursos = recursos.medidor();
+async function guardarRecursos() {
+    try {
+        const e = await prisma.setting.findUnique({ where: { key: "ENTRENADOR_ESTADO" } }).catch(() => null);
+        let latido = 0; try { latido = Date.parse(JSON.parse((e && e.value) || "{}").latido || "") || 0; } catch { }
+        const c = medirRecursos();
+        if (Date.now() - latido < 3 * 60_000) return;
+        recursos.guardarMuestra({ ts: new Date().toISOString(), estado: "reposo", gpu: {}, cpu: { t: recursos.temperatura(), uso: c.uso, espera: c.espera, memUsada: c.memUsada, memTotal: c.memTotal, nucleos: c.nucleos } });
+    } catch { /* una muestra perdida no es un problema */ }
+}
+medirRecursos(); setInterval(guardarRecursos, 30_000).unref();
+
 async function publicarEstado() {
     const servicios = [...estado.entries()].map(([id, m]) => ({
         id, caido: m.caido, detalle: m.detalle,

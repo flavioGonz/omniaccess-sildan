@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Activity, AlertTriangle, ArrowLeft, Cpu, Gauge, RefreshCcw, Snowflake, Thermometer, Zap } from "lucide-react";
+import { Activity, AlertTriangle, ArrowLeft, Cpu, Download, Gauge, RefreshCcw, Snowflake, Thermometer, Zap } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { cn } from "@/lib/utils";
 import { fechaCorta, hora, horaSeg } from "@/lib/fechas";
@@ -128,6 +128,9 @@ export default function SaludEquipo() {
                         </button>
                     ))}
                 </div>
+                {/* El reporte del rango elegido (en vivo, el de las últimas 24 h): todas las muestras, para una planilla. */}
+                <a href={`/api/vision/entrenar/salud?horas=${horas || 24}&csv=1`} download title={`Descargar el reporte ${enVivo ? "de las últimas 24 h" : "de este rango"} (CSV, se abre en Excel)`}
+                    className="h-9 px-3 inline-flex items-center gap-1.5 rounded-[8px] border border-border text-[12.5px] font-semibold hover:bg-accent transition-colors"><Download size={14} /> Reporte</a>
                 <button type="button" onClick={traer} aria-label="Actualizar" className="h-9 w-9 grid place-items-center rounded-[8px] border border-border hover:bg-accent">
                     {cargando ? <Loader2 size={15} className="animate-spin" /> : <RefreshCcw size={15} />}
                 </button>
@@ -139,7 +142,7 @@ export default function SaludEquipo() {
                 cortado, con los medidores en «—» sin decir por qué. */}
             {a?.error && (a.gpuFalla === "sin-placa" ? (
                 <div className="rounded-[10px] border border-border bg-card px-4 py-3 text-[12.5px] flex items-start gap-2.5"><Cpu size={15} className="mt-0.5 text-muted-foreground" />
-                    <span>Este servidor no tiene placa de video: todo corre en la CPU, y eso es lo que se mide acá. El uso, la espera y la memoria se ven en vivo; la historia guardada sólo trae la temperatura.</span></div>
+                    <span>Este servidor no tiene placa de video: todo corre en la CPU, y eso es lo que se mide acá. Se guarda una muestra cada medio minuto, 30 días: elegí un rango para ver la historia, o bajá el reporte.</span></div>
             ) : (
                 <div className="rounded-[10px] border chip-mal px-4 py-3 text-[12.5px] flex items-start gap-2.5">
                     <AlertTriangle size={16} className="mt-0.5 shrink-0" />
@@ -305,7 +308,7 @@ function Medidor({ icono: Ico, rotulo, valor, unidad, min, max, aviso, mal, pie,
         return `M${x1.toFixed(2)} ${y1.toFixed(2)} A${R} ${R} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
     };
     const lmax = Math.max(1, ...linea), lmin = Math.min(...linea, lmax);
-    const pts = linea.map((v, i) => `${i === 0 ? "M" : "L"}${(i / Math.max(1, linea.length - 1)) * 100} ${22 - ((v - lmin) / (lmax - lmin || 1)) * 20}`).join(" ");
+    const pts = curvaSuave(linea.map((_, i) => (i / Math.max(1, linea.length - 1)) * 100), linea.map((v) => 22 - ((v - lmin) / (lmax - lmin || 1)) * 20)).d;
     return (
         <div className="rounded-[10px] border border-border bg-card px-4 py-3 min-w-0">
             <div className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground"><Ico size={13} /> {rotulo}</div>
@@ -350,12 +353,44 @@ function Leyenda({ color, cuadro, children }: { color: string; cuadro?: boolean;
     return <span className="inline-flex items-center gap-1.5"><span className={cuadro ? "w-3 h-3 rounded-[2px]" : "w-3 h-[2px]"} style={{ background: color }} />{children}</span>;
 }
 
-const ALTO = 104;
+/**
+ * Una curva suave que pasa por todos los puntos sin inventar picos (interpolación cúbica monótona,
+ * Fritsch–Carlson): entre dos medidas no sube más que la más alta ni baja más que la más baja. Devuelve
+ * el camino SVG y una función para saber cuánto vale la curva en cualquier x (para el punto de «ahora»).
+ */
+function curvaSuave(xs: number[], ys: number[]): { d: string; en: (x: number) => number | null } {
+    const n = xs.length;
+    if (!n) return { d: "", en: () => null };
+    if (n === 1) return { d: `M${xs[0].toFixed(1)},${ys[0].toFixed(1)}`, en: () => ys[0] };
+    const h: number[] = [], dl: number[] = [];
+    for (let i = 0; i < n - 1; i++) { h.push(xs[i + 1] - xs[i] || 1e-6); dl.push((ys[i + 1] - ys[i]) / h[i]); }
+    const m: number[] = [dl[0]];
+    for (let i = 1; i < n - 1; i++) m.push(dl[i - 1] * dl[i] <= 0 ? 0 : (3 * (h[i - 1] + h[i])) / ((2 * h[i] + h[i - 1]) / dl[i - 1] + (h[i] + 2 * h[i - 1]) / dl[i]));
+    m.push(dl[n - 2]);
+    let d = `M${xs[0].toFixed(1)},${ys[0].toFixed(1)}`;
+    for (let i = 0; i < n - 1; i++) d += `C${(xs[i] + h[i] / 3).toFixed(1)},${(ys[i] + (m[i] * h[i]) / 3).toFixed(1)} ${(xs[i + 1] - h[i] / 3).toFixed(1)},${(ys[i + 1] - (m[i + 1] * h[i]) / 3).toFixed(1)} ${xs[i + 1].toFixed(1)},${ys[i + 1].toFixed(1)}`;
+    const en = (x: number) => {
+        if (x <= xs[0]) return ys[0];
+        if (x >= xs[n - 1]) return ys[n - 1];
+        let i = 0; while (i < n - 2 && x > xs[i + 1]) i++;
+        const t = (x - xs[i]) / h[i], t2 = t * t, t3 = t2 * t;
+        return (2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h[i] * m[i] + (-2 * t3 + 3 * t2) * ys[i + 1] + (t3 - t2) * h[i] * m[i + 1];
+    };
+    return { d, en };
+}
+
+const ALTO = 132;
+/** En vivo el gráfico va este rato atrás del reloj: así la medida nueva ya llegó cuando le toca entrar por la derecha, y la línea no pega saltos. */
+const RETRASO_VIVO_MS = VIVO_MS + 700;
 
 /**
- * Un gráfico de la serie de tiempo. Small multiples, uno por medida y cada uno con su eje: nada de
- * dos escalas en el mismo gráfico. El cursor es compartido: pasar el mouse por uno marca el mismo
- * instante en todos.
+ * Un gráfico de la salud del equipo (12/12, Mauricio: «deben ser continuas, animadas, no a saltos… premium»).
+ *
+ *  · Las líneas son curvas suaves con su relleno en degradé, no tramos rectos.
+ *  · EN VIVO el gráfico corre de verdad: no se redibuja cada 2 s con la medida nueva, se desliza cuadro a
+ *    cuadro (requestAnimationFrame mueve el grupo entero; React no vuelve a dibujar nada entre medida y
+ *    medida) y la medida nueva entra por la derecha. El punto de «ahora» va montado sobre la curva.
+ *  · En un rango guardado, al cambiarlo, las líneas se descubren de izquierda a derecha.
  */
 function Grafico({ titulo, icono: Ico, unidad, desde, hasta, puntos, series, dominio, rayas, cursor, setCursor, vivo }: {
     titulo: string; icono: any; unidad: string; desde: number; hasta: number; puntos: (Punto | null)[];
@@ -363,23 +398,63 @@ function Grafico({ titulo, icono: Ico, unidad, desde, hasta, puntos, series, dom
     dominio: [number, number]; rayas: { v: number; rotulo: string; color: string; fuerte?: boolean; izq?: boolean }[];
     cursor: number | null; setCursor: (t: number | null) => void; vivo?: boolean;
 }) {
-    const caja = useRef<HTMLDivElement>(null);
-    const reales = puntos.filter((p): p is Punto => !!p);
+    const id = useId().replace(/[^a-zA-Z0-9]/g, "");
+    const caja = useRef<HTMLDivElement>(null), grupo = useRef<SVGGElement>(null), marcas = useRef<HTMLDivElement>(null);
+    const puntosAhora = useRef<(HTMLSpanElement | null)[]>([]);
+    const reales = useMemo(() => puntos.filter((p): p is Punto => !!p), [puntos]);
+    const span = hasta - desde || 1;
+    // En vivo, la base del dibujo se fija cuando llega una medida; de ahí en más sólo se desliza.
+    const ancla = useMemo(() => (vivo ? Date.now() : 0), [vivo, puntos]); // eslint-disable-line react-hooks/exhaustive-deps
+    const d0 = vivo ? ancla - RETRASO_VIVO_MS - span : desde, d1 = d0 + span;
     const [y0, y1] = useMemo(() => {
         const vs = reales.flatMap((p) => series.map((s) => s.valor(p))).filter((v): v is number => v != null);
-        return [Math.min(dominio[0], ...vs), Math.max(dominio[1], ...vs)];
+        const tope = Math.max(dominio[1], ...vs), piso = Math.min(dominio[0], ...vs);
+        return [piso, tope + (tope - piso) * 0.06];
     }, [reales, series, dominio]);
-    const x = (ts: number) => ((ts - desde) / (hasta - desde || 1)) * 1000;
+    const x = (ts: number) => ((ts - d0) / span) * 1000;
     const y = (v: number) => ALTO - ((v - y0) / (y1 - y0 || 1)) * ALTO;
-    const camino = (s: (typeof series)[number]) => {
-        let d = "", abierto = false;
-        for (const p of puntos) {
-            const v = p ? s.valor(p) : null;
-            if (!p || v == null) { abierto = false; continue; }
-            d += `${abierto ? "L" : "M"}${x(p.ts).toFixed(1)},${y(v).toFixed(1)}`; abierto = true;
-        }
-        return d;
-    };
+    // Cada serie, en tramos sin huecos: la línea, su relleno y cómo preguntarle su valor en un x.
+    const trazos = useMemo(() => series.map((s) => {
+        const tramos: { d: string; area: string; x0: number; x1: number; en: (x: number) => number | null }[] = [];
+        let xs: number[] = [], ys: number[] = [];
+        const cerrar = () => {
+            if (xs.length) { const c = curvaSuave(xs, ys); tramos.push({ d: c.d, area: xs.length > 1 ? `${c.d}L${xs[xs.length - 1].toFixed(1)},${ALTO}L${xs[0].toFixed(1)},${ALTO}Z` : "", x0: xs[0], x1: xs[xs.length - 1], en: c.en }); }
+            xs = []; ys = [];
+        };
+        for (const p of puntos) { const v = p ? s.valor(p) : null; if (!p || v == null) { cerrar(); continue; } xs.push(x(p.ts)); ys.push(y(v)); }
+        cerrar();
+        return tramos;
+    }), [puntos, series, d0, span, y0, y1]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // En vivo: deslizar cuadro a cuadro, sin pasar por React.
+    useEffect(() => {
+        if (!vivo) { grupo.current?.setAttribute("transform", ""); if (marcas.current) marcas.current.style.transform = ""; return; }
+        let cuadro = 0;
+        const paso = () => {
+            const dx = ((Date.now() - ancla) / span) * 1000;
+            grupo.current?.setAttribute("transform", `translate(${(-dx).toFixed(2)} 0)`);
+            if (marcas.current) marcas.current.style.transform = `translateX(${(-dx / 10).toFixed(3)}%)`;
+            trazos.forEach((tramos, i) => {
+                const el = puntosAhora.current[i], u = tramos[tramos.length - 1];
+                if (!el) return;
+                if (!u) { el.style.opacity = "0"; return; }
+                // El punto va en el borde derecho, montado en la curva; si la medida que sigue se atrasó, espera en la última.
+                const xq = Math.min(1000 + dx, u.x1), v = u.en(xq);
+                if (v == null || xq < dx) { el.style.opacity = "0"; return; }
+                el.style.opacity = "1"; el.style.left = `${((xq - dx) / 10).toFixed(3)}%`; el.style.top = `${((v / ALTO) * 100).toFixed(2)}%`;
+            });
+            cuadro = requestAnimationFrame(paso);
+        };
+        cuadro = requestAnimationFrame(paso);
+        return () => cancelAnimationFrame(cuadro);
+    }, [vivo, ancla, span, trazos]);
+    // Un rango guardado: al cambiarlo, las líneas se descubren de izquierda a derecha.
+    useEffect(() => {
+        if (vivo || !grupo.current || !reales.length) return;
+        const a = grupo.current.animate([{ clipPath: "inset(0 100% 0 0)", opacity: 0.4 }, { clipPath: "inset(0 0 0 0)", opacity: 1 }], { duration: 750, easing: "cubic-bezier(0.22,1,0.36,1)" });
+        return () => a.cancel();
+    }, [vivo, desde, hasta, reales.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+
     const franjas = useMemo(() => {
         const out: { a: number; b: number; estado: string }[] = [];
         for (const p of reales) {
@@ -392,14 +467,18 @@ function Grafico({ titulo, icono: Ico, unidad, desde, hasta, puntos, series, dom
     const enCursor = cursor != null ? reales.reduce<Punto | null>((a, p) => (!a || Math.abs(p.ts - cursor) < Math.abs(a.ts - cursor) ? p : a), null) : null;
     const ultimo = reales[reales.length - 1] || null;
     const mostrado = enCursor || ultimo;
-    const ticks = [y0, (y0 + y1) / 2, y1].map((v) => Math.round(v));
+    const ticks = [dominio[0] < y0 ? y0 : dominio[0], (y0 + y1) / 2, y1 - (y1 - y0) * 0.057].map((v) => Math.round(v));
     const marcasX = useMemo(() => {
-        const span = hasta - desde, paso = span <= 6 * 60_000 ? 60_000 : span <= 3_600_000 ? 10 * 60_000 : span <= 6 * 3_600_000 ? 3_600_000 : span <= 86_400_000 ? 4 * 3_600_000 : 86_400_000;
-        const out: number[] = []; for (let t = Math.ceil(desde / paso) * paso; t <= hasta; t += paso) out.push(t); return out;
-    }, [desde, hasta]);
+        const paso = span <= 6 * 60_000 ? 60_000 : span <= 3_600_000 ? 10 * 60_000 : span <= 6 * 3_600_000 ? 3_600_000 : span <= 86_400_000 ? 4 * 3_600_000 : 86_400_000;
+        // En vivo se agregan las que van a entrar por la derecha mientras se desliza.
+        const out: number[] = []; for (let t = Math.ceil(d0 / paso) * paso; t <= d1 + (vivo ? paso : 0); t += paso) out.push(t); return out;
+    }, [d0, d1, span, vivo]);
+    // Dónde está el mouse, en tiempo: en vivo el gráfico se movió desde el ancla.
+    const tiempoEn = (clientX: number) => { const r = caja.current!.getBoundingClientRect(); return d0 + (vivo ? Date.now() - ancla : 0) + ((clientX - r.left) / r.width) * span; };
+    const corrido = vivo ? ((Date.now() - ancla) / span) * 1000 : 0;
 
     return (
-        <section className="rounded-[10px] border border-border bg-card px-4 pt-3 pb-2 min-w-0">
+        <section className="rounded-[14px] border border-border bg-card px-4 pt-3.5 pb-2.5 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
                 <span className="flex items-center gap-1.5 text-[13px] font-semibold"><Ico size={14} className="text-muted-foreground" /> {titulo}</span>
                 <span className="ml-auto flex items-center gap-3 text-[12px] tabular-nums">
@@ -407,48 +486,60 @@ function Grafico({ titulo, icono: Ico, unidad, desde, hasta, puntos, series, dom
                         <span key={s.nombre} className="inline-flex items-center gap-1.5">
                             <span className="w-2.5 h-[3px] rounded-full" style={{ background: s.color }} />
                             {series.length > 1 && <span className="text-muted-foreground">{s.nombre}</span>}
-                            <b>{v != null ? `${Math.round(v * 10) / 10} ${unidad}` : "—"}</b>
+                            <b className="text-[13px]">{v != null ? `${Math.round(v * 10) / 10} ${unidad}` : "—"}</b>
                         </span>); })}
                     {enCursor ? <span className="text-muted-foreground">{horaSeg(enCursor.ts)}</span> : vivo ? <span className="text-muted-foreground">ahora</span> : null}
                 </span>
             </div>
-            <div className="mt-2 pl-6">
-                <div ref={caja} className="relative" style={{ height: ALTO }}
-                    onMouseMove={(e) => { const r = caja.current!.getBoundingClientRect(); setCursor(desde + ((e.clientX - r.left) / r.width) * (hasta - desde)); }}
-                    onMouseLeave={() => setCursor(null)}>
-                    <svg viewBox={`0 0 1000 ${ALTO}`} preserveAspectRatio="none" className="absolute inset-0 w-full h-full overflow-visible">
-                        {franjas.map((f, i) => (
-                            <rect key={i} x={x(f.a)} y={0} width={Math.max(2, x(f.b) - x(f.a))} height={ALTO}
-                                fill={f.estado === "enfriando" ? "color-mix(in oklab, var(--info) 30%, transparent)" : "color-mix(in oklab, var(--accion) 14%, transparent)"} />
-                        ))}
-                        {ticks.map((t) => <line key={t} x1={0} x2={1000} y1={y(t)} y2={y(t)} stroke="var(--border)" strokeWidth={1} vectorEffect="non-scaling-stroke" />)}
+            <div className="mt-2.5 pl-6">
+                <div ref={caja} className="relative" style={{ height: ALTO }} onMouseMove={(e) => setCursor(tiempoEn(e.clientX))} onMouseLeave={() => setCursor(null)}>
+                    <svg viewBox={`0 0 1000 ${ALTO}`} preserveAspectRatio="none" className="absolute inset-0 w-full h-full">
+                        <defs>
+                            {series.map((s, i) => (
+                                <linearGradient key={i} id={`rel-${id}-${i}`} x1="0" y1="0" x2="0" y2="1">
+                                    <stop offset="0%" stopColor={s.color} stopOpacity={series.length > 1 ? 0.2 : 0.32} />
+                                    <stop offset="100%" stopColor={s.color} stopOpacity={0} />
+                                </linearGradient>
+                            ))}
+                        </defs>
+                        {ticks.map((t) => <line key={t} x1={0} x2={1000} y1={y(t)} y2={y(t)} stroke="var(--border)" strokeOpacity={0.7} strokeWidth={1} strokeDasharray="1 5" vectorEffect="non-scaling-stroke" />)}
                         {rayas.filter((r) => r.v >= y0 && r.v <= y1).map((r) => (
-                            <line key={r.rotulo} x1={0} x2={1000} y1={y(r.v)} y2={y(r.v)} stroke={r.color} strokeOpacity={r.fuerte ? 0.9 : 0.55}
+                            <line key={r.rotulo} x1={0} x2={1000} y1={y(r.v)} y2={y(r.v)} stroke={r.color} strokeOpacity={r.fuerte ? 0.9 : 0.5}
                                 strokeWidth={1} strokeDasharray={r.fuerte ? "6 3" : "2 4"} vectorEffect="non-scaling-stroke" />
                         ))}
-                        {series.map((s) => (
-                            <g key={s.nombre}>
-                                <path d={`${camino(s)}`} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-                            </g>
-                        ))}
-                        {enCursor && <line x1={x(enCursor.ts)} x2={x(enCursor.ts)} y1={0} y2={ALTO} stroke="var(--foreground)" strokeOpacity={0.35} strokeWidth={1} vectorEffect="non-scaling-stroke" />}
+                        <g ref={grupo}>
+                            {franjas.map((f, i) => (
+                                <rect key={i} x={x(f.a)} y={0} width={Math.max(2, x(f.b) - x(f.a))} height={ALTO}
+                                    fill={f.estado === "enfriando" ? "color-mix(in oklab, var(--info) 30%, transparent)" : "color-mix(in oklab, var(--accion) 14%, transparent)"} />
+                            ))}
+                            {trazos.map((tramos, i) => tramos.map((t, j) => (
+                                <g key={`${i}-${j}`}>
+                                    {t.area && <path d={t.area} fill={`url(#rel-${id}-${i})`} />}
+                                    <path d={t.d} fill="none" stroke={series[i].color} strokeWidth={2.25} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                                </g>
+                            )))}
+                            {enCursor && <line x1={x(enCursor.ts)} x2={x(enCursor.ts)} y1={0} y2={ALTO} stroke="var(--foreground)" strokeOpacity={0.3} strokeWidth={1} vectorEffect="non-scaling-stroke" />}
+                        </g>
                     </svg>
                     {ticks.map((t) => <span key={t} className="absolute -left-1.5 -translate-x-full -translate-y-1/2 text-[10px] text-muted-foreground tabular-nums" style={{ top: `${(y(t) / ALTO) * 100}%` }}>{t}</span>)}
                     {rayas.filter((r) => r.v >= y0 && r.v <= y1).map((r) => (
                         <span key={r.rotulo} className={cn("absolute -translate-y-full text-[9.5px] tabular-nums", r.izq ? "left-1" : "right-1")} style={{ top: `${(y(r.v) / ALTO) * 100}%`, color: r.color }}>{r.rotulo}</span>
                     ))}
-                    {/* El punto de «ahora» al final de cada línea, latiendo en vivo. */}
-                    {!enCursor && ultimo && series.map((s) => { const v = s.valor(ultimo); return v == null ? null : (
-                        <span key={s.nombre} className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none" style={{ left: `${x(ultimo.ts) / 10}%`, top: `${(y(v) / ALTO) * 100}%` }}>
-                            {vivo && <span className="absolute -inset-1 rounded-full animate-ping opacity-50" style={{ background: s.color }} />}
-                            <span className="relative block w-2 h-2 rounded-full border border-card" style={{ background: s.color }} />
+                    {/* El punto de «ahora»: en vivo lo mueve el mismo reloj que desliza el gráfico; en un rango, queda al final de la línea. */}
+                    {!enCursor && ultimo && series.map((s, i) => { const v = s.valor(ultimo); return v == null ? null : (
+                        <span key={s.nombre} ref={(el) => { puntosAhora.current[i] = el; }} className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+                            style={vivo ? { opacity: 0 } : { left: `${x(ultimo.ts) / 10}%`, top: `${(y(v) / ALTO) * 100}%` }}>
+                            {vivo && <span className="absolute -inset-1.5 rounded-full animate-ping opacity-40" style={{ background: s.color }} />}
+                            <span className="relative block w-2.5 h-2.5 rounded-full border-2 border-card" style={{ background: s.color, boxShadow: `0 0 10px ${s.color}` }} />
                         </span>); })}
                     {enCursor && series.map((s) => { const v = s.valor(enCursor); return v == null ? null : (
                         <span key={s.nombre} className="absolute w-2.5 h-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-card pointer-events-none"
-                            style={{ left: `${x(enCursor.ts) / 10}%`, top: `${(y(v) / ALTO) * 100}%`, background: s.color }} />); })}
+                            style={{ left: `${(x(enCursor.ts) - corrido) / 10}%`, top: `${(y(v) / ALTO) * 100}%`, background: s.color }} />); })}
                 </div>
-                <div className="relative h-4 mt-1">
-                    {marcasX.map((t) => <span key={t} className="absolute -translate-x-1/2 text-[10px] text-muted-foreground tabular-nums" style={{ left: `${x(t) / 10}%` }}>{hasta - desde > 86_400_000 * 1.5 ? fechaCorta(t) : hora(t)}</span>)}
+                <div className="relative h-4 mt-1 overflow-hidden">
+                    <div ref={marcas} className="absolute inset-0">
+                        {marcasX.map((t) => <span key={t} className="absolute -translate-x-1/2 text-[10px] text-muted-foreground tabular-nums" style={{ left: `${x(t) / 10}%` }}>{span > 86_400_000 * 1.5 ? fechaCorta(t) : hora(t)}</span>)}
+                    </div>
                 </div>
             </div>
         </section>

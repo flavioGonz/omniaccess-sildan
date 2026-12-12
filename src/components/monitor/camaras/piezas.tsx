@@ -361,7 +361,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
             {/* Abriendo: el esqueleto con el isotipo al centro, sobre lo que haya debajo (la foto del canal),
                 hasta el primer cuadro (11/12, Mauricio: «todos los loaders: el logo animado, en el centro, con
                 skeleton; no chips»). Sin fondo propio: no tapa la foto, la barre el brillo. */}
-            {carga && <span ref={abriendo} aria-hidden className="absolute inset-0 z-[1] grid place-items-center overflow-hidden esqueleto-brillo pointer-events-none transition-opacity duration-300 text-white [filter:drop-shadow(0_2px_8px_rgba(0,0,0,.8))]">
+            {carga && <span ref={abriendo} aria-hidden className="absolute inset-0 z-[1] grid place-items-center overflow-hidden esqueleto-brillo pointer-events-none transition-opacity duration-300 text-neutral-700 [filter:drop-shadow(0_1px_6px_rgba(255,255,255,.9))] dark:text-white dark:[filter:drop-shadow(0_2px_8px_rgba(0,0,0,.8))]">
                 <IsotipoAnimado size={34} titulo="Abriendo el video" />
             </span>}
             {/* Reconectando: lo mismo, sobre el último cuadro guardado, con su leyenda (ya no es una píldora). */}
