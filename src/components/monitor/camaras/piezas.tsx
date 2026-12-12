@@ -201,7 +201,7 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
          * lo vuelve a intentar. `enRtc` cambia dos cosas de acá abajo: no hay colchón que medir (lo que
          * llega se muestra) y «llegó video» se sabe porque el reloj camina.
          */
-        let rtc: VivoRTC | null = null, enRtc = false, sinRtc = false, rtcConImagen = false, cortesRtc = 0;
+        let rtc: VivoRTC | null = null, enRtc = false, sinRtc = false, rtcConImagen = false, cortesRtc = 0, origenCaido = false;
         const soltarRtc = () => { if (rtc) { rtc.cerrar(); rtc = null; } enRtc = false; };
         const descongelar = () => {
             if (avisoT) { clearTimeout(avisoT); avisoT = null; }
@@ -247,10 +247,12 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
             const flujo = sinRtc ? null : flujoParaWebRTC(src);
             if (flujo) {
                 enRtc = true; rtcConImagen = false;
-                rtc = abrirWebRTC(v, flujo, (motivo, conectado) => {
+                rtc = abrirWebRTC(v, flujo, (motivo, conectado, delOrigen) => {
                     if (!vivo) return;
+                    // El equipo no entrega video: no es culpa de WebRTC, se reintenta con la espera de siempre.
+                    if (delOrigen) { origenCaido = true; reconectar(motivo); }
                     // No llegó a conectar: este video va por MP4. Se cortó después de andar: se reintenta igual, por WebRTC.
-                    if (!conectado) { sinRtc = true; soltarRtc(); conectar(); }
+                    else if (!conectado) { sinRtc = true; soltarRtc(); conectar(); }
                     else reconectar(motivo);
                 });
                 return;
@@ -273,7 +275,8 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
             if (teniaImagen) congelar();
             // WebRTC que conectó y no mostró ni un cuadro (el navegador negoció H.265 y no lo decodifica), o que
             // ya se cortó tres veces: ESTE video sigue por MP4. Sin esto reintentaría por WebRTC para siempre.
-            if (enRtc && (!rtcConImagen || ++cortesRtc >= 3)) sinRtc = true;
+            if (enRtc && !origenCaido && (!rtcConImagen || ++cortesRtc >= 3)) sinRtc = true;
+            origenCaido = false;
             soltarRtc();
             try { v.pause(); v.removeAttribute("src"); v.load(); } catch { }
             // Venía andando: el primer reintento sale enseguida. Si ese también falla, ya se espera cada vez más.

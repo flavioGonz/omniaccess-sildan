@@ -73,13 +73,19 @@ export type VivoRTC = { cerrar: () => void };
  * Abre el flujo por WebRTC y lo pone en `video`. `alFallar(motivo)` se llama UNA vez si no conecta o
  * si, ya conectado, se corta; `alConectar` cuando la conexión quedó armada.
  */
-export function abrirWebRTC(video: HTMLVideoElement, flujo: string, alFallar: (motivo: string, conectado: boolean) => void, alConectar?: () => void): VivoRTC {
+export function abrirWebRTC(video: HTMLVideoElement, flujo: string, alFallar: (motivo: string, conectado: boolean, delOrigen?: boolean) => void, alConectar?: () => void): VivoRTC {
     let cerrado = false, conectado = false, avisado = false;
     const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }], bundlePolicy: "max-bundle" });
-    const fallar = (motivo: string) => {
+    /*
+     * `delOrigen`: go2rtc contestó 5xx a la oferta, que es «la cámara o el grabador no me dan video» (12/12,
+     * un grabador nuevo por internet que corta el RTSP: ocho 500 seguidos en una grilla). Eso NO es que
+     * WebRTC no ande —el MP4 de ese canal falla igual—, así que no cuenta para pausar WebRTC en toda la
+     * página ni manda ese canal a MP4: se reintenta como cualquier corte.
+     */
+    const fallar = (motivo: string, delOrigen = false) => {
         if (cerrado || avisado) return; avisado = true;
-        if (!conectado) { if (++fallasSeguidas >= FALLAS_PARA_PAUSAR) { pausadoHasta = Date.now() + PAUSA_MS; fallasSeguidas = 0; } }
-        alFallar(motivo, conectado);
+        if (!conectado && !delOrigen) { if (++fallasSeguidas >= FALLAS_PARA_PAUSAR) { pausadoHasta = Date.now() + PAUSA_MS; fallasSeguidas = 0; } }
+        alFallar(motivo, conectado, delOrigen);
     };
     const tope = setTimeout(() => { if (!conectado) fallar("WebRTC no conectó"); }, ESPERA_CONEXION_MS);
     let cortado: ReturnType<typeof setTimeout> | null = null;
@@ -105,7 +111,7 @@ export function abrirWebRTC(video: HTMLVideoElement, flujo: string, alFallar: (m
             });
             if (cerrado) return;
             const r = await fetch(`/go2rtc/api/webrtc?src=${encodeURIComponent(flujo)}`, { method: "POST", headers: { "Content-Type": "application/sdp" }, body: pc.localDescription?.sdp || "", cache: "no-store" });
-            if (!r.ok) return fallar(`WebRTC: el servidor contestó ${r.status}`);
+            if (!r.ok) return fallar(r.status >= 500 ? "el equipo no entrega video" : `WebRTC: el servidor contestó ${r.status}`, r.status >= 500);
             const sdp = await r.text();
             if (cerrado) return;
             await pc.setRemoteDescription({ type: "answer", sdp });
