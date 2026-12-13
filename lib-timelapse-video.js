@@ -21,6 +21,8 @@ const { ZONA } = require("./lib-timelapse");
 
 const FPS = 30, FOTOS_MAX = 3000, ANCHO_MAX = 3840, INTRO_SEG = 3.2, FIN_SEG = 2.4, PASE_SEG = 0.6, COLA_SEG = 1;
 const DURACION_MIN = 3, DURACION_MAX = 600, DURACION_DEFECTO = 20;
+const CAMARAS_VIDEO_MAX = 9, DISPOSICIONES = ["mosaico", "recorrido"];
+const esId = (x) => typeof x === "string" && /^[\w-]{6,60}$/.test(x);
 const FORMATOS = { original: null, "16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1 };
 const FONDO = "0x0b0b0f";
 const FUENTES = path.join(__dirname, "src", "lib", "informes", "fuentes");   // Outfit, la letra de la marca
@@ -49,6 +51,14 @@ function limpiarOpciones(o) {
         formato: Object.prototype.hasOwnProperty.call(FORMATOS, o.formato) ? o.formato : "original",
         calidad: o.calidad === "1080" ? "1080" : "original",
         recorte,
+        // Varias cámaras en un video (13/12, Mauricio: «para que en un solo video se pueda ver el proceso desde distintas
+        // perspectivas»): juntas en un mosaico sincronizado, o una después de la otra. Vacío = la cámara del pedido.
+        camaras: [...new Set((Array.isArray(o.camaras) ? o.camaras : []).filter(esId))].slice(0, CAMARAS_VIDEO_MAX),
+        disposicion: DISPOSICIONES.includes(o.disposicion) ? o.disposicion : "mosaico",
+        // Audio acoplado (un recurso subido): volumen y desde qué segundo de la pista arranca.
+        audio: o.audio && esId(o.audio.id) ? { id: o.audio.id, volumen: Math.min(1, Math.max(0, Number.isFinite(Number(o.audio.volumen)) ? Number(o.audio.volumen) : 0.8)), desdeSeg: Math.min(3600, Math.max(0, Math.round(Number(o.audio.desdeSeg) || 0))) } : null,
+        // Logos propios (PNG o WebP con transparencia) para la apertura y el cierre. Sin ellos, el de OmniAccess.
+        logoApertura: esId(o.logoApertura) ? o.logoApertura : null, logoCierre: esId(o.logoCierre) ? o.logoCierre : null,
     };
 }
 
@@ -134,16 +144,22 @@ const cabeceraAss = (w, h, estilos) => ["[Script Info]", "ScriptType: v4.00+", `
     ...estilos, "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"];
 
 /** La barra: a la izquierda (después del logo) cámara y título; a la derecha, la fecha y la hora de cada foto. */
-function assBarra({ instantes, ritmo, m, camara, titulo, conLogo, conReloj }) {
+function assBarra({ instantes, ritmo, m, camara, camaraPorFoto, titulo, conLogo, conReloj }) {
     const letra = Math.round(m.barra * 0.36), margen = Math.round(m.barra * 0.5), y = m.alto + Math.round(m.barra / 2);
     // El logo (2:1, con aire propio alrededor) ocupa casi todo el alto de la barra; el texto empieza donde termina.
     const xTexto = conLogo ? Math.round(m.barra * 0.2) + par(m.barra * 0.86) * 2 + Math.round(m.barra * 0.12) : margen;
     const l = cabeceraAss(m.ancho, m.total, [estilo("Izq", letra, 4), estilo("Der", letra, 6, 0, "&H00E6E6E6")]);
     const total = (instantes.length - 1) / ritmo + COLA_SEG + 1;
-    const rotulo = [limpio(camara, 40), limpio(titulo, 50)].filter(Boolean).join("   ·   ");
     // El título cabe en lo que deja la hora: se recorta a ojo por cantidad de letras, no se encima.
     const caben = Math.max(8, Math.floor((m.ancho - xTexto - margen - (conReloj ? letra * 11 : 0)) / (letra * 0.56)));
-    if (rotulo) l.push(`Dialogue: 0,${marca(0)},${marca(total)},Izq,,0,0,0,,{\\pos(${xTexto},${y})}${rotulo.length > caben ? rotulo.slice(0, caben - 1).trimEnd() + "…" : rotulo}`);
+    const renglon = (desde, hasta, cam) => {
+        const rotulo = [limpio(cam, 40), limpio(titulo, 50)].filter(Boolean).join("   ·   ");
+        if (rotulo) l.push(`Dialogue: 0,${marca(desde)},${marca(hasta)},Izq,,0,0,0,,{\\pos(${xTexto},${y})}${rotulo.length > caben ? rotulo.slice(0, caben - 1).trimEnd() + "…" : rotulo}`);
+    };
+    if (Array.isArray(camaraPorFoto) && camaraPorFoto.length === instantes.length) {
+        // Un recorrido: el nombre cambia cuando cambia la cámara. Un renglón por tramo, no por foto.
+        for (let i = 0, j; i < instantes.length; i = j) { j = i + 1; while (j < instantes.length && camaraPorFoto[j] === camaraPorFoto[i]) j++; renglon(i / ritmo, j === instantes.length ? total : j / ritmo, camaraPorFoto[i]); }
+    } else renglon(0, total, camara);
     if (conReloj) instantes.forEach((ms, i) => l.push(`Dialogue: 0,${marca(i / ritmo)},${marca(i === instantes.length - 1 ? total : (i + 1) / ritmo)},Der,,0,0,0,,{\\pos(${m.ancho - margen},${y})}${reloj(ms)}`));
     return l.join("\n") + "\n";
 }
@@ -169,22 +185,28 @@ const rutaFiltro = (p) => String(p).replace(/\\/g, "/").replace(/([:'\[\],;])/g,
  * Arma el MP4. `carpeta` tiene las fotos como f_00000.jpg, f_00001.jpg… en orden; `instantes[i]` es el de la foto i.
  * `opciones` como las deja `limpiarOpciones`. → { segundos, bytes, ancho, alto }. `alAvance(0..1)` a medida que avanza.
  */
-function armar({ carpeta, instantes, salida, camara, opciones, alAvance, alHijo }) {
+function armar({ carpeta, instantes, salida, camara, camaraPorFoto, opciones, audio, logos, alAvance, alHijo }) {
     return new Promise((ok, no) => {
         if (!Array.isArray(instantes) || instantes.length < 2) return no(new Error("Hacen falta al menos dos fotos para armar un video."));
         const op = limpiarOpciones(opciones), n = instantes.length;
         // El tamaño que más se repite: se miran hasta 40 fotos repartidas (leer la cabecera de las 3000 no agrega nada).
         const muestra = repartir(instantes.map((_, i) => i), 40).map((i) => { try { const fd = fs.openSync(path.join(carpeta, `f_${String(i).padStart(5, "0")}.jpg`), "r"); const b = Buffer.alloc(65536); const leidos = fs.readSync(fd, b, 0, 65536, 0); fs.closeSync(fd); return tamanoJpeg(b.subarray(0, leidos)); } catch { return null; } });
         const m = medidas(tamanoComun(muestra), op);
-        const ritmo = ritmoPara(n, op.duracionSeg), cuerpo = (n - 1) / ritmo + COLA_SEG;
+        // Lo que dura el cuerpo, por lo BAJO (medido: N fotos a R por segundo dan N/R segundos; la cola de `tpad` a veces
+        // no se suma). Los pases a la apertura y al cierre se calculan con esto: si el cuerpo real es un poco más largo,
+        // el cierre entra un instante antes; si se calculara de más, el cierre no entraría nunca (pasó en la prueba).
+        const ritmo = ritmoPara(n, op.duracionSeg), cuerpo = Math.max(PASE_SEG * 2 + 0.2, n / ritmo - 0.05);
         const conLogo = op.marca && fs.existsSync(LOGO), conApertura = op.apertura;
+        // Los logos propios ya vienen como PNG en la carpeta (los convierte quien llama); si no, el de la casa.
+        const logoApertura = logos && logos.apertura && fs.existsSync(logos.apertura) ? logos.apertura : fs.existsSync(LOGO) ? LOGO : null;
+        const logoCierre = logos && logos.cierre && fs.existsSync(logos.cierre) ? logos.cierre : logoApertura;
         const fuentes = fs.existsSync(FUENTES) ? `:fontsdir=${rutaFiltro(FUENTES)}` : "";
-        if (m.barra) fs.writeFileSync(path.join(carpeta, "barra.ass"), assBarra({ instantes, ritmo, m, camara, titulo: op.titulo, conLogo, conReloj: op.barra }));
+        if (m.barra) fs.writeFileSync(path.join(carpeta, "barra.ass"), assBarra({ instantes, ritmo, m, camara, camaraPorFoto, titulo: op.titulo, conLogo, conReloj: op.barra }));
         if (conApertura) fs.writeFileSync(path.join(carpeta, "apertura.ass"), assApertura({ m, titulo: op.titulo, camara, instantes }));
 
         const args = ["-n", "19", "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-framerate", String(ritmo), "-i", "f_%05d.jpg"];
         const f = []; let entradas = 1;
-        const lazo = (seg) => { args.push("-loop", "1", "-framerate", String(FPS), "-t", seg.toFixed(2), "-i", LOGO); return entradas++; };
+        const lazo = (seg, archivo = LOGO) => { args.push("-loop", "1", "-framerate", String(FPS), "-t", seg.toFixed(2), "-i", archivo); return entradas++; };
         const color = (seg) => { args.push("-f", "lavfi", "-t", seg.toFixed(2), "-i", `color=c=${FONDO}:s=${m.ancho}x${m.total}:r=${FPS}`); return entradas++; };
 
         // ── El cuerpo: encuadre → tamaño → fundido entre fotos → barra ──
@@ -208,10 +230,12 @@ function armar({ carpeta, instantes, salida, camara, opciones, alAvance, alHijo 
 
         if (conApertura) {
             // ── La apertura: fondo oscuro, el logo que aparece y sube apenas, y los textos animados del ASS ──
-            const bg = color(INTRO_SEG), lg = conLogo || fs.existsSync(LOGO) ? lazo(INTRO_SEG) : -1, anchoLogo = par(Math.min(m.ancho, m.total) * 0.34);
+            const bg = color(INTRO_SEG), lg = logoApertura ? lazo(INTRO_SEG, logoApertura) : -1, anchoLogo = par(Math.min(m.ancho, m.total) * 0.34);
+            // Un logo propio puede ser alto o ancho: se lo hace entrar en una caja, sin deformarlo.
+            const caja = (k) => `scale=w=${par(anchoLogo * k)}:h=${par(anchoLogo * k * 0.55)}:force_original_aspect_ratio=decrease:flags=lanczos`;
             let a = `${bg}:v`;
             if (lg >= 0) {
-                f.push(`[${lg}:v]scale=${anchoLogo}:-1:flags=lanczos,format=rgba,fade=t=in:st=0.15:d=0.8:alpha=1[la]`);
+                f.push(`[${lg}:v]${caja(1)},format=rgba,fade=t=in:st=0.15:d=0.8:alpha=1[la]`);
                 f.push(`[${a}][la]overlay=x=(W-w)/2:y='(H*0.36-h/2)+${Math.round(m.total * 0.025)}*(1-min(t/1.1,1))*(1-min(t/1.1,1))':shortest=1[a1]`); a = "a1";
             }
             f.push(`[${a}]subtitles=apertura.ass${fuentes},format=yuv420p,fps=${FPS},settb=AVTB[apertura]`);
@@ -219,18 +243,26 @@ function armar({ carpeta, instantes, salida, camara, opciones, alAvance, alHijo 
             largo = INTRO_SEG + cuerpo - PASE_SEG;
             // ── El cierre: a oscuro, y el logo un momento ──
             const bg2 = color(FIN_SEG); let c = `${bg2}:v`;
-            if (lg >= 0) {
-                const l2 = lazo(FIN_SEG);
-                f.push(`[${l2}:v]scale=${par(anchoLogo * 0.7)}:-1:flags=lanczos,format=rgba,fade=t=in:st=0.5:d=0.7:alpha=1,fade=t=out:st=${(FIN_SEG - 0.5).toFixed(2)}:d=0.45:alpha=1[lc]`);
+            if (logoCierre) {
+                const l2 = lazo(FIN_SEG, logoCierre);
+                f.push(`[${l2}:v]${caja(0.7)},format=rgba,fade=t=in:st=0.5:d=0.7:alpha=1,fade=t=out:st=${(FIN_SEG - 0.5).toFixed(2)}:d=0.45:alpha=1[lc]`);
                 f.push(`[${c}][lc]overlay=x=(W-w)/2:y=(H-h)/2:shortest=1[f1]`); c = "f1";
             }
             f.push(`[${c}]format=yuv420p,fps=${FPS},settb=AVTB[cierre]`);
             f.push(`[${ult}][cierre]xfade=transition=fade:duration=${PASE_SEG}:offset=${(largo - PASE_SEG).toFixed(3)}[x2]`); ult = "x2";
             largo = largo + FIN_SEG - PASE_SEG;
         }
+        // ── El audio: en lazo si es más corto que el video, con entrada y salida suaves ──
+        let conAudio = false;
+        if (audio && audio.archivo && fs.existsSync(audio.archivo)) {
+            args.push("-stream_loop", "-1", "-ss", String(Math.max(0, Number(audio.desdeSeg) || 0)), "-i", audio.archivo);
+            const ia = entradas++, salidaSuave = Math.max(0, largo - 1.8);
+            f.push(`[${ia}:a]aresample=48000,volume=${Math.min(1, Math.max(0, Number(audio.volumen) || 0)).toFixed(2)},atrim=0:${largo.toFixed(2)},afade=t=in:st=0:d=0.8,afade=t=out:st=${salidaSuave.toFixed(2)}:d=1.8[audio]`);
+            conAudio = true;
+        }
         fs.writeFileSync(path.join(carpeta, "filtro.txt"), f.join(";\n"));
         // Alta calidad: CRF 18 y «medium». En 4K el nivel sale solo; `-threads 2` para no comerse el servidor.
-        args.push("-filter_complex_script", "filtro.txt", "-map", `[${ult}]`, "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-threads", "2",
+        args.push("-filter_complex_script", "filtro.txt", "-map", `[${ult}]`, ...(conAudio ? ["-map", "[audio]", "-c:a", "aac", "-b:a", "192k"] : []), "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-threads", "2",
             "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", path.resolve(salida));
         // cwd en la carpeta: los filtros reciben nombres sin ruta y no hay que escapar nada de ahí.
         const h = spawn("nice", args, { cwd: carpeta, stdio: ["ignore", "pipe", "pipe"] });
@@ -246,4 +278,31 @@ function armar({ carpeta, instantes, salida, camara, opciones, alAvance, alHijo 
     });
 }
 
-module.exports = { FPS, FOTOS_MAX, ANCHO_MAX, INTRO_SEG, FIN_SEG, DURACION_MIN, DURACION_MAX, DURACION_DEFECTO, FORMATOS, reloj, repartir, marca, ritmoPara, enFranja, limpiarOpciones, tamanoJpeg, tamanoComun, tamanoReal, medidas, assBarra, assApertura, armar };
+/**
+ * EL MOSAICO: dónde va cada cámara en el cuadro (13/12). Columnas y filas lo más parejo posible; cada celda es
+ * 16:9 y el cuadro entero no pasa de 3840 de ancho. → { cols, filas, celdaW, celdaH, ancho, alto, celdas: [{x, y}] }
+ */
+function grillaMosaico(n, anchoFoto = 1920) {
+    const cols = Math.ceil(Math.sqrt(n)), filas = Math.ceil(n / cols);
+    const celdaW = par(Math.min(anchoFoto, 1920, Math.floor(ANCHO_MAX / cols))), celdaH = par((celdaW * 9) / 16);
+    const celdas = [];
+    for (let i = 0; i < n; i++) {
+        const f = Math.floor(i / cols), enFila = f === filas - 1 ? n - f * cols : cols;
+        // La última fila, si queda corta, va centrada.
+        celdas.push({ x: Math.round(((cols - enFila) * celdaW) / 2) + (i % cols) * celdaW, y: f * celdaH });
+    }
+    return { cols, filas, celdaW, celdaH, ancho: cols * celdaW, alto: filas * celdaH, celdas };
+}
+
+/**
+ * Los cuadros de un mosaico SINCRONIZADO: un cuadro por instante en que alguna cámara tiene foto; cada cámara
+ * muestra la de ese instante o, si le falta, la última que tuvo (y antes de su primera, la primera).
+ * `porCamara`: [{ id, fotos: [{ ms, ... }] en orden }]. → [{ ms, fotos: [foto | null por cámara] }]
+ */
+function cuadrosDeMosaico(porCamara) {
+    const instantes = [...new Set(porCamara.flatMap((c) => c.fotos.map((f) => f.ms)))].sort((a, b) => a - b);
+    const idx = porCamara.map(() => 0), ultima = porCamara.map((c) => c.fotos[0] || null);
+    return instantes.map((ms) => ({ ms, fotos: porCamara.map((c, k) => { while (idx[k] < c.fotos.length && c.fotos[idx[k]].ms <= ms) ultima[k] = c.fotos[idx[k]++]; return ultima[k]; }) }));
+}
+
+module.exports = { CAMARAS_VIDEO_MAX, grillaMosaico, cuadrosDeMosaico, FPS, FOTOS_MAX, ANCHO_MAX, INTRO_SEG, FIN_SEG, DURACION_MIN, DURACION_MAX, DURACION_DEFECTO, FORMATOS, reloj, repartir, marca, ritmoPara, enFranja, limpiarOpciones, tamanoJpeg, tamanoComun, tamanoReal, medidas, assBarra, assApertura, armar };

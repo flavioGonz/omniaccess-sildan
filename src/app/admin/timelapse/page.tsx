@@ -155,7 +155,7 @@ export default function PaginaTimelapse() {
                     })}
                 </div>
             )}
-            <p className="px-1 text-[12px] leading-snug text-muted-foreground">Cada video es de una cámara: en el editor se eligen los días, la duración, el encuadre y qué lleva. El servidor los arma de a uno y despacio, para no frenar la recepción de eventos. Todavía no hay música, video de varias cámaras juntas ni se recuperan los huecos desde la grabación.</p>
+            <p className="px-1 text-[12px] leading-snug text-muted-foreground">En el editor se eligen las cámaras (una, varias en mosaico o una después de la otra), los días, la duración, el encuadre, el audio y los logos. El servidor arma los videos de a uno y despacio, para no frenar la recepción de eventos. Los huecos todavía no se recuperan desde la grabación.</p>
 
             {editando && <EditarTimelapse inicial={editando === "nuevo" ? null : editando} camaras={datos.camaras} alCerrar={(cambio) => { setEditando(null); if (cambio) traer(); }} />}
         </div>
@@ -256,6 +256,8 @@ function VideosDeTimelapse({ t, camara, dia, fotosDelDia, puedeEditar, nombreDe 
     // `hasta` es el comienzo del día siguiente al último: un video de un solo día muestra un día, no dos.
     const diaDe = (v: Video) => { const a = Date.parse(v.desde), b = Date.parse(v.hasta) - 1; return b - a < 86_400_000 ? corto(a) : `${corto(a)} al ${corto(b)}`; };
     const diaIso = (ms: number) => new Date(ms - 3 * 3_600_000).toISOString().slice(0, 10);   // el día del sitio (UTC−3)
+    /** «Portón» o, en un video de varias, «3 cámaras en mosaico». */
+    const camarasDe = (v: Video) => { const n = v.opciones?.camaras?.length || 0; return n > 1 ? `${n} cámaras ${v.opciones?.disposicion === "recorrido" ? "en recorrido" : "en mosaico"}` : nombreDe(v.deviceId); };
     const reeditar = (v: Video) => setEditor({ camara: v.deviceId, dia: diaIso(Date.parse(v.desde)), opciones: { ...(v.opciones || {}), desde: diaIso(Date.parse(v.desde)), hasta: diaIso(Date.parse(v.hasta) - 1) } });
     const dura = (s: number | null) => (s == null ? "" : s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`);
 
@@ -265,7 +267,7 @@ function VideosDeTimelapse({ t, camara, dia, fotosDelDia, puedeEditar, nombreDe 
                 <Film size={15} className="shrink-0 text-muted-foreground" />
                 <div className="min-w-0 flex-1">
                     <p className="text-[13px] font-semibold leading-tight">Videos</p>
-                    <p className="truncate text-[11.5px] text-muted-foreground">En el editor elegís los días, la duración, el encuadre y qué lleva; el servidor lo arma a la resolución de la cámara.</p>
+                    <p className="truncate text-[11.5px] text-muted-foreground">En el editor elegís cámaras, días, duración, audio y logos; el servidor lo arma a la resolución de la cámara.</p>
                 </div>
                 {puedeEditar && (
                     <Button size="sm" onClick={() => setEditor({ camara, dia })} title={fotosDelDia < 2 ? "Ese día esta cámara tiene pocas fotos: en el editor podés elegir otros días" : undefined}>
@@ -281,7 +283,7 @@ function VideosDeTimelapse({ t, camara, dia, fotosDelDia, puedeEditar, nombreDe 
                             {videos.map((v) => (
                                 <motion.li key={v.id} layout initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={suave} className="flex items-center gap-3 px-3.5 py-2.5">
                                     <div className="min-w-0 flex-1">
-                                        <p className="truncate text-[13px] font-semibold">{v.opciones?.titulo ? <>{v.opciones.titulo} · </> : null}<span className="capitalize">{diaDe(v)}</span> · {nombreDe(v.deviceId)}</p>
+                                        <p className="truncate text-[13px] font-semibold">{v.opciones?.titulo ? <>{v.opciones.titulo} · </> : null}<span className="capitalize">{diaDe(v)}</span> · {camarasDe(v)}</p>
                                         {v.estado === "LISTO" && <p className="truncate text-[11.5px] text-muted-foreground tabular-nums">{v.ancho && v.alto ? `${v.ancho} × ${v.alto} · ` : ""}{v.fotos?.toLocaleString("es-UY")} fotos · {dura(v.segundos)} · {peso(v.bytes || 0)}{v.pedidoPor ? ` · lo pidió ${v.pedidoPor}` : ""}{v.motivo ? ` · ${v.motivo}` : ""}</p>}
                                         {v.estado === "COLA" && <p className="text-[11.5px] text-muted-foreground">Esperando su turno: el servidor los arma de a uno.</p>}
                                         {v.estado === "ERROR" && <p className="truncate text-[11.5px] text-[var(--mal-texto,var(--aviso-texto))]" title={v.motivo || ""}>No se pudo armar: {v.motivo || "sin motivo anotado"}</p>}
@@ -314,8 +316,8 @@ function VideosDeTimelapse({ t, camara, dia, fotosDelDia, puedeEditar, nombreDe 
                     </ul>
                 )}
             <AnimatePresence>
-                {viendo && <ReproductorTimelapse key={viendo.id} alCerrar={() => setViendo(null)} alEditar={puedeEditar ? () => { const v = viendo; setViendo(null); reeditar(v); } : undefined}
-                    video={{ id: viendo.id, titulo: viendo.opciones?.titulo || t.nombre, camara: nombreDe(viendo.deviceId), cuando: diaDe(viendo), ancho: viendo.ancho, alto: viendo.alto, segundos: viendo.segundos, bytes: viendo.bytes, fotos: viendo.fotos }} />}
+                {viendo && <ReproductorTimelapse key={viendo.id} puedeEnviar={puedeEditar} alCerrar={() => setViendo(null)} alEditar={puedeEditar ? () => { const v = viendo; setViendo(null); reeditar(v); } : undefined}
+                    video={{ id: viendo.id, titulo: viendo.opciones?.titulo || t.nombre, camara: camarasDe(viendo), cuando: diaDe(viendo), ancho: viendo.ancho, alto: viendo.alto, segundos: viendo.segundos, bytes: viendo.bytes, fotos: viendo.fotos }} />}
                 {editor && <EditorDeVideo key="editor" timelapse={{ id: t.id, nombre: t.nombre }} camaras={t.camaras.map((id) => ({ id, nombre: nombreDe(id) }))} camaraInicial={editor.camara} diaInicial={editor.dia}
                     opcionesIniciales={editor.opciones} puedeEditar={puedeEditar} alCerrar={(pedido) => { setEditor(null); if (pedido) traer(); }} />}
             </AnimatePresence>

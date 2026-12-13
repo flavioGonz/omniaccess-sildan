@@ -2705,6 +2705,23 @@ model Timelapse {
   videos    TimelapseVideo[]
 }
 
+/// Lo que se sube para los videos de timelapse (13/12/2026): un audio para acoplar, o un logo (PNG o WebP con
+/// transparencia) para la apertura y el cierre. Son de la instalación, no de un timelapse: sirven para cualquiera.
+model TimelapseRecurso {
+  id        String   @id @default(cuid())
+  /// AUDIO | LOGO
+  tipo      String
+  nombre    String
+  /// El objeto en el cubo `timelapse`, bajo `recursos/`.
+  clave     String
+  mime      String
+  bytes     Int
+  creadoPor String?
+  createdAt DateTime @default(now())
+
+  @@index([tipo, createdAt])
+}
+
 /// Un video armado con las fotos de UNA cámara de un timelapse, entre dos instantes (13/12/2026).
 model TimelapseVideo {
   id          String    @id @default(cuid())

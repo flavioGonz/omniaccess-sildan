@@ -74,3 +74,31 @@ test("el tamaño de un JPEG sale de su cabecera", () => {
     assert.deepEqual(V.tamanoJpeg(b), { ancho: 2560, alto: 1440 });
     assert.equal(V.tamanoJpeg(Buffer.from("no es una foto")), null);
 });
+
+test("el mosaico: casillas 16:9, la última fila centrada y nunca más de 3840 de ancho", () => {
+    const g = V.grillaMosaico(3);
+    assert.deepEqual([g.cols, g.filas, g.celdaW, g.celdaH, g.ancho, g.alto], [2, 2, 1920, 1080, 3840, 2160]);
+    assert.deepEqual(g.celdas, [{ x: 0, y: 0 }, { x: 1920, y: 0 }, { x: 960, y: 1080 }]);
+    const g9 = V.grillaMosaico(9);
+    assert.deepEqual([g9.cols, g9.celdaW, g9.ancho], [3, 1280, 3840]);
+});
+
+test("los cuadros del mosaico: a la cámara que le falta el instante se le deja la última foto", () => {
+    const c = V.cuadrosDeMosaico([{ fotos: [{ ms: 1 }, { ms: 3 }] }, { fotos: [{ ms: 2 }] }]);
+    assert.deepEqual(c.map((x: { ms: number; fotos: { ms: number }[] }) => [x.ms, ...x.fotos.map((f) => f.ms)]), [[1, 1, 2], [2, 1, 2], [3, 3, 2]]);
+});
+
+test("las opciones de varias cámaras, audio y logos se acotan", () => {
+    const o = V.limpiarOpciones({ camaras: ["camara_uno", "camara_uno", "x", "camara_dos"], disposicion: "otra", audio: { id: "recurso_1", volumen: 7, desdeSeg: -3 }, logoApertura: "recurso_2", logoCierre: 5 });
+    assert.deepEqual(o.camaras, ["camara_uno", "camara_dos"]); assert.equal(o.disposicion, "mosaico");
+    assert.deepEqual(o.audio, { id: "recurso_1", volumen: 1, desdeSeg: 0 });
+    assert.equal(o.logoApertura, "recurso_2"); assert.equal(o.logoCierre, null);
+    assert.equal(V.limpiarOpciones({ audio: { id: "no" } }).audio, null);
+});
+
+test("en un recorrido la barra cambia de nombre cuando cambia la cámara: un renglón por tramo", () => {
+    const m = V.medidas({ ancho: 1920, alto: 1080 }, V.limpiarOpciones({}));
+    const ass = V.assBarra({ instantes: [1, 2, 3, 4].map((x) => 1797180000000 + x * 3e5), ritmo: 2, m, camaraPorFoto: ["Uno", "Uno", "Dos", "Dos"], titulo: "Obra", conLogo: false, conReloj: false });
+    assert.equal((ass.match(/,Izq,/g) || []).length, 2);
+    assert.match(ass, /0:00:00\.00,0:00:01\.00,Izq,.*Uno/); assert.match(ass, /0:00:01\.00,.*Izq,.*Dos/);
+});

@@ -126,36 +126,91 @@ async function pasoVideo() {
         if (!v) return;
         const marcar = (data) => prisma.timelapseVideo.update({ where: { id: v.id }, data }).catch(() => null);
         if (!(await marcar({ estado: "ARMANDO", avance: 0, motivo: null }))) return;   // lo borraron mientras esperaba
-        const todas = await prisma.timelapseFoto.findMany({ where: { timelapseId: v.timelapseId, deviceId: v.deviceId, estado: "OK", excluida: false, clave: { not: null }, instante: { gte: v.desde, lt: v.hasta } }, orderBy: { instante: "asc" }, select: { clave: true, instante: true } });
-        if (todas.length < 2) { await marcar({ estado: "ERROR", motivo: todas.length ? "Hay una sola foto en ese rango: hacen falta al menos dos." : "No hay fotos de esa cámara en ese rango." }); return; }
         const op = V.limpiarOpciones(v.opciones);
-        const enHora = todas.filter((f) => V.enFranja(f.instante.getTime(), op));
-        if (enHora.length < 2) { await marcar({ estado: "ERROR", motivo: "En esa franja horaria no hay al menos dos fotos." }); return; }
-        const fotos = V.repartir(enHora);
+        const tl = await prisma.timelapse.findUnique({ where: { id: v.timelapseId }, select: { camaras: true } });
+        // Las cámaras del video: las elegidas en el editor que sigan siendo del timelapse, o la del pedido.
+        const elegidas = op.camaras.filter((c) => tl && tl.camaras.includes(c));
+        const camIds = elegidas.length ? elegidas : [v.deviceId];
+        const nombres = Object.fromEntries((await prisma.device.findMany({ where: { id: { in: camIds } }, select: { id: true, name: true } }).catch(() => [])).map((d) => [d.id, d.name]));
+        const porCamara = [];
+        for (const id of camIds) {
+            const filas = await prisma.timelapseFoto.findMany({ where: { timelapseId: v.timelapseId, deviceId: id, estado: "OK", excluida: false, clave: { not: null }, instante: { gte: v.desde, lt: v.hasta } }, orderBy: { instante: "asc" }, select: { clave: true, instante: true } });
+            const fotos = filas.map((f) => ({ clave: f.clave, ms: f.instante.getTime() })).filter((f) => V.enFranja(f.ms, op));
+            if (fotos.length) porCamara.push({ id, nombre: nombres[id] || "Cámara", fotos });
+        }
+        if (!porCamara.length || porCamara.reduce((a, c) => a + c.fotos.length, 0) < 2) { await marcar({ estado: "ERROR", motivo: "Con ese rango y esa franja no hay al menos dos fotos." }); return; }
         const { s3 } = await s3lib.clienteS3();
         carpeta = fs.mkdtempSync(path.join(os.tmpdir(), "timelapse-"));
-        const instantes = [];
-        let ultimo = 0;
-        for (const f of fotos) {
-            // Una foto que ya no está en el almacén se saltea: el video sale con las que hay.
-            try {
-                const r = await s3.send(new GetObjectCommand({ Bucket: T.BUCKET, Key: f.clave }));
-                fs.writeFileSync(path.join(carpeta, `f_${String(instantes.length).padStart(5, "0")}.jpg`), Buffer.from(await r.Body.transformToByteArray()));
-                instantes.push(f.instante.getTime());
-            } catch { /* sigue con la próxima */ }
-            const a = Math.floor((instantes.length / fotos.length) * 40);
-            if (a - ultimo >= 5) { ultimo = a; await marcar({ avance: a }); }
+        const bajar = async (clave) => { try { const r = await s3.send(new GetObjectCommand({ Bucket: T.BUCKET, Key: clave })); return Buffer.from(await r.Body.transformToByteArray()); } catch { return null; } };
+        const archivoDe = (n) => path.join(carpeta, `f_${String(n).padStart(5, "0")}.jpg`);
+        const instantes = [], camaraPorFoto = [];
+        let ultimo = 0, nota = null;
+        const avanzar = async (hechos, total) => { const a = Math.floor((hechos / total) * 40); if (a - ultimo >= 5) { ultimo = a; await marcar({ avance: a }); } };
+
+        if (porCamara.length > 1 && op.disposicion === "mosaico") {
+            // ── MOSAICO: un cuadro por instante, con todas las cámaras a la vez. Lo compone sharp; después es un video como cualquiera. ──
+            const sharp = require("sharp");
+            const todos = V.cuadrosDeMosaico(porCamara), cuadros = V.repartir(todos);
+            if (todos.length > cuadros.length) nota = `Había ${todos.length} instantes: se tomaron ${cuadros.length} repartidos parejo.`;
+            const g = V.grillaMosaico(porCamara.length);
+            const letra = Math.max(14, Math.round(g.celdaW / 44)), xml = (t) => String(t).replace(/[<>&"']/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;" }[c]));
+            // El nombre de cada cámara, en su celda: se dibuja una vez y se compone en cada cuadro.
+            const rotulos = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${g.ancho}" height="${g.alto}">${porCamara.map((c, k) => { const n = xml(String(c.nombre).slice(0, 34)), w = Math.round(n.length * letra * 0.66 + letra * 1.2), h = Math.round(letra * 1.9), x = g.celdas[k].x + Math.round(letra * 0.7), y = g.celdas[k].y + g.celdaH - h - Math.round(letra * 0.7); return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.round(h / 3.2)}" fill="#0b0b0f" fill-opacity="0.72"/><text x="${x + Math.round(letra * 0.6)}" y="${y + Math.round(h * 0.68)}" font-family="Outfit, DejaVu Sans, sans-serif" font-weight="700" font-size="${letra}" fill="#fff">${n}</text>`; }).join("")}</svg>`);
+            const celda = new Map();   // clave → la foto ya llevada al tamaño de la celda (la misma se repite mientras no haya otra)
+            for (const cu of cuadros) {
+                const capas = [];
+                for (let k = 0; k < porCamara.length; k++) {
+                    const f = cu.fotos[k]; if (!f) continue;
+                    if (!celda.has(f.clave)) {
+                        const b = await bajar(f.clave);
+                        // «fill»: las celdas son 16:9 y las fotos de subflujo vienen apretadas; estirarlas a la celda las deja bien.
+                        celda.set(f.clave, b ? await sharp(b).resize(g.celdaW, g.celdaH, { fit: "fill" }).toBuffer().catch(() => null) : null);
+                        if (celda.size > porCamara.length * 3) celda.delete(celda.keys().next().value);
+                    }
+                    const img = celda.get(f.clave); if (img) capas.push({ input: img, left: g.celdas[k].x, top: g.celdas[k].y });
+                }
+                if (capas.length) {
+                    await sharp({ create: { width: g.ancho, height: g.alto, channels: 3, background: "#0b0b0f" } }).composite([...capas, { input: rotulos, left: 0, top: 0 }]).jpeg({ quality: 92 }).toFile(archivoDe(instantes.length));
+                    instantes.push(cu.ms);
+                }
+                await avanzar(instantes.length, cuadros.length);
+            }
+        } else {
+            // ── UNA cámara, o un RECORRIDO: una cámara después de la otra, cada una con su parte del total ──
+            const tope = Math.max(2, Math.floor(V.FOTOS_MAX / porCamara.length));
+            const lista = porCamara.flatMap((c) => { const r = V.repartir(c.fotos, tope); if (c.fotos.length > r.length) nota = `Había más fotos de las que entran: se tomaron repartidas parejo.`; return r.map((f) => ({ ...f, nombre: c.nombre })); });
+            for (const f of lista) {
+                // Una foto que ya no está en el almacén se saltea: el video sale con las que hay.
+                const b = await bajar(f.clave);
+                if (b) { fs.writeFileSync(archivoDe(instantes.length), b); instantes.push(f.ms); camaraPorFoto.push(f.nombre); }
+                await avanzar(instantes.length, lista.length);
+            }
         }
         if (instantes.length < 2) { await marcar({ estado: "ERROR", motivo: "Las fotos de ese rango ya no están en el almacén." }); return; }
-        const cam = await prisma.device.findUnique({ where: { id: v.deviceId }, select: { name: true } }).catch(() => null);
+
+        // Los recursos elegidos: el audio tal cual, los logos convertidos a PNG (ffmpeg no abre un WebP en lazo).
+        const recurso = async (id) => (id ? prisma.timelapseRecurso.findUnique({ where: { id } }).catch(() => null) : null);
+        let audio = null; const logos = {};
+        const ra = op.audio ? await recurso(op.audio.id) : null;
+        if (ra && ra.tipo === "AUDIO") { const b = await bajar(ra.clave); if (b) { const a = path.join(carpeta, `audio${path.extname(ra.clave) || ".mp3"}`); fs.writeFileSync(a, b); audio = { archivo: a, volumen: op.audio.volumen, desdeSeg: op.audio.desdeSeg }; } }
+        for (const [k, id] of [["apertura", op.logoApertura], ["cierre", op.logoCierre]]) {
+            const rl = await recurso(id); if (!rl || rl.tipo !== "LOGO") continue;
+            const b = await bajar(rl.clave); if (!b) continue;
+            try { const a = path.join(carpeta, `logo-${k}.png`); await require("sharp")(b).resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true }).png().toFile(a); logos[k] = a; } catch { /* un logo que no abre: va el de la casa */ }
+        }
+        const multi = porCamara.length > 1;
         const salida = path.join(carpeta, "video.mp4");
         const t0 = Date.now();
-        const r = await V.armar({ carpeta, instantes, salida, camara: (cam && cam.name) || "", opciones: { ...op, titulo: op.titulo || v.timelapse.nombre }, alHijo: (h) => { hijoVideo = h; },
+        const r = await V.armar({ carpeta, instantes, salida, audio, logos,
+            camara: multi && op.disposicion === "mosaico" ? `${porCamara.length} cámaras` : porCamara[0].nombre,
+            camaraPorFoto: multi && op.disposicion !== "mosaico" ? camaraPorFoto : null,
+            // El encuadre es de UNA imagen: en un mosaico no aplica.
+            opciones: { ...op, titulo: op.titulo || v.timelapse.nombre, ...(multi && op.disposicion === "mosaico" ? { recorte: null } : {}) }, alHijo: (h) => { hijoVideo = h; },
             alAvance: (x) => { const a = 40 + Math.floor(x * 55); if (a - ultimo >= 5) { ultimo = a; marcar({ avance: a }); } } });
         hijoVideo = null;
         const clave = `${v.timelapseId}/videos/${v.id}.mp4`;
         await s3.send(new PutObjectCommand({ Bucket: T.BUCKET, Key: clave, Body: fs.readFileSync(salida), ContentType: "video/mp4" }));
-        await marcar({ estado: "LISTO", avance: 100, clave, bytes: r.bytes, fotos: instantes.length, segundos: r.segundos, ancho: r.ancho, alto: r.alto, motivo: enHora.length > fotos.length ? `Había ${enHora.length} fotos: se tomaron ${fotos.length} repartidas parejo.` : null });
+        await marcar({ estado: "LISTO", avance: 100, clave, bytes: r.bytes, fotos: instantes.length, segundos: r.segundos, ancho: r.ancho, alto: r.alto, motivo: nota });
         log(`video ${v.id}: ${instantes.length} fotos → ${r.ancho}×${r.alto}, ${r.segundos} s, ${(r.bytes / 1e6).toFixed(1)} MB, armado en ${Math.round((Date.now() - t0) / 1000)} s`);
     } catch (e) {
         hijoVideo = null;

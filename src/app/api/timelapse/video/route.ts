@@ -36,7 +36,9 @@ export async function POST(req: NextRequest) {
     const b = await req.json().catch(() => ({}));
     const t = await prisma.timelapse.findUnique({ where: { id: String(b?.timelapse || "") } });
     if (!t) return NextResponse.json({ ok: false, error: "Ese timelapse no existe." }, { status: 404 });
-    const camara = String(b?.camara || "");
+    // Varias cámaras (mosaico o recorrido): las elegidas que sean de este timelapse; la primera es «la» del pedido.
+    const varias = limpiarOpcionesVideo(b?.opciones).camaras.filter((c) => t.camaras.includes(c));
+    const camara = varias[0] || String(b?.camara || "");
     if (!t.camaras.includes(camara)) return NextResponse.json({ ok: false, error: "Esa cámara no es de este timelapse." }, { status: 400 });
     const esDia = /^\d{4}-\d{2}-\d{2}$/;
     const d1 = String(b?.desde || b?.dia || ""), d2 = String(b?.hasta || d1);
@@ -45,9 +47,9 @@ export async function POST(req: NextRequest) {
     const desde = new Date(`${d1}T00:00:00-03:00`), hasta = new Date(new Date(`${d2}T00:00:00-03:00`).getTime() + 86_400_000);
     if (Number.isNaN(desde.getTime()) || Number.isNaN(hasta.getTime())) return NextResponse.json({ ok: false, error: "Ese día no existe." }, { status: 400 });
     if (hasta.getTime() - desde.getTime() > 400 * 86_400_000) return NextResponse.json({ ok: false, error: "Un video abarca hasta 400 días." }, { status: 400 });
-    const opciones = limpiarOpcionesVideo(b?.opciones);
+    const opciones = { ...limpiarOpcionesVideo(b?.opciones), camaras: varias.length > 1 ? varias : [] };
     const [instantes, enCola] = await Promise.all([
-        prisma.timelapseFoto.findMany({ where: { timelapseId: t.id, deviceId: camara, estado: "OK", excluida: false, instante: { gte: desde, lt: hasta } }, select: { instante: true } }),
+        prisma.timelapseFoto.findMany({ where: { timelapseId: t.id, deviceId: { in: varias.length > 1 ? varias : [camara] }, estado: "OK", excluida: false, instante: { gte: desde, lt: hasta } }, select: { instante: true } }),
         prisma.timelapseVideo.count({ where: { estado: { in: ["COLA", "ARMANDO"] } } }),
     ]);
     const fotos = instantes.filter((f) => enFranjaVideo(f.instante.getTime(), opciones)).length;
