@@ -60,7 +60,6 @@ test("como le dice la gente: cámaras, chapas, flota, tarjetas", () => {
 test("dos letras no traen lo que las tiene en el medio de una palabra", () => {
     const re = rotulos("re", buscarPantallas(barrio, ""));
     assert.equal(re[0], "Reportes");
-    assert.ok(!re.includes("Pared de monitores"), "«pa-re-d» no es lo que se busca");
     assert.ok(!re.includes("Zonas"), "ni el «rast-re-o» del módulo");
     // Con tres ya vale en el medio del nombre: «tric» encuentra matrículas.
     assert.ok(rotulos("tric").includes("Vehículos y matrículas"));

@@ -74,8 +74,8 @@ const empiezaPalabra = (texto: string, t: string) => texto.split(" ").some((p) =
  * por un sinónimo. Entre iguales, el orden del menú.
  *
  * Una palabra calza si alguna EMPIEZA con lo escrito. En el medio de una palabra sólo vale en el
- * nombre de la pantalla y de tres letras para arriba: con dos, «re» traía «Pared de monitores», y
- * por los sinónimos y el «Rastreo» del módulo, media lista que no tenía nada que ver.
+ * nombre de la pantalla y de tres letras para arriba: con dos, «re» traía media lista por los
+ * sinónimos y el «rast-re-o» del módulo, cosas que no tenían nada que ver.
  */
 export function buscarPantallas(hojas: HojaConGrupo[], texto: string, cuantas = 8): HojaConGrupo[] {
     const t = sinTildes(texto);

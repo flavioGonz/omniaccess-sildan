@@ -12,7 +12,7 @@
  * (claude/menu-nuevo-plan-2026-11-23.md). Sus decisiones, que este archivo cumple:
  *  · **por módulo**: cada módulo es una entrada que se abre y muestra sus pantallas;
  *  · lo que es de todos (alarmas, mapa, **historial**, evidencias) va arriba, sin módulo;
- *  · Pared de monitores es de Video;
+ *  · VideoWall (la pared de monitores) es de Video;
  *  · el Padrón y el Sistema, en secciones propias al final.
  *
  * Está acá, como dato, y no en el JSX, por dos razones. La primera: del mismo árbol van a salir el
@@ -147,7 +147,7 @@ export function armarMenu(c: ContextoMenu): SeccionMenu[] {
         ...grupo("video", "Video", "video", [
             ...hoja(!m.filas, { id: "video-cctv", rotulo: "Monitor CCTV", href: "/admin/monitor-cctv" }),
             ...hoja(!m.filas, { id: "video-flow", rotulo: "CCTV Flow", href: "/admin/cctv-flow" }),
-            ...hoja(true, { id: "video-pared", rotulo: "Pared de monitores", href: "/admin/monitores", unico: "Pared de monitores" }),
+            ...hoja(true, { id: "video-pared", rotulo: "VideoWall", href: "/admin/monitores", unico: "VideoWall" }),
         ]),
         /* Sus cinco pestañas, cada una con su dirección: del menú se llega derecho a Comandos. */
         ...(c.hay.gps && f.gps !== false ? grupo("gps", "Rastreo GPS", "gps", [

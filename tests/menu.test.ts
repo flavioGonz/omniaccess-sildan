@@ -34,10 +34,10 @@ test("pasa de una lista de treinta entradas a menos de veinte a la vista", () =>
     assert.ok(hojasDe(m).length >= 35, "no se perdió ninguna pantalla por agruparlas");
 });
 
-test("las listas de vigilancia van dentro de Matrículas, y Pared de monitores en Video", () => {
+test("las listas de vigilancia van dentro de Matrículas, y VideoWall en Video", () => {
     const m = armarMenu(barrio());
     assert.deepEqual(hijos(m, "matriculas"), ["Monitor LPR", "Vehículos y matrículas", "Lista negra", "Lista amarilla", "Invitados", "Plazas de parking"]);
-    assert.deepEqual(hijos(m, "video"), ["Monitor CCTV", "CCTV Flow", "Pared de monitores"]);
+    assert.deepEqual(hijos(m, "video"), ["Monitor CCTV", "CCTV Flow", "VideoWall"]);
     assert.deepEqual(hijos(m, "gps"), ["Vehículos", "Zonas", "Reportes", "Comandos", "Ajustes"]);
     assert.deepEqual(hijos(m, "personas"), ["Residentes", "Censo"]);
 });
@@ -71,7 +71,7 @@ test("lo que la instalación no tiene no aparece", () => {
 test("un grupo con una sola pantalla es una entrada directa, con el nombre que mejor la dice", () => {
     const soloPared = armarMenu(barrio({ puede: (r) => r !== "/admin/monitor-cctv" && r !== "/admin/cctv-flow" }));
     const video = soloPared.flatMap((s) => s.entradas).find((e) => e.icono === "video")!;
-    assert.equal(video.rotulo, "Pared de monitores"); assert.equal(video.href, "/admin/monitores");
+    assert.equal(video.rotulo, "VideoWall"); assert.equal(video.href, "/admin/monitores");
     /* Un auditor: de Configuración sólo ve la auditoría, y así se llama su entrada. */
     const auditor = armarMenu(barrio({ puede: (r) => r === "/admin/audit" || r === "/admin/history", tiene: () => false }));
     assert.deepEqual(auditor.map((s) => s.entradas.map((e) => e.rotulo)), [["Historial"], ["Auditoría"]]);
@@ -103,7 +103,7 @@ test("una instalación de filas conserva todo lo que tenía, agrupado en su mód
     assert.deepEqual(m.map((s) => s.titulo), [null, "Módulos", "Sistema"]);
     assert.deepEqual(rotulos(m, "comun"), ["Mapas", "Evidencias"]);
     assert.deepEqual(hijos(m, "filas"), ["Monitor en vivo", "Flujo de filas", "Filas", "Despachos", "Reportes", "Horarios", "Pantalla y kiosko", "Calibración"]);
-    assert.ok(rotulos(m, "modulos").includes("Pared de monitores"));
+    assert.ok(rotulos(m, "modulos").includes("VideoWall"));
     assert.deepEqual(rotulos(m, "sistema"), ["Configuración"]);
 });
 
