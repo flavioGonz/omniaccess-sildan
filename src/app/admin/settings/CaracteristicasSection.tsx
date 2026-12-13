@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Car, Radar, Radio, ScanFace, ShieldCheck, Siren, Users, type LucideIcon } from "lucide-react";
+import { Car, MapPinned, Radar, Radio, ScanFace, ShieldCheck, Siren, Users, Video, Wrench, type LucideIcon } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { Pestanias, type Pestania } from "@/components/ui/pestanias";
 import { sileo as toast } from "sileo";
 import { Button } from "@/components/ui/button";
 import { Cajon, CajonContenido, CajonSeccion } from "@/components/ui/cajon";
@@ -42,6 +44,23 @@ const SI_SE_APAGA_MODULO: Record<ModuleId, string> = {
     MODULE_QUEUE: "Desaparecen del menú las pantallas de filas (monitor, flujo, despachos, reportes, kiosko) y la alerta de aforo. Lo medido no se borra.",
     MODULE_GUARD: "Desaparecen del menú la bitácora, las visitas y los puestos de guardia. Lo registrado no se borra.",
 };
+/*
+ * LAS PESTAÑAS (13/12/2026, Mauricio: «debe agrupar si son de intrusión, si son de LPR, si son de video
+ * análisis… en tabs, para ordenar mejor»). Cada característica va en UN grupo por lo que es, no por cómo
+ * se guarda (módulo o función). Lo que no esté en ninguna lista cae en «Operación»: una característica
+ * nueva nunca desaparece de la pantalla por haberse olvidado de anotarla acá.
+ */
+type GrupoId = "intrusion" | "lpr" | "video" | "ubicacion" | "operacion";
+const GRUPOS: { id: GrupoId; rotulo: string; icono: LucideIcon; que: string; modulos: ModuleId[]; funciones: string[] }[] = [
+    { id: "intrusion", rotulo: "Intrusión y alarmas", icono: Radar, que: "El centro de eventos: las detecciones de las cámaras y las centrales de alarma.", modulos: [], funciones: ["FUNC_INTRUSION", "FUNC_ALARMAS_RECEPCION", "FUNC_ALARMAS_GESTION"] },
+    { id: "lpr", rotulo: "Matrículas", icono: Car, que: "La lectura de matrículas y lo que cuelga de ella. Sus opciones aparecen con Matrículas prendido.", modulos: ["MODULE_LPR"], funciones: ["LPR_ESTADIAS", "LPR_OCUPACION", "LPR_MARCAS", "LPR_PLAZAS", "LPR_BUSQUEDA", "LPR_MIN_INTERIOR"] },
+    { id: "video", rotulo: "Video y análisis", icono: Video, que: "Lo que se hace con la imagen: rostros, verificación y timelapse.", modulos: ["MODULE_FACE"], funciones: ["FUNC_FACE", "FACE_DOBLE_VERIFICACION", "FUNC_TIMELAPSE"] },
+    { id: "ubicacion", rotulo: "Mapa y GPS", icono: MapPinned, que: "El mapa de la instalación y el seguimiento por GPS.", modulos: [], funciones: ["FUNC_MAPA", "FUNC_GPS", "GPS_DIRECCIONES", "GPS_POR_CALLE"] },
+    { id: "operacion", rotulo: "Operación", icono: Wrench, que: "Filas, guardia y lo que es del día a día de la instalación.", modulos: ["MODULE_QUEUE", "MODULE_GUARD"], funciones: ["EQUIPOS_USUARIOS", "PADRON_CENSO"] },
+];
+const YA_AGRUPADAS = new Set(GRUPOS.flatMap((g) => g.funciones));
+const suave = { duration: 0.2, ease: [0.22, 1, 0.36, 1] as const };
+
 const comoFuncion = (m: (typeof MODULE_DEFINITIONS)[number]): Funcion =>
     ({ id: m.id as any, alcance: "instalacion", nombre: m.name, que: m.description, siSeApaga: SI_SE_APAGA_MODULO[m.id], porDefecto: m.defaultEnabled });
 
@@ -54,6 +73,7 @@ export default function CaracteristicasSection({ extra }: {
     const [alternando, setAlternando] = useState<string | null>(null);
     /** Apagar una característica de la instalación se confirma: saca menús, alertas y hasta puertos. */
     const [confirmar, setConfirmar] = useState<Funcion | null>(null);
+    const [grupo, setGrupo] = useState<GrupoId>("intrusion");
 
     useEffect(() => {
         getFunciones().then(setFunciones).catch(() => { });
@@ -112,41 +132,41 @@ export default function CaracteristicasSection({ extra }: {
         />
     );
 
+    // Las de la instalación que existen acá, más las que cuelgan de un módulo (sólo con ese módulo prendido).
+    const visibles: Funcion[] = [...FUNCIONES_INSTALACION(), ...FUNCIONES.filter((f) => f.alcance === "modulo" && !!f.modulo && prendido(f.modulo))];
+    const deGrupo = (g: (typeof GRUPOS)[number]) => visibles.filter((f) => g.funciones.includes(f.id) || (g.id === "operacion" && !YA_AGRUPADAS.has(f.id)))
+        .sort((a, b) => { const ia = g.funciones.indexOf(a.id), ib = g.funciones.indexOf(b.id); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); });
+    const prendidas = (g: (typeof GRUPOS)[number]) => g.modulos.filter((m) => prendido(m)).length + deGrupo(g).filter((f) => (funciones[f.id] ?? f.porDefecto) && dependenciaCumplida(f, funciones)).length;
+    const opciones: Pestania<GrupoId>[] = GRUPOS.map((g) => ({ valor: g.id, rotulo: g.rotulo, icono: g.icono, cuenta: prendidas(g), ayuda: `${prendidas(g)} prendidas` }));
+    const g = GRUPOS.find((x) => x.id === grupo) || GRUPOS[0];
+    const filas = deGrupo(g);
+    const ocultasDeModulo = g.modulos.some((m) => !prendido(m) && FUNCIONES.some((f) => f.alcance === "modulo" && f.modulo === m));
+
     return (
-        <div className="space-y-8">
-            <section className="space-y-2.5">
-                <h3 className="text-[9px] font-bold uppercase leading-none tracking-[0.14em] text-muted-foreground">De la instalación</h3>
-                <p className="max-w-2xl text-[11px] leading-[1.45] text-muted-foreground">
-                    Lo que esta instalación hace. Cada una se prende y se apaga por separado, sin recargar:
-                    el menú, las alertas y las vistas de pared obedecen enseguida. Apagar no borra nada.
-                </p>
-                <div className="divide-y divide-border rounded-[var(--radius)] border border-border bg-card">
-                    {MODULE_DEFINITIONS.map((m) => { const f = comoFuncion(m); return (
-                        <FilaFuncion key={m.id} f={f} icono={ICONO_MODULO[m.id]} encendida={prendido(m.id)} ocupada={alternando === m.id} bloqueada={false} onToggle={() => pedir(f)} />
-                    ); })}
-                    {FUNCIONES_INSTALACION().map(fila)}
-                </div>
-            </section>
-
-            {MODULE_DEFINITIONS.map((mod) => {
-                const delModulo = FUNCIONES.filter((f) => f.alcance === "modulo" && f.modulo === mod.id);
-                if (!delModulo.length || !prendido(mod.id)) return null;
-                return (
-                    <section key={`fn-${mod.id}`} className="space-y-2.5">
-                        <h3 className="text-[9px] font-bold uppercase leading-none tracking-[0.14em] text-muted-foreground">De {mod.name}</h3>
-                        <p className="max-w-2xl text-[11px] leading-[1.45] text-muted-foreground">
-                            Cuelgan de {mod.name}: con {mod.name} apagado no aparecen. No cambian qué pantallas se
-                            ven; cambian cuánto trabajo hace el servidor y qué se registra.
-                        </p>
+        <div className="space-y-4">
+            <p className="max-w-2xl text-[11px] leading-[1.45] text-muted-foreground">
+                Lo que esta instalación hace, agrupado por lo que es. Cada una se prende y se apaga por separado, sin recargar:
+                el menú, las alertas y las vistas de pared obedecen enseguida. Apagar no borra nada. El número de cada pestaña es cuántas tiene prendidas.
+            </p>
+            <Pestanias valor={grupo} opciones={opciones} alElegir={setGrupo} />
+            <AnimatePresence mode="wait" initial={false}>
+                <motion.section key={g.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={suave} className="space-y-2.5">
+                    <p className="max-w-2xl text-[11px] leading-[1.45] text-muted-foreground">{g.que}</p>
+                    {g.modulos.length + filas.length === 0 ? (
+                        <p className="rounded-[var(--radius)] border border-dashed border-border px-4 py-6 text-center text-[12.5px] text-muted-foreground">Esta instalación no tiene características de este grupo.</p>
+                    ) : (
                         <div className="divide-y divide-border rounded-[var(--radius)] border border-border bg-card">
-                            {delModulo.map(fila)}
+                            {g.modulos.map((id) => { const m = MODULE_DEFINITIONS.find((x) => x.id === id); if (!m) return null; const f = comoFuncion(m); return (
+                                <FilaFuncion key={m.id} f={f} icono={ICONO_MODULO[m.id]} encendida={prendido(m.id)} ocupada={alternando === m.id} bloqueada={false} onToggle={() => pedir(f)} />
+                            ); })}
+                            {filas.map(fila)}
                         </div>
-                    </section>
-                );
-            })}
-
-            {/* Omni-LPR es de Matrículas: sin Matrículas no se ofrece. */}
-            {prendido("MODULE_LPR") && extra}
+                    )}
+                    {ocultasDeModulo && <p className="text-[11px] text-muted-foreground">Hay más opciones de este grupo que aparecen al prender su característica principal.</p>}
+                    {/* Omni-LPR es de Matrículas: sin Matrículas no se ofrece. */}
+                    {g.id === "lpr" && prendido("MODULE_LPR") && extra}
+                </motion.section>
+            </AnimatePresence>
 
             <Cajon open={!!confirmar} onOpenChange={(o) => { if (!o) setConfirmar(null); }}>
                 <CajonContenido ancho="angosto" titulo={confirmar ? `Apagar ${confirmar.nombre}` : ""}

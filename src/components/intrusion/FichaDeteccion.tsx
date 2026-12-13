@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     Check, ChevronLeft, ChevronRight, Clock, Cctv, Eye, EyeOff, ImageOff, PlayCircle, Radar,
     ScanEye, ScanSearch, Share2, ShieldAlert, Sparkles, Undo2, X, Car, NotebookPen, Repeat, UserRound, Download, Image as IconoFoto, Radio, RefreshCw,
-    History, Images, ThumbsUp, ThumbsDown, SlidersHorizontal, BellRing,
+    History, Images, ThumbsUp, ThumbsDown, SlidersHorizontal,
 } from "lucide-react";
 import { Girando as Loader2, IsotipoAnimado } from "@/components/brand/CargaOmni";
 import { CapaAnalitica, hayDibujo } from "@/components/intrusion/CapaAnalitica";
@@ -784,11 +784,7 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
 
                         {/* Callar los avisos de esta cámara (o de su cliente) desde acá mismo (11/12, Mauricio). Una
                             central no filma ni es «cámara»; un aviso de OmniVision no pasa por estos silencios. */}
-                        {real && !claveGestion && !soloVer && !esCentral && !!cur.deviceId && (
-                            <Seccion titulo="Avisos" icono={BellRing}>
-                                <SilencioEnFicha equipo={cur.deviceId} atajo={atajoSilencio} />
-                            </Seccion>
-                        )}
+                        {/* 13/12 (Mauricio, con captura): el bloque se mudó abajo a la derecha, encima de la decisión. */}
 
                         {real && !claveGestion && !soloVer && (
                             <Seccion titulo="Alrededor" icono={Clock}>
@@ -833,6 +829,14 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
                         <span className="block text-[10px] text-white/30 select-all">{cur.id}</span>
                     </span>
                     <div className="flex flex-col items-end gap-1.5 text-right">
+                        {/* Los avisos de esta cámara, pegados a la decisión (13/12, Mauricio: «trasladá ese bloque de avisos
+                            hacia el recuadro que te marqué»): «es falsa» y «que no avise más por hoy» se deciden juntos. Va sobre
+                            la foto, así que lleva su vidrio para que se lea con cualquier imagen detrás. */}
+                        {real && !claveGestion && !soloVer && !esCentral && !!cur.deviceId && (
+                            <div className="w-[min(440px,calc(100vw-2.5rem))] rounded-xl bg-black/45 px-3 py-2.5 text-left ring-1 ring-white/10 backdrop-blur-md">
+                                <SilencioEnFicha equipo={cur.deviceId} atajo={atajoSilencio} />
+                            </div>
+                        )}
                         {alarmaPendiente ? (
                             <div className="flex items-center gap-2">
                                 <BotonDecision onClick={conNota(() => onResolveAlarm!(cur.deviceId, "false"))} icono={X} tecla="F">Falsa alarma</BotonDecision>

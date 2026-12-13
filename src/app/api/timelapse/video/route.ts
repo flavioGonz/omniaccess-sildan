@@ -50,6 +50,7 @@ export async function POST(req: NextRequest) {
     if (fotos < 2) return NextResponse.json({ ok: false, error: fotos ? "Ese día esta cámara tiene una sola foto: hacen falta al menos dos." : "Ese día esta cámara no tiene fotos." }, { status: 400 });
     if (igual) return NextResponse.json({ ok: false, error: "Ese video ya está pedido y todavía se está armando." }, { status: 409 });
     if (enCola >= COLA_MAX) return NextResponse.json({ ok: false, error: `Ya hay ${enCola} videos esperando: el servidor los arma de a uno. Probá cuando termine alguno.` }, { status: 429 });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const s: any = await getSession().catch(() => null);
     const video = await prisma.timelapseVideo.create({ data: { timelapseId: t.id, deviceId: camara, desde, hasta, pedidoPor: s?.name || s?.userId || null } });
     return NextResponse.json({ ok: true, video: { id: video.id }, fotos, antes: enCola });
@@ -63,7 +64,7 @@ export async function DELETE(req: NextRequest) {
     if (v.estado === "ARMANDO") return NextResponse.json({ ok: false, error: "Se está armando ahora: se puede borrar cuando termine." }, { status: 409 });
     if (v.clave) {
         try { await (await getS3Client()).send(new DeleteObjectCommand({ Bucket: BUCKET, Key: v.clave })); }
-        catch (e: any) { console.error("[timelapse] borrar video", e?.message || e); return NextResponse.json({ ok: false, error: "No se pudo borrar el archivo del almacén: el video no se borró." }, { status: 502 }); }
+        catch (e) { console.error("[timelapse] borrar video", (e as Error)?.message || e); return NextResponse.json({ ok: false, error: "No se pudo borrar el archivo del almacén: el video no se borró." }, { status: 502 }); }
     }
     await prisma.timelapseVideo.delete({ where: { id: v.id } });
     return NextResponse.json({ ok: true });

@@ -28,8 +28,8 @@ export async function GET(req: NextRequest) {
             h.set("Content-Disposition", `attachment; filename="timelapse-${nombre}.mp4"`);
         }
         return new NextResponse(r.Body!.transformToWebStream(), { status: r.ContentRange ? 206 : 200, headers: h });
-    } catch (e: any) {
-        console.error("[timelapse] video", e?.message || e);
+    } catch (e) {
+        console.error("[timelapse] video", (e as Error)?.message || e);
         return NextResponse.json({ ok: false, error: "No se pudo leer el video del almacén." }, { status: 502 });
     }
 }
