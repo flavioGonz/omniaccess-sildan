@@ -117,12 +117,14 @@ export function EditorDeVideo({ timelapse, camaras, camaraInicial, diaInicial, o
 
     // El tamaño de la foto: el que guardó el servidor; para las viejas, el de la imagen cargada.
     const dims = actual?.ancho && actual?.alto ? { w: actual.ancho, h: actual.alto } : natural;
-    const razonFoto = dims ? dims.w / dims.h : 16 / 9;
+    // Un subflujo CIF/D1 guarda la imagen panorámica apretada (lib-timelapse-video › tamanoReal): se muestra 16:9, como va a salir.
+    const apretada = !!dims && ["352x288", "704x576", "720x576", "352x240", "704x480", "720x480"].includes(`${dims.w}x${dims.h}`);
+    const razonFoto = dims ? (apretada ? 16 / 9 : dims.w / dims.h) : 16 / 9;
     const formato = FORMATOS.find((f) => f.id === op.formato) || FORMATOS[0];
     const visible = encajar(op.recorte || { x: 0, y: 0, w: 1, h: 1 }, formato.razon, razonFoto);
     const hayCorte = !!op.recorte || !!formato.razon;
     const salida = dims ? (() => {
-        let w = dims.w * visible.w, h = dims.h * visible.h;
+        let w = dims.w * visible.w, h = (apretada ? (dims.w * 9) / 16 : dims.h) * visible.h;
         const f = Math.min(1, (op.calidad === "1080" ? (w >= h ? 1920 : 1080) : 3840) / w, (op.calidad === "1080" ? (w >= h ? 1080 : 1920) : 2160) / h);
         w = Math.round((w * f) / 2) * 2; h = Math.round((h * f) / 2) * 2;
         return { w, h };

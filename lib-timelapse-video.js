@@ -97,19 +97,35 @@ function tamanoComun(tamanos) {
 }
 
 /**
+ * El tamaño REAL de una foto del subflujo (13/12/2026, Mauricio, con una captura del editor: «las fotos parecen
+ * cuadradas… deben ser wide, ¿no?»). Los subflujos CIF y D1 (352×288, 704×576…) guardan una imagen panorámica
+ * APRETADA en una grilla casi cuadrada: mostrada tal cual, se ve angosta. Esos tamaños se toman como 16:9. Una
+ * cámara 4:3 de verdad con subflujo D1 saldría estirada; hoy no hay ninguna así en las instalaciones.
+ */
+const APRETADOS = new Set(["352x288", "704x576", "720x576", "352x240", "704x480", "720x480"]);
+function tamanoReal(t) {
+    if (!t || !(t.ancho > 0) || !(t.alto > 0)) return { ancho: 1280, alto: 720 };
+    return APRETADOS.has(`${t.ancho}x${t.alto}`) ? { ancho: t.ancho, alto: par((t.ancho * 9) / 16) } : { ancho: t.ancho, alto: t.alto };
+}
+
+/**
  * Las medidas del video: la imagen (ancho × alto) según la foto, el recorte, el formato y la calidad,
  * más la barra de abajo si va. Todo par, que es lo que pide el códec.
  */
-function medidas(foto, op) {
+function medidas(fotoCruda, op) {
+    const foto = tamanoReal(fotoCruda);
     let w = foto.ancho, h = foto.alto;
     if (op.recorte) { w *= op.recorte.w; h *= op.recorte.h; }
+    // `previo`: a qué se lleva cada foto (ya encuadrada) antes de recortar al formato; todas son de la misma cámara,
+    // así que estirarlas a ese tamaño corrige las apretadas y no cambia las demás.
+    const previo = { ancho: par(w), alto: par(h) };
     const razon = FORMATOS[op.formato];
     if (razon) { if (w / h > razon) w = h * razon; else h = w / razon; }
     const tope = op.calidad === "1080" ? (w >= h ? 1920 : 1080) : ANCHO_MAX;
     const f = Math.min(1, tope / w, (op.calidad === "1080" ? (w >= h ? 1080 : 1920) : 2160) / h);
     const ancho = par(w * f), alto = par(h * f);
     const barra = op.barra || op.marca ? par(Math.max(40, Math.min(ancho, alto) / 13)) : 0;
-    return { ancho, alto, barra, total: alto + barra };
+    return { ancho, alto, barra, total: alto + barra, previo, corte: { ancho: Math.min(previo.ancho, par(w)), alto: Math.min(previo.alto, par(h)) } };
 }
 
 const estilo = (nombre, tam, alin, negrita = 1, color = "&H00FFFFFF") => `Style: ${nombre},Outfit,${tam},${color},${color},&H00000000,&H00000000,${negrita},0,0,0,100,100,0,0,1,0,0,${alin},0,0,0,1`;
@@ -174,9 +190,8 @@ function armar({ carpeta, instantes, salida, camara, opciones, alAvance, alHijo 
         // ── El cuerpo: encuadre → tamaño → fundido entre fotos → barra ──
         const pasos = [];
         if (op.recorte) pasos.push(`crop=iw*${op.recorte.w.toFixed(4)}:ih*${op.recorte.h.toFixed(4)}:iw*${op.recorte.x.toFixed(4)}:ih*${op.recorte.y.toFixed(4)}`);
-        pasos.push(FORMATOS[op.formato]
-            ? `scale=${m.ancho}:${m.alto}:force_original_aspect_ratio=increase:flags=lanczos,crop=${m.ancho}:${m.alto}`
-            : `scale=${m.ancho}:${m.alto}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${m.ancho}:${m.alto}:(ow-iw)/2:(oh-ih)/2:color=${FONDO}`);
+        if (FORMATOS[op.formato]) pasos.push(`scale=${m.previo.ancho}:${m.previo.alto}:flags=lanczos`, `crop=${m.corte.ancho}:${m.corte.alto}`);
+        pasos.push(`scale=${m.ancho}:${m.alto}:flags=lanczos`);
         pasos.push("setsar=1");
         if (ritmo < FPS) pasos.push(`framerate=fps=${FPS}:interp_start=0:interp_end=255:scene=100`); else pasos.push(`fps=${FPS}`);
         pasos.push(`tpad=stop_mode=clone:stop_duration=${COLA_SEG}`);
@@ -231,4 +246,4 @@ function armar({ carpeta, instantes, salida, camara, opciones, alAvance, alHijo 
     });
 }
 
-module.exports = { FPS, FOTOS_MAX, ANCHO_MAX, INTRO_SEG, FIN_SEG, DURACION_MIN, DURACION_MAX, DURACION_DEFECTO, FORMATOS, reloj, repartir, marca, ritmoPara, enFranja, limpiarOpciones, tamanoJpeg, tamanoComun, medidas, assBarra, assApertura, armar };
+module.exports = { FPS, FOTOS_MAX, ANCHO_MAX, INTRO_SEG, FIN_SEG, DURACION_MIN, DURACION_MAX, DURACION_DEFECTO, FORMATOS, reloj, repartir, marca, ritmoPara, enFranja, limpiarOpciones, tamanoJpeg, tamanoComun, tamanoReal, medidas, assBarra, assApertura, armar };

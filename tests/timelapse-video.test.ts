@@ -35,10 +35,14 @@ test("la barra lleva un renglón de hora por foto y el título sin llaves ni sal
 
 test("las medidas: la resolución de la cámara, lados pares, y la barra debajo", () => {
     const op = V.limpiarOpciones({});
-    assert.deepEqual(V.medidas({ ancho: 2560, alto: 1440 }, op), { ancho: 2560, alto: 1440, barra: 110, total: 1550 });
+    const m = V.medidas({ ancho: 2560, alto: 1440 }, op);
+    assert.deepEqual([m.ancho, m.alto, m.barra, m.total], [2560, 1440, 110, 1550]);
     assert.equal(V.medidas({ ancho: 5120, alto: 2880 }, op).ancho, 3840);
     const sinNada = V.medidas({ ancho: 705, alto: 577 }, V.limpiarOpciones({ barra: false, marca: false }));
-    assert.deepEqual(sinNada, { ancho: 706, alto: 578, barra: 0, total: 578 });
+    assert.deepEqual([sinNada.ancho, sinNada.alto, sinNada.barra, sinNada.total], [706, 578, 0, 578]);
+    // Un subflujo CIF/D1 es una imagen panorámica apretada: sale 16:9, no casi cuadrada.
+    const sub = V.medidas({ ancho: 704, alto: 576 }, V.limpiarOpciones({ barra: false, marca: false }));
+    assert.deepEqual([sub.ancho, sub.alto], [704, 396]);
     // Vertical para redes: se recorta al 9:16 dentro de la foto, no se deforma.
     const vertical = V.medidas({ ancho: 2560, alto: 1440 }, V.limpiarOpciones({ formato: "9:16", barra: false, marca: false }));
     assert.deepEqual([vertical.ancho, vertical.alto], [810, 1440]);

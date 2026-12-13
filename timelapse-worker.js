@@ -41,10 +41,41 @@ async function asegurarCubo(s3) {
     cubo = true;
 }
 
-/** Un cuadro del vivo de la cámara: primero el flujo principal, y si no entrega, el subflujo. → { jpeg } | { motivo } */
+/*
+ * LA FOTO DEL FLUJO PRINCIPAL, DIRECTO DEL EQUIPO (13/12/2026). Medido ese día con el grabador de Avedil: go2rtc
+ * no llegaba a dar un cuadro del principal («read tcp… i/o timeout») y la foto caía al subflujo de 352×288, pero
+ * ffmpeg hablando directo con el mismo grabador, por TCP y con paciencia, trajo el cuadro de 2560×1440. Para un
+ * timelapse no hace falta que el video arranque rápido: hace falta UNA foto buena. Así que si la fuente del
+ * principal es RTSP, se le pide el cuadro a ella; lo de go2rtc queda para las otras vías (P2P, ISUP) y de respaldo.
+ */
+const { spawn } = require("child_process");
+async function fuenteRtsp(flujo) {
+    try {
+        const r = await fetch(`${GO2RTC}/api/streams?src=${encodeURIComponent(flujo)}`, { signal: AbortSignal.timeout(5000) });
+        if (!r.ok) return null;
+        const u = ((await r.json()).producers || []).map((p) => String(p.url || "")).find((x) => /^rtsps?:\/\//i.test(x));
+        return u ? u.split("#")[0] : null;
+    } catch { return null; }
+}
+function cuadroDirecto(url, esperaMs = 60_000) {
+    return new Promise((ok) => {
+        const h = spawn("nice", ["-n", "19", "ffmpeg", "-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-timeout", String(esperaMs * 1000), "-i", url, "-frames:v", "1", "-q:v", "2", "-f", "image2", "-c:v", "mjpeg", "pipe:1"], { stdio: ["ignore", "pipe", "ignore"] });
+        const partes = []; let listo = false;
+        const fin = (b) => { if (listo) return; listo = true; clearTimeout(t); try { h.kill("SIGKILL"); } catch { /* ya terminó */ } ok(b); };
+        const t = setTimeout(() => fin(null), esperaMs + 5000);
+        h.stdout.on("data", (d) => partes.push(d));
+        h.on("error", () => fin(null));
+        h.on("close", () => { const b = Buffer.concat(partes); fin(b.length > 1000 && b[0] === 0xff && b[1] === 0xd8 ? b : null); });
+    });
+}
+
+/** Un cuadro de la cámara: el principal directo del equipo si es RTSP; si no, el vivo de go2rtc (principal y, si no entrega, subflujo). → { jpeg } | { motivo } */
 async function fotoDe(deviceId) {
     let motivo = "sin respuesta";
-    for (const flujo of [`lpr_${deviceId}_hd`, `lpr_${deviceId}`]) {
+    const directa = await fuenteRtsp(`lpr_${deviceId}_hd`);
+    if (directa) { const jpeg = await cuadroDirecto(directa); if (jpeg) return { jpeg, flujo: "directo" }; }
+    // Si el equipo no dio el principal ni hablándole directo, go2rtc tampoco lo va a dar: se va derecho al subflujo.
+    for (const flujo of directa ? [`lpr_${deviceId}`] : [`lpr_${deviceId}_hd`, `lpr_${deviceId}`]) {
         try {
             const r = await fetch(`${GO2RTC}/api/frame.jpeg?src=${encodeURIComponent(flujo)}`, { signal: AbortSignal.timeout(flujo.endsWith("_hd") ? FOTO_ESPERA_MS : FOTO_ESPERA_SUB_MS) });
             if (!r.ok) { motivo = r.status === 404 ? "la cámara no tiene vivo cargado" : `el vivo contestó ${r.status}`; continue; }
