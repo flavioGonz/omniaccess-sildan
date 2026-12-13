@@ -256,6 +256,13 @@ function FotoDelEvento({ a, geom, ancho }: { a: { id: string; ts: string; foto?:
     );
 }
 
+/** El paso de una página de la grilla a otra: se desliza y se funde hacia el lado al que se fue. */
+const PASO_DE_PAGINA = {
+    entra: (d: number) => ({ opacity: 0, x: d * 56, scale: 0.985 }),
+    esta: { opacity: 1, x: 0, scale: 1, transition: { duration: 0.32, ease: [0.22, 1, 0.36, 1] as const } },
+    sale: (d: number) => ({ opacity: 0, x: d * -36, scale: 0.985, transition: { duration: 0.14, ease: [0.4, 0, 1, 1] as const } }),
+};
+
 /** El tipo del arrastre de una baldosa sobre otra (seguimiento visual): sólo esto se acepta al soltar. */
 const TIPO_ARRASTRE = "application/x-omni-canal";
 
@@ -746,6 +753,9 @@ export function VistaCamaras() {
     const porPagina = disp.casillas.length;
     const paginas = modoVista === "auto" ? Math.max(1, Math.ceil(ordenados.length / porPagina)) : 1;
     const [pagina, setPagina] = useState(0);
+    // Hacia dónde se pasó de página (1 adelante, −1 atrás): la grilla entra desde ese lado (13/12, Mauricio:
+    // «mejorá la transición entre grillas cuando vamos para adelante y para atrás»).
+    const [dirPag, setDirPag] = useState(1);
     const hayAlerta = ordenados.some((c) => alertaDe(c));
     const pausada = !!prefs?.pausa;
     /** Editando el seguimiento visual (arrastrar cámaras unas sobre otras): la página no pasa sola. */
@@ -767,7 +777,7 @@ export function VistaCamaras() {
     // página, con todas las baldosas recién abiertas. La ficha se cierra sola a los 3 min sin tocar.
     useEffect(() => {
         if (modoVista !== "auto" || paginas <= 1 || pausada || hayAlerta || editandoSeg || buscar || abiertaClave) return;
-        const iv = setInterval(() => setPagina((p) => (p + 1) % paginas), (prefs?.pagSeg || 20) * 1000);
+        const iv = setInterval(() => { setDirPag(1); setPagina((p) => (p + 1) % paginas); }, (prefs?.pagSeg || 20) * 1000);
         return () => clearInterval(iv);
     }, [modoVista, paginas, pausada, hayAlerta, prefs?.pagSeg, editandoSeg, buscar, abiertaClave]);
     const pag = Math.min(pagina, paginas - 1);
@@ -1127,7 +1137,7 @@ export function VistaCamaras() {
     );
 
     return (
-        <div className="absolute inset-0 flex flex-col">
+        <div className="absolute inset-0 flex flex-col overflow-hidden">
             <LiveEdgeKeeper />
             {cajonCanales && !movil && (
                 <CajonCanales canales={todos} enVista={enVista} casilla={cajonCanales.casilla}
@@ -1297,10 +1307,16 @@ export function VistaCamaras() {
                     </div>
                 </div>
             ) : (
-                <div className="flex-1 min-h-0 grid gap-2 p-3" style={{ gridTemplateColumns: `repeat(${disp.cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${disp.filas}, minmax(0, 1fr))` }}>
-                    {estados}
-                    {datos && h265 !== null && todos.length > 0 && celdas.map((celda, i) => baldosa(celda, i))}
-                </div>
+                // La página que se va sale primero (corto) y recién después entra la nueva, desde el lado hacia el que
+                // se pasó: nunca hay dos grillas montadas a la vez, que serían el doble de videos abiertos en un
+                // servidor con la CPU justa.
+                <AnimatePresence mode="wait" initial={false} custom={dirPag}>
+                    <motion.div key={`${modoVista}:${pag}`} custom={dirPag} variants={PASO_DE_PAGINA} initial="entra" animate="esta" exit="sale"
+                        className="flex-1 min-h-0 grid gap-2 p-3" style={{ gridTemplateColumns: `repeat(${disp.cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${disp.filas}, minmax(0, 1fr))` }}>
+                        {estados}
+                        {datos && h265 !== null && todos.length > 0 && celdas.map((celda, i) => baldosa(celda, i))}
+                    </motion.div>
+                </AnimatePresence>
             )}
 
             {movil && modoVista !== "solo" && (
@@ -1361,9 +1377,9 @@ export function VistaCamaras() {
             })()}
             {/* Pasar de página: una flecha a cada costado de la grilla, no en la barra (11/12, Mauricio). */}
             {paginas > 1 && !abierta && (<>
-                <button type="button" onClick={() => setPagina((p) => (p - 1 + paginas) % paginas)} title={`Página anterior (${pag + 1} de ${paginas})`} aria-label="Página anterior"
+                <button type="button" onClick={() => { setDirPag(-1); setPagina((p) => (p - 1 + paginas) % paginas); }} title={`Página anterior (${pag + 1} de ${paginas})`} aria-label="Página anterior"
                     className={"visor-panel absolute top-1/2 -translate-y-1/2 z-10 grid h-14 w-11 place-items-center rounded-full text-white/85 hover:text-white hover:scale-105 active:scale-95 transition-[transform,opacity] duration-200 left-2 opacity-55 hover:opacity-100"}><ChevronLeft size={24} /></button>
-                <button type="button" onClick={() => setPagina((p) => (p + 1) % paginas)} title={`Página siguiente (${pag + 1} de ${paginas})`} aria-label="Página siguiente"
+                <button type="button" onClick={() => { setDirPag(1); setPagina((p) => (p + 1) % paginas); }} title={`Página siguiente (${pag + 1} de ${paginas})`} aria-label="Página siguiente"
                     className={"visor-panel absolute top-1/2 -translate-y-1/2 z-10 grid h-14 w-11 place-items-center rounded-full text-white/85 hover:text-white hover:scale-105 active:scale-95 transition-[transform,opacity] duration-200 right-2 opacity-55 hover:opacity-100"}><ChevronRight size={24} /></button>
             </>)}
             {consultaMin && <MinInteriorDialog plate={consultaMin} open onOpenChange={(o) => { if (!o) setConsultaMin(null); }} />}
