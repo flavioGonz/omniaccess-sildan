@@ -2698,6 +2698,10 @@ model Timelapse {
   /// Días de la semana en que saca fotos (1 = lunes … 7 = domingo).
   dias      Int[]           @default([1, 2, 3, 4, 5, 6, 7])
   activo    Boolean         @default(true)
+  /// El día en que empezó el proyecto (AAAA-MM-DD, del sitio): es el «Día 1» del contador de los videos (13/12/2026).
+  inicio    String?
+  /// Los hitos del proyecto: [{ id, fecha: AAAA-MM-DD, nombre }]. Salen rotulados en los videos y marcados en el editor.
+  hitos     Json?
   creadoPor String?
   createdAt DateTime        @default(now())
   updatedAt DateTime        @updatedAt

@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { rechazoPorPermiso } from "@/lib/permiso-servidor";
 import { exigirFuncion } from "@/lib/funcion-servidor";
 import { fechaDelSitio } from "@/lib/timelapse";
+import { limpiarHitos } from "@/lib/timelapse-video";
 
 export const dynamic = "force-dynamic";
 
@@ -36,4 +37,23 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
         }),
         fotos: delDia,
     }, { headers: { "Cache-Control": "no-store" } });
+}
+
+/**
+ * PUT /api/timelapse/<id> { inicio: AAAA-MM-DD | null, hitos: [{ id, fecha, nombre }] } — el inicio del proyecto y sus
+ * hitos (13/12/2026, Mauricio: «agregarle datos de semana, días, hitos me parece estupendo»). Los videos cuentan
+ * «Semana · Día» desde el inicio y rotulan cada hito cuando el tiempo llega a su día. Pide «Editar timelapses».
+ */
+export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+    const off = await exigirFuncion("FUNC_TIMELAPSE"); if (off) return off;
+    const no = await rechazoPorPermiso("timelapse.editar", "editar timelapses"); if (no) return no;
+    const { id } = await ctx.params;
+    const b = await req.json().catch(() => ({}));
+    const esDia = (x: unknown) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x) && !Number.isNaN(Date.parse(`${x}T00:00:00Z`));
+    const data: { inicio?: string | null; hitos?: { id: string; fecha: string; nombre: string }[] } = {};
+    if ("inicio" in (b || {})) { if (b.inicio !== null && !esDia(b.inicio)) return NextResponse.json({ ok: false, error: "El inicio tiene que ser una fecha." }, { status: 400 }); data.inicio = b.inicio; }
+    if ("hitos" in (b || {})) data.hitos = limpiarHitos(b.hitos).filter((h) => esDia(h.fecha));
+    const t = await prisma.timelapse.update({ where: { id }, data, select: { inicio: true, hitos: true } }).catch(() => null);
+    if (!t) return NextResponse.json({ ok: false, error: "Ese timelapse no existe." }, { status: 404 });
+    return NextResponse.json({ ok: true, inicio: t.inicio, hitos: t.hitos || [] });
 }

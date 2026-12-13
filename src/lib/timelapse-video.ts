@@ -8,6 +8,10 @@ export type OpcionesVideo = {
     recorte: { x: number; y: number; w: number; h: number } | null;
     camaras: string[]; disposicion: "recorrido" | "alternado" | "mosaico"; cambioSeg: number;
     audio: { id: string; volumen: number; desdeSeg: number } | null; logoApertura: string | null; logoCierre: string | null;
+    datosPos: "abajo" | "arriba"; contador: boolean; hitosFuera: string[]; comparacion: boolean;
 };
+export type Hito = { id: string; fecha: string; nombre: string };
+/** Los hitos válidos y en orden, como se guardan. */
+export const limpiarHitos = (h: unknown): Hito[] => (base.limpiarHitos(h) as (Hito & { dia: number })[]).map(({ id, fecha, nombre }) => ({ id, fecha, nombre }));
 export const limpiarOpcionesVideo = (o: unknown): OpcionesVideo => base.limpiarOpciones(o);
 export const enFranjaVideo = (ms: number, o: OpcionesVideo): boolean => base.enFranja(ms, o);

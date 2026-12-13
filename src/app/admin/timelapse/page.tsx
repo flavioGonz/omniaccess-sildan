@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { CalendarDays, Camera, Check, ChevronLeft, ChevronRight, Clock, Download, Film, Pause, Pencil, Play, Plus, Search, Trash2, TriangleAlert, X } from "lucide-react";
+import { CalendarDays, Camera, Check, ChevronLeft, ChevronRight, ChevronsLeftRight, Clock, Download, Film, Pause, Pencil, Play, Plus, Search, Trash2, TriangleAlert, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/lib/avisos";
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,8 @@ import { Cajon, CajonContenido, CajonSeccion } from "@/components/ui/cajon";
 import { Cargando } from "@/components/ui/estados";
 import { Girando, IsotipoAnimado } from "@/components/brand/CargaOmni";
 import { CAMARAS_MAX, INTERVALOS, fotosPorDia, rotuloIntervalo } from "@/lib/timelapse";
-import { EditorDeVideo, type OpcionesEditor } from "@/components/timelapse/EditorDeVideo";
+import { EditorDeVideo, type Hito, type OpcionesEditor, type Proyecto } from "@/components/timelapse/EditorDeVideo";
+import { CompararFotos } from "@/components/timelapse/CompararFotos";
 import { ReproductorTimelapse } from "@/components/timelapse/ReproductorTimelapse";
 
 /**
@@ -20,7 +21,7 @@ import { ReproductorTimelapse } from "@/components/timelapse/ReproductorTimelaps
  * sacando cada uno y sus huecos. Desde el 13/12 también el VIDEO de un día de una cámara: se pide acá, lo arma
  * el servidor de a uno y con prioridad baja, y la lista muestra el avance de verdad (el que anota el proceso).
  */
-type Timelapse = { id: string; nombre: string; camaras: string[]; cadaSeg: number; desde: string | null; hasta: string | null; dias: number[]; activo: boolean; creadoPor: string | null;
+type Timelapse = { id: string; nombre: string; camaras: string[]; cadaSeg: number; desde: string | null; hasta: string | null; dias: number[]; activo: boolean; creadoPor: string | null; inicio?: string | null; hitos?: Hito[] | null;
     fotos: number; huecos: number; bytes: number; ultima: { id: string; instante: string; deviceId: string } | null; proxima: number | null };
 type CamaraElegible = { id: string; nombre: string; cliente: string | null };
 type Proceso = { vivo: boolean; frenado: string | null; ultimoError: string | null; usadoBytes: number; topeGb: number };
@@ -237,6 +238,9 @@ function VideosDeTimelapse({ t, camara, dia, fotosDelDia, puedeEditar, nombreDe 
     const [videos, setVideos] = useState<Video[] | null>(null);
     const [falla, setFalla] = useState(false);
     const [viendo, setViendo] = useState<Video | null>(null);
+    const [comparando, setComparando] = useState(false);
+    // El inicio y los hitos del proyecto: los trae la lista y los cambia el editor (se guardan en el timelapse).
+    const [proyecto, setProyecto] = useState<Proyecto>({ inicio: t.inicio || null, hitos: Array.isArray(t.hitos) ? t.hitos : [] });
     /** El editor abierto: nuevo (con el día y la cámara que se miran) o con lo que eligieron para un video ya armado. */
     const [editor, setEditor] = useState<{ camara: string; dia: string; opciones?: Partial<OpcionesEditor> & { desde?: string; hasta?: string } } | null>(null);
     const [borrar, setBorrar] = useState<string | null>(null);
@@ -269,6 +273,7 @@ function VideosDeTimelapse({ t, camara, dia, fotosDelDia, puedeEditar, nombreDe 
                     <p className="text-[13px] font-semibold leading-tight">Videos</p>
                     <p className="truncate text-[11.5px] text-muted-foreground">En el editor elegís cámaras, días, duración, audio y logos; el servidor lo arma a la resolución de la cámara.</p>
                 </div>
+                <Button size="sm" variant="outline" onClick={() => setComparando(true)} title="Dos fotos de la misma cámara, con una línea para descubrir una u otra"><ChevronsLeftRight /> Antes y después</Button>
                 {puedeEditar && (
                     <Button size="sm" onClick={() => setEditor({ camara, dia })} title={fotosDelDia < 2 ? "Ese día esta cámara tiene pocas fotos: en el editor podés elegir otros días" : undefined}>
                         <Film /> Crear un video
@@ -318,8 +323,9 @@ function VideosDeTimelapse({ t, camara, dia, fotosDelDia, puedeEditar, nombreDe 
             <AnimatePresence>
                 {viendo && <ReproductorTimelapse key={viendo.id} puedeEnviar={puedeEditar} alCerrar={() => setViendo(null)} alEditar={puedeEditar ? () => { const v = viendo; setViendo(null); reeditar(v); } : undefined}
                     video={{ id: viendo.id, titulo: viendo.opciones?.titulo || t.nombre, camara: camarasDe(viendo), cuando: diaDe(viendo), ancho: viendo.ancho, alto: viendo.alto, segundos: viendo.segundos, bytes: viendo.bytes, fotos: viendo.fotos }} />}
+                {comparando && <CompararFotos key="comparar" timelapse={{ id: t.id, nombre: t.nombre }} camaras={t.camaras.map((id) => ({ id, nombre: nombreDe(id) }))} camaraInicial={camara} puedeEnviar={puedeEditar} alCerrar={() => setComparando(false)} />}
                 {editor && <EditorDeVideo key="editor" timelapse={{ id: t.id, nombre: t.nombre }} camaras={t.camaras.map((id) => ({ id, nombre: nombreDe(id) }))} camaraInicial={editor.camara} diaInicial={editor.dia}
-                    opcionesIniciales={editor.opciones} puedeEditar={puedeEditar} alCerrar={(pedido) => { setEditor(null); if (pedido) traer(); }} />}
+                    opcionesIniciales={editor.opciones} proyectoInicial={proyecto} alCambiarProyecto={setProyecto} puedeEditar={puedeEditar} alCerrar={(pedido) => { setEditor(null); if (pedido) traer(); }} />}
             </AnimatePresence>
         </div>
     );

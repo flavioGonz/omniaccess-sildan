@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Crop, Film, GripVertical, ImagePlus, Music, Pause, Play, RotateCcw, SkipBack, SkipForward, Trash2, Undo2, Upload, X } from "lucide-react";
+import { Crop, Film, Flag, GripVertical, Plus, ImagePlus, Music, Pause, Play, RotateCcw, SkipBack, SkipForward, Trash2, Undo2, Upload, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/lib/avisos";
 import { Button } from "@/components/ui/button";
@@ -30,7 +30,10 @@ export type OpcionesEditor = {
     recorte: { x: number; y: number; w: number; h: number } | null;
     camaras: string[]; disposicion: "recorrido" | "alternado" | "mosaico"; cambioSeg: number;
     audio: { id: string; volumen: number; desdeSeg: number } | null; logoApertura: string | null; logoCierre: string | null;
+    datosPos: "abajo" | "arriba"; contador: boolean; hitosFuera: string[]; comparacion: boolean;
 };
+export type Hito = { id: string; fecha: string; nombre: string };
+export type Proyecto = { inicio: string | null; hitos: Hito[] };
 type Foto = { id: string; instante: string; excluida: boolean; ancho: number | null; alto: number | null };
 type Rect = { x: number; y: number; w: number; h: number };
 type Recurso = { id: string; tipo: "AUDIO" | "LOGO"; nombre: string; bytes: number };
@@ -38,20 +41,26 @@ type Recurso = { id: string; tipo: "AUDIO" | "LOGO"; nombre: string; bytes: numb
 type Cuadro = { ms: number; fotos: (Foto | null)[]; cam: number };
 
 export const OPCIONES_DE_FABRICA: OpcionesEditor = { titulo: "", duracionSeg: 20, horaDesde: null, horaHasta: null, barra: true, apertura: true, marca: true, formato: "original", calidad: "original", recorte: null,
-    camaras: [], disposicion: "recorrido", cambioSeg: 4, audio: null, logoApertura: null, logoCierre: null };
+    camaras: [], disposicion: "recorrido", cambioSeg: 4, audio: null, logoApertura: null, logoCierre: null,
+    datosPos: "abajo", contador: true, hitosFuera: [], comparacion: false };
 const FORMATOS: { id: OpcionesEditor["formato"]; rotulo: string; razon: number | null; ayuda: string }[] = [
     { id: "original", rotulo: "Original", razon: null, ayuda: "Como la cámara" },
     { id: "16:9", rotulo: "16:9", razon: 16 / 9, ayuda: "Pantalla y YouTube" },
     { id: "9:16", rotulo: "9:16", razon: 9 / 16, ayuda: "Vertical, para redes" },
     { id: "1:1", rotulo: "1:1", razon: 1, ayuda: "Cuadrado" },
 ];
-const APERTURA_MS = 3200, CIERRE_MS = 2400, CAMARAS_MAX = 9, COLUMNAS_MAX = 400;
+const APERTURA_MS = 3200, CIERRE_MS = 2400, COMPARA_MS = 4200, HITO_SEG = 3.2, CAMARAS_MAX = 9, COLUMNAS_MAX = 400;
+/** El día del sitio (UTC−3) como número corrido, igual que en lib-timelapse-video. */
+const diaNum = (ms: number) => Math.floor((ms - 3 * 3_600_000) / 86_400_000);
+const diaDeFecha = (f: string) => Math.floor(Date.parse(`${f}T00:00:00Z`) / 86_400_000);
+const contador = (ms: number, inicioDia: number | null) => { if (inicioDia == null) return ""; const d = diaNum(ms) - inicioDia + 1; return d >= 1 ? `Semana ${Math.ceil(d / 7)}  ·  Día ${d}` : ""; };
 const APRETADOS = ["352x288", "704x576", "720x576", "352x240", "704x480", "720x480"];
 const LOGO_DE_LA_CASA = "/logo-omniaccess-white.png";
 const json = { "content-type": "application/json" };
 const HORA = new Intl.DateTimeFormat("en-GB", { timeZone: ZONA_SITIO, hourCycle: "h23", hour: "2-digit", minute: "2-digit" });
 const horaDe = (v: string | number) => HORA.format(new Date(v));
 const diaYHora = (v: number) => new Date(v).toLocaleString("es-UY", { timeZone: ZONA_SITIO, weekday: "short", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).replace(",", "");
+const diaCorto = (v: number) => new Date(v).toLocaleDateString("es-UY", { timeZone: ZONA_SITIO, weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" }).replace(",", "").replace(/\./g, "");
 const diaLargo = (v: number) => new Date(v).toLocaleDateString("es-UY", { timeZone: ZONA_SITIO, day: "numeric", month: "long", year: "numeric" });
 const sumarDias = (dia: string, n: number) => { const d = new Date(`${dia}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const acotar = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
@@ -113,7 +122,8 @@ function ElegirLogo({ valor, alElegir, logos, primero, alSubir, alBorrar }: { va
     );
 }
 
-export function EditorDeVideo({ timelapse, camaras, camaraInicial, diaInicial, opcionesIniciales, puedeEditar, alCerrar }: {
+export function EditorDeVideo({ timelapse, camaras, camaraInicial, diaInicial, opcionesIniciales, proyectoInicial, alCambiarProyecto, puedeEditar, alCerrar }: {
+    proyectoInicial?: Proyecto; alCambiarProyecto?: (p: Proyecto) => void;
     timelapse: { id: string; nombre: string }; camaras: { id: string; nombre: string }[]; camaraInicial: string; diaInicial: string;
     opcionesIniciales?: Partial<OpcionesEditor> & { desde?: string; hasta?: string }; puedeEditar: boolean; alCerrar: (pedido: boolean) => void;
 }) {
@@ -167,10 +177,31 @@ export function EditorDeVideo({ timelapse, camaras, camaraInicial, diaInicial, o
     const [i, setI] = useState(0);
     const pos = Math.min(i, Math.max(0, n - 1)), actual = cuadros[pos] || null;
     const ritmo = acotar(Math.round((n / Math.max(1, op.duracionSeg)) * 100) / 100, 1, 30);
-    const totalSeg = (n > 1 ? n / ritmo : 0) + (op.apertura ? (APERTURA_MS + CIERRE_MS) / 1000 - 1.2 : 0);
+    // El antes y después compara la primera foto con la última: sólo si son de la misma cámara (una sola, o un mosaico).
+    const conComparacion = op.comparacion && n > 1 && (!multi || mosaico);
+    const totalSeg = (n > 1 ? n / ritmo : 0) + (op.apertura ? (APERTURA_MS + CIERRE_MS) / 1000 - 1.2 : 0) + (conComparacion ? COMPARA_MS / 1000 - 0.6 : 0);
+
+    // ── El proyecto: su inicio (el «Día 1») y sus hitos. Se guardan en el timelapse: valen para todos sus videos. ──
+    const [proyecto, setProyecto] = useState<Proyecto>(proyectoInicial || { inicio: null, hitos: [] });
+    const [nuevoHito, setNuevoHito] = useState<{ fecha: string; nombre: string }>({ fecha: diaInicial, nombre: "" });
+    const guardarProyecto = async (p: Proyecto) => {
+        const antes = proyecto; setProyecto(p);
+        try {
+            const j = await fetch(`/api/timelapse/${encodeURIComponent(timelapse.id)}`, { method: "PUT", headers: json, body: JSON.stringify(p) }).then((r) => r.json());
+            if (!j?.ok) throw new Error(j?.error || "No se pudo guardar");
+            const q = { inicio: j.inicio, hitos: j.hitos as Hito[] }; setProyecto(q); alCambiarProyecto?.(q);
+        } catch (e) { setProyecto(antes); toast.error(`${(e as Error).message || "No se pudo guardar"}: queda como estaba`); }
+    };
+    const inicioDia = proyecto.inicio ? diaDeFecha(proyecto.inicio) : n ? diaNum(cuadros[0].ms) : null;
+    // En qué cuadro aparece cada hito: el primero de su día (o del primer día con fotos después), como en el servidor.
+    const hitosDelVideo = useMemo(() => {
+        if (!cuadros.length) return [] as (Hito & { i: number })[];
+        const a = diaNum(cuadros[0].ms), b = diaNum(cuadros[cuadros.length - 1].ms);
+        return proyecto.hitos.filter((h) => !op.hitosFuera.includes(h.id)).map((h) => { const d = diaDeFecha(h.fecha); return d < a || d > b ? null : { ...h, i: cuadros.findIndex((c) => diaNum(c.ms) >= d) }; }).filter((h): h is Hito & { i: number } => !!h && h.i >= 0);
+    }, [cuadros, proyecto.hitos, op.hitosFuera]);
 
     // ── La reproducción: apertura → fotos → cierre, con el audio encima ──
-    const [fase, setFase] = useState<"quieto" | "apertura" | "fotos" | "cierre">("quieto");
+    const [fase, setFase] = useState<"quieto" | "apertura" | "fotos" | "compara" | "cierre">("quieto");
     const andando = fase !== "quieto";
     const sonido = useRef<HTMLAudioElement>(null);
     const parar = useCallback(() => { setFase("quieto"); sonido.current?.pause(); }, []);
@@ -185,11 +216,12 @@ export function EditorDeVideo({ timelapse, camaras, camaraInicial, diaInicial, o
     useEffect(() => {
         if (fase === "apertura") { const t = setTimeout(() => setFase("fotos"), APERTURA_MS); return () => clearTimeout(t); }
         if (fase === "cierre") { const t = setTimeout(parar, CIERRE_MS); return () => clearTimeout(t); }
+        if (fase === "compara") { const t = setTimeout(() => (op.apertura ? setFase("cierre") : parar()), COMPARA_MS); return () => clearTimeout(t); }
         if (fase !== "fotos") return;
         // Hasta 12 por segundo: más no agrega y el navegador no llega a bajarlas.
-        const iv = setInterval(() => setI((p) => { if (p + 1 < n) return p + 1; if (op.apertura) { setFase("cierre"); return p; } return 0; }), 1000 / Math.min(ritmo, 12));
+        const iv = setInterval(() => setI((p) => { if (p + 1 < n) return p + 1; if (conComparacion) { setFase("compara"); return p; } if (op.apertura) { setFase("cierre"); return p; } return 0; }), 1000 / Math.min(ritmo, 12));
         return () => clearInterval(iv);
-    }, [fase, n, ritmo, op.apertura, parar]);
+    }, [fase, n, ritmo, op.apertura, conComparacion, parar]);
     useEffect(() => { if (sonido.current && op.audio) sonido.current.volume = op.audio.volumen; }, [op.audio]);
     // Las próximas ya bajando, para que al pasar no se vea el hueco.
     useEffect(() => { for (let k = 1; k <= 3; k++) for (const f of cuadros[pos + k]?.fotos || []) if (f) { const im = new window.Image(); im.src = fotoDe(f.id, mosaico ? 640 : 1280); } }, [pos, cuadros, mosaico]);
@@ -210,7 +242,8 @@ export function EditorDeVideo({ timelapse, camaras, camaraInicial, diaInicial, o
     const recorte = mosaico ? null : op.recorte;
     const visible = encajar(recorte || { x: 0, y: 0, w: 1, h: 1 }, formato.razon, razonImagen);
     const hayCorte = !!recorte || !!formato.razon;
-    const conBarra = op.barra || op.marca;
+    const arriba = op.datosPos === "arriba";
+    const hitoAhora = fase === "apertura" || fase === "cierre" || fase === "compara" ? null : hitosDelVideo.find((h) => pos >= h.i && pos < h.i + Math.max(1, Math.ceil(HITO_SEG * ritmo))) || null;
     const salida = (() => {
         const base = mosaico ? { w: cols * Math.min(1920, Math.floor(3840 / cols)), h: filas * Math.round((Math.min(1920, Math.floor(3840 / cols)) * 9) / 16) } : dims ? { w: dims.w, h: apretada ? (dims.w * 9) / 16 : dims.h } : null;
         if (!base) return null;
@@ -229,7 +262,7 @@ export function EditorDeVideo({ timelapse, camaras, camaraInicial, diaInicial, o
         medir(); const ro = new ResizeObserver(medir); ro.observe(el);
         return () => ro.disconnect();
     }, []);
-    const razonMarco = razonImagen / (1 + (conBarra ? 1 / 13 : 0));
+    const razonMarco = razonImagen;
     const marco = sitio && sitio.w > 0 && sitio.h > 0 ? (sitio.w / sitio.h > razonMarco ? { width: Math.floor(sitio.h * razonMarco), height: sitio.h } : { width: sitio.w, height: Math.floor(sitio.w / razonMarco) }) : null;
 
     // Dibujar el encuadre arrastrando sobre la foto.
@@ -377,14 +410,33 @@ export function EditorDeVideo({ timelapse, camaras, camaraInicial, diaInicial, o
                                             className="pointer-events-none absolute rounded-[3px] shadow-[0_0_0_9999px_rgba(0,0,0,.6)] ring-1 ring-white/80" />}
                                         {encuadrando && <span className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-[8px] bg-black/70 px-2.5 py-1 text-[12px] font-semibold text-white">Arrastrá sobre la imagen la zona que querés ver</span>}
                                     </div>
-                                    {conBarra && (
-                                        <div className="flex shrink-0 items-center gap-3 px-[2.2%] text-white" style={{ height: `${100 / 14}%`, fontSize: "clamp(9px, 1.25vw, 15px)" }}>
-                                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                                            {op.marca && <img src={LOGO_DE_LA_CASA} alt="" className="h-[86%] w-auto" />}
-                                            <span className="min-w-0 flex-1 truncate font-bold">{queEs}<span className="mx-[0.7em] opacity-60">·</span>{tituloFinal}</span>
-                                            {op.barra && <span className="shrink-0 tabular-nums opacity-90">{diaYHora(actual.ms)}</span>}
+                                    {/* Los datos SOBRE la imagen, como van a salir: un velo en ese borde, el título y la cámara a la
+                                        izquierda, la hora, la fecha y «Semana · Día» a la derecha, el hito cuando toca, y el logo en la otra punta. */}
+                                    {(op.barra || hitoAhora) && <span className={cn("pointer-events-none absolute inset-x-0 h-[30%]", arriba ? "top-0 bg-gradient-to-b" : "bottom-0 bg-gradient-to-t", "from-black/65 via-black/30 to-transparent")} />}
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    {op.marca && <img src={LOGO_DE_LA_CASA} alt="" className={cn("pointer-events-none absolute left-[3%] h-[8.5%] w-auto opacity-90", arriba ? "bottom-[3%]" : "top-[3%]")} />}
+                                    <div className={cn("pointer-events-none absolute inset-x-[4.5%] flex gap-4 text-white [text-shadow:0_1px_10px_rgba(0,0,0,.75)]", arriba ? "top-[4.5%] items-start" : "bottom-[4.5%] items-end")}>
+                                        <div className={cn("flex min-w-0 flex-1 flex-col", arriba && "flex-col-reverse")}>
+                                            <AnimatePresence>
+                                                {hitoAhora && (
+                                                    <motion.div key={hitoAhora.id} initial={{ opacity: 0, x: -14 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }} className={arriba ? "mt-[0.9em]" : "mb-[0.9em]"} style={{ fontSize: "clamp(11px, 1.9vw, 27px)" }}>
+                                                        <p className="font-bold uppercase tracking-[0.28em] opacity-85" style={{ fontSize: "0.52em" }}>Hito</p>
+                                                        <p className="truncate font-bold leading-tight">{hitoAhora.nombre}</p>
+                                                    </motion.div>
+                                                )}
+                                            </AnimatePresence>
+                                            {op.barra && (<>
+                                                <p className="truncate font-bold leading-tight" style={{ fontSize: "clamp(12px, 2.05vw, 29px)" }}>{tituloFinal}</p>
+                                                <p className="truncate opacity-85" style={{ fontSize: "clamp(9px, 1.35vw, 19px)" }}>{queEs}</p>
+                                            </>)}
                                         </div>
-                                    )}
+                                        {op.barra && (
+                                            <div className="shrink-0 text-right tabular-nums">
+                                                <p className="font-bold leading-none" style={{ fontSize: "clamp(15px, 3vw, 43px)" }}>{horaDe(actual.ms)}</p>
+                                                <p className="mt-[0.35em] opacity-85" style={{ fontSize: "clamp(9px, 1.3vw, 18px)" }}>{[diaCorto(actual.ms), op.contador ? contador(actual.ms, inicioDia) : ""].filter(Boolean).join("     ")}</p>
+                                            </div>
+                                        )}
+                                    </div>
                                     {/* La apertura y el cierre, como van a salir (el servidor los arma igual, con la misma letra y los mismos tiempos). */}
                                     <AnimatePresence>
                                         {fase === "apertura" && (
@@ -394,6 +446,23 @@ export function EditorDeVideo({ timelapse, camaras, camaraInicial, diaInicial, o
                                                 <motion.p initial={{ opacity: 0, letterSpacing: "0.35em" }} animate={{ opacity: 1, letterSpacing: "0.04em" }} transition={{ duration: 1.4, delay: 0.55, ease: [0.22, 1, 0.36, 1] }} className="absolute inset-x-0 top-[60%] -translate-y-1/2 truncate px-6 text-center font-bold" style={{ fontSize: "clamp(16px, 3.4vw, 46px)" }}>{tituloFinal}</motion.p>
                                                 <motion.span initial={{ scaleX: 0, opacity: 0 }} animate={{ scaleX: 1, opacity: 0.7 }} transition={{ duration: 0.7, delay: 0.9, ease: "easeOut" }} className="absolute left-1/2 top-[67%] h-px w-[18%] -translate-x-1/2 bg-white" />
                                                 <motion.p initial={{ opacity: 0 }} animate={{ opacity: 0.7 }} transition={{ duration: 0.5, delay: 1.15 }} className="absolute inset-x-0 top-[72%] truncate px-6 text-center" style={{ fontSize: "clamp(10px, 1.5vw, 20px)" }}>{[op.titulo ? queEs : "", diasDelVideo].filter(Boolean).join("   ·   ")}</motion.p>
+                                            </motion.div>
+                                        )}
+                                        {fase === "compara" && (
+                                            <motion.div key="compara" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.5 }} className="absolute inset-0 z-10 overflow-hidden bg-[#0b0b0f] text-white">
+                                                {mosaico ? <span className="absolute inset-0 grid place-items-center px-8 text-center text-[13px] text-white/70">Acá va el antes y después del mosaico: el primer cuadro, un barrido y el último.</span> : (<>
+                                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                    <img src={fotoDe(cuadros[n - 1].fotos[0]!.id, 1280)} alt="" className="absolute inset-0 h-full w-full object-fill" />
+                                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                    <motion.img src={fotoDe(cuadros[0].fotos[0]!.id, 1280)} alt="" initial={{ clipPath: "inset(0 0% 0 0)" }} animate={{ clipPath: "inset(0 100% 0 0)" }} transition={{ duration: 1.6, delay: 1.1, ease: "linear" }} className="absolute inset-0 h-full w-full object-fill" />
+                                                </>)}
+                                                <span className="pointer-events-none absolute inset-x-0 top-0 h-[26%] bg-gradient-to-b from-black/60 to-transparent" />
+                                                {([["ANTES", cuadros[0].ms, 0, 1.9], ["DESPUÉS", cuadros[n - 1].ms, 1.9, 4.2]] as const).map(([rotulo, ms, t0, t1]) => (
+                                                    <motion.div key={rotulo} initial={{ opacity: 0 }} animate={{ opacity: [0, 1, 1, 0] }} transition={{ duration: t1 - t0, delay: t0, times: [0, 0.15, 0.85, 1] }} className="absolute left-[4.5%] top-[4.5%] [text-shadow:0_1px_10px_rgba(0,0,0,.75)]">
+                                                        <p className="font-bold tracking-[0.2em]" style={{ fontSize: "clamp(12px, 2vw, 28px)" }}>{rotulo}</p>
+                                                        <p className="opacity-85" style={{ fontSize: "clamp(9px, 1.3vw, 18px)" }}>{[diaLargo(ms), op.contador ? contador(ms, inicioDia) : ""].filter(Boolean).join("     ")}</p>
+                                                    </motion.div>
+                                                ))}
                                             </motion.div>
                                         )}
                                         {fase === "cierre" && (
@@ -413,7 +482,7 @@ export function EditorDeVideo({ timelapse, camaras, camaraInicial, diaInicial, o
                         <Button size="sm" disabled={n < 2} onClick={() => (andando ? parar() : arrancar())} aria-label={andando ? "Pausar" : "Reproducir"}>{andando ? <Pause /> : <Play />}</Button>
                         <Button size="sm" variant="ghost" aria-label="Al final" disabled={n < 2} onClick={() => { parar(); setI(Math.max(0, n - 1)); }}><SkipForward /></Button>
                         <input type="range" min={0} max={Math.max(0, n - 1)} value={pos} onChange={(e) => { parar(); setI(Number(e.target.value)); }} disabled={n < 2} aria-label="Posición en el video" className="h-1.5 min-w-0 flex-1 cursor-pointer accent-[var(--accion)]" />
-                        <span className="w-[190px] shrink-0 truncate text-right text-[12px] tabular-nums text-muted-foreground">{fase === "apertura" ? "Apertura" : fase === "cierre" ? "Cierre" : actual ? `${pos + 1} de ${n} · ${horaDe(actual.ms)}${multi && !mosaico ? ` · ${nombreDe(elegidas[actual.cam])}` : ""}` : "—"}</span>
+                        <span className="w-[190px] shrink-0 truncate text-right text-[12px] tabular-nums text-muted-foreground">{fase === "apertura" ? "Apertura" : fase === "cierre" ? "Cierre" : fase === "compara" ? "Antes y después" : actual ? `${pos + 1} de ${n} · ${horaDe(actual.ms)}${multi && !mosaico ? ` · ${nombreDe(elegidas[actual.cam])}` : ""}` : "—"}</span>
                     </div>
 
                     {/* La línea de tiempo: un renglón por cámara, alineados por instante. Las que no van quedan apagadas, y se pueden devolver. */}
@@ -427,6 +496,16 @@ export function EditorDeVideo({ timelapse, camaras, camaraInicial, diaInicial, o
                         </div>
                         <div className="max-h-[212px] overflow-auto px-5 pb-3 pt-2 [scrollbar-width:thin]">
                             <div className="w-max space-y-1.5">
+                                {/* Los hitos, sobre la columna del día en que caen. */}
+                                {hitosDelVideo.length > 0 && (
+                                    <div className="flex items-center gap-1.5">
+                                        <span className="sticky left-0 z-[2] flex h-5 w-[124px] shrink-0 items-center bg-background text-[10.5px] font-bold uppercase tracking-[0.13em] text-muted-foreground">Hitos</span>
+                                        {columnas.ms.map((ms, k) => {
+                                            const h = hitosDelVideo.find((x) => { const d = diaDeFecha(x.fecha); return diaNum(ms) >= d && (k === 0 || diaNum(columnas.ms[k - 1]) < d); });
+                                            return <span key={ms} className="relative h-5 w-[82px] shrink-0">{h && <span title={`${h.nombre} · ${h.fecha}`} className="absolute left-0 top-0 z-[1] flex h-5 max-w-[240px] items-center gap-1 whitespace-nowrap border-l-2 border-[var(--accion)] pl-1.5 text-[11px] font-semibold text-[var(--accion)]"><Flag size={10} className="shrink-0" /><span className="truncate">{h.nombre}</span></span>}</span>;
+                                        })}
+                                    </div>
+                                )}
                                 {porCamara.map((c, k) => (
                                     <div key={c.id} className="flex items-center gap-1.5">
                                         <span className="sticky left-0 z-[2] flex h-[46px] w-[124px] shrink-0 items-center rounded-[6px] bg-background pr-2 text-[11.5px] font-semibold leading-tight" title={nombreDe(c.id)}><span className="line-clamp-2">{nombreDe(c.id)}</span></span>
@@ -532,8 +611,18 @@ export function EditorDeVideo({ timelapse, camaras, camaraInicial, diaInicial, o
                             <p className="text-[11.5px] text-muted-foreground">Sale en la apertura y en la barra. Vacío, lleva el nombre del timelapse.</p>
                         </Grupo>
                         <Grupo titulo="Qué lleva">
-                            <Renglon rotulo="Barra con fecha y hora" ayuda="Debajo de la imagen: no pisa lo que escribe la cámara."><Switch checked={op.barra} onCheckedChange={(v) => cambiar({ barra: v })} /></Renglon>
-                            <Renglon rotulo="Logo en la barra" ayuda="El de OmniAccess, a la izquierda."><Switch checked={op.marca} onCheckedChange={(v) => cambiar({ marca: v })} /></Renglon>
+                            <Renglon rotulo="Datos sobre la imagen" ayuda="El título y la cámara de un lado; la hora y la fecha del otro."><Switch checked={op.barra} onCheckedChange={(v) => cambiar({ barra: v })} /></Renglon>
+                            {op.barra && (<>
+                                <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Dónde van los datos">
+                                    {([["abajo", "Abajo"], ["arriba", "Arriba"]] as const).map(([id, rotulo]) => (
+                                        <button key={id} type="button" role="radio" aria-checked={op.datosPos === id} onClick={() => cambiar({ datosPos: id })} className={cn(opcion(op.datosPos === id), "py-1.5 text-center text-[12.5px] font-semibold")}>{rotulo}</button>
+                                    ))}
+                                </div>
+                                <p className="text-[11.5px] leading-snug text-muted-foreground">Elegí el borde donde la cámara no escribe su propio texto.</p>
+                                <Renglon rotulo="Semana y día" ayuda="«Semana 3 · Día 17», contado desde el inicio del proyecto."><Switch checked={op.contador} onCheckedChange={(v) => cambiar({ contador: v })} /></Renglon>
+                            </>)}
+                            <Renglon rotulo="Logo" ayuda="El de OmniAccess, chico, en una esquina."><Switch checked={op.marca} onCheckedChange={(v) => cambiar({ marca: v })} /></Renglon>
+                            <Renglon rotulo="Antes y después al final" ayuda={multi && !mosaico ? "Con varias cámaras de a una no aplica: la primera foto y la última son de cámaras distintas." : "La primera foto, un barrido y la última, cada una con su fecha."}><Switch checked={conComparacion} disabled={multi && !mosaico} onCheckedChange={(v) => cambiar({ comparacion: v })} /></Renglon>
                             <Renglon rotulo="Apertura y cierre animados" ayuda="Al dar play en la vista previa se ven como van a salir."><Switch checked={op.apertura} onCheckedChange={(v) => cambiar({ apertura: v })} /></Renglon>
                             {op.apertura && (<>
                                 <p className="pt-1 text-[11.5px] font-semibold text-muted-foreground">Logo de la apertura</p>
@@ -542,6 +631,35 @@ export function EditorDeVideo({ timelapse, camaras, camaraInicial, diaInicial, o
                                 <ElegirLogo valor={op.logoCierre} alElegir={(id) => cambiar({ logoCierre: id })} logos={logos} primero={{ rotulo: "El mismo de la apertura", src: null }} alSubir={puedeEditar ? () => { paraQue.current = "cierre"; elegirArchivo.current?.click(); } : undefined} />
                                 <p className="text-[11.5px] leading-snug text-muted-foreground">PNG o WebP con fondo transparente. También podés soltar el archivo sobre el editor.</p>
                             </>)}
+                        </Grupo>
+                        <Grupo titulo="Proyecto e hitos" ayuda="Son del timelapse: valen para todos sus videos. Cada hito sale rotulado cuando el video llega a su día.">
+                            <label className="flex items-center gap-2 text-[12.5px]">
+                                <span className="min-w-0 flex-1 text-muted-foreground">El proyecto empezó el</span>
+                                <input type="date" value={proyecto.inicio || ""} disabled={!puedeEditar} onChange={(e) => guardarProyecto({ ...proyecto, inicio: e.target.value || null })} aria-label="Inicio del proyecto" className={cn(campo, "w-[150px]")} />
+                            </label>
+                            {!proyecto.inicio && <p className="text-[11.5px] text-muted-foreground">Sin fecha de inicio, el «Día 1» es el de la primera foto del video.</p>}
+                            {proyecto.hitos.length > 0 && (
+                                <ul className="space-y-1">
+                                    {proyecto.hitos.map((h) => {
+                                        const enRango = hitosDelVideo.some((x) => x.id === h.id) || op.hitosFuera.includes(h.id) && cuadros.length > 0 && diaDeFecha(h.fecha) >= diaNum(cuadros[0].ms) && diaDeFecha(h.fecha) <= diaNum(cuadros[n - 1].ms);
+                                        return (
+                                            <li key={h.id} className="flex h-9 items-center gap-2 rounded-[8px] border border-border px-2 text-[12.5px]">
+                                                <input type="checkbox" checked={!op.hitosFuera.includes(h.id)} disabled={!enRango} onChange={(e) => cambiar({ hitosFuera: e.target.checked ? op.hitosFuera.filter((x) => x !== h.id) : [...op.hitosFuera, h.id] })} title={enRango ? "Que salga en este video" : "Su fecha no cae dentro de los días de este video"} aria-label={`Mostrar el hito ${h.nombre} en este video`} className="h-4 w-4 shrink-0 accent-[var(--accion)]" />
+                                                <span className={cn("min-w-0 flex-1 truncate font-semibold", !enRango && "text-muted-foreground")}>{h.nombre}</span>
+                                                <span className="shrink-0 tabular-nums text-muted-foreground">{new Date(`${h.fecha}T12:00:00`).toLocaleDateString("es-UY", { day: "numeric", month: "short" })}</span>
+                                                {puedeEditar && <button type="button" onClick={() => guardarProyecto({ ...proyecto, hitos: proyecto.hitos.filter((x) => x.id !== h.id) })} title="Quitar este hito del timelapse" aria-label={`Quitar el hito ${h.nombre}`} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"><X size={12} /></button>}
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            )}
+                            {puedeEditar && (
+                                <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); const nombre = nuevoHito.nombre.trim(); if (!nombre || !nuevoHito.fecha) return; void guardarProyecto({ ...proyecto, hitos: [...proyecto.hitos, { id: `h${Date.now().toString(36)}`, fecha: nuevoHito.fecha, nombre }] }); setNuevoHito((p) => ({ ...p, nombre: "" })); }}>
+                                    <input type="date" value={nuevoHito.fecha} onChange={(e) => setNuevoHito((p) => ({ ...p, fecha: e.target.value }))} aria-label="Fecha del hito" className={cn(campo, "w-[132px] shrink-0 px-1.5")} />
+                                    <Input value={nuevoHito.nombre} maxLength={60} placeholder="Hormigonado, techo…" onChange={(e) => setNuevoHito((p) => ({ ...p, nombre: e.target.value }))} className="h-9 min-w-0 flex-1" />
+                                    <Button type="submit" size="sm" variant="outline" className="h-9 shrink-0" disabled={!nuevoHito.nombre.trim() || !nuevoHito.fecha} aria-label="Agregar el hito"><Plus /></Button>
+                                </form>
+                            )}
                         </Grupo>
                         <Grupo titulo="Audio" ayuda="Una pista que acompaña al video. Si es más corta que el video, se repite; entra y sale suave.">
                             <div className="flex gap-2">

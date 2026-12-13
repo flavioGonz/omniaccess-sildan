@@ -122,7 +122,7 @@ async function pasoVideo() {
     if (armando) return; armando = true;
     let v = null, carpeta = null;
     try {
-        v = await prisma.timelapseVideo.findFirst({ where: { estado: "COLA" }, orderBy: { createdAt: "asc" }, include: { timelapse: { select: { nombre: true } } } });
+        v = await prisma.timelapseVideo.findFirst({ where: { estado: "COLA" }, orderBy: { createdAt: "asc" }, include: { timelapse: { select: { nombre: true, inicio: true, hitos: true } } } });
         if (!v) return;
         const marcar = (data) => prisma.timelapseVideo.update({ where: { id: v.id }, data }).catch(() => null);
         if (!(await marcar({ estado: "ARMANDO", avance: 0, motivo: null }))) return;   // lo borraron mientras esperaba
@@ -211,7 +211,7 @@ async function pasoVideo() {
         const multi = porCamara.length > 1;
         const salida = path.join(carpeta, "video.mp4");
         const t0 = Date.now();
-        const r = await V.armar({ carpeta, instantes, salida, audio, logos,
+        const r = await V.armar({ carpeta, instantes, salida, audio, logos, inicio: v.timelapse.inicio, hitos: v.timelapse.hitos,
             camara: multi && op.disposicion === "mosaico" ? `${porCamara.length} cámaras` : porCamara[0].nombre,
             camaraPorFoto: multi && op.disposicion !== "mosaico" ? camaraPorFoto : null,
             // El encuadre es de UNA imagen: en un mosaico no aplica.

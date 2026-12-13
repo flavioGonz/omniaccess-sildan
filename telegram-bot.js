@@ -699,20 +699,58 @@ async function clip(ctx, deviceId) {
 }
 
 /** «estado»: en línea / sin señal, con un botón que actualiza el mismo mensaje. */
+/*
+ * 13/12/2026 (Mauricio, con una captura: «26 en línea · 125 sin señal», y la lista entera de cámaras «nunca»): el
+ * estado miraba la última señal propia de CADA equipo, y una cámara que entra como canal de un grabador no manda
+ * señal propia nunca: la manda su grabador. Con 46 canales por grabador, casi todo figuraba caído estando bien.
+ * Ahora una cámara que es canal de un grabador vale lo que vale su grabador (el mapa NVR_CHANNEL_MAP dice de cuál),
+ * salvo que el propio registro diga que ESE canal está sin video. Y se lista lo que hay que mirar —grabadores y
+ * equipos sueltos caídos, canales sin video—, no los 150 nombres.
+ */
 async function estado(ctx, mensajeId = null) {
-    const devs = (await prisma.device.findMany()).sort((a, b) => String(a.name).localeCompare(String(b.name), "es"));
+    const devs = (await prisma.device.findMany({ select: { id: true, name: true, ip: true, deviceType: true, lastOnlinePush: true, lastOnlinePull: true } })).sort((a, b) => String(a.name).localeCompare(String(b.name), "es"));
     const ahora = Date.now();
-    const filas = devs.map((d) => {
-        const vistos = [d.lastOnlinePush, d.lastOnlinePull].filter(Boolean).map((x) => new Date(x).getTime());
-        const ultimo = vistos.length ? Math.max(...vistos) : null;
-        return { d, ultimo, enLinea: ultimo != null && ahora - ultimo < RECIENTE_MS };
-    });
-    const caidos = filas.filter((f) => !f.enLinea), vivos = filas.filter((f) => f.enLinea);
-    const html = devs.length
-        ? `📡 <b>Estado de equipos</b>\n🟢 ${vivos.length} en línea · 🔴 ${caidos.length} sin señal\n` +
-          (caidos.length ? `\n<b>Sin señal</b>\n${caidos.map((f) => `🔴 ${esc(f.d.name)} · ${esc(TIPO_EQUIPO[f.d.deviceType] || f.d.deviceType)} · ${f.ultimo ? diaHora(f.ultimo) : "nunca"}`).join("\n")}\n` : "") +
-          `\n<b>En línea</b>\n${vivos.map((f) => `🟢 ${esc(f.d.name)}`).join("\n") || "—"}\n\n<i>Actualizado ${fh(ahora, { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</i>`
-        : "📡 No hay equipos registrados.";
+    let mapa = {}; try { mapa = JSON.parse((await ajuste("NVR_CHANNEL_MAP")) || "{}") || {}; } catch { mapa = {}; }
+    // Lo que dicen los registros (P2P de Dahua e ISUP de Hikvision): qué grabadores están conectados y qué canales tienen video.
+    const conectado = new Map(), canalCaido = new Set();
+    for (const puerto of [8557, 8558]) {
+        try {
+            const r = await axios.get(`http://127.0.0.1:${puerto}/estado`, { timeout: 4000, validateStatus: () => true });
+            for (const e of (r.data && r.data.equipos) || []) {
+                if (!e || !e.deviceId) continue;
+                conectado.set(e.deviceId, !!e.conectado);
+                for (const c of e.canales || []) if (c && c.enLinea === false) canalCaido.add(`${e.deviceId}:${Number(c.ch)}`);
+            }
+        } catch { /* ese registro no contesta: se decide con la última señal guardada */ }
+    }
+    const propio = (d) => { const v = [d.lastOnlinePush, d.lastOnlinePull].filter(Boolean).map((x) => new Date(x).getTime()); return v.length ? Math.max(...v) : null; };
+    const vivo = (d) => (conectado.has(d.id) ? conectado.get(d.id) : (propio(d) != null && ahora - propio(d) < RECIENTE_MS));
+    const porId = new Map(devs.map((d) => [d.id, d]));
+    const grabadores = new Map();   // id del grabador → { d, canales, sinVideo: [nombres] }
+    const sueltos = [];
+    for (const d of devs) {
+        const m = mapa[d.ip], g = m && porId.get(m.nvr || m.nvrId);
+        if (g && g.id !== d.id) {
+            const x = grabadores.get(g.id) || { d: g, canales: 0, sinVideo: [] }; x.canales++;
+            if (canalCaido.has(`${g.id}:${Number(m.ch)}`)) x.sinVideo.push(d.name);
+            grabadores.set(g.id, x);
+        } else sueltos.push(d);
+    }
+    // Un grabador no es además un equipo suelto.
+    const solos = sueltos.filter((d) => !grabadores.has(d.id));
+    const gs = [...grabadores.values()].sort((a, b) => String(a.d.name).localeCompare(String(b.d.name), "es"));
+    const gCaidos = gs.filter((g) => !vivo(g.d)), gVivos = gs.filter((g) => vivo(g.d));
+    const sCaidos = solos.filter((d) => !vivo(d)), sVivos = solos.filter((d) => vivo(d));
+    const camarasBien = gVivos.reduce((a, g) => a + g.canales - g.sinVideo.length, 0), camarasMal = gCaidos.reduce((a, g) => a + g.canales, 0) + gVivos.reduce((a, g) => a + g.sinVideo.length, 0);
+    const cuando = (d) => (propio(d) ? `última señal ${diaHora(propio(d))}` : "sin señal registrada");
+    const partes = [`📡 <b>Estado de equipos</b>`, `🟢 ${gVivos.length + sVivos.length} equipos y ${camarasBien} cámaras de grabador en línea`, camarasMal + gCaidos.length + sCaidos.length ? `🔴 ${gCaidos.length + sCaidos.length} equipos y ${camarasMal} cámaras de grabador para mirar` : `Todo en línea.`];
+    if (gCaidos.length) partes.push("", "<b>Grabadores sin conexión</b>", ...gCaidos.map((g) => `🔴 ${esc(g.d.name)} · ${g.canales} cámaras · ${cuando(g.d)}`));
+    const conSinVideo = gVivos.filter((g) => g.sinVideo.length);
+    if (conSinVideo.length) partes.push("", "<b>Canales sin video</b>", ...conSinVideo.map((g) => `🟠 ${esc(g.d.name)}: ${g.sinVideo.slice(0, 12).map(esc).join(", ")}${g.sinVideo.length > 12 ? ` y ${g.sinVideo.length - 12} más` : ""}`));
+    if (sCaidos.length) partes.push("", "<b>Equipos sueltos sin señal</b>", ...sCaidos.slice(0, 40).map((d) => `🔴 ${esc(d.name)} · ${esc(TIPO_EQUIPO[d.deviceType] || d.deviceType)} · ${cuando(d)}`), ...(sCaidos.length > 40 ? [`… y ${sCaidos.length - 40} más`] : []));
+    if (gVivos.length) partes.push("", "<b>Grabadores en línea</b>", ...gVivos.map((g) => `🟢 ${esc(g.d.name)} · ${g.canales} cámaras`));
+    partes.push("", `<i>Una cámara que entra por un grabador figura con el estado de su grabador. Actualizado ${fh(ahora, { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</i>`);
+    const html = devs.length ? partes.join("\n").slice(0, 3900) : "📡 No hay equipos registrados.";
     const reply_markup = teclado([[boton("🔄 Actualizar", "est:u"), boton("📹 Cámaras", "c:camaras")]]);
     return mensajeId ? editar(ctx.chatId, mensajeId, html, { reply_markup }) : texto(ctx.chatId, html, { reply_markup });
 }

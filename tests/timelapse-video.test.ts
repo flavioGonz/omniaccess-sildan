@@ -24,19 +24,38 @@ test("el reloj va en la hora del sitio, no en la del servidor", () => {
     assert.match(V.reloj(Date.parse("2026-12-13T13:05:00Z")), /13\/12\/2026 10:05$/);
 });
 
-test("la barra lleva un renglón de hora por foto y el título sin llaves ni saltos", () => {
+test("los datos sobre la imagen: un renglón por tramo en que no cambian, y el título sin llaves ni saltos", () => {
     const t0 = Date.parse("2026-12-13T13:00:00Z");
     const m = V.medidas({ ancho: 1920, alto: 1080 }, V.limpiarOpciones({}));
-    const ass = V.assBarra({ instantes: [t0, t0 + 300_000, t0 + 600_000], ritmo: 2, m, camara: "Portón {\\b1}", titulo: "Obra\nnorte", conLogo: true, conReloj: true });
-    assert.equal((ass.match(/,Der,/g) || []).length, 3);
-    assert.match(ass, /Portón b1\s+·\s+Obra norte\n/);
-    assert.match(ass, /10:10\n$/);
+    const ass = V.assDatos({ instantes: [t0, t0 + 300_000, t0 + 600_000], ritmo: 2, m, camara: "Portón {\\b1}", titulo: "Obra\nnorte", op: V.limpiarOpciones({}), inicioDia: V.diaDe(t0), hitos: [] });
+    // Tres horas distintas (cada una con su halo debajo) y UNA sola fecha, que no cambia en los tres.
+    assert.equal((ass.match(/,Hora,/g) || []).length, 6); assert.equal((ass.match(/,Fecha,/g) || []).length, 2);
+    assert.match(ass, /Obra norte\n/); assert.match(ass, /Portón b1\n/); assert.match(ass, /Semana 1 {2}· {2}Día 1\n/);
+    assert.doesNotMatch(ass, /§S/);
 });
 
-test("las medidas: la resolución de la cámara, lados pares, y la barra debajo", () => {
+test("semana y día se cuentan desde el inicio del proyecto, en días del sitio", () => {
+    const inicio = V.diaDeFecha("2026-12-01");
+    assert.equal(V.contadorDe(Date.parse("2026-12-01T12:00:00-03:00"), inicio), "Semana 1  ·  Día 1");
+    assert.equal(V.contadorDe(Date.parse("2026-12-08T00:30:00-03:00"), inicio), "Semana 2  ·  Día 8");
+    // 23:30 del 7 en Montevideo ya es el 8 en UTC: sigue siendo el día 7.
+    assert.equal(V.contadorDe(Date.parse("2026-12-07T23:30:00-03:00"), inicio), "Semana 1  ·  Día 7");
+    assert.equal(V.contadorDe(Date.parse("2026-11-30T12:00:00-03:00"), inicio), "");
+    assert.equal(V.contadorDe(Date.now(), null), "");
+});
+
+test("los hitos aparecen en la primera foto de su día; fuera del video o apagados, no", () => {
+    const d = (x: string) => Date.parse(`${x}T10:00:00-03:00`);
+    const instantes = [d("2026-12-01"), d("2026-12-02"), d("2026-12-05"), d("2026-12-06")];
+    const hitos = [{ id: "b", fecha: "2026-12-03", nombre: "Techo" }, { id: "a", fecha: "2026-12-01", nombre: "Inicio" }, { id: "c", fecha: "2027-01-01", nombre: "Lejos" }, { id: "x", fecha: "ayer", nombre: "Mal" }];
+    assert.deepEqual(V.hitosEnVideo(instantes, hitos).map((h: { id: string; i: number }) => [h.id, h.i]), [["a", 0], ["b", 2]]);
+    assert.deepEqual(V.hitosEnVideo(instantes, hitos, ["a"]).map((h: { id: string }) => h.id), ["b"]);
+});
+
+test("las medidas: la resolución de la cámara y lados pares; ya no hay barra debajo", () => {
     const op = V.limpiarOpciones({});
     const m = V.medidas({ ancho: 2560, alto: 1440 }, op);
-    assert.deepEqual([m.ancho, m.alto, m.barra, m.total], [2560, 1440, 110, 1550]);
+    assert.deepEqual([m.ancho, m.alto, m.barra, m.total], [2560, 1440, 0, 1440]);
     assert.equal(V.medidas({ ancho: 5120, alto: 2880 }, op).ancho, 3840);
     const sinNada = V.medidas({ ancho: 705, alto: 577 }, V.limpiarOpciones({ barra: false, marca: false }));
     assert.deepEqual([sinNada.ancho, sinNada.alto, sinNada.barra, sinNada.total], [706, 578, 0, 578]);
@@ -97,11 +116,11 @@ test("las opciones de varias cámaras, audio y logos se acotan", () => {
     assert.equal(V.limpiarOpciones({ audio: { id: "no" } }).audio, null);
 });
 
-test("en un recorrido la barra cambia de nombre cuando cambia la cámara: un renglón por tramo", () => {
+test("en un recorrido el nombre de la cámara cambia por tramos: un renglón por tramo", () => {
     const m = V.medidas({ ancho: 1920, alto: 1080 }, V.limpiarOpciones({}));
-    const ass = V.assBarra({ instantes: [1, 2, 3, 4].map((x) => 1797180000000 + x * 3e5), ritmo: 2, m, camaraPorFoto: ["Uno", "Uno", "Dos", "Dos"], titulo: "Obra", conLogo: false, conReloj: false });
-    assert.equal((ass.match(/,Izq,/g) || []).length, 2);
-    assert.match(ass, /0:00:00\.00,0:00:01\.00,Izq,.*Uno/); assert.match(ass, /0:00:01\.00,.*Izq,.*Dos/);
+    const ass = V.assDatos({ instantes: [1, 2, 3, 4].map((x) => 1797180000000 + x * 3e5), ritmo: 2, m, camaraPorFoto: ["Uno", "Uno", "Dos", "Dos"], titulo: "Obra", op: V.limpiarOpciones({}), inicioDia: null, hitos: [] });
+    assert.equal((ass.match(/,Camara,/g) || []).length, 4);   // dos tramos, cada uno con su halo
+    assert.match(ass, /0:00:00\.00,0:00:01\.00,Camara,.*Uno/); assert.match(ass, /0:00:01\.00,.*Camara,.*Dos/);
 });
 
 test("alternado: el tiempo corre una vez y la cámara cambia por bloques; sin foto de esa cámara, ese cuadro no va", () => {

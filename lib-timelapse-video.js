@@ -51,6 +51,14 @@ function limpiarOpciones(o) {
         duracionSeg: Math.min(DURACION_MAX, Math.max(DURACION_MIN, Math.round(Number(o.duracionSeg) || DURACION_DEFECTO))),
         horaDesde: hd && hh && hd < hh ? hd : null, horaHasta: hd && hh && hd < hh ? hh : null,
         barra: o.barra !== false, apertura: o.apertura !== false, marca: o.marca !== false,
+        // Los datos van SOBRE la imagen (13/12, Mauricio: «no me gusta la barra inferior negra, deberían ser datos
+        // estilizados, un overlay premium»): abajo o arriba, para esquivar lo que escribe cada cámara.
+        datosPos: o.datosPos === "arriba" ? "arriba" : "abajo",
+        // «Semana 3 · Día 17», contado desde el inicio del proyecto; los hitos que NO van en este video; y cerrar
+        // con el antes y después (la primera foto y la última, con un barrido).
+        contador: o.contador !== false,
+        hitosFuera: [...new Set((Array.isArray(o.hitosFuera) ? o.hitosFuera : []).filter((x) => typeof x === "string" && x.length <= 40))].slice(0, 60),
+        comparacion: o.comparacion === true,
         formato: Object.prototype.hasOwnProperty.call(FORMATOS, o.formato) ? o.formato : "original",
         calidad: o.calidad === "1080" ? "1080" : "original",
         recorte,
@@ -139,7 +147,8 @@ function medidas(fotoCruda, op) {
     const tope = op.calidad === "1080" ? (w >= h ? 1920 : 1080) : ANCHO_MAX;
     const f = Math.min(1, tope / w, (op.calidad === "1080" ? (w >= h ? 1080 : 1920) : 2160) / h);
     const ancho = par(w * f), alto = par(h * f);
-    const barra = op.barra || op.marca ? par(Math.max(40, Math.min(ancho, alto) / 13)) : 0;
+    // Ya no hay barra debajo: los datos van sobre la imagen. `barra` y `total` quedan para quien los lee.
+    const barra = 0;
     return { ancho, alto, barra, total: alto + barra, previo, corte: { ancho: Math.min(previo.ancho, par(w)), alto: Math.min(previo.alto, par(h)) } };
 }
 
@@ -148,33 +157,102 @@ const cabeceraAss = (w, h, estilos) => ["[Script Info]", "ScriptType: v4.00+", `
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
     ...estilos, "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"];
 
-/** La barra: a la izquierda (después del logo) cámara y título; a la derecha, la fecha y la hora de cada foto. */
-function assBarra({ instantes, ritmo, m, camara, camaraPorFoto, titulo, conLogo, conReloj }) {
-    const letra = Math.round(m.barra * 0.36), margen = Math.round(m.barra * 0.5), y = m.alto + Math.round(m.barra / 2);
-    // El logo (2:1, con aire propio alrededor) ocupa casi todo el alto de la barra; el texto empieza donde termina.
-    const xTexto = conLogo ? Math.round(m.barra * 0.2) + par(m.barra * 0.86) * 2 + Math.round(m.barra * 0.12) : margen;
-    const l = cabeceraAss(m.ancho, m.total, [estilo("Izq", letra, 4), estilo("Der", letra, 6, 0, "&H00E6E6E6")]);
-    const total = (instantes.length - 1) / ritmo + COLA_SEG + 1;
-    // El título cabe en lo que deja la hora: se recorta a ojo por cantidad de letras, no se encima.
-    const caben = Math.max(8, Math.floor((m.ancho - xTexto - margen - (conReloj ? letra * 11 : 0)) / (letra * 0.56)));
-    const renglon = (desde, hasta, cam) => {
-        const rotulo = [limpio(cam, 40), limpio(titulo, 50)].filter(Boolean).join("   ·   ");
-        if (rotulo) l.push(`Dialogue: 0,${marca(desde)},${marca(hasta)},Izq,,0,0,0,,{\\pos(${xTexto},${y})}${rotulo.length > caben ? rotulo.slice(0, caben - 1).trimEnd() + "…" : rotulo}`);
+/** El día del sitio (UTC−3 todo el año) como número corrido: sirve para contar días y comparar con fechas AAAA-MM-DD. */
+const DIA_MS = 86_400_000, CORRIMIENTO_MS = 3 * 3_600_000;
+const diaDe = (ms) => Math.floor((ms - CORRIMIENTO_MS) / DIA_MS);
+const diaDeFecha = (f) => (/^\d{4}-\d{2}-\d{2}$/.test(String(f || "")) ? Math.floor(Date.parse(`${f}T00:00:00Z`) / DIA_MS) : null);
+/** «Semana 3 · Día 17» para un instante, contando desde el día de inicio (que es el día 1). Antes del inicio, nada. */
+function contadorDe(ms, inicioDia) {
+    if (inicioDia == null) return "";
+    const d = diaDe(ms) - inicioDia + 1;
+    return d >= 1 ? `Semana ${Math.ceil(d / 7)}  ·  Día ${d}` : "";
+}
+/** Los hitos válidos, en orden: [{ id, dia, nombre }]. */
+function limpiarHitos(h) {
+    return (Array.isArray(h) ? h : []).map((x) => ({ id: String((x && x.id) || "").slice(0, 40), fecha: String((x && x.fecha) || ""), dia: diaDeFecha(x && x.fecha), nombre: limpio(x && x.nombre, 60) }))
+        .filter((x) => x.id && x.dia != null && x.nombre).sort((a, b) => a.dia - b.dia).slice(0, 60);
+}
+/** En qué foto aparece cada hito: la primera de su día (o del primer día con fotos después). Fuera del video, no aparece. */
+function hitosEnVideo(instantes, hitos, fuera = []) {
+    const r = [];
+    for (const h of limpiarHitos(hitos)) {
+        if (fuera.includes(h.id) || !instantes.length || h.dia < diaDe(instantes[0]) || h.dia > diaDe(instantes[instantes.length - 1])) continue;
+        const i = instantes.findIndex((ms) => diaDe(ms) >= h.dia);
+        if (i >= 0) r.push({ ...h, i });
+    }
+    return r;
+}
+
+/*
+ * La sombra de los textos. En ASS el desenfoque alcanza a la letra misma, así que cada renglón marcado va DOS veces:
+ * abajo una copia negra y desenfocada (un halo que la despega de la foto) y arriba la letra nítida.
+ */
+const sombra = "§S";
+const conSombra = (lineas) => lineas.flatMap((x) => (x.includes(sombra) ? [x.replace(sombra, "\\1c&H000000&\\1a&H30&\\bord2\\3c&H000000&\\3a&H70&\\blur6"), x.replace(sombra, "").replace(/^Dialogue: (\d+)/, (_, n) => `Dialogue: ${Number(n) + 5}`)] : [x]));
+/**
+ * LOS DATOS SOBRE LA IMAGEN: a la izquierda el título y la cámara; a la derecha la hora grande, la fecha y
+ * «Semana · Día»; y cada hito, que entra unos segundos arriba del título. Van sobre un velo que oscurece apenas
+ * ese borde de la imagen (lo pone `armar`), así se leen con cualquier foto detrás.
+ */
+function assDatos({ instantes, ritmo, m, camara, camaraPorFoto, titulo, op, inicioDia, hitos }) {
+    const W = m.ancho, H = m.alto, base = Math.min(W, H), arriba = op.datosPos === "arriba";
+    const mg = Math.round(base * 0.045), tT = Math.round(base / 21), tC = Math.round(base / 31), tH = Math.round(base / 14), tF = Math.round(base / 33);
+    // Las líneas, de la del borde hacia adentro. Abajo se apilan hacia arriba; arriba, hacia abajo.
+    const y = (k) => (arriba ? mg + k : H - mg - k);
+    const izq = arriba ? 7 : 1, der = arriba ? 9 : 3;
+    const l = cabeceraAss(W, H, [estilo("Titulo", tT, izq), estilo("Camara", tC, izq, 0, "&H00E0E0E0"), estilo("Hora", tH, der), estilo("Fecha", tF, der, 0, "&H00E0E0E0"), estilo("Hito", Math.round(tT * 0.92), izq), estilo("HitoR", Math.round(tC * 0.82), izq, 1, "&H00E0E0E0")]);
+    const total = instantes.length / ritmo + COLA_SEG + 1;
+    const fecha = (ms) => { const [d, f] = reloj(ms).split(" "); return `${d} ${f}`; };
+    const hora = (ms) => reloj(ms).split(" ")[2];
+    if (op.barra) {
+        // Izquierda: la cámara (chica) y el título (grande). En un recorrido la cámara cambia por tramos.
+        const yCam = arriba ? y(tT * 1.25) : y(0), yTit = arriba ? y(0) : y(tC * 1.45);
+        const t = limpio(titulo, 50);
+        if (t) l.push(`Dialogue: 0,${marca(0)},${marca(total)},Titulo,,0,0,0,,{\\pos(${mg},${yTit})${sombra}}${t}`);
+        const cam = (desde, hasta, nombre) => { const c = limpio(nombre, 44); if (c) l.push(`Dialogue: 0,${marca(desde)},${marca(hasta)},Camara,,0,0,0,,{\\pos(${mg},${yCam})${sombra}\\fad(250,0)}${c}`); };
+        if (Array.isArray(camaraPorFoto) && camaraPorFoto.length === instantes.length) {
+            for (let i = 0, j; i < instantes.length; i = j) { j = i + 1; while (j < instantes.length && camaraPorFoto[j] === camaraPorFoto[i]) j++; cam(i / ritmo, j === instantes.length ? total : j / ritmo, camaraPorFoto[i]); }
+        } else cam(0, total, camara);
+        // Derecha: la hora grande; debajo (o encima) la fecha y el contador. Un renglón por tramo en que no cambian.
+        const yHora = arriba ? y(0) : y(tF * 1.5), yFecha = arriba ? y(tH * 1.12) : y(0);
+        const tramos = (texto, estiloDe, yy) => { for (let i = 0, j; i < instantes.length; i = j) { const v = texto(instantes[i]); j = i + 1; while (j < instantes.length && texto(instantes[j]) === v) j++; if (v) l.push(`Dialogue: 0,${marca(i / ritmo)},${marca(j === instantes.length ? total : j / ritmo)},${estiloDe},,0,0,0,,{\\pos(${W - mg},${yy})${sombra}}${v}`); } };
+        tramos(hora, "Hora", yHora);
+        tramos((ms) => [fecha(ms), op.contador ? contadorDe(ms, inicioDia) : ""].filter(Boolean).join("     "), "Fecha", yFecha);
+    }
+    // Los hitos: un rótulo chico «HITO» y el nombre, que entran deslizándose y se van solos.
+    const dura = 3.2, alto = Math.round(tT * 3.1);
+    for (const h of hitosEnVideo(instantes, hitos, op.hitosFuera)) {
+        const t0 = h.i / ritmo, t1 = Math.min(total, t0 + dura), yN = arriba ? y(alto + tT * 1.1) : y(alto), yR = arriba ? y(alto) : y(alto + tT * 1.15), dx = Math.round(base * 0.03);
+        l.push(`Dialogue: 1,${marca(t0)},${marca(t1)},HitoR,,0,0,0,,{\\move(${mg - dx},${yR},${mg},${yR},0,450)\\fad(350,400)\\fsp${Math.round(tC * 0.22)}${sombra}}HITO`);
+        l.push(`Dialogue: 1,${marca(t0)},${marca(t1)},Hito,,0,0,0,,{\\move(${mg - dx},${yN},${mg},${yN},0,450)\\fad(350,400)${sombra}}${h.nombre}`);
+    }
+    return conSombra(l).join("\n") + "\n";
+}
+
+/** El antes y después del final: «ANTES» sobre la primera foto y «DESPUÉS» sobre la última, cada una con su fecha. */
+const COMPARA = { antes: 1.1, barrido: 1.6, despues: 1.5 };
+const COMPARA_SEG = COMPARA.antes + COMPARA.barrido + COMPARA.despues;
+function assComparacion({ m, instantes, inicioDia }) {
+    const W = m.ancho, H = m.alto, base = Math.min(W, H), mg = Math.round(base * 0.045), tR = Math.round(base / 24), tF = Math.round(base / 33);
+    const l = cabeceraAss(W, H, [estilo("R", tR, 7), estilo("F", tF, 7, 0, "&H00E0E0E0")]);
+    const renglon = (desde, hasta, rotulo, ms) => {
+        l.push(`Dialogue: 0,${marca(desde)},${marca(hasta)},R,,0,0,0,,{\\pos(${mg},${mg})\\fad(300,300)\\fsp${Math.round(tR * 0.2)}${sombra}}${rotulo}`);
+        l.push(`Dialogue: 0,${marca(desde)},${marca(hasta)},F,,0,0,0,,{\\pos(${mg},${mg + Math.round(tR * 1.35)})\\fad(300,300)${sombra}}${[DIA.format(new Date(ms)), contadorDe(ms, inicioDia)].filter(Boolean).join("     ")}`);
     };
-    if (Array.isArray(camaraPorFoto) && camaraPorFoto.length === instantes.length) {
-        // Un recorrido: el nombre cambia cuando cambia la cámara. Un renglón por tramo, no por foto.
-        for (let i = 0, j; i < instantes.length; i = j) { j = i + 1; while (j < instantes.length && camaraPorFoto[j] === camaraPorFoto[i]) j++; renglon(i / ritmo, j === instantes.length ? total : j / ritmo, camaraPorFoto[i]); }
-    } else renglon(0, total, camara);
-    if (conReloj) instantes.forEach((ms, i) => l.push(`Dialogue: 0,${marca(i / ritmo)},${marca(i === instantes.length - 1 ? total : (i + 1) / ritmo)},Der,,0,0,0,,{\\pos(${m.ancho - margen},${y})}${reloj(ms)}`));
-    return l.join("\n") + "\n";
+    const medio = COMPARA.antes + COMPARA.barrido / 2;
+    renglon(0, medio, "ANTES", instantes[0]);
+    renglon(medio, COMPARA_SEG + 1, "DESPUÉS", instantes[instantes.length - 1]);
+    return conSombra(l).join("\n") + "\n";
 }
 
 /** La apertura: el título entra apretando el espaciado, una línea fina crece debajo, y el dato de qué es y de cuándo. */
-function assApertura({ m, titulo, camara, instantes }) {
+function assApertura({ m, titulo, camara, instantes, inicioDia }) {
     const W = m.ancho, H = m.total, base = Math.min(W, H);
     const tT = Math.round(base / 13), tS = Math.round(base / 30), cx = Math.round(W / 2), yT = Math.round(H * 0.6), yL = yT + Math.round(tT * 0.85), yS = yL + Math.round(tS * 1.5);
     const a = DIA.format(new Date(instantes[0])), b = DIA.format(new Date(instantes[instantes.length - 1]));
-    const cuando = a === b ? a : `${a} — ${b}`;
+    // Con inicio de proyecto, también cuánto abarca: «12 semanas · 84 días».
+    const dias = inicioDia != null ? diaDe(instantes[instantes.length - 1]) - diaDe(instantes[0]) + 1 : 0;
+    const cuando = [a === b ? a : `${a} — ${b}`, dias >= 14 ? `${Math.ceil(dias / 7)} semanas` : dias > 1 ? `${dias} días` : ""].filter(Boolean).join("   ·   ");
     const l = cabeceraAss(W, H, [estilo("T", tT, 5), estilo("S", tS, 5, 0, "&H00B4B4B4")]);
     const fin = marca(INTRO_SEG), ancho = Math.round(base * 0.16);
     l.push(`Dialogue: 0,${marca(0.55)},${fin},T,,0,0,0,,{\\pos(${cx},${yT})\\fad(450,0)\\fsp${Math.round(tT * 0.35)}\\t(0,1400,0.6,\\fsp${Math.round(tT * 0.04)})}${limpio(titulo || camara || "Timelapse", 48)}`);
@@ -190,7 +268,7 @@ const rutaFiltro = (p) => String(p).replace(/\\/g, "/").replace(/([:'\[\],;])/g,
  * Arma el MP4. `carpeta` tiene las fotos como f_00000.jpg, f_00001.jpg… en orden; `instantes[i]` es el de la foto i.
  * `opciones` como las deja `limpiarOpciones`. → { segundos, bytes, ancho, alto }. `alAvance(0..1)` a medida que avanza.
  */
-function armar({ carpeta, instantes, salida, camara, camaraPorFoto, opciones, audio, logos, alAvance, alHijo }) {
+function armar({ carpeta, instantes, salida, camara, camaraPorFoto, opciones, audio, logos, inicio, hitos, alAvance, alHijo }) {
     return new Promise((ok, no) => {
         if (!Array.isArray(instantes) || instantes.length < 2) return no(new Error("Hacen falta al menos dos fotos para armar un video."));
         const op = limpiarOpciones(opciones), n = instantes.length;
@@ -206,8 +284,22 @@ function armar({ carpeta, instantes, salida, camara, camaraPorFoto, opciones, au
         const logoApertura = logos && logos.apertura && fs.existsSync(logos.apertura) ? logos.apertura : fs.existsSync(LOGO) ? LOGO : null;
         const logoCierre = logos && logos.cierre && fs.existsSync(logos.cierre) ? logos.cierre : logoApertura;
         const fuentes = fs.existsSync(FUENTES) ? `:fontsdir=${rutaFiltro(FUENTES)}` : "";
-        if (m.barra) fs.writeFileSync(path.join(carpeta, "barra.ass"), assBarra({ instantes, ritmo, m, camara, camaraPorFoto, titulo: op.titulo, conLogo, conReloj: op.barra }));
-        if (conApertura) fs.writeFileSync(path.join(carpeta, "apertura.ass"), assApertura({ m, titulo: op.titulo, camara, instantes }));
+        // El día 1 del contador: el inicio del proyecto si lo cargaron; si no, el día de la primera foto del video.
+        const inicioDia = diaDeFecha(inicio) != null ? diaDeFecha(inicio) : diaDe(instantes[0]);
+        const hayHitos = hitosEnVideo(instantes, hitos, op.hitosFuera).length > 0, conDatos = op.barra || hayHitos;
+        if (conDatos) fs.writeFileSync(path.join(carpeta, "datos.ass"), assDatos({ instantes, ritmo, m, camara, camaraPorFoto, titulo: op.titulo, op, inicioDia, hitos }));
+        if (conApertura) fs.writeFileSync(path.join(carpeta, "apertura.ass"), assApertura({ m, titulo: op.titulo, camara, instantes, inicioDia: diaDeFecha(inicio) }));
+        // El velo: un degradado oscuro en el borde donde van los datos. Se dibuja UNA vez (un PNG) y se compone en
+        // cada cuadro; si no sale, los textos igual llevan su sombra.
+        let velo = null;
+        if (conDatos) try {
+            const hv = par(m.alto * 0.3), arr = op.datosPos === "arriba";
+            require("child_process").execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `color=c=black:s=${m.ancho}x${hv},format=rgba,geq=r=0:g=0:b=0:a='168*pow(${arr ? "1-Y/H" : "Y/H"},1.5)'`, "-frames:v", "1", "velo.png"], { cwd: carpeta, timeout: 60_000, stdio: "ignore" });
+            velo = path.join(carpeta, "velo.png");
+        } catch { velo = null; }
+        // La comparación sólo tiene sentido si la primera y la última foto son de la misma cámara.
+        const conComparacion = op.comparacion && !(Array.isArray(camaraPorFoto) && new Set(camaraPorFoto).size > 1);
+        if (conComparacion) fs.writeFileSync(path.join(carpeta, "compara.ass"), assComparacion({ m, instantes, inicioDia: op.contador ? inicioDia : null }));
 
         const args = ["-n", "19", "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-framerate", String(ritmo), "-i", "f_%05d.jpg"];
         const f = []; let entradas = 1;
@@ -222,17 +314,30 @@ function armar({ carpeta, instantes, salida, camara, camaraPorFoto, opciones, au
         pasos.push("setsar=1");
         if (ritmo < FPS) pasos.push(`framerate=fps=${FPS}:interp_start=0:interp_end=255:scene=100`); else pasos.push(`fps=${FPS}`);
         pasos.push(`tpad=stop_mode=clone:stop_duration=${COLA_SEG}`);
-        if (m.barra) pasos.push(`pad=${m.ancho}:${m.total}:0:0:color=${FONDO}`);
         f.push(`[0:v]${pasos.join(",")}[c0]`);
         let ult = "c0";
-        if (m.barra && conLogo) {
-            const i = lazo(cuerpo + 1), altoLogo = par(m.barra * 0.86), margen = Math.round(m.barra * 0.2);
-            f.push(`[${i}:v]scale=-1:${altoLogo}:flags=lanczos,format=rgba[lb]`, `[${ult}][lb]overlay=x=${margen}:y=${m.alto}+(${m.barra}-h)/2:shortest=1[c1]`); ult = "c1";
+        if (velo) {
+            const iv = lazo(cuerpo + COLA_SEG + 1, velo);
+            f.push(`[${iv}:v]format=rgba[vl]`, `[${ult}][vl]overlay=x=0:y=${op.datosPos === "arriba" ? 0 : `H-h`}:shortest=1[c1]`); ult = "c1";
         }
-        if (m.barra) { f.push(`[${ult}]subtitles=barra.ass${fuentes}[c2]`); ult = "c2"; }
+        if (conLogo) {
+            // El logo, chico y con algo de transparencia, en la esquina izquierda del borde contrario a los datos.
+            const il = lazo(cuerpo + COLA_SEG + 1), altoLogo = par(Math.min(m.ancho, m.alto) * 0.085), mgL = Math.round(Math.min(m.ancho, m.alto) * 0.03);
+            f.push(`[${il}:v]scale=-1:${altoLogo}:flags=lanczos,format=rgba,colorchannelmixer=aa=0.9[lb]`, `[${ult}][lb]overlay=x=${mgL}:y=${op.datosPos === "arriba" ? `H-h-${mgL}` : mgL}:shortest=1[c1b]`); ult = "c1b";
+        }
+        if (conDatos) { f.push(`[${ult}]subtitles=datos.ass${fuentes}[c2]`); ult = "c2"; }
         f.push(`[${ult}]format=yuv420p,fps=${FPS},settb=AVTB[cuerpo]`); ult = "cuerpo";
         let largo = cuerpo;
 
+        if (conComparacion) {
+            // ── El antes y después: la primera foto, un barrido, y la última; entra con un fundido desde el cuerpo ──
+            const quieta = (n) => { args.push("-loop", "1", "-framerate", String(FPS), "-t", COMPARA_SEG.toFixed(2), "-i", `f_${String(n).padStart(5, "0")}.jpg`); return entradas++; };
+            const ia = quieta(0), ib = quieta(instantes.length - 1), igual = pasos.filter((x) => !/^(framerate|fps|tpad)=/.test(x)).join(",");
+            f.push(`[${ia}:v]${igual},fps=${FPS},format=yuv420p,settb=AVTB[qa]`, `[${ib}:v]${igual},fps=${FPS},format=yuv420p,settb=AVTB[qb]`);
+            f.push(`[qa][qb]xfade=transition=wipeleft:duration=${COMPARA.barrido}:offset=${COMPARA.antes}[q0]`, `[q0]subtitles=compara.ass${fuentes},format=yuv420p,fps=${FPS},settb=AVTB[compara]`);
+            f.push(`[${ult}][compara]xfade=transition=fade:duration=${PASE_SEG}:offset=${(largo - PASE_SEG).toFixed(3)}[cq]`); ult = "cq";
+            largo = largo + COMPARA_SEG - PASE_SEG;
+        }
         if (conApertura) {
             // ── La apertura: fondo oscuro, el logo que aparece y sube apenas, y los textos animados del ASS ──
             const bg = color(INTRO_SEG), lg = logoApertura ? lazo(INTRO_SEG, logoApertura) : -1, anchoLogo = par(Math.min(m.ancho, m.total) * 0.34);
@@ -245,7 +350,7 @@ function armar({ carpeta, instantes, salida, camara, camaraPorFoto, opciones, au
             }
             f.push(`[${a}]subtitles=apertura.ass${fuentes},format=yuv420p,fps=${FPS},settb=AVTB[apertura]`);
             f.push(`[apertura][${ult}]xfade=transition=fade:duration=${PASE_SEG}:offset=${(INTRO_SEG - PASE_SEG).toFixed(3)}[x1]`); ult = "x1";
-            largo = INTRO_SEG + cuerpo - PASE_SEG;
+            largo = INTRO_SEG + largo - PASE_SEG;
             // ── El cierre: a oscuro, y el logo un momento ──
             const bg2 = color(FIN_SEG); let c = `${bg2}:v`;
             if (logoCierre) {
@@ -320,4 +425,4 @@ function cuadrosAlternados(cuadros, nCamaras, ritmo, cambioSeg) {
     return cuadros.map((c, i) => { const cam = Math.floor(i / bloque) % nCamaras; return { ms: c.ms, cam, foto: c.fotos[cam] }; }).filter((x) => x.foto);
 }
 
-module.exports = { CAMARAS_VIDEO_MAX, cuadrosAlternados, grillaMosaico, cuadrosDeMosaico, FPS, FOTOS_MAX, ANCHO_MAX, INTRO_SEG, FIN_SEG, DURACION_MIN, DURACION_MAX, DURACION_DEFECTO, FORMATOS, reloj, repartir, marca, ritmoPara, enFranja, limpiarOpciones, tamanoJpeg, tamanoComun, tamanoReal, medidas, assBarra, assApertura, armar };
+module.exports = { CAMARAS_VIDEO_MAX, cuadrosAlternados, grillaMosaico, cuadrosDeMosaico, FPS, FOTOS_MAX, ANCHO_MAX, INTRO_SEG, FIN_SEG, DURACION_MIN, DURACION_MAX, DURACION_DEFECTO, FORMATOS, reloj, repartir, marca, ritmoPara, enFranja, limpiarOpciones, tamanoJpeg, tamanoComun, tamanoReal, medidas, assDatos, assApertura, diaDe, diaDeFecha, contadorDe, limpiarHitos, hitosEnVideo, COMPARA_SEG, armar };

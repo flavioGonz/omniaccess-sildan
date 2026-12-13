@@ -79,31 +79,61 @@ async function marcaAguaFoto() {
 }
 
 /*
- * LO QUE VIO OMNIVISION EN LA FOTO DE UN EVENTO, para dibujarlo en el aviso (13/12/2026, lib-siluetas.js).
- * El aviso «al instante» sale antes de que termine la verificación (unos 3 s en SST): si esa cámara viene
- * siendo verificada, se la espera un momento corto (AVISO_SILUETAS_ESPERA_MS, 3,5 s; 0 = no esperar nunca).
- * Una cámara que no se verifica no espera nada. Sin análisis devuelve null y la foto sale como siempre.
+ * LO QUE SE DIBUJA SOBRE LA FOTO DE UN AVISO DE INTRUSIÓN (lib-siluetas.js).
+ * 13/12/2026, primera versión: sólo las siluetas de OmniVision, esperándola hasta 3,5 s. Medido ese mismo día: la
+ * verificación tardaba 12,8 s de media, así que casi ningún aviso llevaba nada (Mauricio, con la captura de Telegram:
+ * «debes dibujar la silueta de la detección, no se ven»). Ahora el aviso NO espera a nadie y dibuja lo que el propio
+ * evento ya trae —la zona o la línea de la regla y el recuadro del objeto, o la regla cargada en la cámara—; y si
+ * OmniVision ya miró la foto, sus siluetas encima. Cuando OmniVision termina después, la foto de Telegram se
+ * reemplaza por la que lleva las siluetas (retocarFotoDeTelegram). Sin nada que dibujar devuelve null.
  */
-async function objetosDelEvento(detectionId) {
+async function capaDelEvento(detectionId) {
     if (!detectionId) return null;
     try {
         if ((await getSetting("AVISO_SILUETAS", "true")) === "false") return null;
-        const leer = () => prisma.detection.findUnique({ where: { id: String(detectionId) }, select: { deviceId: true, timestamp: true, verifEstado: true, verifAnalisis: true } });
-        let d = await leer();
+        const d = await prisma.detection.findUnique({ where: { id: String(detectionId) }, select: { deviceId: true, eventType: true, details: true, verifEstado: true, verifAnalisis: true } });
         if (!d) return null;
-        const espera = Math.min(8000, Math.max(0, Number(await getSetting("AVISO_SILUETAS_ESPERA_MS", "3500")) || 0));
-        if (!d.verifEstado && espera > 0 && Date.now() - new Date(d.timestamp).getTime() < 12_000) {
-            const seVerifica = await prisma.detection.findFirst({ where: { deviceId: d.deviceId, verifEstado: { not: null }, timestamp: { gte: new Date(Date.now() - 86_400_000) } }, select: { id: true } });
-            if (seVerifica) for (const fin = Date.now() + espera; !d.verifEstado && Date.now() < fin;) { await new Promise((r) => setTimeout(r, 500)); d = (await leer()) || d; }
+        let dibujo = null; try { dibujo = (JSON.parse(d.details || "{}") || {}).dibujo || null; } catch { dibujo = null; }
+        let geometria = null;
+        if (!dibujo || (!dibujo.zona && !dibujo.linea)) {
+            const cam = await prisma.device.findUnique({ where: { id: d.deviceId }, select: { intrusionGeometry: true } }).catch(() => null);
+            try { geometria = cam && cam.intrusionGeometry ? JSON.parse(cam.intrusionGeometry) : null; } catch { geometria = null; }
         }
-        const o = d.verifEstado === "OK" && d.verifAnalisis && Array.isArray(d.verifAnalisis.objetos) ? d.verifAnalisis.objetos : null;
-        return o && o.length ? o : null;
+        const objetos = d.verifEstado === "OK" && d.verifAnalisis && Array.isArray(d.verifAnalisis.objetos) && d.verifAnalisis.objetos.length ? d.verifAnalisis.objetos : null;
+        return { objetos, dibujo, geometria, tipo: d.eventType, pendiente: !d.verifEstado };
     } catch (e) { console.error("[dispatch] siluetas:", e.message); return null; }
 }
 
+/**
+ * Cuando el aviso salió antes de que OmniVision terminara: se la espera (hasta 60 s, sin frenar nada) y, si marcó
+ * algo, la foto de ese mensaje de Telegram se cambia por la misma con las siluetas. El texto y los botones quedan
+ * igual. Es en memoria: si el proceso se reinicia en ese minuto, ese aviso queda con el dibujo del evento, que ya llevaba.
+ */
+function retocarFotoDeTelegram({ token, chatId, messageId, ruta, detectionId, caption, extra }) {
+    if (!token || !chatId || !messageId || !ruta || !detectionId) return;
+    let intentos = 0;
+    const mirar = async () => {
+        try {
+            const capa = await capaDelEvento(detectionId);
+            if (capa && capa.pendiente) { if (++intentos < 15) setTimeout(mirar, 4000).unref(); return; }
+            if (!capa || !capa.objetos) return;
+            const b64 = await fetchLocalBase64(ruta, capa);
+            if (!b64) return;
+            const f = new FormData();
+            f.append("chat_id", String(chatId)); f.append("message_id", String(messageId));
+            f.append("media", JSON.stringify({ type: "photo", media: "attach://foto", caption: String(caption || "").slice(0, 1024), parse_mode: "HTML" }));
+            f.append("foto", new Blob([Buffer.from(b64, "base64")], { type: "image/jpeg" }), "evento.jpg");
+            if (extra && extra.reply_markup) f.append("reply_markup", JSON.stringify(extra.reply_markup));
+            const r = await fetch(`https://api.telegram.org/bot${token}/editMessageMedia`, { method: "POST", body: f, signal: AbortSignal.timeout(40000) });
+            if (!r.ok) console.error("[dispatch] retoque de la foto:", (await r.text()).slice(0, 160));
+        } catch (e) { console.error("[dispatch] retoque de la foto:", e.message); }
+    };
+    setTimeout(mirar, 4000).unref();
+}
+
 // Fetch an image from the local web process and return base64 (no data-uri prefix).
-// `objetos`: lo que vio OmniVision en esa foto; si viene, se dibuja encima (lib-siluetas.js).
-function fetchLocalBase64(path, objetos) {
+// `capa`: lo que se dibuja encima (capaDelEvento): la regla o el recuadro del evento y las siluetas de OmniVision.
+function fetchLocalBase64(path, capa) {
     return new Promise((resolve) => {
         const req = http.request({ hostname: "127.0.0.1", port: 10001, path, method: "GET", timeout: 12000 },
             (res) => {
@@ -120,9 +150,9 @@ function fetchLocalBase64(path, objetos) {
                         let img = sharp(await sharp(buf).rotate().resize({ width: 1280, withoutEnlargement: true }).toBuffer());
                         // Logo de OmniAccess (Ajustes → Video del evento; = AJUSTE_MARCA_AGUA y
                         // MARCA_AGUA_ANCHO/MARGEN de lib/clips). Trae su sombra: se lee sobre cualquier fondo.
-                        if (objetos && objetos.length) {
+                        if (capa) {
                             const { width = 1280, height = 720 } = await img.metadata();
-                            const svg = require("./lib-siluetas").svgDeObjetos(objetos, width, height);
+                            const svg = require("./lib-siluetas").svgDeEvento(capa, width, height);
                             // Se compone y se vuelve a abrir: el logo va ENCIMA de las siluetas, no debajo.
                             if (svg) img = sharp(await img.composite([{ input: Buffer.from(svg), left: 0, top: 0 }]).toBuffer());
                         }
@@ -333,11 +363,16 @@ async function telegramSubir(token, metodo, campo, buf, nombre, tipo, caption, e
     } catch (e) { return { ok: false, body: e.message || String(e) }; }
 }
 /** La foto del evento para Telegram: la de la web local, achicada y con el logo (la misma de WhatsApp). */
-async function telegramFotoSubida(token, chatId, snapshotPath, deviceId, caption, extra, objetos) {
+async function telegramFotoSubida(token, chatId, snapshotPath, deviceId, caption, extra, capa, detectionId) {
     const ruta = imagePathFor(snapshotPath, deviceId);
-    const b64 = ruta ? await fetchLocalBase64(ruta, objetos) : null;
+    const b64 = ruta ? await fetchLocalBase64(ruta, capa) : null;
     if (!b64) return null;
-    return telegramSubir(token, "sendPhoto", "photo", Buffer.from(b64, "base64"), "evento.jpg", "image/jpeg", caption, { ...(extra || {}), chat_id: chatId });
+    const r = await telegramSubir(token, "sendPhoto", "photo", Buffer.from(b64, "base64"), "evento.jpg", "image/jpeg", caption, { ...(extra || {}), chat_id: chatId });
+    // OmniVision todavía no miró esta foto: cuando termine, se le agregan sus siluetas al mismo mensaje.
+    if (r && r.ok && capa && capa.pendiente && detectionId) {
+        try { const id = JSON.parse(r.body).result.message_id; retocarFotoDeTelegram({ token, chatId, messageId: id, ruta, detectionId, caption, extra }); } catch { /* sin número de mensaje no hay qué retocar */ }
+    }
+    return r;
 }
 /** El clip para Telegram: del disco que comparte con la web (lib/clip-instante DIR_CLIPS) o, si no está, por la web local. */
 async function telegramClipSubido(token, chatId, nombre, caption, extra) {
@@ -530,7 +565,7 @@ async function handle(job) {
                     r = await telegramClipSubido(token, chat, clip.nombre, htmlText, extraTg);
                     if (!r || !r.ok) notaVideo = "sin video: Telegram rechazó el clip (" + errorTelegram(r && r.body) + ")";
                 }
-                if (!r || !r.ok) r = await telegramFotoSubida(token, chat, p.snapshotPath, dj.deviceId, htmlText, extraTg, p.snapshotPath && p.modulo === "INTRUSION" ? await objetosDelEvento(p.detectionId) : null);
+                if (!r || !r.ok) r = await telegramFotoSubida(token, chat, p.snapshotPath, dj.deviceId, htmlText, extraTg, p.snapshotPath && p.modulo === "INTRUSION" ? await capaDelEvento(p.detectionId) : null, p.detectionId);
                 if (!r || !r.ok) {
                     const img = imageUrlFor(base, p.snapshotPath, dj.deviceId);
                     const conFoto = img ? await telegramSendPhoto(token, chat, img, htmlText, extraTg) : null;
@@ -565,7 +600,7 @@ async function handle(job) {
                 } else if (notaVideo) { console.log("[wa-video] " + notaVideo + " device=" + dj.deviceId); }
                 if (!r || !r.ok) {
                     const imgPath = imagePathFor(p.snapshotPath, dj.deviceId);
-                    const b64 = imgPath ? await fetchLocalBase64(imgPath, p.snapshotPath && p.modulo === "INTRUSION" ? await objetosDelEvento(p.detectionId) : null) : null;
+                    const b64 = imgPath ? await fetchLocalBase64(imgPath, p.snapshotPath && p.modulo === "INTRUSION" ? await capaDelEvento(p.detectionId) : null) : null;
                     r = b64 ? await openwaSendImage(url, key, session, chatId, b64, text) : await openwaSend(url, key, session, chatId, text);
                 }
                 if (!r.ok) throw new Error("WhatsApp: " + (r.body || r.status));
