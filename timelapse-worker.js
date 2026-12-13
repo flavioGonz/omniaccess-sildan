@@ -27,7 +27,9 @@ const V = require("./lib-timelapse-video");
 const fs = require("fs"), os = require("os"), path = require("path");
 
 const GO2RTC = process.env.GO2RTC_API || "http://127.0.0.1:1984";
-const VUELTA_MS = 15_000, FOTO_ESPERA_MS = 25_000, ESTADO = "TIMELAPSE_ESTADO";
+// 13/12: el flujo principal de un canal de grabador con enlace flojo tardó más de 20 s en dar un cuadro, y la foto
+// caía al subflujo (704×576). Se le da más tiempo al principal: la calidad del video depende de esto.
+const VUELTA_MS = 15_000, FOTO_ESPERA_MS = 45_000, FOTO_ESPERA_SUB_MS = 20_000, ESTADO = "TIMELAPSE_ESTADO";
 const log = (...a) => console.log(new Date().toISOString(), "[timelapse]", ...a);
 const contadores = { fotos: 0, faltas: 0, bytes: 0, ultimaMs: null, ultimoError: null };
 let cubo = false, usado = { bytes: 0, t: 0 }, frenado = null;
@@ -44,13 +46,13 @@ async function fotoDe(deviceId) {
     let motivo = "sin respuesta";
     for (const flujo of [`lpr_${deviceId}_hd`, `lpr_${deviceId}`]) {
         try {
-            const r = await fetch(`${GO2RTC}/api/frame.jpeg?src=${encodeURIComponent(flujo)}`, { signal: AbortSignal.timeout(FOTO_ESPERA_MS) });
+            const r = await fetch(`${GO2RTC}/api/frame.jpeg?src=${encodeURIComponent(flujo)}`, { signal: AbortSignal.timeout(flujo.endsWith("_hd") ? FOTO_ESPERA_MS : FOTO_ESPERA_SUB_MS) });
             if (!r.ok) { motivo = r.status === 404 ? "la cámara no tiene vivo cargado" : `el vivo contestó ${r.status}`; continue; }
             const jpeg = Buffer.from(await r.arrayBuffer());
             // Un JPEG de verdad empieza con FF D8 y pesa más que un kilobyte.
             if (jpeg.length > 1000 && jpeg[0] === 0xff && jpeg[1] === 0xd8) return { jpeg, flujo };
             motivo = "el vivo no entregó una imagen";
-        } catch (e) { motivo = /timeout|aborted/i.test(String(e && e.message)) ? `la cámara no entregó imagen en ${FOTO_ESPERA_MS / 1000} s` : String((e && e.message) || e).slice(0, 80); }
+        } catch (e) { motivo = /timeout|aborted/i.test(String(e && e.message)) ? "la cámara no entregó imagen a tiempo" : String((e && e.message) || e).slice(0, 80); }
     }
     return { motivo };
 }
@@ -88,7 +90,7 @@ async function vuelta() {
                 if (f.jpeg) {
                     const clave = T.claveDe(t.id, deviceId, inst);
                     await s3.send(new PutObjectCommand({ Bucket: T.BUCKET, Key: clave, Body: f.jpeg, ContentType: "image/jpeg" }));
-                    await prisma.timelapseFoto.create({ data: { ...base, estado: "OK", clave, bytes: f.jpeg.length } });
+                    await prisma.timelapseFoto.create({ data: { ...base, estado: "OK", clave, bytes: f.jpeg.length, ...(V.tamanoJpeg(f.jpeg.subarray(0, 65536)) || {}) } });
                     contadores.fotos++; contadores.bytes += f.jpeg.length; usado.bytes += f.jpeg.length; contadores.ultimaMs = Date.now() - t0;
                 } else {
                     await prisma.timelapseFoto.create({ data: { ...base, estado: "FALTA", motivo: f.motivo } });
@@ -118,9 +120,12 @@ async function pasoVideo() {
         if (!v) return;
         const marcar = (data) => prisma.timelapseVideo.update({ where: { id: v.id }, data }).catch(() => null);
         if (!(await marcar({ estado: "ARMANDO", avance: 0, motivo: null }))) return;   // lo borraron mientras esperaba
-        const todas = await prisma.timelapseFoto.findMany({ where: { timelapseId: v.timelapseId, deviceId: v.deviceId, estado: "OK", clave: { not: null }, instante: { gte: v.desde, lt: v.hasta } }, orderBy: { instante: "asc" }, select: { clave: true, instante: true } });
+        const todas = await prisma.timelapseFoto.findMany({ where: { timelapseId: v.timelapseId, deviceId: v.deviceId, estado: "OK", excluida: false, clave: { not: null }, instante: { gte: v.desde, lt: v.hasta } }, orderBy: { instante: "asc" }, select: { clave: true, instante: true } });
         if (todas.length < 2) { await marcar({ estado: "ERROR", motivo: todas.length ? "Hay una sola foto en ese rango: hacen falta al menos dos." : "No hay fotos de esa cámara en ese rango." }); return; }
-        const fotos = V.repartir(todas);
+        const op = V.limpiarOpciones(v.opciones);
+        const enHora = todas.filter((f) => V.enFranja(f.instante.getTime(), op));
+        if (enHora.length < 2) { await marcar({ estado: "ERROR", motivo: "En esa franja horaria no hay al menos dos fotos." }); return; }
+        const fotos = V.repartir(enHora);
         const { s3 } = await s3lib.clienteS3();
         carpeta = fs.mkdtempSync(path.join(os.tmpdir(), "timelapse-"));
         const instantes = [];
@@ -139,13 +144,13 @@ async function pasoVideo() {
         const cam = await prisma.device.findUnique({ where: { id: v.deviceId }, select: { name: true } }).catch(() => null);
         const salida = path.join(carpeta, "video.mp4");
         const t0 = Date.now();
-        const r = await V.armar({ carpeta, instantes, salida, titulo: [cam && cam.name, v.timelapse.nombre].filter(Boolean).join(" · "), alHijo: (h) => { hijoVideo = h; },
+        const r = await V.armar({ carpeta, instantes, salida, camara: (cam && cam.name) || "", opciones: { ...op, titulo: op.titulo || v.timelapse.nombre }, alHijo: (h) => { hijoVideo = h; },
             alAvance: (x) => { const a = 40 + Math.floor(x * 55); if (a - ultimo >= 5) { ultimo = a; marcar({ avance: a }); } } });
         hijoVideo = null;
         const clave = `${v.timelapseId}/videos/${v.id}.mp4`;
         await s3.send(new PutObjectCommand({ Bucket: T.BUCKET, Key: clave, Body: fs.readFileSync(salida), ContentType: "video/mp4" }));
-        await marcar({ estado: "LISTO", avance: 100, clave, bytes: r.bytes, fotos: instantes.length, segundos: r.segundos, motivo: todas.length > fotos.length ? `Había ${todas.length} fotos: se tomaron ${fotos.length} repartidas parejo.` : null });
-        log(`video ${v.id}: ${instantes.length} fotos → ${r.segundos} s, ${(r.bytes / 1e6).toFixed(1)} MB, armado en ${Math.round((Date.now() - t0) / 1000)} s`);
+        await marcar({ estado: "LISTO", avance: 100, clave, bytes: r.bytes, fotos: instantes.length, segundos: r.segundos, ancho: r.ancho, alto: r.alto, motivo: enHora.length > fotos.length ? `Había ${enHora.length} fotos: se tomaron ${fotos.length} repartidas parejo.` : null });
+        log(`video ${v.id}: ${instantes.length} fotos → ${r.ancho}×${r.alto}, ${r.segundos} s, ${(r.bytes / 1e6).toFixed(1)} MB, armado en ${Math.round((Date.now() - t0) / 1000)} s`);
     } catch (e) {
         hijoVideo = null;
         const motivo = String((e && e.message) || e).slice(0, 300);

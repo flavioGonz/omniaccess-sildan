@@ -2723,6 +2723,10 @@ model TimelapseVideo {
   fotos       Int?
   segundos    Float?
   motivo      String?
+  /// Lo elegido en el editor (lib-timelapse-video › limpiarOpciones): título, duración, franja, formato, encuadre…
+  opciones    Json?
+  ancho       Int?
+  alto        Int?
   pedidoPor   String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
@@ -2745,6 +2749,11 @@ model TimelapseFoto {
   clave       String?
   bytes       Int?
   motivo      String?
+  /// El tamaño de la foto (13/12): dice si salió del flujo principal o del subflujo, y con qué calidad puede armarse el video.
+  ancho       Int?
+  alto        Int?
+  /// Sacada del video a mano (lente tapado, lluvia): la foto se conserva, pero no entra en los videos.
+  excluida    Boolean   @default(false)
   createdAt   DateTime  @default(now())
 
   @@unique([timelapseId, deviceId, instante])

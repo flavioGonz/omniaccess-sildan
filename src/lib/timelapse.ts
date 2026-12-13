@@ -13,3 +13,4 @@ export const fotosPorDia = (t: Pick<DatosTimelapse, "cadaSeg" | "desde" | "hasta
 export const fechaDelSitio = (ms: number): string => base.enZona(ms).fecha;
 /** «cada 5 min», «cada hora»… */
 export const rotuloIntervalo = (seg: number) => (seg < 3600 ? `cada ${Math.round(seg / 60)} min` : seg === 3600 ? "cada hora" : `cada ${Math.round(seg / 360) / 10} h`);
+export const ZONA_SITIO: string = base.ZONA;

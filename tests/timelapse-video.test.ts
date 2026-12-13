@@ -24,18 +24,44 @@ test("el reloj va en la hora del sitio, no en la del servidor", () => {
     assert.match(V.reloj(Date.parse("2026-12-13T13:05:00Z")), /13\/12\/2026 10:05$/);
 });
 
-test("los subtítulos llevan un renglón por foto y el título sin llaves ni saltos", () => {
+test("la barra lleva un renglón de hora por foto y el título sin llaves ni saltos", () => {
     const t0 = Date.parse("2026-12-13T13:00:00Z");
-    const ass = V.subtitulos({ instantes: [t0, t0 + 300_000, t0 + 600_000], fps: 24, ancho: 1920, alto: 1080, titulo: "Portón {\\b1}\nObra" });
-    assert.equal((ass.match(/,Reloj,/g) || []).length, 3);
-    assert.match(ass, /,Titulo,,0,0,0,,Portón\s+b1\s+Obra\n/);
+    const m = V.medidas({ ancho: 1920, alto: 1080 }, V.limpiarOpciones({}));
+    const ass = V.assBarra({ instantes: [t0, t0 + 300_000, t0 + 600_000], ritmo: 2, m, camara: "Portón {\\b1}", titulo: "Obra\nnorte", conLogo: true, conReloj: true });
+    assert.equal((ass.match(/,Der,/g) || []).length, 3);
+    assert.match(ass, /Portón b1\s+·\s+Obra norte\n/);
     assert.match(ass, /10:10\n$/);
 });
 
-test("el tamaño de salida: a lo sumo 1920 de ancho y lados pares", () => {
-    assert.deepEqual(V.tamanoDeSalida({ ancho: 2560, alto: 1440 }), { ancho: 1920, alto: 1080 });
-    assert.deepEqual(V.tamanoDeSalida({ ancho: 705, alto: 577 }), { ancho: 706, alto: 578 });
-    assert.deepEqual(V.tamanoDeSalida(null), { ancho: 1280, alto: 720 });
+test("las medidas: la resolución de la cámara, lados pares, y la barra debajo", () => {
+    const op = V.limpiarOpciones({});
+    assert.deepEqual(V.medidas({ ancho: 2560, alto: 1440 }, op), { ancho: 2560, alto: 1440, barra: 110, total: 1550 });
+    assert.equal(V.medidas({ ancho: 5120, alto: 2880 }, op).ancho, 3840);
+    const sinNada = V.medidas({ ancho: 705, alto: 577 }, V.limpiarOpciones({ barra: false, marca: false }));
+    assert.deepEqual(sinNada, { ancho: 706, alto: 578, barra: 0, total: 578 });
+    // Vertical para redes: se recorta al 9:16 dentro de la foto, no se deforma.
+    const vertical = V.medidas({ ancho: 2560, alto: 1440 }, V.limpiarOpciones({ formato: "9:16", barra: false, marca: false }));
+    assert.deepEqual([vertical.ancho, vertical.alto], [810, 1440]);
+    assert.equal(V.medidas({ ancho: 2560, alto: 1440 }, V.limpiarOpciones({ calidad: "1080" })).alto, 1080);
+});
+
+test("las opciones se acotan y un encuadre que es toda la imagen no es un encuadre", () => {
+    const o = V.limpiarOpciones({ titulo: " Obra\n norte ", duracionSeg: 99999, horaDesde: "19:00", horaHasta: "07:00", formato: "raro", recorte: { x: 0, y: 0, w: 1, h: 1 } });
+    assert.equal(o.titulo, "Obra  norte"); assert.equal(o.duracionSeg, V.DURACION_MAX);
+    assert.equal(o.horaDesde, null); assert.equal(o.formato, "original"); assert.equal(o.recorte, null);
+    assert.deepEqual(V.limpiarOpciones({ recorte: { x: 0.8, y: 0.1, w: 0.5, h: 0.5 } }).recorte, { x: 0.5, y: 0.1, w: 0.5, h: 0.5 });
+});
+
+test("saltear la noche y el ritmo para una duración", () => {
+    const op = V.limpiarOpciones({ horaDesde: "07:00", horaHasta: "19:00" });
+    assert.equal(V.enFranja(Date.parse("2026-12-13T15:00:00Z"), op), true);    // 12:00 en el sitio
+    assert.equal(V.enFranja(Date.parse("2026-12-13T02:00:00Z"), op), false);   // 23:00 del día anterior
+    assert.equal(V.ritmoPara(288, 24), 12); assert.equal(V.ritmoPara(9000, 20), 30); assert.equal(V.ritmoPara(3, 60), 1);
+});
+
+test("el tamaño común es el que más se repite", () => {
+    assert.deepEqual(V.tamanoComun([{ ancho: 704, alto: 576 }, { ancho: 2560, alto: 1440 }, { ancho: 2560, alto: 1440 }, null]), { ancho: 2560, alto: 1440 });
+    assert.deepEqual(V.tamanoComun([]), { ancho: 1280, alto: 720 });
 });
 
 test("el tamaño de un JPEG sale de su cabecera", () => {
