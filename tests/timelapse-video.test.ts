@@ -90,7 +90,8 @@ test("los cuadros del mosaico: a la cámara que le falta el instante se le deja 
 
 test("las opciones de varias cámaras, audio y logos se acotan", () => {
     const o = V.limpiarOpciones({ camaras: ["camara_uno", "camara_uno", "x", "camara_dos"], disposicion: "otra", audio: { id: "recurso_1", volumen: 7, desdeSeg: -3 }, logoApertura: "recurso_2", logoCierre: 5 });
-    assert.deepEqual(o.camaras, ["camara_uno", "camara_dos"]); assert.equal(o.disposicion, "mosaico");
+    assert.deepEqual(o.camaras, ["camara_uno", "camara_dos"]); assert.equal(o.disposicion, "recorrido");
+    assert.equal(o.cambioSeg, 4); assert.equal(V.limpiarOpciones({ cambioSeg: 999 }).cambioSeg, 30);
     assert.deepEqual(o.audio, { id: "recurso_1", volumen: 1, desdeSeg: 0 });
     assert.equal(o.logoApertura, "recurso_2"); assert.equal(o.logoCierre, null);
     assert.equal(V.limpiarOpciones({ audio: { id: "no" } }).audio, null);
@@ -101,4 +102,10 @@ test("en un recorrido la barra cambia de nombre cuando cambia la cámara: un ren
     const ass = V.assBarra({ instantes: [1, 2, 3, 4].map((x) => 1797180000000 + x * 3e5), ritmo: 2, m, camaraPorFoto: ["Uno", "Uno", "Dos", "Dos"], titulo: "Obra", conLogo: false, conReloj: false });
     assert.equal((ass.match(/,Izq,/g) || []).length, 2);
     assert.match(ass, /0:00:00\.00,0:00:01\.00,Izq,.*Uno/); assert.match(ass, /0:00:01\.00,.*Izq,.*Dos/);
+});
+
+test("alternado: el tiempo corre una vez y la cámara cambia por bloques; sin foto de esa cámara, ese cuadro no va", () => {
+    const cuadros = [1, 2, 3, 4, 5, 6].map((ms) => ({ ms, fotos: [{ a: ms }, ms >= 4 ? { b: ms } : null] }));
+    const r = V.cuadrosAlternados(cuadros, 2, 2, 1);   // 2 fotos por segundo, cambia cada 1 s → bloques de 2
+    assert.deepEqual(r.map((x: { ms: number; cam: number }) => [x.ms, x.cam]), [[1, 0], [2, 0], [4, 1], [5, 0], [6, 0]]);
 });

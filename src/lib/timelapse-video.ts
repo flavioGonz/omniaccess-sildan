@@ -6,7 +6,7 @@ export type OpcionesVideo = {
     titulo: string; duracionSeg: number; horaDesde: string | null; horaHasta: string | null;
     barra: boolean; apertura: boolean; marca: boolean; formato: "original" | "16:9" | "9:16" | "1:1"; calidad: "original" | "1080";
     recorte: { x: number; y: number; w: number; h: number } | null;
-    camaras: string[]; disposicion: "mosaico" | "recorrido";
+    camaras: string[]; disposicion: "recorrido" | "alternado" | "mosaico"; cambioSeg: number;
     audio: { id: string; volumen: number; desdeSeg: number } | null; logoApertura: string | null; logoCierre: string | null;
 };
 export const limpiarOpcionesVideo = (o: unknown): OpcionesVideo => base.limpiarOpciones(o);

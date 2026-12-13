@@ -21,7 +21,10 @@ const { ZONA } = require("./lib-timelapse");
 
 const FPS = 30, FOTOS_MAX = 3000, ANCHO_MAX = 3840, INTRO_SEG = 3.2, FIN_SEG = 2.4, PASE_SEG = 0.6, COLA_SEG = 1;
 const DURACION_MIN = 3, DURACION_MAX = 600, DURACION_DEFECTO = 20;
-const CAMARAS_VIDEO_MAX = 9, DISPOSICIONES = ["mosaico", "recorrido"];
+// Varias cámaras (13/12): «recorrido» (una entera y después la otra), «alternado» (el tiempo corre una sola vez y la
+// cámara va cambiando cada tantos segundos) o «mosaico» (todas a la vez). De fábrica, de a una: Mauricio, el mismo
+// día, al ver el mosaico: «multicámara debe poder ser de a una, no mostrarlas todas a la vez».
+const CAMARAS_VIDEO_MAX = 9, DISPOSICIONES = ["recorrido", "alternado", "mosaico"], CAMBIO_DEFECTO = 4;
 const esId = (x) => typeof x === "string" && /^[\w-]{6,60}$/.test(x);
 const FORMATOS = { original: null, "16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1 };
 const FONDO = "0x0b0b0f";
@@ -54,7 +57,9 @@ function limpiarOpciones(o) {
         // Varias cámaras en un video (13/12, Mauricio: «para que en un solo video se pueda ver el proceso desde distintas
         // perspectivas»): juntas en un mosaico sincronizado, o una después de la otra. Vacío = la cámara del pedido.
         camaras: [...new Set((Array.isArray(o.camaras) ? o.camaras : []).filter(esId))].slice(0, CAMARAS_VIDEO_MAX),
-        disposicion: DISPOSICIONES.includes(o.disposicion) ? o.disposicion : "mosaico",
+        disposicion: DISPOSICIONES.includes(o.disposicion) ? o.disposicion : "recorrido",
+        // En «alternado»: cada cuántos segundos del video cambia la cámara.
+        cambioSeg: Math.min(30, Math.max(1, Math.round(Number(o.cambioSeg) || CAMBIO_DEFECTO))),
         // Audio acoplado (un recurso subido): volumen y desde qué segundo de la pista arranca.
         audio: o.audio && esId(o.audio.id) ? { id: o.audio.id, volumen: Math.min(1, Math.max(0, Number.isFinite(Number(o.audio.volumen)) ? Number(o.audio.volumen) : 0.8)), desdeSeg: Math.min(3600, Math.max(0, Math.round(Number(o.audio.desdeSeg) || 0))) } : null,
         // Logos propios (PNG o WebP con transparencia) para la apertura y el cierre. Sin ellos, el de OmniAccess.
@@ -305,4 +310,14 @@ function cuadrosDeMosaico(porCamara) {
     return instantes.map((ms) => ({ ms, fotos: porCamara.map((c, k) => { while (idx[k] < c.fotos.length && c.fotos[idx[k]].ms <= ms) ultima[k] = c.fotos[idx[k]++]; return ultima[k]; }) }));
 }
 
-module.exports = { CAMARAS_VIDEO_MAX, grillaMosaico, cuadrosDeMosaico, FPS, FOTOS_MAX, ANCHO_MAX, INTRO_SEG, FIN_SEG, DURACION_MIN, DURACION_MAX, DURACION_DEFECTO, FORMATOS, reloj, repartir, marca, ritmoPara, enFranja, limpiarOpciones, tamanoJpeg, tamanoComun, tamanoReal, medidas, assBarra, assApertura, armar };
+/**
+ * ALTERNADO: de los cuadros sincronizados (cuadrosDeMosaico), cuál cámara se ve en cada uno. El tiempo corre una sola
+ * vez y la cámara cambia cada `cambioSeg` segundos de video. → [{ ms, cam, foto }] (sin los cuadros en que esa cámara
+ * todavía no tiene ninguna foto).
+ */
+function cuadrosAlternados(cuadros, nCamaras, ritmo, cambioSeg) {
+    const bloque = Math.max(1, Math.round(ritmo * cambioSeg));
+    return cuadros.map((c, i) => { const cam = Math.floor(i / bloque) % nCamaras; return { ms: c.ms, cam, foto: c.fotos[cam] }; }).filter((x) => x.foto);
+}
+
+module.exports = { CAMARAS_VIDEO_MAX, cuadrosAlternados, grillaMosaico, cuadrosDeMosaico, FPS, FOTOS_MAX, ANCHO_MAX, INTRO_SEG, FIN_SEG, DURACION_MIN, DURACION_MAX, DURACION_DEFECTO, FORMATOS, reloj, repartir, marca, ritmoPara, enFranja, limpiarOpciones, tamanoJpeg, tamanoComun, tamanoReal, medidas, assBarra, assApertura, armar };

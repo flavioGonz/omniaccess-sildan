@@ -175,6 +175,16 @@ async function pasoVideo() {
                 }
                 await avanzar(instantes.length, cuadros.length);
             }
+        } else if (porCamara.length > 1 && op.disposicion === "alternado") {
+            // ── ALTERNADO: el tiempo corre una sola vez y la cámara cambia cada tantos segundos ──
+            const todos = V.cuadrosDeMosaico(porCamara), base = V.repartir(todos);
+            if (todos.length > base.length) nota = `Había ${todos.length} instantes: se tomaron ${base.length} repartidos parejo.`;
+            const lista = V.cuadrosAlternados(base, porCamara.length, V.ritmoPara(base.length, op.duracionSeg), op.cambioSeg);
+            for (const c of lista) {
+                const b = await bajar(c.foto.clave);
+                if (b) { fs.writeFileSync(archivoDe(instantes.length), b); instantes.push(c.ms); camaraPorFoto.push(porCamara[c.cam].nombre); }
+                await avanzar(instantes.length, lista.length);
+            }
         } else {
             // ── UNA cámara, o un RECORRIDO: una cámara después de la otra, cada una con su parte del total ──
             const tope = Math.max(2, Math.floor(V.FOTOS_MAX / porCamara.length));

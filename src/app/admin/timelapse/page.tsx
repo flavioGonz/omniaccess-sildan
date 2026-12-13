@@ -257,7 +257,7 @@ function VideosDeTimelapse({ t, camara, dia, fotosDelDia, puedeEditar, nombreDe 
     const diaDe = (v: Video) => { const a = Date.parse(v.desde), b = Date.parse(v.hasta) - 1; return b - a < 86_400_000 ? corto(a) : `${corto(a)} al ${corto(b)}`; };
     const diaIso = (ms: number) => new Date(ms - 3 * 3_600_000).toISOString().slice(0, 10);   // el día del sitio (UTC−3)
     /** «Portón» o, en un video de varias, «3 cámaras en mosaico». */
-    const camarasDe = (v: Video) => { const n = v.opciones?.camaras?.length || 0; return n > 1 ? `${n} cámaras ${v.opciones?.disposicion === "recorrido" ? "en recorrido" : "en mosaico"}` : nombreDe(v.deviceId); };
+    const camarasDe = (v: Video) => { const n = v.opciones?.camaras?.length || 0; return n > 1 ? `${n} cámaras ${v.opciones?.disposicion === "mosaico" ? "en mosaico" : v.opciones?.disposicion === "alternado" ? "alternadas" : "de a una"}` : nombreDe(v.deviceId); };
     const reeditar = (v: Video) => setEditor({ camara: v.deviceId, dia: diaIso(Date.parse(v.desde)), opciones: { ...(v.opciones || {}), desde: diaIso(Date.parse(v.desde)), hasta: diaIso(Date.parse(v.hasta) - 1) } });
     const dura = (s: number | null) => (s == null ? "" : s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`);
 

@@ -28,7 +28,7 @@ export type OpcionesEditor = {
     titulo: string; duracionSeg: number; horaDesde: string | null; horaHasta: string | null;
     barra: boolean; apertura: boolean; marca: boolean; formato: "original" | "16:9" | "9:16" | "1:1"; calidad: "original" | "1080";
     recorte: { x: number; y: number; w: number; h: number } | null;
-    camaras: string[]; disposicion: "mosaico" | "recorrido";
+    camaras: string[]; disposicion: "recorrido" | "alternado" | "mosaico"; cambioSeg: number;
     audio: { id: string; volumen: number; desdeSeg: number } | null; logoApertura: string | null; logoCierre: string | null;
 };
 type Foto = { id: string; instante: string; excluida: boolean; ancho: number | null; alto: number | null };
@@ -38,7 +38,7 @@ type Recurso = { id: string; tipo: "AUDIO" | "LOGO"; nombre: string; bytes: numb
 type Cuadro = { ms: number; fotos: (Foto | null)[]; cam: number };
 
 export const OPCIONES_DE_FABRICA: OpcionesEditor = { titulo: "", duracionSeg: 20, horaDesde: null, horaHasta: null, barra: true, apertura: true, marca: true, formato: "original", calidad: "original", recorte: null,
-    camaras: [], disposicion: "mosaico", audio: null, logoApertura: null, logoCierre: null };
+    camaras: [], disposicion: "recorrido", cambioSeg: 4, audio: null, logoApertura: null, logoCierre: null };
 const FORMATOS: { id: OpcionesEditor["formato"]; rotulo: string; razon: number | null; ayuda: string }[] = [
     { id: "original", rotulo: "Original", razon: null, ayuda: "Como la cámara" },
     { id: "16:9", rotulo: "16:9", razon: 16 / 9, ayuda: "Pantalla y YouTube" },
@@ -152,12 +152,17 @@ export function EditorDeVideo({ timelapse, camaras, camaraInicial, diaInicial, o
     const porCamara = useMemo(() => elegidas.map((id) => { const todas = fotosDe[clave(id)] || []; return { id, todas, activas: todas.filter((f) => !f.excluida && enFranja(f)) }; }), [elegidas, fotosDe, clave, enFranja]);
 
     // Los cuadros de la vista previa, con la misma regla que el servidor (lib-timelapse-video).
+    const alternado = multi && op.disposicion === "alternado";
     const cuadros: Cuadro[] = useMemo(() => {
-        if (!mosaico) return porCamara.flatMap((c, k) => c.activas.map((f) => ({ ms: Date.parse(f.instante), fotos: [f], cam: k })));
+        if (!mosaico && !alternado) return porCamara.flatMap((c, k) => c.activas.map((f) => ({ ms: Date.parse(f.instante), fotos: [f], cam: k })));
         const instantes = [...new Set(porCamara.flatMap((c) => c.activas.map((f) => Date.parse(f.instante))))].sort((a, b) => a - b);
         const idx = porCamara.map(() => 0), ultima: (Foto | null)[] = porCamara.map((c) => c.activas[0] || null);
-        return instantes.map((ms) => ({ ms, cam: 0, fotos: porCamara.map((c, k) => { while (idx[k] < c.activas.length && Date.parse(c.activas[idx[k]].instante) <= ms) ultima[k] = c.activas[idx[k]++]; return ultima[k]; }) }));
-    }, [porCamara, mosaico]);
+        const juntos = instantes.map((ms) => ({ ms, cam: 0, fotos: porCamara.map((c, k) => { while (idx[k] < c.activas.length && Date.parse(c.activas[idx[k]].instante) <= ms) ultima[k] = c.activas[idx[k]++]; return ultima[k]; }) }));
+        if (!alternado) return juntos;
+        // Alternado: el tiempo corre una sola vez y la cámara cambia cada tantos segundos de video (igual que el servidor).
+        const r = acotar(Math.round((juntos.length / Math.max(1, op.duracionSeg)) * 100) / 100, 1, 30), bloque = Math.max(1, Math.round(r * op.cambioSeg));
+        return juntos.map((c, k) => { const cam = Math.floor(k / bloque) % porCamara.length; return { ms: c.ms, cam, fotos: [c.fotos[cam]] }; }).filter((c) => c.fotos[0]);
+    }, [porCamara, mosaico, alternado, op.duracionSeg, op.cambioSeg]);
     const n = cuadros.length;
     const [i, setI] = useState(0);
     const pos = Math.min(i, Math.max(0, n - 1)), actual = cuadros[pos] || null;
@@ -307,7 +312,7 @@ export function EditorDeVideo({ timelapse, camaras, camaraInicial, diaInicial, o
         return { ms: paso === 1 ? todos : todos.filter((_, k) => k % paso === 0), total: todos.length, paso };
     }, [porCamara]);
     const fotoEn = useMemo(() => porCamara.map((c) => new Map(c.todas.map((f) => [Date.parse(f.instante), f]))), [porCamara]);
-    const irA = (cam: number, f: Foto) => { parar(); const ms = Date.parse(f.instante); const k = mosaico ? cuadros.findIndex((c) => c.ms >= ms) : cuadros.findIndex((c) => c.cam === cam && c.fotos[0]?.id === f.id); if (k >= 0) setI(k); };
+    const irA = (cam: number, f: Foto) => { parar(); const ms = Date.parse(f.instante); const k = mosaico || alternado ? cuadros.findIndex((c) => c.ms >= ms) : cuadros.findIndex((c) => c.cam === cam && c.fotos[0]?.id === f.id); if (k >= 0) setI(k); };
 
     const [pidiendo, setPidiendo] = useState(false);
     const pedir = async () => {
@@ -335,7 +340,7 @@ export function EditorDeVideo({ timelapse, camaras, camaraInicial, diaInicial, o
                 <span className="grid h-9 w-9 place-items-center rounded-[10px] bg-muted"><Film size={16} /></span>
                 <div className="min-w-0 flex-1">
                     <h2 className="truncate text-[15px] font-bold leading-tight">Editor de video</h2>
-                    <p className="truncate text-[12px] text-muted-foreground">{timelapse.nombre} · {multi ? `${elegidas.length} cámaras, ${mosaico ? "en mosaico" : "una después de la otra"}` : nombreDe(elegidas[0])}</p>
+                    <p className="truncate text-[12px] text-muted-foreground">{timelapse.nombre} · {multi ? `${elegidas.length} cámaras, ${mosaico ? "en mosaico" : alternado ? "alternadas" : "una después de la otra"}` : nombreDe(elegidas[0])}</p>
                 </div>
                 {subiendo > 0 && <span className="inline-flex items-center gap-2 text-[12px] text-muted-foreground"><Girando size={14} /> Subiendo…</span>}
                 <Button variant="ghost" size="sm" onClick={() => alCerrar(false)}><X /> Cerrar</Button>
@@ -474,12 +479,19 @@ export function EditorDeVideo({ timelapse, camaras, camaraInicial, diaInicial, o
                                     })}
                                 </ul>
                                 {multi && (
-                                    <div className="grid grid-cols-2 gap-1.5 pt-1" role="radiogroup" aria-label="Cómo se combinan las cámaras">
-                                        {([["mosaico", "Mosaico", "Todas a la vez, sincronizadas."], ["recorrido", "Recorrido", "Una después de la otra."]] as const).map(([id, rotulo, ayuda]) => (
+                                    <div className="grid gap-1.5 pt-1" role="radiogroup" aria-label="Cómo se combinan las cámaras">
+                                        {([["recorrido", "De a una, enteras", "Primero todo lo de una cámara, después todo lo de la siguiente."], ["alternado", "De a una, alternando", "El tiempo corre una sola vez y la cámara va cambiando."], ["mosaico", "Todas a la vez", "Un mosaico con todas las cámaras sincronizadas."]] as const).map(([id, rotulo, ayuda]) => (
                                             <button key={id} type="button" role="radio" aria-checked={op.disposicion === id} onClick={() => { parar(); setI(0); cambiar({ disposicion: id }); }} className={opcion(op.disposicion === id)}>
                                                 <span className="block text-[13px] font-semibold">{rotulo}</span><span className="block text-[11.5px] leading-snug text-muted-foreground">{ayuda}</span>
                                             </button>
                                         ))}
+                                    </div>
+                                )}
+                                {alternado && (
+                                    <div className="flex items-center gap-3 pt-1">
+                                        <span className="shrink-0 text-[12.5px] text-muted-foreground">Cambia de cámara cada</span>
+                                        <input type="range" min={1} max={15} value={Math.min(15, op.cambioSeg)} onChange={(e) => { parar(); cambiar({ cambioSeg: Number(e.target.value) }); }} aria-label="Cada cuántos segundos cambia la cámara" className="h-1.5 min-w-0 flex-1 cursor-pointer accent-[var(--accion)]" />
+                                        <span className="w-10 shrink-0 text-right text-[13px] font-bold tabular-nums">{op.cambioSeg} s</span>
                                     </div>
                                 )}
                             </Grupo>
