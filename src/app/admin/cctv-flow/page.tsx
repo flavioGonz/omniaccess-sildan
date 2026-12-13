@@ -8,7 +8,7 @@ const CctvFlow = dynamic(() => import("@/components/CctvFlow"), {
     ssr: false,
     loading: () => (
         <div className="h-full w-full flex items-center justify-center text-muted-foreground">
-            <Loader2 className="animate-spin mr-2" size={18} /> Cargando CCTV Flow…
+            <Loader2 className="animate-spin mr-2" size={18} /> Cargando Consumo CCTV…
         </div>
     ),
 });

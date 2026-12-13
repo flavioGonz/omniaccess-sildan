@@ -73,7 +73,7 @@ export default function CctvFlow() {
         try {
             const r = await fetch("/api/cctv-flow", { cache: "no-store" });
             const j: Resp = await r.json();
-            if (!j.ok) { setError(j.error || (r.status === 403 ? "Tu rol no tiene permiso para ver CCTV Flow." : "No respondió el servidor de video (go2rtc).")); return; }
+            if (!j.ok) { setError(j.error || (r.status === 403 ? "Tu rol no tiene permiso para ver Consumo CCTV." : "No respondió el servidor de video (go2rtc).")); return; }
             setError(null); setData(j);
             const recvAbs = new Map((j.flujos || []).map((f) => [f.stream, f.origen.bytesRecv] as const));
             const envioAbs = new Map((j.flujos || []).flatMap((f) => f.espectadores.quienes).filter((q) => q.id != null).map((q) => [q.id as number, q.bytes] as const));
@@ -251,7 +251,7 @@ export default function CctvFlow() {
         <div className="h-full w-full flex flex-col bg-background">
             <div className="flex items-center justify-between gap-3 px-4 sm:px-6 pt-4 pb-3">
                 <div>
-                    <h1 className="text-lg font-bold flex items-center gap-2"><Radio size={18} className="tono-accion" /> CCTV Flow</h1>
+                    <h1 className="text-lg font-bold flex items-center gap-2"><Radio size={18} className="tono-accion" /> Consumo CCTV</h1>
                     <p className="text-[12px] text-muted-foreground mt-0.5">Qué video está abierto, con qué calidad llega y quién lo está mirando.</p>
                 </div>
                 <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground"><span className={cn("w-2 h-2 rounded-full", error ? "pleno-mal" : "pleno-bien cctv-dot")} />{error ? "sin datos" : "en vivo"}</div>

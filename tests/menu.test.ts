@@ -37,7 +37,7 @@ test("pasa de una lista de treinta entradas a menos de veinte a la vista", () =>
 test("las listas de vigilancia van dentro de Matrículas, y VideoWall en Video", () => {
     const m = armarMenu(barrio());
     assert.deepEqual(hijos(m, "matriculas"), ["Monitor LPR", "Vehículos y matrículas", "Lista negra", "Lista amarilla", "Invitados", "Plazas de parking"]);
-    assert.deepEqual(hijos(m, "video"), ["Monitor CCTV", "CCTV Flow", "VideoWall"]);
+    assert.deepEqual(hijos(m, "video"), ["Monitor CCTV", "Consumo CCTV", "VideoWall"]);
     assert.deepEqual(hijos(m, "gps"), ["Vehículos", "Zonas", "Reportes", "Comandos", "Ajustes"]);
     assert.deepEqual(hijos(m, "personas"), ["Residentes", "Censo"]);
 });
