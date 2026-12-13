@@ -391,8 +391,9 @@ export function Foto({ src, ms, className }: { src: string; ms: number; classNam
             {mostrada && <img src={mostrada} alt="" draggable={false} className={className} />}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img key={pedida} src={pedida} alt="" className="hidden" onLoad={() => { setMostrada(pedida); setFalla(false); }} onError={() => setFalla(true)} />
-            {!mostrada && !falla && <span className="absolute inset-0 grid place-items-center overflow-hidden bg-neutral-900 esqueleto-brillo text-white/55"><IsotipoAnimado size={34} titulo="Cargando la foto del canal" /></span>}
-            {!mostrada && falla && <span className="absolute inset-0 grid place-items-center text-white/40 text-[13px]">Sin foto del canal</span>}
+            {!mostrada && !falla && <span className="absolute inset-0 grid place-items-center overflow-hidden bg-neutral-200 text-neutral-500 dark:bg-neutral-900 dark:text-white/55 esqueleto-brillo"><IsotipoAnimado size={34} titulo="Cargando la foto del canal" /></span>}
+            {/* 13/12 (Mauricio, tercera captura): ESTE era el negro que quedaba en tema claro — el fondo de la foto del canal mientras baja. */}
+            {!mostrada && falla && <span className="absolute inset-0 grid place-items-center text-neutral-500 dark:text-white/40 text-[13px]">Sin foto del canal</span>}
         </>
     );
 }
