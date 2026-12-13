@@ -422,7 +422,12 @@ const servidor = http.createServer(async (req, res) => {
             return json(200, b.binario ? { ok: true, b64: r.toString("base64") } : { ok: true, texto: r.toString("utf8") });
         }
         json(404, { error: "No existe" });
-    } catch (e) { json(502, { error: e.message || "Falló" }); }
+    } catch (e) {
+        // 13/12/2026: una grilla de 12 canales de un grabador dio 502 en todos durante unos segundos y no quedó
+        // escrito por qué (go2rtc sólo anota «502»). Ahora queda el pedido y el motivo; el cuerpo de /isapi no se anota.
+        log(`pedido ${req.method} ${String(req.url || "").split("?")[0].slice(0, 80)} falló: ${e.message || e}`);
+        json(502, { error: e.message || "Falló" });
+    }
 });
 
 servidor.listen(CONTROL, "127.0.0.1", () => log(`control en 127.0.0.1:${CONTROL}`));

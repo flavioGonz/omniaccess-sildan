@@ -22,7 +22,9 @@ const { PrismaClient } = require("@prisma/client");
 const prisma = require("./lib-cifrado-datos").enPrisma(new PrismaClient());
 const T = require("./lib-timelapse");
 const s3lib = require("./lib-s3");
-const { PutObjectCommand, CreateBucketCommand, HeadBucketCommand } = require("@aws-sdk/client-s3");
+const { PutObjectCommand, GetObjectCommand, CreateBucketCommand, HeadBucketCommand } = require("@aws-sdk/client-s3");
+const V = require("./lib-timelapse-video");
+const fs = require("fs"), os = require("os"), path = require("path");
 
 const GO2RTC = process.env.GO2RTC_API || "http://127.0.0.1:1984";
 const VUELTA_MS = 15_000, FOTO_ESPERA_MS = 25_000, ESTADO = "TIMELAPSE_ESTADO";
@@ -101,6 +103,61 @@ async function vuelta() {
     return { prendida: true, activos: lista.length };
 }
 
+/*
+ * EL VIDEO (13/12/2026, Mauricio: «sí, continuá»). De a UNO, en su propia vuelta para que armar un video no
+ * frene las fotos: toma el pedido más viejo de la cola, baja las fotos de esa cámara y ese rango a una
+ * carpeta temporal, lo arma lib-timelapse-video.js (ffmpeg con prioridad baja) y lo sube al cubo, bajo la
+ * carpeta del timelapse (así se borra con él). El avance queda en la fila: la pantalla lo va mostrando.
+ */
+let armando = false, hijoVideo = null;
+async function pasoVideo() {
+    if (armando) return; armando = true;
+    let v = null, carpeta = null;
+    try {
+        v = await prisma.timelapseVideo.findFirst({ where: { estado: "COLA" }, orderBy: { createdAt: "asc" }, include: { timelapse: { select: { nombre: true } } } });
+        if (!v) return;
+        const marcar = (data) => prisma.timelapseVideo.update({ where: { id: v.id }, data }).catch(() => null);
+        if (!(await marcar({ estado: "ARMANDO", avance: 0, motivo: null }))) return;   // lo borraron mientras esperaba
+        const todas = await prisma.timelapseFoto.findMany({ where: { timelapseId: v.timelapseId, deviceId: v.deviceId, estado: "OK", clave: { not: null }, instante: { gte: v.desde, lt: v.hasta } }, orderBy: { instante: "asc" }, select: { clave: true, instante: true } });
+        if (todas.length < 2) { await marcar({ estado: "ERROR", motivo: todas.length ? "Hay una sola foto en ese rango: hacen falta al menos dos." : "No hay fotos de esa cámara en ese rango." }); return; }
+        const fotos = V.repartir(todas);
+        const { s3 } = await s3lib.clienteS3();
+        carpeta = fs.mkdtempSync(path.join(os.tmpdir(), "timelapse-"));
+        const instantes = [];
+        let ultimo = 0;
+        for (const f of fotos) {
+            // Una foto que ya no está en el almacén se saltea: el video sale con las que hay.
+            try {
+                const r = await s3.send(new GetObjectCommand({ Bucket: T.BUCKET, Key: f.clave }));
+                fs.writeFileSync(path.join(carpeta, `f_${String(instantes.length).padStart(5, "0")}.jpg`), Buffer.from(await r.Body.transformToByteArray()));
+                instantes.push(f.instante.getTime());
+            } catch { /* sigue con la próxima */ }
+            const a = Math.floor((instantes.length / fotos.length) * 40);
+            if (a - ultimo >= 5) { ultimo = a; await marcar({ avance: a }); }
+        }
+        if (instantes.length < 2) { await marcar({ estado: "ERROR", motivo: "Las fotos de ese rango ya no están en el almacén." }); return; }
+        const cam = await prisma.device.findUnique({ where: { id: v.deviceId }, select: { name: true } }).catch(() => null);
+        const salida = path.join(carpeta, "video.mp4");
+        const t0 = Date.now();
+        const r = await V.armar({ carpeta, instantes, salida, titulo: [cam && cam.name, v.timelapse.nombre].filter(Boolean).join(" · "), alHijo: (h) => { hijoVideo = h; },
+            alAvance: (x) => { const a = 40 + Math.floor(x * 55); if (a - ultimo >= 5) { ultimo = a; marcar({ avance: a }); } } });
+        hijoVideo = null;
+        const clave = `${v.timelapseId}/videos/${v.id}.mp4`;
+        await s3.send(new PutObjectCommand({ Bucket: T.BUCKET, Key: clave, Body: fs.readFileSync(salida), ContentType: "video/mp4" }));
+        await marcar({ estado: "LISTO", avance: 100, clave, bytes: r.bytes, fotos: instantes.length, segundos: r.segundos, motivo: todas.length > fotos.length ? `Había ${todas.length} fotos: se tomaron ${fotos.length} repartidas parejo.` : null });
+        log(`video ${v.id}: ${instantes.length} fotos → ${r.segundos} s, ${(r.bytes / 1e6).toFixed(1)} MB, armado en ${Math.round((Date.now() - t0) / 1000)} s`);
+    } catch (e) {
+        hijoVideo = null;
+        const motivo = String((e && e.message) || e).slice(0, 300);
+        log("video:", motivo);
+        if (v) await prisma.timelapseVideo.update({ where: { id: v.id }, data: { estado: "ERROR", motivo } }).catch(() => null);
+    } finally {
+        // La carpeta temporal es de este proceso (mkdtemp): se va siempre, salga bien o mal.
+        if (carpeta) try { fs.rmSync(carpeta, { recursive: true, force: true }); } catch { /* queda en /tmp, el sistema la limpia */ }
+        armando = false;
+    }
+}
+
 let corriendo = false;
 async function paso() {
     if (corriendo) return; corriendo = true;
@@ -115,4 +172,6 @@ async function paso() {
 
 log(`arranca · una vuelta cada ${VUELTA_MS / 1000} s · fotos de ${GO2RTC}`);
 paso(); setInterval(paso, VUELTA_MS);
-for (const s of ["SIGINT", "SIGTERM"]) process.on(s, async () => { try { await prisma.$disconnect(); } finally { process.exit(0); } });
+// Un video que quedó «armando» es de un proceso que ya no existe (reinicio a mitad): vuelve a la cola.
+prisma.timelapseVideo.updateMany({ where: { estado: "ARMANDO" }, data: { estado: "COLA", avance: 0 } }).catch(() => null).finally(() => { pasoVideo(); setInterval(pasoVideo, 10_000); });
+for (const s of ["SIGINT", "SIGTERM"]) process.on(s, async () => { try { if (hijoVideo) hijoVideo.kill("SIGKILL"); await prisma.$disconnect(); } finally { process.exit(0); } });

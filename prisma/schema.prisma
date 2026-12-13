@@ -2702,6 +2702,33 @@ model Timelapse {
   createdAt DateTime        @default(now())
   updatedAt DateTime        @updatedAt
   fotos     TimelapseFoto[]
+  videos    TimelapseVideo[]
+}
+
+/// Un video armado con las fotos de UNA cámara de un timelapse, entre dos instantes (13/12/2026).
+model TimelapseVideo {
+  id          String    @id @default(cuid())
+  timelapseId String
+  timelapse   Timelapse @relation(fields: [timelapseId], references: [id], onDelete: Cascade)
+  deviceId    String
+  desde       DateTime
+  hasta       DateTime
+  /// COLA | ARMANDO | LISTO | ERROR
+  estado      String    @default("COLA")
+  /// 0 a 100, mientras se arma.
+  avance      Int       @default(0)
+  /// El objeto en el cubo `timelapse` (bajo la carpeta del timelapse: se va con él).
+  clave       String?
+  bytes       Int?
+  fotos       Int?
+  segundos    Float?
+  motivo      String?
+  pedidoPor   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([timelapseId, createdAt])
+  @@index([estado, createdAt])
 }
 
 /// Una foto de un timelapse, o el hueco donde debió haber una (estado FALTA, con el motivo).

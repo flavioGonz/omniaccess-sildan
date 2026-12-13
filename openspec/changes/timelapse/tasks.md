@@ -2,7 +2,7 @@
 
 ## 1. Antes de empezar
 
-- [ ] 1.1 Agrandar el disco del contenedor 106 en pve02 (`pct resize 106 rootfs +200G`), con el sí de Mauricio, y comprobar el espacio nuevo dentro del contenedor
+- [x] 1.1 Agrandar el disco del contenedor 106 en pve02 (`pct resize 106 rootfs +200G`), con el sí de Mauricio, y comprobar el espacio nuevo dentro del contenedor
 - [ ] 1.2 Crear el cubo `timelapse` en MinIO y el ajuste `TIMELAPSE_TOPE_GB`
 
 ## 2. Datos y reglas (etapa 1)
@@ -74,3 +74,13 @@ Distinto de lo diseñado, a propósito y por ahora:
 - El menú es Video, no Intrusión (Mauricio, 12/12).
 - El disco NO se agrandó (1.1 sigue pendiente de su sí): el tope queda en 10 GB y al llegar deja de sacar fotos.
 - No hay pasada que borre fotos viejas (3.4): al llegar al tope frena y lo dice.
+
+## Avance (13/12/2026)
+
+- 1.1 hecho con el sí de Mauricio: el disco del contenedor 106 pasó de 64 a 264 GB (`df` adentro: 221 GB libres).
+- Video de UNA cámara y UN día (4.2 y 4.3, en parte): modelo `TimelapseVideo`, `lib-timelapse-video.js` (ffmpeg con
+  `nice -n 19` y dos hilos, reloj de cada foto quemado con un ASS, todo al tamaño de la primera foto, hasta 3000 fotos),
+  cola de a uno en `timelapse-worker.js`, rutas `/api/timelapse/video` (pedir, listar, borrar) y `/archivo` (ver y
+  descargar, con rangos), y la lista con el avance en la pantalla.
+- Falta de la tarea 4: la apertura, la marca de agua y el cierre de `lib/clip-editado`, el fundido entre fotos, elegir
+  un rango que no sea un día, y medir cuánto tarda un día entero real (4.4). Sigue sin recuperarse huecos de la grabación.
