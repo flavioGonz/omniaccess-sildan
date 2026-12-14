@@ -81,11 +81,24 @@ export async function GET(req: NextRequest) {
     const sitios = sitiosBase ? { ...sitiosBase, puede: puedeArmar, puedeReglas } : null;
     // Cuánto disparó cada cámara en la última hora con el sitio armado: para marcar la ruidosa.
     const ruidoFilas = consola ? await prisma.detection.groupBy({ by: ["deviceId"], where: { timestamp: { gte: haceUnaHora }, type: { not: "MOTION" }, OR: [{ ackKind: null }, { ackKind: { not: "desarmado" } }] }, _count: { _all: true } }).catch(() => []) : [];
+    // Quién tiene qué (colas de operadores, etapa 1, 14/12): antes de contestar, lo que entró de un cliente
+    // tomado pasa a quien lo tiene. Si esto falla la consola igual abre: se dice en el log y no se inventa un dueño.
+    const { repartirLoNuevo, clientesTomados } = await import("@/lib/casos-cliente");
+    await repartirLoNuevo().catch((e) => console.error("[monitor/intrusion] reparto:", e?.message || e));
+    const { operadoresDe } = await import("@/lib/gestion-alarma");
+    const sesion: any = p.auth.pantalla ? null : await getSession().catch(() => null);
+    const [tomados, ops] = await Promise.all([
+        clientesTomados(),
+        operadoresDe([...new Set([...franja.map((d: any) => `d:${d.id}`), ...(pendientes as any[]).map((a) => `d:${a.id}`)])]).catch(() => ({} as Record<string, { operador: string | null; desde: string | null }>)),
+    ]);
+    const operadores: Record<string, string> = {};
+    for (const [clave, o] of Object.entries(ops)) if (o?.operador) operadores[clave.slice(2)] = o.operador;
     const ruido: Record<string, number> = {};
     for (const f of ruidoFilas as any[]) if (f.deviceId && f._count._all >= 3) ruido[f.deviceId] = f._count._all;
     return NextResponse.json({
         camaras: camaras.map((c) => ({ ...c, clienteId: clienteDeCam[c.id] || null, geom: (geom as any)[c.id] || null, horarios: (horarios as any)[c.id] || null, ultima: conVerif(ultimaPorCamara[c.id]) || null })),
         pendientes, atendiendo, franja: franja.map(conVerif), ahora: new Date().toISOString(),
         hoy: { total: hoyTotal, reales: hoyReales, falsas: hoyFalsas }, incompleto, sitios, ruido,
+        yo: (sesion?.name as string) || (sesion?.sub as string) || null, esAdmin: sesion?.role === "ADMIN", tomados, operadores,
     }, { headers: SIN_CACHE });
 }

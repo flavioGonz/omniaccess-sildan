@@ -1973,6 +1973,17 @@ model AlarmaAtendida {
   @@index([ts])
 }
 
+/// El cliente que un operador tiene tomado (colas de operadores, etapa 1, 14/12/2026). Mientras la fila
+/// existe, los eventos de ese cliente son de ese operador: los que estaban esperando al tomarlo y los que
+/// entren después. Se borra sola cuando no le queda nada pendiente y pasó el margen desde `actividad`.
+model ClienteTomado {
+  clienteId String   @id
+  operador  String
+  desde     DateTime @default(now())
+  /// La última vez que tomó, recibió o resolvió algo de este cliente.
+  actividad DateTime @default(now())
+}
+
 /// La bitácora de la gestión de una alarma (16/10, Nico: «cuando un usuario toma una alerta debe
 /// quedar registrado qué usuario la está operando, y un historial claro de este manejo»). Una fila
 /// por cosa que hizo alguien: la tomó, la pasó, la confirmó real, la marcó falsa, la desactivó, una

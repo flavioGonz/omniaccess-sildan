@@ -118,7 +118,9 @@ function useTamano<T extends HTMLElement>() {
 
 type Det = { id: string; deviceId: string | null; deviceName: string | null; nvrName?: string | null; ch?: number | null; type: string; snapshotPath: string | null; timestamp: string; acknowledged?: boolean; ackKind?: string | null; label?: string | null;
     /** Lo que vio omni-vision en la captura y su veredicto (vision-analisis.js → lib/verificacion). */
-    verif?: Verificacion | null };
+    verif?: Verificacion | null;
+    /** Quién lo tiene tomado (él o su cliente), y si soy yo: lo pone la vista con lo que dijo el servidor. */
+    dueno?: string | null; mio?: boolean };
 /** Una verificación tarda unos segundos (cola de vision-worker): antes de esto se dice «verificando», después «sin verificar». */
 const VERIFICANDO_MS = 2 * 60_000;
 
@@ -139,7 +141,9 @@ type Alarma = { deviceId: string; id: string; type: string; ts: string };
 type Hoy = { total: number; reales: number; falsas: number };
 type Datos = { camaras: Cam[]; pendientes: Alarma[]; atendiendo: string[]; franja: Det[]; ahora: string; hoy?: Hoy; incompleto?: boolean; sitios?: SitiosVista | null;
     /** Cuántas veces disparó cada cámara en la última hora con el sitio armado (sólo la consola). */
-    ruido?: Record<string, number> };
+    ruido?: Record<string, number>;
+    /** Colas de operadores (14/12): quién soy, si puedo quitarle un cliente a otro, qué cliente tiene quién, y el dueño de cada detección. */
+    yo?: string | null; esAdmin?: boolean; tomados?: Record<string, { operador: string; desde: string }>; operadores?: Record<string, string> };
 /** Desde cuántos disparos por hora una cámara se marca como ruidosa. */
 const RUIDOSA_POR_HORA = 8;
 
@@ -174,9 +178,9 @@ function episodiosDe(lista: Det[]): Episodio[] {
         return { clave: g[0].id, rep, todos: g, desde: g[g.length - 1].timestamp, hasta: g[0].timestamp, rango: rep.acknowledged ? 4 : fuerzaDe(rep) };
     }).sort((a, b) => a.rango - b.rango || b.hasta.localeCompare(a.hasta));
 }
-type Filtro = "todas" | "pendientes" | "reales" | "falsas" | "vision";
+type Filtro = "todas" | "pendientes" | "reales" | "falsas" | "vision" | "mias" | "libres";
 
-const FILTROS: { v: Filtro; l: string }[] = [{ v: "todas", l: "Todas" }, { v: "pendientes", l: "Sin confirmar" }, { v: "vision", l: "Con alguien" }, { v: "reales", l: "Reales" }, { v: "falsas", l: "Falsas" }];
+const FILTROS: { v: Filtro; l: string }[] = [{ v: "todas", l: "Todas" }, { v: "mias", l: "Míos" }, { v: "libres", l: "Sin dueño" }, { v: "pendientes", l: "Sin confirmar" }, { v: "vision", l: "Con alguien" }, { v: "reales", l: "Reales" }, { v: "falsas", l: "Falsas" }];
 const CLASE: Record<string, string> = { human: "Persona", vehicle: "Vehículo" };
 
 /** El estado de una detección, en el mismo idioma que el panel. */
@@ -186,7 +190,7 @@ const estadoDe = (d: Det) => !d.acknowledged
         // Lo que llegó con el sitio desarmado se guarda «aceptado», pero nadie lo confirmó: no es «real» (11/12).
         : d.ackKind === "desarmado" ? { t: "Desarmado", c: "chip-quieto", Ic: ShieldQuestion } : { t: "Real", c: "chip-mal", Ic: ShieldAlert };
 /** «Con alguien»: omni-vision vio una persona o un vehículo (confirmada o «hay alguien»). */
-const pasa = (d: Det, f: Filtro) => f === "todas" ? true : f === "vision" ? d.verif?.veredicto === "CONFIRMADA" || d.verif?.veredicto === "PRESENTE" : f === "pendientes" ? !d.acknowledged : f === "reales" ? d.acknowledged && d.ackKind !== "false" && d.ackKind !== "desarmado" : d.acknowledged && d.ackKind === "false";
+const pasa = (d: Det, f: Filtro) => f === "todas" ? true : f === "mias" ? !!d.mio && !d.acknowledged : f === "libres" ? !d.acknowledged && !d.dueno : f === "vision" ? d.verif?.veredicto === "CONFIRMADA" || d.verif?.veredicto === "PRESENTE" : f === "pendientes" ? !d.acknowledged : f === "reales" ? d.acknowledged && d.ackKind !== "false" && d.ackKind !== "desarmado" : d.acknowledged && d.ackKind === "false";
 /** La captura de la detección al ancho en que se ve; si no tiene, la foto de la cámara. */
 const fotoDe = (d: Det, ancho = 480) => conAncho(getImagePath(d.snapshotPath), ancho) || (d.deviceId ? `/api/snapshot/${d.deviceId}?w=${ancho}&t=${d.id}` : null);
 const fotoGrande = (d: Det) => getImagePath(d.snapshotPath) || (d.deviceId ? `/api/snapshot/${d.deviceId}?t=${d.id}` : null);
@@ -374,13 +378,15 @@ function RenglonCola({ e, elegido, alElegir, alMenu, sitio, porHora }: { e: Epis
     /** Disparos de la cámara en la última hora, si pasa de ruidosa. */
     porHora?: number }) {
     const d = e.rep, m = metaDe(d.type), foto = fotoDe(d, 200);
+    // Lo que tiene otro operador se ve apagado y dice quién; lo mío, marcado.
+    const ajeno = !!d.dueno && !d.mio && !d.acknowledged;
     const esperaMin = Math.max(0, Math.floor((Date.now() - +new Date(e.desde)) / 60_000));
     const ref = useRef<HTMLButtonElement>(null);
     useEffect(() => { if (elegido) ref.current?.scrollIntoView({ block: "nearest" }); }, [elegido]);
     return (
         <button ref={ref} type="button" onClick={alElegir} onContextMenu={(ev) => { ev.preventDefault(); alElegir(); alMenu(ev.clientX, ev.clientY); }} aria-current={elegido}
             className={cn("oa-caso-nuevo group relative w-full flex items-center gap-2.5 pl-2.5 pr-2 py-1.5 rounded-lg text-left border transition-colors",
-                elegido ? "bg-foreground/10 border-foreground/25" : "border-transparent hover:bg-foreground/[0.05]", e.rango === 3 && !elegido && "opacity-55")}>
+                elegido ? "bg-foreground/10 border-foreground/25" : "border-transparent hover:bg-foreground/[0.05]", (e.rango === 3 || ajeno) && !elegido && "opacity-55")}>
             <span className={cn("absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full", e.rango === 0 ? "bg-[var(--mal)]" : e.rango === 1 ? "bg-amber-400" : e.rango === 2 ? "bg-foreground/30" : "bg-transparent")} />
             <span className="relative w-[76px] h-[43px] rounded-md overflow-hidden bg-neutral-800 shrink-0">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -395,6 +401,7 @@ function RenglonCola({ e, elegido, alElegir, alMenu, sitio, porHora }: { e: Epis
                     <span className="truncate">{sitio ? `${sitio} · ` : ""}{m.label}{d.label && CLASE[d.label] ? ` · ${CLASE[d.label]}` : ""}</span>
                     <span className="tabular-nums shrink-0">· {e.todos.length > 1 ? `${horaCorta(e.desde)}–` : ""}{horaCorta(e.hasta)}</span>
                     {!!porHora && <span className="shrink-0 px-1 rounded bg-amber-500/15 text-[var(--aviso-texto)] text-[10px] font-bold tabular-nums" title={`Esta cámara disparó ${porHora} veces en la última hora`}>{porHora}/h</span>}
+                    {!d.acknowledged && d.dueno && <span className={cn("shrink-0 max-w-[96px] truncate px-1.5 rounded text-[10px] font-bold", d.mio ? "bg-[color-mix(in_oklab,var(--accion-en-oscuro)_20%,transparent)] text-[var(--accion-en-oscuro)]" : "bg-foreground/10 text-muted-foreground")} title={d.mio ? "Lo tenés vos" : `Lo atiende ${d.dueno}`}>{d.mio ? "Mío" : d.dueno}</span>}
                 </span>
             </span>
             <span className="flex flex-col items-end gap-1 shrink-0">
@@ -445,6 +452,9 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
 
     const d = sel?.rep || null;
     const cam = d ? camaras.find((c) => c.id === d.deviceId) || null : null;
+    // De quién es el evento elegido (colas de operadores, 14/12): sobre lo que tiene otro no se decide.
+    const dueno = d && !d.acknowledged ? d.dueno || null : null;
+    const ajeno = !!dueno && !d?.mio;
     /*
      * El segundo monitor (11/12): la consola le dice a la ventana de video qué cámara mirar. Se avisa
      * cuando el evento lleva un momento elegido —no en cada flecha—, por lo mismo que el vivo de acá:
@@ -536,15 +546,16 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
     const correr = async (que: string, f: () => Promise<unknown>) => { if (ocupado) return; setOcupado(que); tocado.current = Date.now(); try { await f(); } catch { toast.error("No se pudo hacer"); } finally { setOcupado(null); recargar(); } };
     const decidir = (kind: "real" | "false") => {
         if (!puedeDecidir || !d?.deviceId) return;
+        if (ajeno) { toast.error(`Lo atiende ${dueno}`); return; }
         const id = d.deviceId;
         void correr(kind, async () => {
             // Con algo pendiente en la cámara se acepta la alarma entera (como en el panel); si ya estaba decidido, se corrige esta detección.
-            if (pendientesCam.length || !d.acknowledged) { await ackAlarms(id, kind); if (kind === "real") await setAttending(id, true).catch(() => null); quitarVivas(id); }
+            if (pendientesCam.length || !d.acknowledged) { const r = await ackAlarms(id, kind); if (!r.ok && r.motivo) { toast.error(r.motivo); return; } if (kind === "real") await setAttending(id, true).catch(() => null); quitarVivas(id); }
             else await marcarDeteccion(d.id, kind);
         });
     };
     const cerrarAtencion = (como: "resuelta" | "falsa") => { if (!puedeDecidir || !d?.deviceId) return; const id = d.deviceId; void correr(como, async () => { await setAttending(id, false); if (como === "falsa") await reclasificarComoFalsa(id).catch(() => null); }); };
-    const tomar = () => { if (!puedeDecidir || !d) return; void correr("tomar", async () => { const r = await tomarGestion(`d:${d.id}`, d.deviceId); if (r?.ok) toast.success(r.operador ? `La atiende ${r.operador}` : "Tomada"); }); };
+    const tomar = () => { if (!puedeDecidir || !d) return; void correr("tomar", async () => { const r = await tomarGestion(`d:${d.id}`, d.deviceId); if (r?.ok) toast.success(r.cliente ? `Tomaste ${r.cliente}${r.cuantas ? ` · ${r.cuantas} evento${r.cuantas !== 1 ? "s" : ""} son tuyos` : ""}` : "Tomada"); else if (r?.motivo) toast.error(r.motivo); }); };
     const silenciar = (hasta: number | null | false) => {
         if (!puedeSilenciar || !d?.deviceId) return;
         const id = d.deviceId, nombre = legible(d.deviceName) || "La cámara";
@@ -762,7 +773,12 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                                     <Boton que="falsa" onClick={() => cerrarAtencion("falsa")}><Ban size={13} /> Era falsa</Boton>
                                     <Boton que="resuelta" tono="bien" onClick={() => cerrarAtencion("resuelta")}><ShieldCheck size={13} /> Resuelta</Boton>
                                 </div>
-                            </>) : (<>
+                            </>) : ajeno ? (
+                                <div className="rounded-lg border border-foreground/10 bg-foreground/[0.04] px-3 py-2.5">
+                                    <p className="text-[13px] font-bold">Lo atiende {dueno}</p>
+                                    <p className="text-[11.5px] text-muted-foreground mt-0.5">Este cliente está tomado: sus eventos le llegan a {dueno} y no suenan acá.{datos?.esAdmin ? " Como administrador podés tomárselo; queda registrado." : ""}</p>
+                                </div>
+                            ) : (<>
                                 <div className="grid grid-cols-2 gap-2">
                                     <Boton que="false" tecla="F" onClick={() => decidir("false")}><Ban size={13} /> Falsa</Boton>
                                     <Boton que="real" tecla="A" tono="mal" onClick={() => decidir("real")}><ShieldAlert size={13} /> Real</Boton>
@@ -770,7 +786,7 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                                 {pendientesCam.length > 1 && <p className="text-[11px] text-muted-foreground">Decide las {pendientesCam.length} pendientes de esta cámara.</p>}
                             </>)}
                             <div className="grid grid-cols-2 gap-2">
-                                {puedeDecidir && <Boton que="tomar" tecla="T" onClick={tomar}>Tomar</Boton>}
+                                {puedeDecidir && (!ajeno || datos?.esAdmin) && !d?.mio && <Boton que="tomar" tecla="T" onClick={tomar}>{ajeno ? `Tomárselo a ${dueno}` : "Tomar"}</Boton>}
                                 {puedeSilenciar && <Boton que="silenciar" tecla="S" tono={silencio ? "bien" : "aviso"} onClick={() => silenciar(silencio ? false : Date.now() + 3_600_000)}>{silencio ? "Reactivar" : "Silenciar 1 h"}</Boton>}
                                 <Boton que="clip" tecla="C" onClick={verGrabacion}><PlayCircle size={13} /> {clip.estado === "no" ? "Grabación" : "Foto"}</Boton>
                                 {puedeDecidir && <Boton que="ficha" tecla="↵" onClick={() => setFicha(true)}><PanelRightOpen size={13} /> Ficha</Boton>}
@@ -804,6 +820,7 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
                                     <span className="text-[14px] font-bold truncate flex-1">{sitioSel.nombre}</span>
                                     {!cliente && <button type="button" onClick={() => { tocado.current = Date.now(); setCliente(sitioSel.id); }} className="text-[11.5px] font-semibold text-[var(--accion-en-oscuro)] hover:underline shrink-0">Ver sólo este</button>}
                                 </div>
+                                {datos?.tomados?.[sitioSel.id] && <div className="text-[12px] mt-1 font-semibold text-[var(--accion-en-oscuro)]">{datos.tomados[sitioSel.id].operador === datos.yo ? "Lo atendés vos" : `Lo atiende ${datos.tomados[sitioSel.id].operador}`}<span className="font-normal text-muted-foreground"> · desde las {horaCorta(datos.tomados[sitioSel.id].desde)}</span></div>}
                                 <div className="text-[12px] mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
                                     <span className={sitioSel.armado.armado ? "text-[var(--bien-texto)] font-semibold" : "text-[var(--aviso-texto)] font-semibold"}>{sitioSel.armado.armado ? "Armado" : "Desarmado"}<span className="font-normal text-muted-foreground"> · {sitioSel.armado.motivo}</span></span>
                                     <span className={sitioSel.silencio ? "text-[var(--aviso-texto)] font-semibold" : "text-muted-foreground"}>{sitioSel.silencio ? "Avisos silenciados" : "Avisa"}{sitioSel.pendientes ? ` · ${sitioSel.pendientes} sin atender` : ""}</span>
@@ -913,11 +930,20 @@ export function VistaIntrusion() {
     const ordenadas = useMemo(() => grandeId ? [camaras.find((c) => c.id === grandeId)!, ...camaras.filter((c) => c.id !== grandeId)] : camaras, [camaras, grandeId]);
 
     // La franja: lo que llegó por el socket arriba de lo que trajo la consulta, sin repetir.
+    const clienteDeCam = useMemo(() => new Map((datos?.camaras || []).map((c) => [c.id, (c as { clienteId?: string | null }).clienteId || null])), [datos]);
+    /** Quién tiene una detección: quien la tomó, o quien tiene tomado a su cliente (lo que acaba de entrar todavía no se repartió). */
+    const duenoDe = useCallback((id: string, deviceId: string | null) => {
+        const cl = deviceId ? clienteDeCam.get(deviceId) : null;
+        return datos?.operadores?.[id] || (cl ? datos?.tomados?.[cl]?.operador : null) || null;
+    }, [datos, clienteDeCam]);
     const franja = useMemo(() => {
         const base = datos?.franja || [];
         const ids = new Set(base.map((x) => x.id));
-        return [...nuevas.filter((x) => !ids.has(x.id)), ...base];
-    }, [datos, nuevas]);
+        return [...nuevas.filter((x) => !ids.has(x.id)), ...base].map((x) => { const dueno = duenoDe(x.id, x.deviceId); return { ...x, dueno, mio: !!dueno && dueno === datos?.yo }; });
+    }, [datos, nuevas, duenoDe]);
+    // Alguien tomó o soltó un cliente: se avisa a los demás y la cola se actualiza ya, sin esperar la próxima consulta.
+    useTiempoReal("caso_tomado", (x: { operador?: string; texto?: string }) => { if (x?.texto && x.operador !== datos?.yo) toast.info(x.texto); recargar(); });
+    useTiempoReal("caso_soltado", (x: { operador?: string; texto?: string }) => { if (x?.texto && x.operador !== datos?.yo) toast.info(x.texto); recargar(); });
     // Episodios por prioridad (ver arriba). Un episodio pasa un filtro si alguna de sus detecciones lo pasa.
     const episodios = useMemo(() => episodiosDe(franja), [franja]);
     const visibles = useMemo(() => episodios.filter((e) => e.todos.some((d) => pasa(d, filtro))), [episodios, filtro]);
@@ -929,12 +955,14 @@ export function VistaIntrusion() {
     const sonadas = useRef(new Set<string>());
     useEffect(() => {
         if (modo === "off" || silencio) return;
-        const nuevasAl = vivas.filter((a) => !sonadas.current.has(a.id));
+        // Lo que es de otro operador no suena acá (14/12): ya tiene quien lo atienda.
+        const mias = vivas.filter((a) => { const o = duenoDe(a.id, a.deviceId); return !o || o === datos?.yo; });
+        const nuevasAl = mias.filter((a) => !sonadas.current.has(a.id));
         if (nuevasAl.length) { sonar("alarma"); nuevasAl.forEach((a) => sonadas.current.add(a.id)); }
-        if (modo !== "repetir" || !vivas.length) return;
+        if (modo !== "repetir" || !mias.length) return;
         const iv = setInterval(() => sonar("alarma"), REPETIR_MS);
         return () => clearInterval(iv);
-    }, [vivas, modo, silencio]);
+    }, [vivas, modo, silencio, duenoDe, datos?.yo]);
 
     const n = camaras.length;
     const [mosaicoRef, tam] = useTamano<HTMLDivElement>();

@@ -6,6 +6,10 @@ import { pasaVision, type FiltroVision, type Veredicto } from "@/lib/vision-capa
 import { registrarGestion, claveIntrusion, tomarAlarma, pasarAlarma, historialGestion, operadoresDe, type Operador, type PasoGestion } from "@/lib/gestion-alarma";
 
 /** El nombre de quien está en el panel, para la bitácora de gestión. */
+/** Quien está en el panel y si es administrador (sólo un administrador le quita un cliente a otro operador). */
+async function quienYRol(): Promise<{ yo: string | null; esAdmin: boolean }> {
+    try { const { getSession } = await import("@/app/actions/auth"); const s: any = await getSession(); return { yo: (s?.name as string) || (s?.sub as string) || null, esAdmin: s?.role === "ADMIN" }; } catch { return { yo: null, esAdmin: false }; }
+}
 async function quienOpera(): Promise<string | null> {
     try { const { getSession } = await import("@/app/actions/auth"); const s: any = await getSession(); return (s?.name as string) || (s?.sub as string) || null; } catch { return null; }
 }
@@ -426,11 +430,16 @@ export async function getOperadores(claves: string[]): Promise<Record<string, Op
     return Object.fromEntries(Object.entries(ops).map(([k, o]) => [k, { ...o, soyYo: !!o.operador && o.operador === yo }]));
 }
 /** Tomar una alarma: queda a mi nombre y las demás pantallas lo ven. */
-export async function tomarGestion(clave: string, deviceId?: string | null): Promise<{ ok: boolean; operador?: string }> {
-    const yo = await quienOpera();
+export async function tomarGestion(clave: string, deviceId?: string | null): Promise<{ ok: boolean; operador?: string; motivo?: string; cliente?: string | null; cuantas?: number }> {
+    const { yo, esAdmin } = await quienYRol();
     if (!yo || !CLAVE_OK.test(clave)) return { ok: false };
+    // Tomar un evento es tomar a su cliente (14/12, lib/casos-cliente): lo que esperaba y lo que entre es de
+    // quien tomó, y los demás se enteran. Si ya lo tiene otro, no se pisa (salvo un administrador).
+    const { tomarCliente } = await import("@/lib/casos-cliente");
+    const c = await tomarCliente(deviceId, yo, esAdmin);
+    if (!c.ok) return { ok: false, motivo: c.motivo, operador: c.operador };
     const o = await tomarAlarma(clave, yo, deviceId);
-    return { ok: true, operador: o.operador || yo };
+    return { ok: true, operador: o.operador || yo, cliente: c.cliente, cuantas: c.cuantas };
 }
 /**
  * Mis casos: lo que tomé y todavía no resolví ni pasé (1/12, Mauricio: «una bandeja flotante de
@@ -486,6 +495,8 @@ export async function pasarGestion(clave: string, nota?: string | null, deviceId
     const yo = await quienOpera();
     if (!yo || !CLAVE_OK.test(clave)) return { ok: false };
     await pasarAlarma(clave, yo, nota ? String(nota).slice(0, 500) : null, deviceId);
+    // Pasar un caso suelta al cliente: si siguiera tomado, lo que se acaba de pasar volvería solo a quien lo pasó.
+    try { const { soltarCliente } = await import("@/lib/casos-cliente"); await soltarCliente(deviceId, yo); } catch (e: any) { console.error("[pasarGestion] soltar cliente:", e?.message || e); }
     return { ok: true };
 }
 /** La bitácora de una alarma y quién la tiene. */
@@ -577,9 +588,14 @@ export async function marcarDeteccion(id: string, kind: "real" | "false"): Promi
     } catch { return { ok: false, error: "No se encontró la detección" }; }
 }
 
-export async function ackAlarms(deviceId: string, kind: "real" | "false" = "real"): Promise<{ ok: boolean; count: number }> {
+export async function ackAlarms(deviceId: string, kind: "real" | "false" = "real"): Promise<{ ok: boolean; count: number; motivo?: string }> {
     const since = new Date(Date.now() - 6 * 3600 * 1000);
     try {
+        // Sobre el cliente que tiene tomado otro operador no se decide (14/12): se le pide, o un administrador se lo toma.
+        const { duenoDeCamara, tocarActividad } = await import("@/lib/casos-cliente");
+        const [dueno, quien] = await Promise.all([duenoDeCamara(deviceId).catch(() => null), quienYRol()]);
+        if (dueno && quien.yo && dueno !== quien.yo && !quien.esAdmin) return { ok: false, count: 0, motivo: `Lo está atendiendo ${dueno}.` };
+        void tocarActividad(deviceId, quien.yo);
         // Las de la cámara. Las de una central de alarma NO (22/10, Nico: «tratar evento obligando a
         // anotar algo»): un evento de central se termina sólo tratándolo, con su cierre y su texto
         // (lib/centrales/tratamiento). Aceptar la cámara de la zona dejaba el robo atendido sin una palabra.

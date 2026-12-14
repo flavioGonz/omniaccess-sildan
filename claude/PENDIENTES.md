@@ -29,3 +29,13 @@ de una cámara de un cliente se pregunta antes. Al tocar el driver, actualizar s
   cada cámara. Hoy en Dahua el OSD no se lee («La cámara no contestó (ECONNABORTED)»). Es un cambio grande: OpenSpec.
   Aplicar a cámaras de clientes se confirma antes.
 - **Salud de los equipos** (el historial de salud de /admin/devices): que funcione con cada driver, también por P2P.
+
+## 14/12 — Colas de operadores (openspec/changes/colas-de-operadores)
+- Etapa 1 hecha y desplegada: tomar un evento toma al cliente, aviso a los demás, lo ajeno no se decide.
+  **Falta probarla con dos sesiones reales.**
+- Etapas 2 (estados y colas), 3 (reparto automático y escalamiento) y 4 (tablero) sin empezar. Quedan por
+  decidir con Mauricio: reglas de la pausa y si los administradores entran al reparto.
+
+## 14/12 — Térmicas de Avedil
+- Separadas en visible + térmica (dirección `<ip>#2`). Falta lo térmico propio: alerta de fuego y
+  temperatura como eventos, y las térmicas en el calibrador (driver nuevo + su PDF).
