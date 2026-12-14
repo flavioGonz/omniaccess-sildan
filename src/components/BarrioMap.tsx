@@ -17,6 +17,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { cn } from "@/lib/utils";
 import { sileo as toast } from "sileo";
 import { getBarrioMap, getClientesEnMapa, type BarrioMapData } from "@/app/actions/barriomap";
+import dynamic from "next/dynamic";
+import type { Asignables, ClienteGuardado } from "@/lib/bandeja";
 import { encuadreDeClientes, inicialDe, type ClienteEnMapa } from "@/lib/clientes-mapa";
 import { getParkingSlots, getPlateSlotMap } from "@/app/actions/parking";
 import { getSlotDetail, type SlotDetail } from "@/app/actions/plazas";
@@ -41,7 +43,7 @@ type Tool = "select" | "perimeter" | "camera" | "lote" | "division" | "street";
 type LL = [number, number];
 type Base = "Táctico" | "Satélite" | "Calles";
 type SelKind = "street" | "camera" | "lote";
-type CtxKind = "street" | "camera" | "lote" | "guard" | "division" | "map" | "intr";
+type CtxKind = "street" | "camera" | "lote" | "guard" | "division" | "map" | "intr" | "cliente";
 type DivTipo = "pared" | "tejido" | "alambrado";
 
 // Estilo de cada tipo de división (línea)
@@ -274,13 +276,19 @@ function LiveMp4({ deviceId, className }: { deviceId: string; className?: string
 /** El pin de un cliente: su color y su inicial, con el nombre al lado cuando los nombres están a la vista. */
 const escaparHtml = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
 function pinDeCliente(c: ClienteEnMapa, conNombre: boolean) {
-    const nombre = conNombre ? `<span style="position:absolute;left:38px;top:5px;padding:3px 8px;border-radius:8px;background:rgba(15,23,42,.86);color:#fff;font:700 11px/1.2 system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 5px rgba(0,0,0,.45)">${escaparHtml(c.nombre)}</span>` : "";
+    /*
+     * Chico y cuidado (14/12, «muy grandes, más premium»): una gota de 22 px con su color en degradé, aro blanco
+     * fino y la inicial; el nombre, en una píldora de vidrio pegada al pin. La punta de la gota cae en el sitio.
+     */
+    const id = c.id.replace(/[^\w-]/g, "");
+    const nombre = conNombre ? `<span class="pin-cliente-nombre">${escaparHtml(c.nombre)}</span>` : "";
     return L.divIcon({
-        className: "bg-transparent border-0",
-        html: `<span style="position:relative;display:block;width:34px;height:44px;filter:drop-shadow(0 3px 5px rgba(0,0,0,.5))"><svg width="34" height="44" viewBox="0 0 34 44"><path d="M17 43C17 43 32 25.6 32 16.5 32 8.5 25.3 2 17 2S2 8.5 2 16.5C2 25.6 17 43 17 43z" fill="${c.color}" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/><text x="17" y="22" text-anchor="middle" fill="#fff" font-family="system-ui,sans-serif" font-size="14" font-weight="800">${escaparHtml(inicialDe(c.nombre))}</text></svg>${nombre}</span>`,
-        iconSize: [34, 44], iconAnchor: [17, 43], popupAnchor: [0, -40],
+        className: "bg-transparent border-0 pin-cliente",
+        html: `<span class="pin-cliente-gota"><svg width="22" height="28" viewBox="0 0 22 28" aria-hidden="true"><defs><linearGradient id="pc${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".34"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></linearGradient></defs><path d="M11 27C11 27 20.5 16.6 20.5 10.5a9.5 9.5 0 1 0-19 0C1.5 16.6 11 27 11 27z" fill="${c.color}"/><path d="M11 27C11 27 20.5 16.6 20.5 10.5a9.5 9.5 0 1 0-19 0C1.5 16.6 11 27 11 27z" fill="url(#pc${id})" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/><text x="11" y="14.2" text-anchor="middle" fill="#fff" font-family="Outfit,system-ui,sans-serif" font-size="9.5" font-weight="700">${escaparHtml(inicialDe(c.nombre))}</text></svg></span>${nombre}`,
+        iconSize: [22, 28], iconAnchor: [11, 27], popupAnchor: [0, -26],
     });
 }
+const EditarCliente = dynamic(() => import("@/components/clientes/EditarCliente").then((m) => m.EditarCliente), { ssr: false });
 const emptyPin = L.divIcon({ className: "bg-transparent border-0", html: "", iconSize: [0, 0], iconAnchor: [0, 0] });
 // Manija (vértice) para editar los puntos de una división guardada.
 const vertexIcon = L.divIcon({ className: "bg-transparent border-0", html: `<span style="display:block;width:14px;height:14px;border-radius:50%;background:#f59e0b;border:2px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.55);cursor:grab"></span>`, iconSize: [14, 14], iconAnchor: [7, 7] });
@@ -683,6 +691,21 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     const [show, setShow] = useState({ cameras: true, lotes: false, loteNames: false, ubicLotes: true, divisions: true, perimeter: true, guards: true, names: true, intrusion: true, fov: false, clientes: true });
     const [clientes, setClientes] = useState<ClienteEnMapa[]>([]);
     const encuadrado = useRef(false);
+    /** El cajón «Editar cliente» abierto desde el pin: la ficha entera se pide recién ahí (el mapa sólo trae el punto). */
+    const [cajonCliente, setCajonCliente] = useState<null | { cargando: true } | { cargando: false; inicial: ClienteGuardado; asignables: Asignables; nombres: Record<string, string> }>(null);
+    const editarCliente = useCallback(async (id: string) => {
+        setCajonCliente({ cargando: true });
+        try {
+            const r = await fetch("/api/clientes", { cache: "no-store" });
+            const j = await r.json().catch(() => null);
+            if (r.status === 403) throw new Error("Tu usuario no puede editar los clientes.");
+            if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
+            const guardados: ClienteGuardado[] = j.guardados || [];
+            const inicial = guardados.find((x) => x.id === id);
+            if (!inicial) throw new Error("Ese cliente ya no existe. Recargá el mapa.");
+            setCajonCliente({ cargando: false, inicial, asignables: j.asignables, nombres: Object.fromEntries(guardados.map((x) => [x.id, x.nombre])) });
+        } catch (e) { setCajonCliente(null); toast.error({ title: "No se pudo abrir el cliente", description: e instanceof Error ? e.message : String(e) }); }
+    }, []);
     const [mapBounds, setMapBounds] = useState<L.LatLngBounds | null>(null);
     const [openCamPopup, setOpenCamPopup] = useState<string | null>(null); // cámara con popup de video abierto (lazy)
     const [pantalla, setPantalla] = useState(false);
@@ -1186,6 +1209,11 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                 .map-draw .leaflet-container{cursor:default !important}
                 .omni-reticula{position:absolute;inset:0;pointer-events:none;z-index:400;background-image:linear-gradient(rgba(255,255,255,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.04) 1px,transparent 1px);background-size:44px 44px}
                 .omni-vineta{position:absolute;inset:0;pointer-events:none;z-index:400;box-shadow:inset 0 0 200px 40px rgba(0,0,0,.55)}
+                .pin-cliente{overflow:visible}
+                .pin-cliente-gota{display:block;width:22px;height:28px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.45));transform-origin:50% 100%;transition:transform .18s cubic-bezier(.2,.8,.2,1)}
+                .pin-cliente:hover .pin-cliente-gota{transform:scale(1.18)}
+                .pin-cliente-nombre{position:absolute;left:26px;top:3px;padding:2px 7px;border-radius:999px;background:rgba(15,23,42,.62);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.16);color:#fff;font:600 10.5px/1.35 Outfit,system-ui,sans-serif;letter-spacing:.01em;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.3);transition:background .18s}
+                .pin-cliente:hover .pin-cliente-nombre{background:rgba(15,23,42,.86)}
                 .intr-pulse{position:absolute;left:-7px;top:-7px;width:14px;height:14px;border-radius:50%;background:#ef4444;box-shadow:0 0 0 0 rgba(239,68,68,.75);animation:intrPulse 1.1s ease-out infinite}
                 @keyframes intrPulse{0%{box-shadow:0 0 0 0 rgba(239,68,68,.75)}70%{box-shadow:0 0 0 30px rgba(239,68,68,0)}100%{box-shadow:0 0 0 0 rgba(239,68,68,0)}}
                 @keyframes intrBanner{0%,100%{opacity:1}50%{opacity:.62}}
@@ -1293,7 +1321,8 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
 
                     {/* Los clientes con su punto marcado en «Editar cliente» (14/12). */}
                     {show.clientes && clientes.map((c) => (
-                        <Marker key={"cli" + c.id} position={[c.lat, c.lng]} icon={pinDeCliente(c, show.names)} zIndexOffset={400}>
+                        <Marker key={"cli" + c.id} position={[c.lat, c.lng]} icon={pinDeCliente(c, show.names)} zIndexOffset={400}
+                            eventHandlers={{ contextmenu: (e) => openCtx(e, "cliente", c.id) }}>
                             <Popup>
                                 <div style={{ minWidth: 190, font: "13px/1.35 system-ui, sans-serif" }}>
                                     <b style={{ display: "block", fontSize: 14 }}>{c.nombre}</b>
@@ -1301,7 +1330,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                                     {c.telefono && <a href={`tel:${c.telefono.replace(/[^\d+]/g, "")}`} style={{ display: "block", marginTop: 4, fontWeight: 600 }}>{c.telefono}</a>}
                                     <span style={{ display: "flex", gap: 12, marginTop: 6, fontWeight: 600 }}>
                                         <a href={`https://www.google.com/maps?q=${c.lat},${c.lng}`} target="_blank" rel="noreferrer">Cómo llegar</a>
-                                        {!pared && <a href="/admin/clientes">Ver clientes</a>}
+                                        {!pared && <a href="#" onClick={(e) => { e.preventDefault(); mapRef.current?.closePopup(); editarCliente(c.id); }}>Editar cliente</a>}
                                     </span>
                                 </div>
                             </Popup>
@@ -1587,10 +1616,27 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     </div>
                 )}
 
+                {/* El cajón del cliente, abierto desde su pin. Al guardar se vuelven a leer los puntos: pudo cambiar de lugar, de color o de nombre. */}
+                {cajonCliente?.cargando && <div className="fixed inset-0 z-[650] grid place-items-center bg-background/40 backdrop-blur-[2px]"><Loader2 size={56} /></div>}
+                {cajonCliente && !cajonCliente.cargando && (
+                    <EditarCliente inicial={cajonCliente.inicial} asignables={cajonCliente.asignables} nombres={cajonCliente.nombres} alCerrar={() => setCajonCliente(null)}
+                        alGuardado={(c) => { setCajonCliente(null); toast.success({ title: `Cliente «${c.nombre}» guardado` }); F.clientes?.().then((l) => setClientes(Array.isArray(l) ? l : [])).catch(() => { }); }} />
+                )}
+
                 {/* Menú contextual */}
                 {ctx && !pared && (
                     <div className="fixed z-[600] bg-popover border border-border rounded-lg shadow-xl py-1 text-xs min-w-[180px]" style={{ left: ctx.x, top: ctx.y }} onClick={(e) => e.stopPropagation()}>
-                        {ctx.type === "camera" ? (<>
+                        {ctx.type === "cliente" ? (() => {
+                            const c = clientes.find((x) => x.id === ctx.id); if (!c) return null;
+                            const it = "w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2";
+                            return (<>
+                                <p className="px-3 pt-1 pb-1.5 text-[11px] font-bold truncate max-w-[220px]">{c.nombre}</p>
+                                <button onClick={() => { setCtx(null); editarCliente(c.id); }} className={it}><PencilIcon size={13} className="text-blue-400" /> Editar cliente</button>
+                                <button onClick={() => { mapRef.current?.setView([c.lat, c.lng], Math.max(mapRef.current.getZoom(), 17)); setCtx(null); }} className={it}><Crosshair size={13} /> Centrar en el sitio</button>
+                                <a href={`https://www.google.com/maps?q=${c.lat},${c.lng}`} target="_blank" rel="noreferrer" onClick={() => setCtx(null)} className={it}><LocateFixed size={13} className="text-amber-500" /> Cómo llegar</a>
+                                {c.telefono && <a href={`tel:${c.telefono.replace(/[^\d+]/g, "")}`} onClick={() => setCtx(null)} className={it}><Radio size={13} className="text-emerald-500" /> Llamar al {c.telefono}</a>}
+                            </>);
+                        })() : ctx.type === "camera" ? (<>
                             <button onClick={() => { const cam = data.cameras.find((c) => c.deviceId === ctx.id); if (cam && mapRef.current) mapRef.current.setView([cam.lat, cam.lng], Math.max(mapRef.current.getZoom(), 18)); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Radio size={13} className="text-red-400" /> Centrar / ver</button>
                             <button onClick={() => { setMovingCam(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Move size={13} className="text-blue-400" /> Editar posición</button>
                             <button onClick={() => { const c = data.cameras.find((x) => x.deviceId === ctx.id); if (c) setCamCustom({ deviceId: c.deviceId, rumbo: (c as any).rumbo ?? 0, size: (c as any).size ?? 30, color: (c as any).color ?? "#2563eb" }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Compass size={13} className="text-purple-400" /> Dirección / tamaño / color</button>
