@@ -10,13 +10,18 @@
  *   4. si el reparto automático está prendido, lo que no tiene dueño va al disponible con menos carga;
  * y al final avisa de lo que sigue sin dueño y ya esperó demasiado.
  *
- * El reparto automático y el aviso de lo que espera sin dueño vienen APAGADOS (CASOS_REPARTO, CASOS_ESCALAR):
- * los prende un administrador desde la consola. Los puntos 1 a 3 corren siempre.
+ * El reparto automático y el aviso vienen PRENDIDOS (14/12, Mauricio: «los eventos no pueden quedar sin asignar
+ * muertos»). Un administrador puede apagarlos desde la consola (CASOS_REPARTO=manual, CASOS_ESCALAR=false).
  *
- * Por qué el aviso también viene apagado: el día que se escribió esto (14/12) había 102 eventos con alguien
- * en la imagen esperando sin dueño, el más viejo de hacía 13 horas, porque hasta ese día nadie «tomaba»
- * nada. Prendido de fábrica habría sonado cada dos minutos en todas las consolas, para siempre. Por lo mismo
- * sólo se avisa lo de la última hora: lo más viejo es atraso, no una urgencia.
+ * Qué garantiza: con algún operador disponible, todo evento tiene dueño en la vuelta siguiente; si el dueño no
+ * lo abre, pasa a otro; y si no hay nadie disponible, o nadie lo abre, se avisa en pantalla y por Telegram.
+ *
+ * El aviso mira sólo lo que entró DESPUÉS de prender las colas (CASOS_DESDE) y en la última hora. El día que
+ * se escribió esto había 102 eventos con alguien en la imagen esperando desde hacía hasta 13 horas, porque
+ * hasta entonces nadie «tomaba» nada: avisar ese atraso cada dos minutos no le servía a nadie.
+ *
+ * Además de la vuelta de cada 10 s, el vigía corre una en cuanto entra un evento (lib-colas-aviso.js lo
+ * avisa por BullMQ): el reparto no espera al reloj.
  *
  * Quién tiene cada alarma es AlarmaAtendida.operador y quién tiene cada cliente es ClienteTomado, lo mismo
  * que usa la web (src/lib/casos-cliente.ts): una sola verdad, en la base.
@@ -40,8 +45,9 @@ function num(v, defecto, min, max) { const n = Number(v); return Number.isFinite
 /** Los ajustes, con sus valores de fábrica: todo lo que cambia el trabajo de los operadores viene apagado. */
 function ajustesDe(m) {
     return {
-        reparto: m.CASOS_REPARTO === "auto",
-        escalar: m.CASOS_ESCALAR === "true",
+        reparto: m.CASOS_REPARTO !== "manual",
+        escalar: m.CASOS_ESCALAR !== "false",
+        desde: Number.isFinite(Date.parse(m.CASOS_DESDE || "")) ? Date.parse(m.CASOS_DESDE) : null,
         reofrecerMs: num(m.CASOS_REOFRECER_SEG, 60, 15, 900) * 1000,
         escalarMs: num(m.CASOS_ESCALAR_MIN, 3, 1, 120) * 60_000,
     };
@@ -71,13 +77,16 @@ function hayAlguien(estado, analisis) {
 
 /** Más viejo que esto ya no es una urgencia que avisar: es atraso de la cola. */
 const ESCALAR_HASTA_MS = 60 * 60_000;
-/** Lo que hay que escalar: eventos sin dueño, con alguien en la imagen, que ya esperaron el plazo y son de la última hora. */
-const paraEscalar = (sinDueno, ahora, ms) => sinDueno.filter((e) => { const espera = ahora - new Date(e.ts).getTime(); return e.alguien && espera > ms && espera <= ESCALAR_HASTA_MS; });
+/**
+ * Lo que hay que escalar: eventos que nadie está atendiendo (sin dueño, o asignados por el reparto a alguien que
+ * no los abrió), con alguien en la imagen, que ya esperaron el plazo, de la última hora y posteriores a `desde`.
+ */
+const paraEscalar = (sinAtender, ahora, ms, desde = null) => sinAtender.filter((e) => { const t = new Date(e.ts).getTime(), espera = ahora - t; return e.alguien && espera > ms && espera <= ESCALAR_HASTA_MS && (!desde || t >= desde); });
 
 const plural = (n, uno, muchos) => `${n} ${n === 1 ? uno : muchos}`;
 function textoEscalar({ cuantos, minutos, clientes, disponibles }) {
     const donde = clientes.length ? ` (${clientes.slice(0, 3).join(", ")}${clientes.length > 3 ? ` y ${clientes.length - 3} más` : ""})` : "";
-    return `${plural(cuantos, "evento con alguien en la imagen sin dueño", "eventos con alguien en la imagen sin dueño")}${donde} · el más viejo espera ${minutos} min${disponibles ? "" : " · ningún operador disponible"}`;
+    return `${plural(cuantos, "evento con alguien en la imagen sin atender", "eventos con alguien en la imagen sin atender")}${donde} · el más viejo espera ${minutos} min${disponibles ? "" : " · ningún operador disponible"}`;
 }
 
 // ── La vuelta ──────────────────────────────────────────────────────────────────
@@ -124,10 +133,12 @@ async function vuelta(prisma, { emitir = () => { }, telegram = async () => { }, 
     try {
         const ahora = Date.now();
         const [filasAj, operadores] = await Promise.all([
-            prisma.setting.findMany({ where: { key: { in: ["CASOS_REPARTO", "CASOS_ESCALAR", "CASOS_REOFRECER_SEG", "CASOS_ESCALAR_MIN"] } } }),
+            prisma.setting.findMany({ where: { key: { in: ["CASOS_REPARTO", "CASOS_ESCALAR", "CASOS_REOFRECER_SEG", "CASOS_ESCALAR_MIN", "CASOS_DESDE"] } } }),
             prisma.operadorEstado.findMany({ where: { latido: { gte: new Date(ahora - EQUIPO_VENTANA_MS) } } }),
         ]);
         const aj = ajustesDe(Object.fromEntries(filasAj.map((f) => [f.key, f.value])));
+        // La primera vuelta anota desde cuándo hay colas: lo anterior es atraso y no se avisa.
+        if (!aj.desde) { aj.desde = ahora; await prisma.setting.upsert({ where: { key: "CASOS_DESDE" }, update: {}, create: { key: "CASOS_DESDE", value: new Date(ahora).toISOString() } }).catch(() => null); }
 
         // 1. Quien dejó de latir: lo suyo vuelve a la cola, una sola vez.
         for (const f of operadores) {
@@ -144,11 +155,11 @@ async function vuelta(prisma, { emitir = () => { }, telegram = async () => { }, 
         const de = await clienteDeCamaras(prisma);
         const dets = await prisma.detection.findMany({
             where: { acknowledged: false, type: { notIn: ["MOTION", "CENTRAL"] }, timestamp: { gte: new Date(ahora - VENTANA_MS) }, deviceId: { in: Object.keys(de) } },
-            select: { id: true, deviceId: true, timestamp: true, verifEstado: true, verifAnalisis: true }, orderBy: { timestamp: "asc" }, take: 3000,
+            select: { id: true, deviceId: true, timestamp: true }, orderBy: { timestamp: "asc" }, take: 3000,
         });
         const filas = dets.length ? await prisma.alarmaAtendida.findMany({ where: { clave: { in: dets.map((d) => `d:${d.id}`) } }, select: { clave: true, operador: true, atendida: true } }) : [];
         const fila = new Map(filas.map((f) => [f.clave, f]));
-        const pend = dets.filter((d) => !(fila.get(`d:${d.id}`) || {}).atendida).map((d) => ({ clave: `d:${d.id}`, cliente: de[d.deviceId] || null, ts: d.timestamp, operador: (fila.get(`d:${d.id}`) || {}).operador || null, alguien: hayAlguien(d.verifEstado, d.verifAnalisis) }));
+        const pend = dets.filter((d) => !(fila.get(`d:${d.id}`) || {}).atendida).map((d) => ({ clave: `d:${d.id}`, cliente: de[d.deviceId] || null, ts: d.timestamp, operador: (fila.get(`d:${d.id}`) || {}).operador || null, alguien: false }));
         const carga = new Map(disponibles.map((o) => [o, 0]));
         for (const p of pend) if (p.operador && carga.has(p.operador)) carga.set(p.operador, carga.get(p.operador) + 1);
         const candidatos = () => disponibles.map((o) => ({ operador: o, casos: carga.get(o) || 0 }));
@@ -204,8 +215,18 @@ async function vuelta(prisma, { emitir = () => { }, telegram = async () => { }, 
             }
         }
 
-        // 5. Lo que sigue sin dueño y ya esperó demasiado (sólo si está prendido): en pantalla y por Telegram.
-        const viejos = paraEscalar(pend.filter((p) => !p.operador), ahora, aj.escalarMs);
+        // 5. Lo que nadie está atendiendo y ya esperó demasiado: en pantalla y por Telegram. «Nadie lo atiende» es
+        //    sin dueño, o asignado por el reparto a alguien que no lo abrió (si no, un evento que va pasando de mano
+        //    en mano sin que nadie lo mire nunca figuraría como abandonado).
+        const sinVer = new Set((await prisma.clienteTomado.findMany({ where: { auto: true, visto: null }, select: { clienteId: true } })).map((t) => t.clienteId));
+        const candidatosEsc = pend.filter((p) => { const espera = ahora - new Date(p.ts).getTime(); return (!p.operador || (p.cliente && sinVer.has(p.cliente.id))) && espera > aj.escalarMs && espera <= ESCALAR_HASTA_MS && (!aj.desde || new Date(p.ts).getTime() >= aj.desde); });
+        // La imagen se mira sólo para estos pocos: el análisis de omni-vision pesa y lo pendiente pueden ser miles.
+        if (aj.escalar && candidatosEsc.length) {
+            const an = await prisma.detection.findMany({ where: { id: { in: candidatosEsc.map((p) => p.clave.slice(2)) } }, select: { id: true, verifEstado: true, verifAnalisis: true } });
+            const con = new Set(an.filter((d) => hayAlguien(d.verifEstado, d.verifAnalisis)).map((d) => `d:${d.id}`));
+            for (const p of candidatosEsc) p.alguien = con.has(p.clave);
+        }
+        const viejos = paraEscalar(candidatosEsc, ahora, aj.escalarMs, aj.desde);
         hecho.escalados = viejos.length;
         if (aj.escalar && viejos.length) {
             const datos = { cuantos: viejos.length, minutos: Math.round((ahora - new Date(viejos[0].ts).getTime()) / 60_000), clientes: [...new Set(viejos.map((p) => p.cliente && p.cliente.nombre).filter(Boolean))], disponibles: disponibles.length };

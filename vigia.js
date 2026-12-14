@@ -620,12 +620,31 @@ function emitirAConsolas(evento, datos) {
         req.on("error", () => { }); req.on("timeout", () => req.destroy()); req.write(cuerpo); req.end();
     } catch { /* un aviso en pantalla es una cortesía: lo asignado ya quedó en la base */ }
 }
-let colasFallando = 0;
-setInterval(() => {
-    colas.vuelta(prisma, { emitir: emitirAConsolas, telegram: (t) => encolar("telegram", t, "OmniAccess: eventos sin dueño"), log })
-        .then((h) => { colasFallando = 0; if (h && (h.soltados || h.reofrecidos || h.asignados)) log(`colas: ${h.soltados} soltados, ${h.reofrecidos} reofrecidos, ${h.asignados} asignados`); })
+let colasFallando = 0, colasOtraVez = false, colasEnCurso = false;
+async function vueltaDeColas() {
+    // Una a la vez; si piden otra mientras corre, se hace apenas termina (entró un evento a mitad de la vuelta).
+    if (colasEnCurso) { colasOtraVez = true; return; }
+    colasEnCurso = true;
+    try {
+        do {
+            colasOtraVez = false;
+            const h = await colas.vuelta(prisma, { emitir: emitirAConsolas, telegram: (t) => encolar("telegram", t, "OmniAccess: eventos sin atender"), log });
+            colasFallando = 0;
+            if (h && (h.soltados || h.reofrecidos || h.asignados)) log(`colas: ${h.soltados} soltados, ${h.reofrecidos} reofrecidos, ${h.asignados} asignados`);
+        } while (colasOtraVez);
+    } catch (e) {
         // Se dice la primera vez y después cada cinco minutos: una base caída no tiene que llenar el log.
-        .catch((e) => { if (colasFallando++ % 30 === 0) log("colas: la vuelta falló:", e.message); });
-}, 10_000).unref();
+        if (colasFallando++ % 30 === 0) log("colas: la vuelta falló:", e.message);
+    } finally { colasEnCurso = false; }
+}
+setInterval(vueltaDeColas, 10_000).unref();
+// Y en cuanto entra un evento (lib-colas-aviso.js): BullMQ despierta a este proceso y reparte sin esperar al reloj.
+try {
+    const { Worker } = require("bullmq");
+    const conexionColas = new IORedis(process.env.REDIS_URL || "redis://127.0.0.1:6379", { maxRetriesPerRequest: null });
+    conexionColas.on("error", () => { /* sin Redis queda la vuelta de cada 10 s */ });
+    const despertador = new Worker(require("./lib-colas-aviso").NOMBRE, async () => { await vueltaDeColas(); }, { connection: conexionColas, concurrency: 1 });
+    despertador.on("error", () => { });
+} catch (e) { log("colas: sin despertador por BullMQ, queda la vuelta de cada 10 s:", e.message); }
 
 main();

@@ -1223,6 +1223,8 @@ const handleWebhook = async (req, res, logPrefix) => {
                         res.writeHead(200); res.end(JSON.stringify({ status: "ok", type: "analytic", ignored: "disparo LPR" })); return;
                     }
                     const det = await prisma.detection.create({ data: { deviceId: dev ? dev.id : null, type: genType, eventType: eventType || null, label: etiquetaCanal || targetClass, timestamp: new Date() } });
+                    // Que el reparto a operadores corra ya (lib-colas-aviso.js), sin esperar la vuelta del vigía.
+                    try { require("./lib-colas-aviso").llegoEvento(); } catch { }
                     if (dev) { await prisma.device.update({ where: { id: dev.id }, data: { lastOnlinePush: new Date() } }).catch(() => {}); }
                     // Silenciado (lib-silencios): se ve en la cola, no se impone con ventana ni sonido (11/12).
                     const callado = dev ? await require("./lib-silencios").deEvento(prisma, { deviceId: dev.id }).catch(() => null) : null;

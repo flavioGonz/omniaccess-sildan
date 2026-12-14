@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, ChevronDown, Coffee, Headset, PowerOff, Users } from "lucide-react";
+import { Check, ChevronDown, Coffee, Headset, LayoutDashboard, PowerOff, Users } from "lucide-react";
+import { TableroOperadores } from "@/components/monitor/TableroOperadores";
 import { cn } from "@/lib/utils";
 import { toast } from "@/lib/avisos";
 import { MOTIVOS_PAUSA, type EstadoVisible } from "@/lib/operadores-reglas";
@@ -30,6 +31,7 @@ export function BarraOperador({ yo, esAdmin, equipo, colas, sinDueno, alCambiar 
 }) {
     const [abierto, setAbierto] = useState(false);
     const [ocupado, setOcupado] = useState(false);
+    const [tablero, setTablero] = useState(false);
     const caja = useRef<HTMLDivElement>(null);
     useEffect(() => {
         if (!abierto) return;
@@ -101,14 +103,16 @@ export function BarraOperador({ yo, esAdmin, equipo, colas, sinDueno, alCambiar 
                                     <div className="my-1 h-px bg-foreground/10" />
                                     <div className="px-2.5 pt-1 pb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Reparto del centro</div>
                                     {colas === null ? <p className="px-2.5 pb-1 text-[11px] text-muted-foreground">No se pudieron leer los ajustes.</p> : (<>
-                                        <Interruptor rotulo="Asignar solo" ayuda="Lo que no tiene dueño va al disponible con menos carga" puesto={colas.reparto} alCambiar={(v) => ajustar("reparto", v)} />
-                                        <Interruptor rotulo="Avisar lo que espera" ayuda="Con alguien en la imagen y sin dueño hace más de 3 min: en pantalla y por Telegram" puesto={colas.escalar} alCambiar={(v) => ajustar("escalar", v)} />
+                                        <Interruptor rotulo="Asignar solo" ayuda="Lo que no tiene dueño va al disponible con menos carga; si no lo abre, pasa a otro" puesto={colas.reparto} alCambiar={(v) => ajustar("reparto", v)} />
+                                        <Interruptor rotulo="Avisar lo que nadie atiende" ayuda="Con alguien en la imagen, más de 3 min sin que nadie lo abra: en pantalla y por Telegram" puesto={colas.escalar} alCambiar={(v) => ajustar("escalar", v)} />
                                     </>)}
                                 </>}
                             </motion.div>
                         )}
                     </AnimatePresence>
                 </div>
+                {esAdmin && <button type="button" onClick={() => setTablero(true)} aria-label="Tablero de operadores" title="Tablero de operadores: quién está, qué tiene cada uno y los tiempos de hoy"
+                    className="h-7 w-7 shrink-0 grid place-items-center rounded-md border border-foreground/15 text-muted-foreground hover:text-foreground hover:bg-foreground/[0.07] transition-colors"><LayoutDashboard size={13} /></button>}
                 <div className="min-w-0 flex-1 flex items-center gap-1 overflow-x-auto [scrollbar-width:none]" aria-label="Compañeros en el turno">
                     {equipo === null ? <span className="text-[11px] text-muted-foreground">No se pudo leer el equipo</span>
                         : otros.length === 0 ? <span className="text-[11px] text-muted-foreground inline-flex items-center gap-1"><Users size={11} /> Sin compañeros conectados</span>
@@ -122,6 +126,7 @@ export function BarraOperador({ yo, esAdmin, equipo, colas, sinDueno, alCambiar 
                             ))}
                 </div>
             </div>
+            <AnimatePresence>{tablero && <TableroOperadores alCerrar={() => setTablero(false)} alCambiar={alCambiar} />}</AnimatePresence>
             <AnimatePresence initial={false}>
                 {equipo !== null && disponibles === 0 && (
                     <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.18 }} className="overflow-hidden">

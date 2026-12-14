@@ -26,9 +26,15 @@
 - [x] 3.6 Interruptores para administradores en la consola
 - [ ] 3.7 Prender el reparto con operadores reales y medir
 
-## 4. Tablero de supervisor y métricas
-- [ ] 4.1 Tablero en vivo y reasignación
-- [ ] 4.2 Tiempos hasta tomar y hasta resolver, por operador y por cliente
+## 4. Tablero de supervisor y métricas (hecha el 14/12)
+- [x] 4.1 Tablero en vivo (administradores): equipo, clientes de cada uno, cola, reasignar y cambiar el estado de un operador
+- [x] 4.2 Tiempo hasta decidir (mediana y percentil 90) y acciones por operador, de hoy
+- [ ] 4.3 Tiempos por cliente e historia de más de un día, en los informes
+
+## 3 bis. «Los eventos no pueden quedar sin dueño» (14/12)
+- [x] Reparto y aviso prendidos de fábrica; un administrador los apaga
+- [x] El aviso cuenta también lo asignado que nadie abrió, y sólo lo que entró después de prender las colas (`CASOS_DESDE`)
+- [x] El reparto corre en cuanto entra un evento (BullMQ, cola `colas`), además de cada 10 s
 
 ## 5. Verificación
 - [ ] 5.1 Medir en producción, etapa por etapa, que ningún evento queda sin dueño más de lo configurado

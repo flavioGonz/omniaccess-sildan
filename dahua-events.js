@@ -217,6 +217,8 @@ async function onEvent(nvr, code, gtype, idx, data, origen = "dahua") {
     try {
         const det = await prisma.detection.create({ data: { deviceId, type: gtype, eventType: code, label: camId ? clase : (clase || `canal ${ch} sin mapear`), details: JSON.stringify(detalles), timestamp: new Date(),
             ...(arm.armado ? {} : { acknowledged: true, ackKind: "desarmado", ackAt: new Date() }) } });
+        // Que el reparto a operadores corra ya (lib-colas-aviso.js), sin esperar la vuelta del vigía. Lo que llegó con el sitio desarmado no espera a nadie.
+        if (arm.armado) { try { require("./lib-colas-aviso").llegoEvento(); } catch { } }
         prisma.device.updateMany({ where: { id: { in: [deviceId, nvr.id] } }, data: { lastOnlinePush: new Date() } }).catch(() => { });
         // Silenciado (lib-silencios): el evento entra a la cola y queda pendiente, pero no se impone
         // (ni ventana ni sonido) — 11/12, Mauricio: «si están pausados, el popup no debe saltar».

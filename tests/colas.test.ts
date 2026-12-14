@@ -15,11 +15,12 @@ test("el vigía y la web dan por desconectado a un operador con el mismo criteri
     }
 });
 
-test("de fábrica no reparte ni avisa; los plazos tienen sus topes", () => {
-    assert.deepEqual(C.ajustesDe({}), { reparto: false, escalar: false, reofrecerMs: 60_000, escalarMs: 180_000 });
+test("de fábrica reparte y avisa (los eventos no pueden quedar sin dueño); un administrador los apaga", () => {
+    assert.deepEqual(C.ajustesDe({}), { reparto: true, escalar: true, desde: null, reofrecerMs: 60_000, escalarMs: 180_000 });
+    assert.equal(C.ajustesDe({ CASOS_REPARTO: "manual" }).reparto, false);
     assert.equal(C.ajustesDe({ CASOS_REPARTO: "auto" }).reparto, true);
-    assert.equal(C.ajustesDe({ CASOS_REPARTO: "si" }).reparto, false);
-    assert.equal(C.ajustesDe({ CASOS_ESCALAR: "true" }).escalar, true);
+    assert.equal(C.ajustesDe({ CASOS_ESCALAR: "false" }).escalar, false);
+    assert.equal(C.ajustesDe({ CASOS_DESDE: "2026-12-14T23:00:00.000Z" }).desde, t);
     assert.equal(C.ajustesDe({ CASOS_REOFRECER_SEG: "1" }).reofrecerMs, 15_000);
     assert.equal(C.ajustesDe({ CASOS_ESCALAR_MIN: "abc" }).escalarMs, 180_000);
 });
@@ -53,6 +54,8 @@ test("se escala sólo lo que tiene alguien, ya esperó el plazo y es de la últi
     // 14/12: había eventos de hacía 13 horas sin dueño; avisarlos cada dos minutos no sirve a nadie.
     const sin = [{ ts: new Date(t - 5 * 60_000), alguien: true }, { ts: new Date(t - 60_000), alguien: true }, { ts: new Date(t - 30 * 60_000), alguien: false }, { ts: new Date(t - 13 * 3_600_000), alguien: true }];
     assert.equal(C.paraEscalar(sin, t, 180_000).length, 1);
-    assert.equal(C.textoEscalar({ cuantos: 2, minutos: 5, clientes: ["Nicolás", "Farming"], disponibles: 1 }), "2 eventos con alguien en la imagen sin dueño (Nicolás, Farming) · el más viejo espera 5 min");
-    assert.equal(C.textoEscalar({ cuantos: 1, minutos: 4, clientes: [], disponibles: 0 }), "1 evento con alguien en la imagen sin dueño · el más viejo espera 4 min · ningún operador disponible");
+    // Lo que entró antes de prender las colas es atraso: no se avisa.
+    assert.equal(C.paraEscalar(sin, t, 180_000, t - 60_000).length, 0);
+    assert.equal(C.textoEscalar({ cuantos: 2, minutos: 5, clientes: ["Nicolás", "Farming"], disponibles: 1 }), "2 eventos con alguien en la imagen sin atender (Nicolás, Farming) · el más viejo espera 5 min");
+    assert.equal(C.textoEscalar({ cuantos: 1, minutos: 4, clientes: [], disponibles: 0 }), "1 evento con alguien en la imagen sin atender · el más viejo espera 4 min · ningún operador disponible");
 });
