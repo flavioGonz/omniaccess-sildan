@@ -9,11 +9,13 @@
 - [x] 1.6 Desplegar, crear la tabla y medir
 - [ ] 1.7 Probar con dos sesiones reales (no se pudo desde una sesión de Claude)
 
-## 2. Estados del operador y colas
-- [ ] 2.1 Estado disponible / en pausa / desconectado con latido
-- [ ] 2.2 Al pausarse o desconectarse, lo suyo vuelve a la cola general
-- [ ] 2.3 La consola en tres vistas: sin asignar, míos, de otros
+## 2. Estados del operador y colas (hecha el 14/12, salvo 2.4)
+- [x] 2.1 Estado disponible / en pausa (con motivo) / desconectado, con latido desde todo el panel (`OperadorEstado`)
+- [x] 2.2 Al pausarse o desconectarse, lo suyo vuelve a la cola general y los demás reciben el aviso
+- [x] 2.3 La consola: barra de estado y compañeros, filtros «Míos», «Sin dueño» y «De otros», aviso rojo sin nadie disponible
+- [x] 2.5 Pausa con tope (15 min, `CASOS_PAUSA_MAX_MIN`) y aviso a los administradores; los administradores entran sin recibir
 - [ ] 2.4 Lo mismo en la bandeja de eventos y en la alerta global
+- [ ] 2.6 Probar con dos sesiones reales
 
 ## 3. Reparto automático y red de seguridad
 - [ ] 3.1 Proceso de reparto al guardarse la detección

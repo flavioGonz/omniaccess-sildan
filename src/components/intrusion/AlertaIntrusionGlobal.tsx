@@ -1,5 +1,6 @@
 "use client";
 
+import { useLatidoOperador } from "@/lib/latido-operador";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import io from "socket.io-client";
@@ -110,6 +111,8 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
      */
     decide?: boolean;
 } = {}) {
+    // «Sigo acá»: con esto el servidor sabe qué operadores están (colas de operadores, etapa 2).
+    useLatidoOperador();
     const pathname = usePathname();
     const router = useRouter();
     /**

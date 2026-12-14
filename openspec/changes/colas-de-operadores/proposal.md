@@ -38,7 +38,8 @@ Cuatro etapas, cada una desplegable y medible sola:
 - Etapas 1 y 2 sin reparto automático: cada uno toma de la cola general; el automático se prende en la 3.
 - Margen del cliente pegado: 10 minutos (`CASOS_MARGEN_MIN`).
 - Quitarle un cliente a otro: sólo administradores.
-- Pausa y rol de los administradores en el reparto: se definen al abrir la etapa 2.
+- Pausa: libre, con tope de 15 minutos (`CASOS_PAUSA_MAX_MIN`) pasado el cual se avisa a los administradores.
+- Administradores: entran «sin recibir» y cuentan como disponibles sólo cuando lo piden.
 
 ## Qué reiniciar y dónde mirar
 

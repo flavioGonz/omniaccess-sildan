@@ -1984,6 +1984,21 @@ model ClienteTomado {
   actividad DateTime @default(now())
 }
 
+/// El estado de un operador (colas de operadores, etapa 2, 14/12/2026). `latido` lo refresca el panel
+/// mientras está abierto: sin latido por un rato, el operador se da por desconectado y lo suyo vuelve a la cola.
+model OperadorEstado {
+  operador   String   @id
+  /// DISPONIBLE | PAUSA | FUERA (un administrador que no está recibiendo)
+  estado     String   @default("DISPONIBLE")
+  motivo     String?
+  desde      DateTime @default(now())
+  latido     DateTime @default(now())
+  /// Ya se avisó que se desconectó (para no repetirlo en cada vuelta); se limpia cuando vuelve a latir.
+  caido      Boolean  @default(false)
+  /// Cuándo se avisó que la pausa se pasó del tope.
+  avisoPausa DateTime?
+}
+
 /// La bitácora de la gestión de una alarma (16/10, Nico: «cuando un usuario toma una alerta debe
 /// quedar registrado qué usuario la está operando, y un historial claro de este manejo»). Una fila
 /// por cosa que hizo alguien: la tomó, la pasó, la confirmó real, la marcó falsa, la desactivó, una

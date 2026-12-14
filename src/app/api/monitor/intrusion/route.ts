@@ -84,6 +84,9 @@ export async function GET(req: NextRequest) {
     // Quién tiene qué (colas de operadores, etapa 1, 14/12): antes de contestar, lo que entró de un cliente
     // tomado pasa a quien lo tiene. Si esto falla la consola igual abre: se dice en el log y no se inventa un dueño.
     const { repartirLoNuevo, clientesTomados } = await import("@/lib/casos-cliente");
+    // Etapa 2: primero vuelve a la cola lo de quien se puso en pausa o se desconectó; después se reparte.
+    const { revisarOperadores, equipoDeOperadores } = await import("@/lib/operadores");
+    await revisarOperadores().catch((e) => console.error("[monitor/intrusion] operadores:", e?.message || e));
     await repartirLoNuevo().catch((e) => console.error("[monitor/intrusion] reparto:", e?.message || e));
     const { operadoresDe } = await import("@/lib/gestion-alarma");
     const sesion: any = p.auth.pantalla ? null : await getSession().catch(() => null);
@@ -100,5 +103,7 @@ export async function GET(req: NextRequest) {
         pendientes, atendiendo, franja: franja.map(conVerif), ahora: new Date().toISOString(),
         hoy: { total: hoyTotal, reales: hoyReales, falsas: hoyFalsas }, incompleto, sitios, ruido,
         yo: (sesion?.name as string) || (sesion?.sub as string) || null, esAdmin: sesion?.role === "ADMIN", tomados, operadores,
+        // Si no se pudo leer el equipo va `null` (no se sabe), no una lista vacía que parecería «no hay nadie».
+        equipo: await equipoDeOperadores().catch((e) => { console.error("[monitor/intrusion] equipo:", e?.message || e); return null; }),
     }, { headers: SIN_CACHE });
 }

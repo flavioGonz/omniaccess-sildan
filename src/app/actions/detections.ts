@@ -435,6 +435,8 @@ export async function tomarGestion(clave: string, deviceId?: string | null): Pro
     if (!yo || !CLAVE_OK.test(clave)) return { ok: false };
     // Tomar un evento es tomar a su cliente (14/12, lib/casos-cliente): lo que esperaba y lo que entre es de
     // quien tomó, y los demás se enteran. Si ya lo tiene otro, no se pisa (salvo un administrador).
+    // Quien toma estando en pausa vuelve a estar disponible (etapa 2).
+    try { const { reanudarSiEnPausa } = await import("@/lib/operadores"); await reanudarSiEnPausa(yo); } catch (e: any) { console.error("[tomarGestion] reanudar:", e?.message || e); }
     const { tomarCliente } = await import("@/lib/casos-cliente");
     const c = await tomarCliente(deviceId, yo, esAdmin);
     if (!c.ok) return { ok: false, motivo: c.motivo, operador: c.operador };

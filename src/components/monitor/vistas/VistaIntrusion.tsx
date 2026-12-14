@@ -12,6 +12,7 @@ import { CanalEnAlarma } from "@/components/intrusion/CanalEnAlarma";
 import { GeomOverlay, metaDe, type Geom } from "@/components/intrusion/comun";
 import { ResumenArmado } from "@/components/intrusion/HorarioArmado";
 import { SUAVE, tocable, Ampliada, CajonPared } from "@/components/monitor/tactil";
+import { BarraOperador } from "@/components/monitor/BarraOperador";
 import { sonar } from "@/lib/sonido-monitor";
 import { ackAlarms, setAttending, reclasificarComoFalsa, marcarDeteccion, tomarGestion } from "@/app/actions/detections";
 import { getImagePath } from "@/lib/image-path";
@@ -143,7 +144,7 @@ type Datos = { camaras: Cam[]; pendientes: Alarma[]; atendiendo: string[]; franj
     /** Cuántas veces disparó cada cámara en la última hora con el sitio armado (sólo la consola). */
     ruido?: Record<string, number>;
     /** Colas de operadores (14/12): quién soy, si puedo quitarle un cliente a otro, qué cliente tiene quién, y el dueño de cada detección. */
-    yo?: string | null; esAdmin?: boolean; tomados?: Record<string, { operador: string; desde: string }>; operadores?: Record<string, string> };
+    equipo?: import("@/components/monitor/BarraOperador").Companero[] | null; yo?: string | null; esAdmin?: boolean; tomados?: Record<string, { operador: string; desde: string }>; operadores?: Record<string, string> };
 /** Desde cuántos disparos por hora una cámara se marca como ruidosa. */
 const RUIDOSA_POR_HORA = 8;
 
@@ -178,9 +179,9 @@ function episodiosDe(lista: Det[]): Episodio[] {
         return { clave: g[0].id, rep, todos: g, desde: g[g.length - 1].timestamp, hasta: g[0].timestamp, rango: rep.acknowledged ? 4 : fuerzaDe(rep) };
     }).sort((a, b) => a.rango - b.rango || b.hasta.localeCompare(a.hasta));
 }
-type Filtro = "todas" | "pendientes" | "reales" | "falsas" | "vision" | "mias" | "libres";
+type Filtro = "todas" | "pendientes" | "reales" | "falsas" | "vision" | "mias" | "libres" | "ajenas";
 
-const FILTROS: { v: Filtro; l: string }[] = [{ v: "todas", l: "Todas" }, { v: "mias", l: "Míos" }, { v: "libres", l: "Sin dueño" }, { v: "pendientes", l: "Sin confirmar" }, { v: "vision", l: "Con alguien" }, { v: "reales", l: "Reales" }, { v: "falsas", l: "Falsas" }];
+const FILTROS: { v: Filtro; l: string }[] = [{ v: "todas", l: "Todas" }, { v: "mias", l: "Míos" }, { v: "libres", l: "Sin dueño" }, { v: "ajenas", l: "De otros" }, { v: "pendientes", l: "Sin confirmar" }, { v: "vision", l: "Con alguien" }, { v: "reales", l: "Reales" }, { v: "falsas", l: "Falsas" }];
 const CLASE: Record<string, string> = { human: "Persona", vehicle: "Vehículo" };
 
 /** El estado de una detección, en el mismo idioma que el panel. */
@@ -190,7 +191,7 @@ const estadoDe = (d: Det) => !d.acknowledged
         // Lo que llegó con el sitio desarmado se guarda «aceptado», pero nadie lo confirmó: no es «real» (11/12).
         : d.ackKind === "desarmado" ? { t: "Desarmado", c: "chip-quieto", Ic: ShieldQuestion } : { t: "Real", c: "chip-mal", Ic: ShieldAlert };
 /** «Con alguien»: omni-vision vio una persona o un vehículo (confirmada o «hay alguien»). */
-const pasa = (d: Det, f: Filtro) => f === "todas" ? true : f === "mias" ? !!d.mio && !d.acknowledged : f === "libres" ? !d.acknowledged && !d.dueno : f === "vision" ? d.verif?.veredicto === "CONFIRMADA" || d.verif?.veredicto === "PRESENTE" : f === "pendientes" ? !d.acknowledged : f === "reales" ? d.acknowledged && d.ackKind !== "false" && d.ackKind !== "desarmado" : d.acknowledged && d.ackKind === "false";
+const pasa = (d: Det, f: Filtro) => f === "todas" ? true : f === "mias" ? !!d.mio && !d.acknowledged : f === "libres" ? !d.acknowledged && !d.dueno : f === "ajenas" ? !d.acknowledged && !!d.dueno && !d.mio : f === "vision" ? d.verif?.veredicto === "CONFIRMADA" || d.verif?.veredicto === "PRESENTE" : f === "pendientes" ? !d.acknowledged : f === "reales" ? d.acknowledged && d.ackKind !== "false" && d.ackKind !== "desarmado" : d.acknowledged && d.ackKind === "false";
 /** La captura de la detección al ancho en que se ve; si no tiene, la foto de la cámara. */
 const fotoDe = (d: Det, ancho = 480) => conAncho(getImagePath(d.snapshotPath), ancho) || (d.deviceId ? `/api/snapshot/${d.deviceId}?w=${ancho}&t=${d.id}` : null);
 const fotoGrande = (d: Det) => getImagePath(d.snapshotPath) || (d.deviceId ? `/api/snapshot/${d.deviceId}?t=${d.id}` : null);
@@ -655,6 +656,7 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
             <div className="flex-1 min-h-0 grid gap-3" style={{ gridTemplateColumns: "minmax(300px, 340px) minmax(0, 1fr) minmax(260px, 300px)" }}>
                 {/* ── La cola ── */}
                 <section className="min-h-0 flex flex-col rounded-xl border border-foreground/10 bg-foreground/[0.025]" aria-label="Cola de eventos">
+                    {puedeDecidir && <BarraOperador yo={datos?.yo || null} esAdmin={!!datos?.esAdmin} equipo={datos?.equipo ?? null} sinDueno={cuenta("libres")} alCambiar={recargar} />}
                     <div className="shrink-0 flex items-center gap-1 p-1.5 border-b border-foreground/10 overflow-x-auto [scrollbar-width:none]">
                         {FILTROS.map((f) => (
                             <button key={f.v} type="button" onClick={() => setFiltro(f.v)} aria-pressed={filtro === f.v}
@@ -944,6 +946,10 @@ export function VistaIntrusion() {
     // Alguien tomó o soltó un cliente: se avisa a los demás y la cola se actualiza ya, sin esperar la próxima consulta.
     useTiempoReal("caso_tomado", (x: { operador?: string; texto?: string }) => { if (x?.texto && x.operador !== datos?.yo) toast.info(x.texto); recargar(); });
     useTiempoReal("caso_soltado", (x: { operador?: string; texto?: string }) => { if (x?.texto && x.operador !== datos?.yo) toast.info(x.texto); recargar(); });
+    // Un compañero se puso en pausa, volvió o se desconectó: lo suyo vuelve a la cola y hay que verlo ya.
+    useTiempoReal("operador_estado", (x: { operador?: string; texto?: string }) => { if (x?.texto && x.operador !== datos?.yo) toast.info(x.texto); recargar(); });
+    // La pausa que se pasó del tope se le avisa a los administradores.
+    useTiempoReal("pausa_larga", (x: { texto?: string }) => { if (x?.texto && datos?.esAdmin) toast.info(x.texto); });
     // Episodios por prioridad (ver arriba). Un episodio pasa un filtro si alguna de sus detecciones lo pasa.
     const episodios = useMemo(() => episodiosDe(franja), [franja]);
     const visibles = useMemo(() => episodios.filter((e) => e.todos.some((d) => pasa(d, filtro))), [episodios, filtro]);
