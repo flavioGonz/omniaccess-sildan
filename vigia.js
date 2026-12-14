@@ -239,12 +239,15 @@ async function porDahua() {
         // Un grabador que entra por el registro P2P manda sus eventos por ahí: que no se lo pueda
         // escuchar por su dirección no es una caída (2/12, SST: el nombre del sitio dejó de resolver
         // y avisaba cada media hora, con los eventos llegando igual por P2P).
-        let porP2P = new Set();
+        let porP2P = new Set(), delRegistro = new Set();
         try {
             const e = await (await fetch("http://127.0.0.1:8557/estado", { signal: AbortSignal.timeout(3000) })).json();
             porP2P = new Set((e.equipos || []).filter((x) => x.conectado && x.suscrito).map((x) => x.deviceId));
+            delRegistro = new Set((e.equipos || []).map((x) => x.deviceId));
         } catch { }
-        const mudos = g.filter((x) => !x.escuchando && !porP2P.has(x.id));
+        // Un grabador del registro que dejó de llamar lo avisa `grabadoresQueLlaman`, con su nombre (14/12): acá no
+        // se repite, que serían dos avisos por lo mismo.
+        const mudos = g.filter((x) => !x.escuchando && !porP2P.has(x.id) && !delRegistro.has(x.id));
         const soloP2P = g.filter((x) => !x.escuchando && porP2P.has(x.id)).length;
         if (!mudos.length && soloP2P === g.length) return { ok: true, detalle: `${g.length} ${g.length === 1 ? "grabador" : "grabadores"} por P2P (su dirección no contesta: ${g.map((x) => x.motivo || "sin conexión").join(" · ").slice(0, 120)})` };
         if (mudos.length) return { ok: false, detalle: mudos.map((x) => `${x.nombre || x.id}: ${x.motivo || "sin conexión"}`).join(" · ") };
@@ -252,6 +255,37 @@ async function porDahua() {
         const hace = ultimo ? Math.round((Date.now() - ultimo) / 60_000) : null;
         return { ok: true, detalle: `${g.length} ${g.length === 1 ? "grabador" : "grabadores"} escuchando${hace == null ? " · sin eventos desde que arrancó" : ` · último evento hace ${hace} min`}` };
     } catch (e) { return { ok: false, detalle: (e && e.message) || "no contestó" }; }
+}
+
+/*
+ * Cada grabador que llama al centro, por su nombre (14/12, lib-grabadores-vigia.js): si deja de llamar, y
+ * —en los Hikvision por ISUP, que lo informan— qué cámaras pierde o recupera. No hay nada que levantar desde
+ * acá: es el equipo del cliente el que tiene que volver a llamar. Sólo avisa.
+ */
+const G = require("./lib-grabadores-vigia");
+const canalesDe = new Map();
+async function grabadoresQueLlaman() {
+    const leer = async (url) => { try { const r = await fetch(url, { signal: AbortSignal.timeout(4000) }); return r.ok ? await r.json() : null; } catch { return null; } };
+    const [dahua, isup] = await Promise.all([leer("http://127.0.0.1:8557/estado"), leer("http://127.0.0.1:8558/estado")]);
+    // Si el servicio de registro no contesta no se sabe nada de sus grabadores: no se los da por caídos.
+    const equipos = [...((dahua && dahua.equipos) || []), ...((isup && isup.equipos) || [])].filter((e) => e && e.deviceId);
+    if (!equipos.length) return;
+    const nombres = new Map((await prisma.device.findMany({ where: { id: { in: equipos.map((e) => e.deviceId) } }, select: { id: true, name: true } })).map((d) => [d.id, d.name]));
+    for (const e of equipos) {
+        const nombre = nombres.get(e.deviceId);
+        if (!nombre) continue; // se presentó pero todavía no se lo dio de alta
+        await atender(`llama:${e.deviceId}`, `el grabador «${nombre}»`, async () => G.estadoDeLlamada(e), null);
+        if (!e.conectado || !Array.isArray(e.canales) || !e.canales.length) continue;
+        const r = G.cambioDeCanales(canalesDe.get(e.deviceId), e.canales);
+        canalesDe.set(e.deviceId, r.m);
+        if (!r.cambio) continue;
+        const texto = G.textoDeCanales(nombre, r.cambio, e.canales.length);
+        log(texto.replace(/\n/g, " · "));
+        const hayCorreo = !!(await ajuste("SMTP_HOST", process.env.SMTP_HOST || ""));
+        for (const canal of (await ajuste("VIGIA_CANALES", "telegram,whatsapp,email")).split(",").map((c) => c.trim()).filter((c) => c && (c !== "email" || hayCorreo))) {
+            await encolar(canal, texto, `OmniAccess: cámaras de ${nombre}`).catch((x) => log(`no se pudo encolar el aviso por ${canal}: ${x.message}`));
+        }
+    }
 }
 
 async function porBase() {
@@ -432,7 +466,9 @@ async function avisar(nombre, caido, detalle, minutos) {
 
     // El correo sólo si hay servidor de correo (4/12, SST: sin SMTP, cada aviso fallaba 5 veces en la cola).
     const hayCorreo = !!(await ajuste("SMTP_HOST", process.env.SMTP_HOST || ""));
-    const canales = (await ajuste("VIGIA_CANALES", "whatsapp,email"))
+    // Telegram primero (14/12, SST): los avisos del vigía salían sólo por WhatsApp y correo, que en esta
+    // instalación no se usan, y quedaban cancelados sin que nadie los viera.
+    const canales = (await ajuste("VIGIA_CANALES", "telegram,whatsapp,email"))
         .split(",").map((c) => c.trim()).filter((c) => c && (c !== "email" || hayCorreo));
     for (const canal of canales) {
         await encolar(canal, texto, `OmniAccess: ${nombre} ${caido ? "caído" : "recuperado"}`)
@@ -574,6 +610,7 @@ async function vuelta() {
     for (const a of await altavoces()) await atender(`altavoz:${a.id}`, `el altavoz «${a.name}»`, () => porAltavoz(a), null);
     if ((await openwa()).url) await atender("whatsapp", "WhatsApp (OpenWA)", porWhatsapp, arrancarWhatsapp);
     if (await hayDahua()) await atender("dahua:escucha", "la escucha de eventos del grabador Dahua", porDahua, null);
+    await grabadoresQueLlaman().catch((e) => log("grabadores que llaman:", e.message));
 
     const pausa = await visionEnPausa();
     if (pausa) {
