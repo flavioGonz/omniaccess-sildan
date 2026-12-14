@@ -32,15 +32,15 @@ Una cámara nueva SHALL tomar la administración de su punto, y un usuario con p
 - **THEN** la segunda cámara se pinta con el color de 6ª Etapa y la primera sigue siendo de Etapas 4 y 5
 
 ### Requirement: Orientación calibrable sobre el mapa
-Cada cámara instalada SHALL tener un rumbo (0 a 359 grados) y un campo de visión opcional, y en modo edición el usuario MUST poder fijar el rumbo arrastrando la flecha o el cono de la cámara hacia el lugar que mira. Las cámaras de un mismo punto se orientan cada una por separado.
+Cada cámara instalada SHALL tener un rumbo (0 a 359 grados) y un campo de visión opcional, y en modo edición el usuario MUST poder fijar el rumbo arrastrando la cámara o su cono hacia el lugar que mira. Las cámaras de un mismo punto se orientan cada una por separado.
 
 #### Scenario: Apuntar arrastrando
 - **WHEN** el usuario arrastra el cono de la cámara 41 hacia la esquina que ve en la foto y lo suelta
 - **THEN** el rumbo de la cámara 41 queda guardado apuntando a esa esquina y el resto de las cámaras del poste no cambia
 
 #### Scenario: Ajuste fino
-- **WHEN** el usuario escribe 135 en el rumbo de la cámara 41
-- **THEN** el cono se dibuja apuntando al sureste y el valor queda guardado
+- **WHEN** la cámara 41 está elegida y el usuario aprieta la flecha derecha (cambio `topologia-cctv`: el rumbo no se escribe en un campo)
+- **THEN** el cono gira un grado por vez y el valor queda guardado
 
 ### Requirement: Correspondencia con el equipo del sistema
 Una cámara instalada SHALL poder enlazarse con un dispositivo ya dado de alta en OmniAccess, y un mismo dispositivo MUST estar enlazado a lo sumo a una cámara instalada. Una cámara instalada sin enlazar es válida: representa una cámara que existe en el campo y todavía no está en el sistema.
