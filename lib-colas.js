@@ -191,14 +191,11 @@ async function vuelta(prisma, { emitir = () => { }, telegram = async () => { }, 
                 for (const p of suyas) p.operador = otro;
                 carga.set(otro, (carga.get(otro) || 0) + suyas.length);
                 emitir("caso_reofrecido", { clienteId: t.clienteId, cliente: nombre, de: t.operador, operador: otro, cuantas: suyas.length, auto: true, texto: `${t.operador} no abrió ${nombre}: pasa a ${otro}` });
-            } else {
-                if (suyas.length) await prisma.alarmaAtendida.updateMany({ where: { clave: { in: suyas.map((p) => p.clave) }, atendida: false }, data: { operador: null, operadorDesde: null } });
-                await prisma.clienteTomado.delete({ where: { clienteId: t.clienteId } }).catch(() => null);
-                for (const p of suyas) p.operador = null;
-                duenoDe.delete(t.clienteId);
-                emitir("caso_soltado", { clienteId: t.clienteId, cliente: nombre, operador: t.operador, cuantas: suyas.length, texto: `Nadie abrió ${nombre}: vuelve a la cola${suyas.length ? ` con ${plural(suyas.length, "evento", "eventos")}` : ""}` });
+                hecho.reofrecidos++;
             }
-            hecho.reofrecidos++;
+            // Si no queda a quién ofrecérselo, se queda con quien lo tiene (14/12: con un solo operador disponible se
+            // soltaba y se le volvía a asignar cada minuto, 400 eventos de ida y vuelta con sus avisos). Que nadie lo
+            // abrió no se pierde: el paso 5 cuenta lo asignado sin abrir y lo avisa.
         }
 
         // 4. Reparto automático (sólo si está prendido): por cliente, primero el que más espera.
