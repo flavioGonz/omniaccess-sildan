@@ -448,7 +448,9 @@ export async function canalesParaImportar(nvrDeviceId: string): Promise<{ ok: bo
      * la cámara «p2p:<ID>#<canal>», que ya se crea sola al adoptarlo.
      */
     const { canalesConDireccionP2p } = await import("@/lib/canales-p2p");
-    r.channels = canalesConDireccionP2p(nvr.ip, r.channels || []);
+    // Y una cámara de dos sensores (visible + térmica) son dos cámaras, cada una con su canal (lib/sensores-canal).
+    const { conDireccionPorSensor } = await import("@/lib/sensores-canal");
+    r.channels = conDireccionPorSensor(canalesConDireccionP2p(nvr.ip, r.channels || []));
     const ips = (r.channels || []).map((c: any) => c.ip).filter(Boolean);
     const existentes = await prisma.device.findMany({ where: { ip: { in: ips } }, select: { id: true, name: true, ip: true, deviceType: true, brand: true, username: true, password: true, authType: true } });
     const porIp = new Map(existentes.map((e) => [e.ip, e]));
@@ -512,7 +514,8 @@ export async function importarCanalesClasificados(nvrDeviceId: string, pedidos: 
     // Sin esto la importación buscaba por la IP de la red del cliente: si el canal no la informa se omitía
     // («el canal no tiene IP») y si otra cámara de otro sitio tenía esa IP se la daba por existente.
     const { canalesConDireccionP2p } = await import("@/lib/canales-p2p");
-    const porCanal = new Map(canalesConDireccionP2p(nvr.ip, r.channels || []).map((c: any) => [Number(c.channel), c]));
+    const { conDireccionPorSensor } = await import("@/lib/sensores-canal");
+    const porCanal = new Map(conDireccionPorSensor(canalesConDireccionP2p(nvr.ip, r.channels || [])).map((c: any) => [Number(c.channel), c]));
     const mapa = await getChannelMap();
     const nuevo: Record<string, { nvr: string | null; ch: number }> = {};
     for (const k of Object.keys(mapa)) nuevo[k] = { nvr: mapa[k].nvrId, ch: mapa[k].ch };
@@ -534,7 +537,8 @@ export async function importarCanalesClasificados(nvrDeviceId: string, pedidos: 
             if (marca && String(existente.brand) !== marca) { await prisma.device.update({ where: { id: existente.id }, data: { brand: marca } }); try { const { syncLprStream } = await import("@/lib/go2rtc-sync"); await syncLprStream({ ...existente, brand: marca } as any); } catch { } }
             mapeadas++; paraArea.push(existente.id); detalle.push({ channel: c.channel, name: existente.name, id: existente.id, accion: "mapeada", motivo: "ya existía: sólo se vinculó la grabación" + (marca && String(existente.brand) !== marca ? ` (marca corregida a ${marca})` : "") }); continue;
         }
-        if (c.sensorDe) { detalle.push({ channel: c.channel, name, accion: "omitida", motivo: `es otro sensor de la cámara del canal ${c.sensorDe} (misma IP)` }); continue; }
+        // Un sensor de más de la misma cámara ya no se omite (14/12): llega con su dirección «<ip>#<n>» y es otra
+        // cámara. Antes se salteaba DESPUÉS de anotar su canal en el mapa, y le pisaba el canal a la primera.
         // El canal queda en el mapa ANTES de crear la cámara: su video (go2rtc, y el RTSP del modo
         // «Lectura OmniVision») cae al NVR si el directo no entrega, y para eso tiene que saber su canal.
         await prisma.setting.upsert({ where: { key: "NVR_CHANNEL_MAP" }, update: { value: JSON.stringify(nuevo) }, create: { key: "NVR_CHANNEL_MAP", value: JSON.stringify(nuevo) } });

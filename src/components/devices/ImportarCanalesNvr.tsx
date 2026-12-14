@@ -13,6 +13,7 @@ import { Girando as Loader2, PantallaDeCarga } from "@/components/brand/CargaOmn
 import { Cajon, CajonContenido } from "@/components/ui/cajon";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { esModeloTermico } from "@/lib/sensores-canal";
 import { sileo as toast } from "sileo";
 import { canalesParaImportar, importarCanalesClasificados, type CanalParaImportar, type RolImport } from "@/app/actions/nvr";
 import { IconoTipo, ICONO_TIPO } from "@/components/devices/ArbolAreas";
@@ -87,13 +88,14 @@ export function ImportarCanalesNvr({ nvr, groups = [], open, onOpenChange, onLis
         canalesParaImportar(nvr.id).then((r) => {
             if (!r.ok) { setError(r.error || "No se pudieron leer los canales"); return; }
             setCanales(r.canales);
-            setEleccion(Object.fromEntries(r.canales.map((c) => [c.channel, { rol: c.existente || c.sensorDe || !c.ip ? "omitir" : c.sugerido.rol, direction: c.sugerido.direction, modoLpr: c.sugerido.modoLpr || "camara", modoIntr: c.sugerido.modoIntr || "doble" } as Eleccion])));
-            setFiltro(r.canales.some((c) => !c.existente && c.ip && !c.sensorDe) ? "nuevas" : "todas");
+            setEleccion(Object.fromEntries(r.canales.map((c) => [c.channel, { rol: c.existente || !c.ip || (c.sensorDe && !esModeloTermico(c.model)) ? "omitir" : c.sugerido.rol, direction: c.sugerido.direction, modoLpr: c.sugerido.modoLpr || "camara", modoIntr: c.sugerido.modoIntr || "doble" } as Eleccion])));
+            setFiltro(r.canales.some((c) => !c.existente && c.ip) ? "nuevas" : "todas");
         }).catch((e) => setError(e?.message || "Error")).finally(() => setCargando(false));
     };
     useEffect(() => { if (open && nvr) { setQ(""); leer(); } }, [open, nvr]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    const esNueva = (c: CanalParaImportar) => !c.existente && !!c.ip && !c.sensorDe;
+    // Un sensor de más de la misma cámara (visible + térmica) se importa como cámara aparte: tiene su canal, sus reglas y sus eventos.
+    const esNueva = (c: CanalParaImportar) => !c.existente && !!c.ip;
     const nuevas = canales.filter(esNueva);
     const existentes = canales.filter((c) => c.existente);
     const resumen = useMemo(() => ({
@@ -240,7 +242,7 @@ export function ImportarCanalesNvr({ nvr, groups = [], open, onOpenChange, onLis
                                                     {c.existente && c.capacidades && c.capacidades.fuente === "camara" && (
                                                         (c.capacidades.sugerido.tipo === "LPR_CAMERA" && c.existente.tipo === "CAMERA") || (c.capacidades.sugerido.tipo === "CAMERA" && c.capacidades.anpr === false && c.existente.tipo === "LPR_CAMERA")
                                                     ) && <span className="inline-flex items-center gap-1 h-5 px-1.5 rounded-full text-[10px] font-semibold chip-aviso" {...tip("La cámara dice que es otra cosa que como está cargada. Abrí su ficha en Dispositivos y cambiale el tipo.")}><AlertTriangle size={10} /> Está como {c.existente.tipo === "CAMERA" ? "intrusión" : "LPR"}: la cámara {c.capacidades.sugerido.por}</span>}
-                                                    {c.sensorDe && <span className="px-1.5 py-px rounded text-[9px] font-bold uppercase bg-violet-500/10 text-violet-500 border border-violet-500/25" {...tip(`Misma IP que D${c.sensorDe}: otro sensor de la misma cámara (térmico + visible). No se crea aparte.`)}>2.º sensor de D{c.sensorDe}</span>}
+                                                    {c.sensorDe && <span className="px-1.5 py-px rounded text-[9px] font-bold uppercase bg-violet-500/10 text-violet-500 border border-violet-500/25" {...tip(`Misma IP que D${c.sensorDe}: otro sensor de la misma cámara${esModeloTermico(c.model) ? " (la imagen térmica)" : ""}. Es una cámara aparte, con su canal, sus reglas y sus eventos.`)}>2.º sensor de D{c.sensorDe}</span>}
                                                 </div>
                                             </div>
                                             <div className="shrink-0 flex justify-end">
@@ -253,7 +255,7 @@ export function ImportarCanalesNvr({ nvr, groups = [], open, onOpenChange, onLis
                                                         </span>
                                                     </div>
                                                 ) : !nueva ? (
-                                                    <span className="text-[11px] text-muted-foreground inline-flex items-center gap-1"><Info size={12} /> {c.sensorDe ? `Se graba con D${c.sensorDe}` : "Sin IP: no se puede importar"}</span>
+                                                    <span className="text-[11px] text-muted-foreground inline-flex items-center gap-1"><Info size={12} /> Sin IP: no se puede importar</span>
                                                 ) : (
                                                     <div className="flex flex-wrap items-center justify-end gap-1.5">
                                                         <div className="inline-flex rounded-lg bg-muted/60 p-0.5" {...tip(`Sugerido: ${c.sugerido.rol === "lpr" ? "LPR" : "intrusión"} (${c.sugerido.por}).`)}>

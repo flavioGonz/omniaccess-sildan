@@ -1,5 +1,6 @@
 "use client";
 
+import { esTermica } from "@/lib/sensores-canal";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
@@ -146,7 +147,7 @@ export function Calibrador({ device, modulo: inicial, onClose }: { device: { id:
                     <span className="grid h-9 w-9 place-items-center rounded-[10px] bg-foreground/[0.07] text-foreground/80"><Camera size={17} /></span>
                     <div className="min-w-0">
                         <p className="truncate text-[13.5px] font-bold leading-tight">{eq?.name || device.name || "Cámara"}</p>
-                        <p className="truncate text-[11px] text-foreground/50">{eq ? [ROTULO_TIPO[eq.deviceType] || eq.deviceType, eq.brand === "HIKVISION" ? "Hikvision" : eq.brand === "DAHUA" ? "Dahua" : eq.brand, eq.deviceModel].filter(Boolean).join(" · ") : "Leyendo el equipo…"}</p>
+                        <p className="truncate text-[11px] text-foreground/50">{eq ? [esTermica(eq) ? "Cámara térmica" : ROTULO_TIPO[eq.deviceType] || eq.deviceType, eq.brand === "HIKVISION" ? "Hikvision" : eq.brand === "DAHUA" ? "Dahua" : eq.brand, eq.deviceModel].filter(Boolean).join(" · ") : "Leyendo el equipo…"}</p>
                     </div>
                 </div>
 
