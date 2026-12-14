@@ -41,6 +41,9 @@ export const RUTAS_API: [RegExp, ClaseApi][] = [
     [/^\/api\/avisos\/activas$/, P("alarmas.atender", "intrusion.atender", "guardia")],
     [/^\/api\/presencia$/, P("alarmas.atender", "visitas", "guardia")],
     [/^\/api\/barriomap$/, P("mapa.editar")],
+    // 14/12: la red de cámaras. Leer lo decide la ruta (puntos y cámaras con ver el mapa; la red
+    // con su permiso); importar sólo con el permiso de la red.
+    [/^\/api\/infraestructura\/(red|importar|exportar)(\/|$)/, P("mapa.infraestructura")],
     // La galería de las garitas y las cámaras (9/12). Leer lo decide la ruta (pide ver el mapa o los equipos).
     [/^\/api\/galeria(\/|$)/, P("mapa.galeria", "mapa.editar")],
     [/^\/api\/history\/import$/, P("mantenimiento")],

@@ -147,6 +147,11 @@ model Administracion {
   servicios AdministracionServicio[]
   unidades  Unit[]
   espacios  EspacioComun[]
+  /// Lo suyo en la infraestructura de CCTV del mapa (14/12).
+  puntosInstalacion PuntoInstalacion[]
+  camarasInstaladas CamaraInstalada[]
+  cajasConexion     CajaConexion[]
+  enlaces           Enlace[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
@@ -467,6 +472,8 @@ model Device {
   accessEvents    AccessEvent[]
   intrusionEvents IntrusionEvent[]
   callEvents      CallEvent[]
+  /// La camara del campo que es este equipo (14/12). A lo sumo una: la unicidad la impone CamaraInstalada.deviceId.
+  camaraInstalada CamaraInstalada?
   floorPlan       FloorPlan?       @relation(fields: [floorPlanId], references: [id])
   hardwareMirrors HardwareMirror[]
   queueEvents     QueueEvent[]
@@ -2733,4 +2740,122 @@ model ServicioLote {
   @@index([unitId])
   @@index([chapa])
   @@index([chapa, autorizado])
+}
+
+// ─── Infraestructura de CCTV (14/12) ─────────────────────────────────────────────────────────
+// Antes los puntos eran numeros dentro del JSON BARRIO_MAP: ahi no se podia imponer que el numero
+// fisico de una camara fuera unico, ni que un equipo fuera una sola camara, y dos editores se
+// pisaban. Ver openspec/changes/mapa-infraestructura-cctv/design.md.
+
+/// Un poste o una columna donde hay camaras y/o cajas. Los 96 relevados conservan su id "p<n>"
+/// para que su galeria (GaleriaItem clase "punto") siga apuntando bien sin mover archivos.
+model PuntoInstalacion {
+  id               String            @id @default(cuid())
+  /// El numero de orden del relevamiento: el que se dibuja en el circulo.
+  n                Int               @unique
+  /// "poste" | "columna"
+  tipo             String            @default("poste")
+  lat              Float
+  lng              Float
+  administracionId String?
+  administracion   Administracion?   @relation(fields: [administracionId], references: [id], onDelete: SetNull)
+  nota             String?
+  camaras          CamaraInstalada[]
+  cajas            CajaConexion[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([administracionId])
+}
+
+/// Una camara fisica del barrio. El numero es el que tiene en el campo, unico en todo el barrio.
+model CamaraInstalada {
+  id               String           @id @default(cuid())
+  numero           Int              @unique
+  /// Restrict: un poste con camaras no se borra por debajo; la accion avisa que se pierde y las quita.
+  puntoId          String
+  punto            PuntoInstalacion @relation(fields: [puntoId], references: [id], onDelete: Restrict)
+  administracionId String?
+  administracion   Administracion?  @relation(fields: [administracionId], references: [id], onDelete: SetNull)
+  /// El equipo del sistema que es esta camara. Null = existe en el campo y falta en OmniAccess.
+  deviceId         String?          @unique
+  device           Device?          @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  /// 0 a 359, 0 = norte.
+  rumbo            Int?
+  /// Apertura del cono en grados; null = 52 (lo que el mapa dibujaba fijo).
+  fov              Int?
+  /// Largo del cono en metros; null = 42.
+  alcance          Int?
+  /// Para ordenar las camaras de un mismo poste en el drawer.
+  orden            Int              @default(0)
+  nota             String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@index([puntoId])
+  @@index([administracionId])
+}
+
+/// Una caja estanca con switches y media converters. Montada en un poste, o suelta con su GPS.
+model CajaConexion {
+  id               String            @id @default(cuid())
+  nombre           String            @unique
+  /// "metalica" | "plastica"
+  material         String            @default("metalica")
+  puntoId          String?
+  punto            PuntoInstalacion? @relation(fields: [puntoId], references: [id], onDelete: SetNull)
+  lat              Float?
+  lng              Float?
+  administracionId String?
+  administracion   Administracion?   @relation(fields: [administracionId], references: [id], onDelete: SetNull)
+  /// La caja a la que llega todo lo de su administracion: hasta ahi se resalta el recorrido.
+  cabecera         Boolean           @default(false)
+  nota             String?
+  equipos          EquipoCaja[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([puntoId])
+  @@index([administracionId])
+}
+
+/// Lo que hay adentro de una caja. Son equipos sin gestion: solo se guarda el inventario.
+model EquipoCaja {
+  id       String       @id @default(cuid())
+  cajaId   String
+  caja     CajaConexion @relation(fields: [cajaId], references: [id], onDelete: Cascade)
+  /// "switch" | "media_converter" | "fuente" | "otro"
+  tipo     String
+  marca    String?
+  modelo   String?
+  puertos  Int?
+  cantidad Int          @default(1)
+  nota     String?
+  orden    Int          @default(0)
+
+  @@index([cajaId])
+}
+
+/// Un tramo de cable. Los extremos son polimorficos ("caja" | "camara" | "punto" + id) porque un
+/// tramo une cosas de tipos distintos; la integridad la cuida la accion que borra (en la misma
+/// transaccion se van los tramos del elemento borrado).
+model Enlace {
+  id               String          @id @default(cuid())
+  /// "fibra" | "ethernet"
+  tipo             String
+  administracionId String?
+  administracion   Administracion? @relation(fields: [administracionId], references: [id], onDelete: SetNull)
+  desdeTipo        String
+  desdeId          String
+  hastaTipo        String
+  hastaId          String
+  /// Esquinas intermedias: [[lat, lng], ...]
+  vertices         Json            @default("[]")
+  nota             String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@index([desdeTipo, desdeId])
+  @@index([hastaTipo, hastaId])
+  @@index([administracionId])
 }

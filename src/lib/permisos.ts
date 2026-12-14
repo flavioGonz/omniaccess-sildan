@@ -85,6 +85,12 @@ const SECCIONES: Seccion[] = [
         ["mapa.galeria", "operar", "Subir a la galería", "Subir, anotar y borrar las fotos y los videos de las garitas y las cámaras del mapa."],
         ["mapa.editar", "configurar", "Editar mapas", "Editar los mapas, los lotes y los planos, y ubicar los equipos en ellos.", ["/admin/mapas"]],
     ] },
+    { modulo: "operacion", seccion: "infraestructura", nombre: "Infraestructura de cámaras", permisos: [
+        // 14/12: la red de cámaras del mapa (cajas estancas, switches, fibra). Va aparte de «Editar mapas»
+        // porque dice por dónde se entra a la red de video: no es para la guardia. Tampoco está en
+        // TRADUCCION, para que ningún rol viejo con «mapa» la herede sin que alguien la dé a propósito.
+        ["mapa.infraestructura", "configurar", "Infraestructura de cámaras", "Ver y editar la red de cámaras del mapa: cajas estancas, sus equipos y los tramos de fibra y ethernet; importar y exportar la planilla de relevamiento."],
+    ] },
     { modulo: "operacion", seccion: "monitores", nombre: "Monitores de pared", permisos: [
         ["monitores", "ver", "Monitores", "Las vistas de pantalla del centro de monitoreo: abrirlas con el usuario propio.", ["/admin/monitores", "/monitor"]],
         ["monitores.config", "configurar", "Configurar monitores", "Crear y revocar enlaces de pantalla, diseñar las vistas de cámaras, el sonido y la rotación.", [],
@@ -403,7 +409,7 @@ export const PLANTILLAS_ROL: { id: string; nombre: string; descripcion: string; 
     { id: "garita", nombre: "Guardia de garita", descripcion: "El puesto de entrada: matrículas, invitados, visitas, la bitácora y la lista de vigilancia.", permisos: normalizarPermisos([
         "alarmas.atender", "historial", "lpr.operar", "vigilancia", "invitados.gestionar", "guardia", "visitas", "usuarios", "vehiculos"]) },
     { id: "tecnico", nombre: "Técnico", descripcion: "Instala y ajusta: equipos, reglas de intrusión, OmniVision, centrales, mapas, plazas, filas y monitores.", permisos: normalizarPermisos([
-        "dispositivos.editar", "intrusion.reglas", "video", "grabaciones", "vision.config", "hub.config", "monitores.config", "mapa.editar", "mapa.galeria", "plazas.config", "filas.config", "gps.config", "historial"]) },
+        "dispositivos.editar", "intrusion.reglas", "video", "grabaciones", "vision.config", "hub.config", "monitores.config", "mapa.editar", "mapa.galeria", "mapa.infraestructura", "plazas.config", "filas.config", "gps.config", "historial"]) },
     { id: "flota", nombre: "Encargado de flota", descripcion: "Los vehículos con rastreador: dónde están, sus recorridos, zonas y reportes. No corta motores ni toca cámaras.", permisos: normalizarPermisos([
         "gps.operar", "gps.config", "mapa", "vehiculos"]) },
     { id: "administracion", nombre: "Administración del barrio", descripcion: "El padrón: personas, unidades, vehículos, grupos, invitados y plazas, con el historial para consultar.", permisos: normalizarPermisos([

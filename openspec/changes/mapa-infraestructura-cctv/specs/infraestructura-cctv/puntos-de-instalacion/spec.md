@@ -36,11 +36,26 @@ En modo edición, un usuario con permiso SHALL poder arrastrar un punto a una nu
 - **THEN** el punto no se mueve y no se guarda ningún cambio
 
 ### Requirement: Menú contextual del punto
-Cada punto SHALL ofrecer un menú contextual con, como mínimo: centrar el mapa en él, abrir su galería, cambiar su administración, cambiar su tipo, agregar una cámara, agregar una caja, y borrarlo.
+Cada punto SHALL ofrecer un menú contextual con, como mínimo: centrar el mapa en él, abrir su galería, «Editar punto», mover y borrar. La administración MUST ocupar una sola fila del menú, que muestra la actual con su color y un botón de lápiz para cambiarla, en lugar de listar todas las administraciones.
 
-#### Scenario: Cambiar la administración desde el menú
-- **WHEN** el usuario abre el menú de un punto y elige la administración «6ª Etapa»
+#### Scenario: Administración en una fila
+- **WHEN** el usuario abre el menú de un punto de «Etapas 1, 2 y 3»
+- **THEN** ve una sola fila con el color y el nombre de esa administración y un lápiz, no la lista de las cuatro
+
+#### Scenario: Cambiar la administración desde el lápiz
+- **WHEN** el usuario toca el lápiz de esa fila y elige «6ª Etapa»
 - **THEN** el punto pasa a esa administración y se repinta con su color
+
+### Requirement: Drawer «Editar punto»
+La opción «Editar punto» SHALL abrir un panel lateral (drawer) del punto, desde donde se editan su tipo, su administración y su nota. También se agregan, ordenan, orientan y quitan sus cámaras, y se agregan y editan las cajas montadas en él. El mapa MUST seguir visible y reflejar cada cambio mientras el drawer está abierto.
+
+#### Scenario: Agregar una cámara desde el drawer
+- **WHEN** el usuario abre «Editar punto» en el poste #12 y agrega la cámara 41 con rumbo 135
+- **THEN** la cámara aparece en la lista del drawer y en el mapa, apuntando al sureste, sin cerrar el drawer
+
+#### Scenario: Agregar una caja desde el drawer
+- **WHEN** el usuario agrega en el drawer del poste #12 una caja estanca plástica
+- **THEN** la caja queda montada en el poste #12 y aparece en el mapa junto a él
 
 ### Requirement: Borrar un punto con contenido pide confirmación
 Borrar un punto que tiene cámaras, cajas o material en su galería MUST pedir confirmación indicando qué se pierde, y no SHALL borrar nada si el usuario cancela.

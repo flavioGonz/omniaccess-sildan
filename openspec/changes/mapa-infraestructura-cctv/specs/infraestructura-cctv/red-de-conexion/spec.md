@@ -7,7 +7,7 @@ Modela la red física que lleva el video de cada cámara: cajas estancas metáli
 ## ADDED Requirements
 
 ### Requirement: Caja de conexión ubicada
-El sistema SHALL guardar cada caja de conexión con su posición: montada en un punto de instalación o en una posición GPS propia. También guarda su administración, un nombre corto y una nota.
+El sistema SHALL guardar cada caja de conexión con su posición: montada en un punto de instalación o en una posición GPS propia. También guarda su material (metálica o plástica), su administración, un nombre corto y una nota. El símbolo en el mapa MUST distinguir la metálica de la plástica.
 
 #### Scenario: Caja en un poste
 - **WHEN** el usuario elige «Agregar caja» en el menú del poste #12
@@ -16,6 +16,17 @@ El sistema SHALL guardar cada caja de conexión con su posición: montada en un 
 #### Scenario: Caja suelta
 - **WHEN** el usuario coloca una caja en un lugar del mapa donde no hay poste
 - **THEN** la caja se guarda con su propia latitud y longitud y se puede arrastrar como cualquier punto
+
+### Requirement: Herramientas de red en la barra del mapa
+En modo edición, la barra superior del mapa SHALL ofrecer a quien tiene permiso de infraestructura herramientas para agregar un punto de instalación, agregar una caja estanca y trazar un tramo de fibra o de ethernet haciendo clic en el mapa. Quien no tiene ese permiso MUST no ver las herramientas de red.
+
+#### Scenario: Agregar una caja desde la barra
+- **WHEN** el usuario elige la herramienta «Caja» en la barra y hace clic en el mapa
+- **THEN** se crea una caja en ese lugar y se abre su ficha para completar material y equipos
+
+#### Scenario: Trazar fibra desde la barra
+- **WHEN** el usuario elige «Fibra», toca la caja C-07, hace clic en dos esquinas y toca la caja C-09
+- **THEN** queda un tramo de fibra de C-07 a C-09 con esas dos esquinas como vértices
 
 ### Requirement: Equipos dentro de la caja
 Cada caja SHALL poder listar los equipos que contiene, cada uno con su tipo (switch, media converter, fuente u otro), marca y modelo opcionales, cantidad de puertos opcional, cantidad de unidades y nota. Los equipos no gestionables no se consultan por red: el sistema sólo guarda su inventario.

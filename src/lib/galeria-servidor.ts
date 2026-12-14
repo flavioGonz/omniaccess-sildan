@@ -28,7 +28,7 @@ import sharp from "sharp";
 import { prisma } from "@/lib/prisma";
 import {
     bytesDeParte, DISCO_LIBRE_MIN_BYTES, ITEMS_MAX_POR_PUNTO, nombreLimpio, NOTA_MAX, partesDe, pesoLegible,
-    tipoDeArchivo, topeDe, type ClasePunto, type ItemGaleria, type ResumenGaleria, type TipoItem,
+    esClase, tipoDeArchivo, topeDe, type ClasePunto, type ItemGaleria, type ResumenGaleria, type TipoItem,
 } from "@/lib/galeria";
 
 export const carpetaGaleria = () =>
@@ -63,6 +63,15 @@ export async function nombreDelPunto(clase: ClasePunto, punto: string): Promise<
         const d = await prisma.device.findUnique({ where: { id: punto }, select: { name: true } });
         return d ? d.name : null;
     }
+    if (clase === "caja") {
+        const c = await prisma.cajaConexion.findUnique({ where: { id: punto }, select: { nombre: true } });
+        return c ? `Caja ${c.nombre}` : null;
+    }
+    if (clase === "punto") {
+        // 14/12: los puntos viven en su tabla. El JSON queda de respaldo hasta que la migración corra.
+        const pt = await prisma.puntoInstalacion.findUnique({ where: { id: punto }, select: { n: true, nota: true } });
+        if (pt) return `Punto #${pt.n}${pt.nota ? ` · ${pt.nota}` : ""}`;
+    }
     const fila = await prisma.setting.findUnique({ where: { key: "BARRIO_MAP" } });
     try {
         const mapa = JSON.parse(fila?.value || "{}");
@@ -84,8 +93,8 @@ export async function itemsDelPunto(clase: ClasePunto, punto: string): Promise<I
 
 export async function resumenGaleria(): Promise<ResumenGaleria> {
     const grupos = await prisma.galeriaItem.groupBy({ by: ["clase", "puntoId"], _count: { _all: true } });
-    const out: ResumenGaleria = { garita: {}, camara: {}, punto: {} };
-    for (const g of grupos) if (g.clase === "garita" || g.clase === "camara" || g.clase === "punto") out[g.clase as "garita" | "camara" | "punto"][g.puntoId] = g._count._all;
+    const out: ResumenGaleria = { garita: {}, camara: {}, punto: {}, caja: {} };
+    for (const g of grupos) if (esClase(g.clase)) out[g.clase][g.puntoId] = g._count._all;
     return out;
 }
 
@@ -142,7 +151,7 @@ export async function recibirParte(o: {
         if ("rechazo" in t) throw new ErrorGaleria(t.rechazo, 415);
         if (!Number.isInteger(o.bytes) || o.bytes <= 0) throw new ErrorGaleria("El archivo está vacío.");
         if (o.bytes > topeDe(t.tipo)) throw new ErrorGaleria(`${t.tipo === "foto" ? "La foto" : "El video"} pesa ${pesoLegible(o.bytes)} y el tope es ${pesoLegible(topeDe(t.tipo))}.`, 413);
-        if (!(await nombreDelPunto(o.clase, o.punto))) throw new ErrorGaleria(o.clase === "garita" ? "Ese puesto ya no está en el mapa." : "Ese equipo ya no existe.", 404);
+        if (!(await nombreDelPunto(o.clase, o.punto))) throw new ErrorGaleria(o.clase === "garita" ? "Ese puesto ya no está en el mapa." : o.clase === "camara" ? "Ese equipo ya no existe." : o.clase === "caja" ? "Esa caja ya no está en el mapa." : "Ese punto ya no está en el mapa.", 404);
         if (await prisma.galeriaItem.count({ where: { clase: o.clase, puntoId: o.punto } }) >= ITEMS_MAX_POR_PUNTO) throw new ErrorGaleria(`Este punto ya tiene ${ITEMS_MAX_POR_PUNTO} fotos y videos. Borrá alguno antes de subir más.`, 409);
         await fsp.mkdir(dir, { recursive: true });
         const libre = await libreEnDisco(dir);

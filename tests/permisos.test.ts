@@ -94,3 +94,12 @@ test("ninguna plantilla trae Accesos ni Mantenimiento, y todas están normalizad
         assert.deepEqual(p.permisos, normalizarPermisos(p.permisos), p.id);
     }
 });
+
+test("la infraestructura de cámaras es del técnico y del administrador, no de la guardia ni de roles viejos", () => {
+    const de = (id: string) => PLANTILLAS_ROL.find((p) => p.id === id)!.permisos;
+    assert.ok(de("tecnico").includes("mapa.infraestructura"));
+    for (const id of ["garita", "monitoreo", "supervisor", "auditor", "flota", "administracion"]) assert.ok(!de(id).includes("mapa.infraestructura"), id);
+    // Un operador del catálogo viejo con «mapa» no la hereda: dice por dónde se entra a la red de video.
+    assert.ok(!normalizarPermisos(["mapa", "operator"], { deAntes: true }).includes("mapa.infraestructura"));
+    assert.ok(CLAVES_PERMISOS.includes("mapa.infraestructura"));
+});

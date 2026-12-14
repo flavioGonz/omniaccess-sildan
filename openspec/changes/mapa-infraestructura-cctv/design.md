@@ -41,7 +41,7 @@ PuntoInstalacion  id String @id (cuid o "p<n>" migrado) · n Int @unique · tipo
 CamaraInstalada   id · numero Int @unique · puntoId → PuntoInstalacion (Restrict)
                   administracionId String? · deviceId String? @unique → Device (SetNull)
                   rumbo Int? (0–359) · fov Int? (grados, por defecto 52) · alcance Int? (m) · nota
-CajaConexion      id · nombre String @unique · puntoId String? → PuntoInstalacion (SetNull)
+CajaConexion      id · nombre String @unique · material ("metalica"|"plastica") · puntoId String? → PuntoInstalacion (SetNull)
                   lat, lng Float? (si no está en un punto) · administracionId · cabecera Boolean · nota
 EquipoCaja        id · cajaId → CajaConexion (Cascade) · tipo ("switch"|"media_converter"|"fuente"|"otro")
                   marca, modelo String? · puertos Int? · cantidad Int @default(1) · nota
@@ -82,13 +82,20 @@ Descartado: una sola cámara por marcador apilada sobre el punto. Con tres cáma
 src/components/mapa/infraestructura/
   CapaPuntos.tsx      puntos + insignias de cámaras + conos + tiradores
   CapaRed.tsx         cajas + enlaces (Polyline con vértices arrastrables)
-  FichaCamara.tsx     panel lateral: número, administración, equipo, rumbo, recorrido
-  FichaCaja.tsx       panel lateral: equipos de la caja, cabecera
+  DrawerPunto.tsx     drawer «Editar punto»: datos del punto, sus cámaras y sus cajas
+  SeccionCamara.tsx   dentro del drawer: número, administración, equipo, rumbo, recorrido
+  SeccionCaja.tsx     dentro del drawer (o sola para una caja suelta): material, equipos, cabecera
   ResumenAdmin.tsx    conteos por administración
   ImportarPlanilla.tsx vista previa + confirmar
 src/lib/infraestructura.ts   lógica pura: recorrido (BFS), metros de un tramo (haversine),
                              validación de filas de planilla, colores. Con tests.
 ```
+
+Se suma `DrawerPunto.tsx`, el panel lateral de «Editar punto»: tipo, administración y nota del punto; lista de sus cámaras (agregar, número, rumbo con dial y campo numérico, equipo enlazado, quitar); lista de sus cajas (material, equipos). Todo se guarda al momento, con acciones chicas, y el mapa se repinta detrás del panel. La ficha de cámara y la de caja son secciones de este mismo drawer, no paneles aparte, para que haya un solo lugar donde se edita un poste.
+
+En el menú contextual del punto, la administración pasa a una sola fila (color, nombre, lápiz). El lápiz abre un selector chico ahí mismo. La lista de las cuatro administraciones deja de ocupar el menú.
+
+La barra superior del mapa, en modo edición, suma las herramientas «Punto», «Caja», «Fibra» y «Ethernet», junto a las que ya existen (`tool`). «Caja» y «Punto» crean donde se hace clic. «Fibra» y «Ethernet» van tocando: extremo de origen, esquinas intermedias y extremo de destino; Esc cancela y doble clic en el vacío termina en un punto suelto. Las herramientas de red sólo se muestran con `mapa.infraestructura`.
 
 `BarrioMap.tsx` sólo monta las capas, pasa `editing`, `tool` y los filtros, y suma las entradas del menú contextual. La capa de puntos que hoy está dentro de `BarrioMap` se mueve a `CapaPuntos` (la reemplaza, no la duplica).
 
@@ -108,7 +115,7 @@ src/lib/infraestructura.ts   lógica pura: recorrido (BFS), metros de un tramo (
 | Galería de puntos | como hoy: ver `mapa`, cambiar `mapa.galeria` / `mapa.editar` |
 | Ver y editar cajas, equipos y enlaces; recorrido; importar y exportar | `mapa.infraestructura` (nuevo) |
 
-`mapa.infraestructura` se da al rol de técnico y al de administrador, y no a guardia. Se registra en `permisos.ts` (con su texto en `TRADUCCION`), en `permisos-acciones.ts` (acción por acción) y en `permisos-api.ts`, con tests. La topología de red dice por dónde entrar a la red de cámaras: por eso no alcanza con `mapa.editar`.
+`mapa.infraestructura` se da al rol de técnico y al de administrador, y no a guardia. Se registra en `permisos.ts` (en una sección propia, «Infraestructura de cámaras», y fuera de `TRADUCCION` para que ningún rol viejo la herede), en `permisos-acciones.ts` (acción por acción) y en `permisos-api.ts`, con tests. La topología de red dice por dónde entrar a la red de cámaras: por eso no alcanza con `mapa.editar`.
 
 ### 8. Filtro por administración recordado en el navegador
 

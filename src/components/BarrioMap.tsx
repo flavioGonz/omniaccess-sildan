@@ -762,7 +762,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     const [linkPunto, setLinkPunto] = useState<string | null>(null);
     const [linkQuery, setLinkQuery] = useState("");
     const [vivoPunto, setVivoPunto] = useState<string | null>(null);
-    const [enGaleria, setEnGaleria] = useState<ResumenGaleria>({ garita: {}, camara: {}, punto: {} });
+    const [enGaleria, setEnGaleria] = useState<ResumenGaleria>({ garita: {}, camara: {}, punto: {}, caja: {} });
     const { confirmar, elemento: confirmacion } = useConfirmar();
     useEffect(() => {
         if (pared) return;

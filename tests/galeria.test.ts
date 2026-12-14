@@ -95,3 +95,27 @@ test("la galería tiene su permiso, y quien instala lo recibe", () => {
     assert.equal(PLANTILLAS_ROL.find((r) => r.id === "monitoreo")!.permisos.includes("mapa.galeria"), false);
     for (const ruta of ["/api/galeria", "/api/galeria/subir", "/api/galeria/x"]) assert.deepEqual(claseDeApi(ruta), ["mapa.galeria", "mapa.editar"], ruta);
 });
+
+test("cajas y puntos de la tabla: existen o no según la base, y una caja pide el permiso de la red (14/12)", async () => {
+    const path = await import("node:path");
+    const RAIZ = path.join(__dirname, "..");
+    const poner = (modulo: string, exports: unknown) => {
+        const a = require.resolve(path.join(RAIZ, "src", modulo));
+        require.cache[a] = { id: a, filename: a, loaded: true, exports, children: [], paths: [] } as unknown as NodeJS.Module;
+    };
+    poner("lib/prisma.ts", { prisma: {
+        cajaConexion: { findUnique: async ({ where }: { where: { id: string } }) => (where.id === "caja1" ? { nombre: "C-07" } : null) },
+        puntoInstalacion: { findUnique: async ({ where }: { where: { id: string } }) => (where.id === "p12" ? { n: 12, nota: null } : null) },
+        setting: { findUnique: async () => ({ value: "{}" }) },
+    } });
+    delete require.cache[require.resolve(path.join(RAIZ, "src", "lib/galeria-servidor.ts"))];
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { nombreDelPunto } = require(path.join(RAIZ, "src", "lib/galeria-servidor.ts")) as typeof import("@/lib/galeria-servidor");
+    assert.equal(await nombreDelPunto("caja", "caja1"), "Caja C-07");
+    assert.equal(await nombreDelPunto("caja", "inventada"), null);
+    assert.equal(await nombreDelPunto("punto", "p12"), "Punto #12");
+    assert.equal(await nombreDelPunto("punto", "p99"), null);
+    const g = await import("@/lib/galeria");
+    assert.equal(g.esClase("caja"), true);
+    assert.deepEqual([...g.PUEDE_GALERIA_CAJA], ["mapa.infraestructura"]);
+});

@@ -134,6 +134,16 @@ export const ACCIONES: Record<string, Archivo> = {
         por: { verifyFaceAction: S, verifyIdentityAction: S, detectFaceAction: S, searchByPhotoAction: S },
     },
     floorplans: { defecto: P("mapa.editar") },
+    // 14/12: infraestructura de CCTV. La red (cajas, equipos, tramos) pide su permiso propio; puntos y
+    // cámaras, el de editar mapas. Cada acción lo vuelve a preguntar por dentro (lib/infraestructura-acceso).
+    infraestructura: {
+        defecto: P("mapa.infraestructura"),
+        por: {
+            crearPunto: P("mapa.editar"), moverPunto: P("mapa.editar"), editarPunto: P("mapa.editar"), borrarPunto: P("mapa.editar"),
+            queSePierdeConPunto: P("mapa.editar"),
+            crearCamara: P("mapa.editar"), editarCamara: P("mapa.editar"), enlazarEquipoCamara: P("mapa.editar"), borrarCamara: P("mapa.editar"),
+        },
+    },
     franja: { defecto: P("ajustes") },
     funciones: { defecto: P("ajustes"), por: { funcionActiva: S } },
     grabaciones: { defecto: P("dispositivos.editar") },

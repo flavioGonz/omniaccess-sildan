@@ -17,9 +17,9 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-    const a = await sesionGaleria("ver");
-    if (a.no) return a.no;
     const clase = req.nextUrl.searchParams.get("clase"), punto = req.nextUrl.searchParams.get("punto");
+    const a = await sesionGaleria("ver", { clase });
+    if (a.no) return a.no;
     try {
         if (!clase && !punto) return NextResponse.json({ ok: true, resumen: await resumenGaleria() });
         if (!esClase(clase) || !esPuntoId(punto)) return NextResponse.json({ ok: false, error: "Falta decir de qué punto." }, { status: 400 });
@@ -30,9 +30,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-    const a = await sesionGaleria("cambiar");
-    if (a.no) return a.no;
     const clase = req.nextUrl.searchParams.get("clase"), punto = req.nextUrl.searchParams.get("punto");
+    const a = await sesionGaleria("cambiar", { clase });
+    if (a.no) return a.no;
     if (!esClase(clase) || !esPuntoId(punto)) return NextResponse.json({ ok: false, error: "Falta decir de qué punto." }, { status: 400 });
     try {
         const nombre = await nombreDelPunto(clase, punto);

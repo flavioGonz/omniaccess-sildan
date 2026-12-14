@@ -21,8 +21,9 @@
  *    500 MB es una filmación, y eso va a un disco, no a la ficha de una garita.
  */
 
-export type ClasePunto = "garita" | "camara" | "punto";
-export const CLASES_PUNTO: ClasePunto[] = ["garita", "camara", "punto"];
+/** 14/12: «caja» = una caja estanca de la red de cámaras (CajaConexion). */
+export type ClasePunto = "garita" | "camara" | "punto" | "caja";
+export const CLASES_PUNTO: ClasePunto[] = ["garita", "camara", "punto", "caja"];
 export type TipoItem = "foto" | "video";
 
 /** Cuánto viaja en cada pedido. Menos que el tope de cuerpo del middleware (10 MB), con margen. */
@@ -44,8 +45,10 @@ export const PUEDE_GALERIA = {
     ver: ["mapa", "dispositivos"],
     cambiar: ["mapa.galeria", "mapa.editar"],
 } as const;
+/** Lo de una caja estanca, además, pide el permiso de la red: muestra la red por dentro. */
+export const PUEDE_GALERIA_CAJA = ["mapa.infraestructura"] as const;
 
-export const esClase = (x: unknown): x is ClasePunto => x === "garita" || x === "camara" || x === "punto";
+export const esClase = (x: unknown): x is ClasePunto => typeof x === "string" && (CLASES_PUNTO as string[]).includes(x);
 /** El id de un punto: el de una garita (`g_1733…`) o el de un equipo (cuid). Nada que sirva de ruta. */
 export const esPuntoId = (x: unknown): x is string => typeof x === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(x);
 /** El id de una subida lo inventa el navegador; se usa de nombre de archivo, así que se le exige forma. */

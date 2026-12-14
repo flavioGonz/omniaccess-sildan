@@ -16,10 +16,10 @@ export const dynamic = "force-dynamic";
 const esId = (x: string) => /^[a-z0-9]{10,40}$/.test(x);
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-    const a = await sesionGaleria("cambiar");
-    if (a.no) return a.no;
     const { id } = await params;
     if (!esId(id)) return NextResponse.json({ ok: false, error: "No existe." }, { status: 404 });
+    const a = await sesionGaleria("cambiar", { itemId: id });
+    if (a.no) return a.no;
     const cuerpo = await req.json().catch(() => null);
     if (!cuerpo || typeof cuerpo.nota !== "string") return NextResponse.json({ ok: false, error: "Falta la nota." }, { status: 400 });
     const item = await anotarItem(id, cuerpo.nota);
@@ -27,10 +27,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 }
 
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-    const a = await sesionGaleria("cambiar");
-    if (a.no) return a.no;
     const { id } = await params;
     if (!esId(id)) return NextResponse.json({ ok: false, error: "No existe." }, { status: 404 });
+    const a = await sesionGaleria("cambiar", { itemId: id });
+    if (a.no) return a.no;
     try {
         const era = await borrarItem(id);
         if (!era) return NextResponse.json({ ok: false, error: "No existe." }, { status: 404 });

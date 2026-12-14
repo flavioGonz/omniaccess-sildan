@@ -21,10 +21,10 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-    const a = await sesionGaleria("ver");
-    if (a.no) return a.no;
     const { id } = await params;
     if (!/^[a-z0-9]{10,40}$/.test(id)) return new NextResponse(null, { status: 404 });
+    const a = await sesionGaleria("ver", { itemId: id });
+    if (a.no) return a.no;
     const pedido = req.nextUrl.searchParams.get("que");
     const que = pedido === "mini" || pedido === "vista" ? pedido : "original";
     const f = await archivoDeItem(id, que).catch(() => null);

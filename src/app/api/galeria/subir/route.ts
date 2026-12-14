@@ -17,9 +17,9 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
-    const a = await sesionGaleria("cambiar");
-    if (a.no) return a.no;
     const q = req.nextUrl.searchParams;
+    const a = await sesionGaleria("cambiar", { clase: q.get("clase") });
+    if (a.no) return a.no;
     const subida = q.get("subida"), clase = q.get("clase"), punto = q.get("punto");
     const parte = Number(q.get("parte")), bytes = Number(q.get("bytes"));
     if (!esSubidaId(subida) || !esClase(clase) || !esPuntoId(punto) || !Number.isInteger(parte) || parte < 0) {
