@@ -17,7 +17,8 @@ export interface BarrioMapData {
     divisions: { id: string; tipo: string; points: [number, number][]; color?: string; weight?: number }[];
     intrusions?: { id: string; deviceId: string; kind: "line" | "zone"; points: [number, number][] }[];
     /** Puntos de cámara relevados en obra (13/12): numerados y por administración, pueden no tener equipo todavía. */
-    puntos?: { n: number; lat: number; lng: number; administracionId?: string | null; deviceId?: string | null; nota?: string }[];
+    /** id estable para galería/enlaces; `deviceIds` porque un punto puede tener varias cámaras. */
+    puntos?: { id: string; n: number; lat: number; lng: number; administracionId?: string | null; deviceIds?: string[]; nota?: string }[];
 }
 
 const DEFAULT: BarrioMapData = {

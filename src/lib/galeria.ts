@@ -21,8 +21,8 @@
  *    500 MB es una filmación, y eso va a un disco, no a la ficha de una garita.
  */
 
-export type ClasePunto = "garita" | "camara";
-export const CLASES_PUNTO: ClasePunto[] = ["garita", "camara"];
+export type ClasePunto = "garita" | "camara" | "punto";
+export const CLASES_PUNTO: ClasePunto[] = ["garita", "camara", "punto"];
 export type TipoItem = "foto" | "video";
 
 /** Cuánto viaja en cada pedido. Menos que el tope de cuerpo del middleware (10 MB), con margen. */
@@ -45,7 +45,7 @@ export const PUEDE_GALERIA = {
     cambiar: ["mapa.galeria", "mapa.editar"],
 } as const;
 
-export const esClase = (x: unknown): x is ClasePunto => x === "garita" || x === "camara";
+export const esClase = (x: unknown): x is ClasePunto => x === "garita" || x === "camara" || x === "punto";
 /** El id de un punto: el de una garita (`g_1733…`) o el de un equipo (cuid). Nada que sirva de ruta. */
 export const esPuntoId = (x: unknown): x is string => typeof x === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(x);
 /** El id de una subida lo inventa el navegador; se usa de nombre de archivo, así que se le exige forma. */

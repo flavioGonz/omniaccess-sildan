@@ -65,7 +65,12 @@ export async function nombreDelPunto(clase: ClasePunto, punto: string): Promise<
     }
     const fila = await prisma.setting.findUnique({ where: { key: "BARRIO_MAP" } });
     try {
-        const g = (JSON.parse(fila?.value || "{}").garitas || []).find((x: { id?: string }) => x?.id === punto);
+        const mapa = JSON.parse(fila?.value || "{}");
+        if (clase === "punto") {
+            const pt = (mapa.puntos || []).find((x: { id?: string }) => x?.id === punto);
+            return pt ? `Cámara #${pt.n}${pt.nota ? ` · ${pt.nota}` : ""}` : null;
+        }
+        const g = (mapa.garitas || []).find((x: { id?: string }) => x?.id === punto);
         return g ? String(g.name || "Puesto") : null;
     } catch { return null; }
 }
@@ -79,8 +84,8 @@ export async function itemsDelPunto(clase: ClasePunto, punto: string): Promise<I
 
 export async function resumenGaleria(): Promise<ResumenGaleria> {
     const grupos = await prisma.galeriaItem.groupBy({ by: ["clase", "puntoId"], _count: { _all: true } });
-    const out: ResumenGaleria = { garita: {}, camara: {} };
-    for (const g of grupos) if (g.clase === "garita" || g.clase === "camara") out[g.clase][g.puntoId] = g._count._all;
+    const out: ResumenGaleria = { garita: {}, camara: {}, punto: {} };
+    for (const g of grupos) if (g.clase === "garita" || g.clase === "camara" || g.clase === "punto") out[g.clase as "garita" | "camara" | "punto"][g.puntoId] = g._count._all;
     return out;
 }
 

@@ -216,7 +216,7 @@ export function GaleriaPunto({ punto, alCerrar, alCambiar }: {
         <Cajon open={!!punto} onOpenChange={(v) => { if (!v) cerrar(); }}>
             {punto && (
                 <CajonContenido ancho="medio" titulo={`Galería · ${punto.nombre}`}
-                    descripcion={punto.clase === "garita" ? "Fotos y videos de este puesto: cómo quedó instalado, alturas, condiciones." : "Fotos y videos de esta cámara: cómo quedó instalada, altura, soporte, qué ve."}
+                    descripcion={punto.clase === "garita" ? "Fotos y videos de este puesto: cómo quedó instalado, alturas, condiciones." : punto.clase === "punto" ? "Fotos de este punto: la instalación, lo que ve cada cámara, alturas, condiciones." : "Fotos y videos de esta cámara: cómo quedó instalada, altura, soporte, qué ve."}
                     encabezado={(items?.length || puedeCambiar) ? (
                         <div className="flex items-center justify-between gap-3 px-6 py-2.5">
                             <span className="text-[12px] text-muted-foreground tabular-nums truncate">{resumen || "Sin material todavía"}</span>
