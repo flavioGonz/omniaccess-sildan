@@ -57,3 +57,27 @@ test("filas rotas y números repetidos con otro id no se crean", () => {
 test("sin puntos en el JSON no hace nada", () => {
     assert.equal(planMigracion(undefined, { ids: [], numeros: [], administraciones: [] }).crear.length, 0);
 });
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { planSincronizacion } = require("../lib-migrar-puntos.js") as {
+    planSincronizacion: (p: unknown, t: { id: string; lat: number; lng: number; administracionId: string | null; nota: string | null; sinTocar: boolean }[], a: string[]) => {
+        actualizar: { id: string; lat: number; administracionId: string | null }[]; editadosEnLaTabla: number; iguales: number;
+    };
+};
+
+test("sincronizar: trae lo movido en el mapa viejo sólo a los puntos que nadie tocó en la tabla", () => {
+    const json = [
+        { id: "p1", n: 1, lat: -34.861, lng: -56.07, administracionId: ADM },       // movido en el mapa viejo
+        { id: "p2", n: 2, lat: -34.85, lng: -56.08, administracionId: ADM },         // cambió de administración, pero ya se editó en la tabla
+        { id: "p3", n: 3, lat: -34.84 + 1e-12, lng: -56.06, administracionId: null }, // ruido de punto flotante
+    ];
+    const tabla = [
+        { id: "p1", lat: -34.86, lng: -56.07, administracionId: ADM, nota: null, sinTocar: true },
+        { id: "p2", lat: -34.85, lng: -56.08, administracionId: null, nota: null, sinTocar: false },
+        { id: "p3", lat: -34.84, lng: -56.06, administracionId: null, nota: null, sinTocar: true },
+    ];
+    const r = planSincronizacion(json, tabla, [ADM]);
+    assert.deepEqual(r.actualizar.map((x) => [x.id, x.lat]), [["p1", -34.861]]);
+    assert.equal(r.editadosEnLaTabla, 1);
+    assert.equal(r.iguales, 1);
+});

@@ -10,7 +10,7 @@ import {
     MapPin, Undo2, Radio, Pencil as PencilIcon, LandPlot,
     Layers3, ChevronDown, Plus, Minus, Crosshair, Maximize2, Minimize2, Search, Eye, EyeOff, SquareParking, Move, RotateCw, VideoOff,
     Camera as CamIco, Hexagon as PerimIco, Shield as GuardIco, Type as TypeIco, LandPlot as LoteIco,
-    BookText, LocateFixed, Tag, User as UserIcon, Fence, Car, Clock, StickyNote, Palette, Compass, Home, Route, ShieldAlert, Volume2, VolumeX, Play, Activity, ListFilter,
+    MapPinPlus, BookText, LocateFixed, Tag, User as UserIcon, Fence, Car, Clock, StickyNote, Palette, Compass, Home, Route, ShieldAlert, Volume2, VolumeX, Play, Activity, ListFilter,
 } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -41,15 +41,20 @@ import { useRouter } from "next/navigation";
 import { CapaGps } from "@/components/mapa/CapaGps";
 import { useFuncion } from "@/lib/funciones-cliente";
 import { CapaUbicacionLotes } from "@/components/mapa/CapaUbicacionLotes";
+import { bearingOf, destPoint, useApuntar } from "@/lib/mapa-geo";
+import { useInfraestructura } from "@/components/mapa/infraestructura/useInfraestructura";
+import { CapaPuntos, type SeleccionInfra } from "@/components/mapa/infraestructura/CapaPuntos";
+import { MenuPunto } from "@/components/mapa/infraestructura/MenuPunto";
+import { DrawerPunto } from "@/components/mapa/infraestructura/DrawerPunto";
+import { AsociarAPunto, type CamaraSuelta } from "@/components/mapa/infraestructura/AsociarAPunto";
 import { ubicacionesDeLotes, type UbicacionDeLote } from "@/app/actions/administraciones";
 
-type Tool = "select" | "perimeter" | "camera" | "lote" | "division" | "street" | "garita";
+type Tool = "select" | "perimeter" | "camera" | "lote" | "division" | "street" | "garita" | "punto";
 type Garita = { id: string; name: string; lat: number; lng: number; administracionId?: string | null };
-type Punto = { id: string; n: number; lat: number; lng: number; administracionId?: string | null; deviceIds?: string[]; nota?: string };
 type LL = [number, number];
 type Base = "Táctico" | "Satélite" | "Híbrido" | "Calles";
 type SelKind = "street" | "camera" | "lote";
-type CtxKind = "street" | "camera" | "lote" | "lotep" | "guard" | "division" | "map" | "intr" | "garita" | "punto";
+type CtxKind = "street" | "camera" | "lote" | "lotep" | "guard" | "division" | "map" | "intr" | "garita" | "punto" | "camInst";
 type DivTipo = "pared" | "tejido" | "alambrado";
 
 // Estilo de cada tipo de división (línea)
@@ -108,11 +113,6 @@ const garitaIconHtml = (name: string, color = GARITA_AZUL, sigla = "") => {
 </div>`;
 };
 
-/** Punto de cámara relevado en obra: un círculo chico con su número, del color de su administración. */
-const puntoIconHtml = (n: number, color: string, sigla = "") => {
-    const tinta = tintaSobre(color);
-    return `<div title="${sigla}" style="width:24px;height:24px;border-radius:50%;background:${color};border:2.5px solid #fff;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,.45);font-family:Outfit,system-ui,sans-serif;font-size:11px;font-weight:800;color:${tinta}">${n}</div>`;
-};
 
 // Nombre de la calle escrito SOBRE la línea y rotado como en Google. Halo negro para que se lea sobre el satélite.
 const calleLabelHtml = (name: string, rot: number) => `
@@ -412,16 +412,9 @@ function RecModal({ card, camList, onClose }: { card: { deviceId: string; ms: nu
 const intrPulseIcon = L.divIcon({ className: "bg-transparent border-0", html: `<span class="intr-pulse"></span>`, iconSize: [0, 0], iconAnchor: [0, 0] });
 const sleepIcon = (cond: any) => L.divIcon({ className: "bg-transparent border-0", html: `<span style="display:inline-flex;align-items:center;gap:3px;padding:1px 7px;border-radius:9px;background:rgba(15,23,42,.82);color:#cbd5e1;font:700 9px/1 sans-serif;border:1px solid rgba(148,163,184,.4);white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.5)">💤 ${cond?.from && cond?.to ? cond.from + "–" + cond.to : "dormida"}</span>`, iconSize: [0, 0], iconAnchor: [0, -4] });
 const countBadgeIcon = (n: number) => L.divIcon({ className: "bg-transparent border-0", html: `<span style="display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:rgba(0,0,0,.72);color:#fff;font:800 10px/1 sans-serif;border:1px solid rgba(255,255,255,.35);box-shadow:0 1px 4px rgba(0,0,0,.5)">${n}</span>`, iconSize: [0, 0], iconAnchor: [9, 9] });
-function bearingOf(a: LL, b: LL): number { const p1 = (a[0] * Math.PI) / 180, p2 = (b[0] * Math.PI) / 180, dl = ((b[1] - a[1]) * Math.PI) / 180; const y = Math.sin(dl) * Math.cos(p2); const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl); return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360; }
 const ARROW1 = `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3 L19 12 L14 12 L14 21 L10 21 L10 12 L5 12 Z"/></svg>`;
 const ARROW2 = `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 L17 8 L13 8 L13 16 L17 16 L12 22 L7 16 L11 16 L11 8 L7 8 Z"/></svg>`;
 const dirArrowIcon = (deg: number, double: boolean, color: string) => L.divIcon({ className: "bg-transparent border-0", html: `<div style="transform:rotate(${deg}deg);color:${color};filter:drop-shadow(0 1px 2px rgba(0,0,0,.65))">${double ? ARROW2 : ARROW1}</div>`, iconSize: [0, 0], iconAnchor: [10, 10] });
-function destPoint(lat: number, lng: number, bearingDeg: number, meters: number): LL {
-    const R = 6371000; const br = (bearingDeg * Math.PI) / 180; const lat1 = (lat * Math.PI) / 180; const lng1 = (lng * Math.PI) / 180; const dR = meters / R;
-    const lat2 = Math.asin(Math.sin(lat1) * Math.cos(dR) + Math.cos(lat1) * Math.sin(dR) * Math.cos(br));
-    const lng2 = lng1 + Math.atan2(Math.sin(br) * Math.sin(dR) * Math.cos(lat1), Math.cos(dR) - Math.sin(lat1) * Math.sin(lat2));
-    return [(lat2 * 180) / Math.PI, (lng2 * 180) / Math.PI];
-}
 function condAllows(cond: any, label?: string | null): boolean {
     if (!cond) return true;
     if (cond.cls && cond.cls !== "all" && label !== cond.cls) return false;
@@ -743,7 +736,8 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     const [movingCam, setMovingCam] = useState<string | null>(null);
     const [located, setLocated] = useState<{ type: "lote" | "camera"; id: string } | null>(null);
     const [padronLoc, setPadronLoc] = useState<string | null>(null); // lote del padrón resaltado por el buscador
-    const [aimDeg, setAimDeg] = useState<number | null>(null); // vista previa del rumbo mientras se apunta la cámara arrastrando
+    // Vista previa del rumbo mientras se apunta una cámara arrastrando (lib/mapa-geo, compartida con las cámaras de los postes).
+    const apuntar = useApuntar();
     const locateTimer = useRef<any>(null);
 
     const [loteModal, setLoteModal] = useState<{ mode: "create" | "edit"; id?: string; name: string; parkingSlotId: string; points: LL[] } | null>(null);
@@ -758,10 +752,18 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     // es cuántos tiene cada punto, para decirlo en el menú sin abrirla; quien no puede verla recibe un
     // 403 y el menú queda sin número, que es lo correcto.
     const [galeria, setGaleria] = useState<PuntoGaleria | null>(null);
-    // Enlazar cámaras a un punto (13/12): un punto puede tener varias. Y ver su vivo desde el mapa.
-    const [linkPunto, setLinkPunto] = useState<string | null>(null);
-    const [linkQuery, setLinkQuery] = useState("");
+    // Ver el vivo de las cámaras de un punto (13/12).
     const [vivoPunto, setVivoPunto] = useState<string | null>(null);
+    // Infraestructura de CCTV (14/12): los puntos viven en su tabla (/api/infraestructura). El JSON
+    // `data.puntos` queda congelado como respaldo; de él sólo se leen los equipos que se enlazaron
+    // a un punto en el mapa viejo sin número físico, para ofrecer pasarlos a cámaras.
+    const infra = useInfraestructura(!pared);
+    const [selInfra, setSelInfra] = useState<SeleccionInfra>(null);
+    const [drawerPunto, setDrawerPunto] = useState<string | null>(null);
+    const [asociando, setAsociando] = useState<CamaraSuelta | null>(null);
+    // Los equipos que ya son una cámara de un poste: su versión suelta del JSON deja de dibujarse
+    // (la dibuja el poste), pero no se borra.
+    const enPoste = useMemo(() => new Set((infra.datos?.camaras || []).map((c) => c.deviceId).filter(Boolean) as string[]), [infra.datos]);
     const [enGaleria, setEnGaleria] = useState<ResumenGaleria>({ garita: {}, camara: {}, punto: {}, caja: {} });
     const { confirmar, elemento: confirmacion } = useConfirmar();
     useEffect(() => {
@@ -1090,6 +1092,10 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
             setPendingCam(""); setTool("select");
         }
         else if (tool === "garita") { placeGarita(ll); setTool("select"); }
+        else if (tool === "punto") {
+            setTool("select");
+            void infra.ops.crearPunto({ lat: ll[0], lng: ll[1] }).then((r) => { if (r.ok) { setSelInfra({ tipo: "punto", id: r.data.id }); setDrawerPunto(r.data.id); } });
+        }
     };
     // Garitas / puestos del guardia. Se guardan al instante (no esperan a «Guardar»), como un elemento más del mapa.
     const placeGarita = (ll: LL) => {
@@ -1117,29 +1123,29 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     };
     const moveGarita = (id: string, ll: LL) => persistNow({ ...data, garitas: (data.garitas || []).map((g) => g.id === id ? { ...g, lat: ll[0], lng: ll[1] } : g) }, "Puesto movido");
     const renameGarita = (id: string, name: string) => setData((d) => d ? { ...d, garitas: (d.garitas || []).map((g) => g.id === id ? { ...g, name } : g) } : d);
-    // Puntos de cámara (13/12): mismas operaciones que una garita, pero un punto puede tener varias cámaras.
-    const asignarPunto = (id: string, administracionId: string | null) => {
-        const adm = administraciones.find((x) => x.id === administracionId);
-        persistNow({ ...data, puntos: (data.puntos || []).map((p) => p.id === id ? { ...p, administracionId } : p) }, adm ? `Punto de ${adm.nombre}` : "Punto sin administración");
+    // Puntos de instalación (14/12): viven en su tabla. Borrar uno avisa todo lo que se lleva
+    // (cámaras, cajas, tramos, fotos) antes de hacerlo; sin nada adentro, se borra de un clic.
+    const legadoDe = (id: string): string[] => ((data.puntos || []).find((x) => x.id === id)?.deviceIds || []);
+    const idsVivoDe = (id: string): string[] => {
+        const propias = (infra.datos?.camaras || []).filter((c) => c.puntoId === id && c.deviceId).sort((a, b) => a.numero - b.numero).map((c) => c.deviceId as string);
+        return [...new Set([...propias, ...legadoDe(id)])];
     };
-    const movePunto = (id: string, ll: LL) => persistNow({ ...data, puntos: (data.puntos || []).map((p) => p.id === id ? { ...p, lat: ll[0], lng: ll[1] } : p) }, "Punto movido");
-    const toggleLink = (pid: string, did: string) => persistNow({ ...data, puntos: (data.puntos || []).map((p) => {
-        if (p.id !== pid) return p;
-        const set = new Set(p.deviceIds || []); if (set.has(did)) set.delete(did); else set.add(did);
-        return { ...p, deviceIds: [...set] };
-    }) }, "Cámaras del punto actualizadas");
-    // Un punto con galería no se borra de un clic: el material se va con él (como las garitas).
     const borrarPunto = async (id: string) => {
-        const cuantas = enGaleria.punto?.[id] || 0;
-        const p = (data.puntos || []).find((x) => x.id === id);
-        if (cuantas) {
-            if (!(await confirmar({ titulo: `¿Borrar la cámara #${p?.n}?`, descripcion: `Tiene ${cuantas} ${cuantas === 1 ? "archivo" : "archivos"} en su galería. Se ${cuantas === 1 ? "borra" : "borran"} con el punto y no se pueden recuperar.`, accion: "Borrar cámara y galería" }))) return;
-            const r = await fetch(`/api/galeria?clase=punto&punto=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => null);
-            const j = r ? await r.json().catch(() => null) : null;
-            if (!r?.ok || !j?.ok) { toast.error({ title: "No se pudo borrar la galería del punto", description: j?.error || "El punto queda como estaba." }); return; }
-            setEnGaleria((e) => { const punto = { ...e.punto }; delete punto[id]; return { ...e, punto }; });
-        }
-        persistNow({ ...data, puntos: (data.puntos || []).filter((x) => x.id !== id) }, "Punto borrado");
+        const q = await infra.ops.queSePierde(id);
+        if (!q.ok) { toast.error({ title: "No se pudo borrar el punto", description: q.error }); return; }
+        const p = infra.datos?.puntos.find((x) => x.id === id);
+        const n = (k: number, uno: string, varios: string) => `${k} ${k === 1 ? uno : varios}`;
+        const partes = [
+            q.data.camaras && n(q.data.camaras, "cámara", "cámaras"), q.data.cajas && n(q.data.cajas, "caja", "cajas"),
+            q.data.enlaces && n(q.data.enlaces, "tramo de cable", "tramos de cable"), q.data.archivos && n(q.data.archivos, "archivo de la galería", "archivos de la galería"),
+        ].filter(Boolean) as string[];
+        if (partes.length && !(await confirmar({ titulo: `¿Borrar el punto #${p?.n}?`, descripcion: `Se ${partes.length === 1 && partes[0].startsWith("1 ") ? "borra" : "borran"} con él ${partes.join(", ")}. No se puede deshacer.`, accion: "Borrar el punto" }))) return;
+        const r = await infra.ops.borrarPunto(id);
+        if (!r.ok) return;
+        setEnGaleria((e) => { const punto = { ...e.punto }; delete punto[id]; return { ...e, punto }; });
+        if (drawerPunto === id) setDrawerPunto(null);
+        setSelInfra(null);
+        toast.success({ title: `Punto #${p?.n} borrado` });
     };
     const commitPerimeter = () => { if (draftPerimeter.length >= 3) setData((d) => d ? { ...d, perimeter: draftPerimeter } : d); setDraftPerimeter([]); setTool("select"); };
     const commitLote = () => {
@@ -1289,11 +1295,13 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         { id: "division", icon: Fence, label: "Dibujar división (pared/tejido/alambrado)" },
         { id: "perimeter", icon: Hexagon, label: "Dibujar perímetro" },
         { id: "garita", icon: Home, label: "Colocar garita / puesto del guardia" },
+        // 14/12: la infraestructura de cámaras. Clic en el mapa crea el punto y abre su edición.
+        ...(infra.datos?.puede.editar ? [{ id: "punto" as Tool, icon: MapPinPlus, label: "Agregar punto de instalación (poste o columna)" }] : []),
     ];
     const fondos: Base[] = ["Satélite", "Híbrido", "Táctico", "Calles"];
     const capas: { key: keyof typeof show; label: string; Icon: any }[] = [
         { key: "cameras", label: "Cámaras", Icon: CamIco },
-        { key: "puntos", label: "Puntos de cámara", Icon: CamIco },
+        { key: "puntos", label: "Puntos de instalación", Icon: CamIco },
         { key: "intrusion", label: "Cruces / Zonas", Icon: ShieldAlert },
         { key: "fov", label: "Campo de visión", Icon: Eye },
         { key: "lotes", label: "Lotes (polígonos)", Icon: LoteIco },
@@ -1485,10 +1493,10 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     {draftStreet.length > 0 && <Polyline positions={draftStreet} pathOptions={{ color: "#38bdf8", weight: 4, dashArray: "6 6", opacity: 0.85, lineCap: "round" }} />}
                     {/* Campo de visión: siempre si el toggle está puesto, y además el de la cámara seleccionada,
                         para ver hacia dónde apunta al tocarla (6/12). Usa el color de la cámara. */}
-                    {data.cameras.map((c) => {
+                    {data.cameras.filter((c) => !enPoste.has(c.deviceId)).map((c) => {
                         const sel = selected?.type === "camera" && selected.id === c.deviceId;
                         if (!show.fov && !sel) return null;
-                        const h = (sel && aimDeg != null) ? aimDeg : c.rumbo;
+                        const h = apuntar.rumboDe(c.deviceId, c.rumbo);
                         if (h == null) return null;
                         const r = 42, a = 26;
                         const pL = destPoint(c.lat, c.lng, h - a, r), pM = destPoint(c.lat, c.lng, h, r), pR = destPoint(c.lat, c.lng, h + a, r);
@@ -1508,8 +1516,8 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                             <Marker key={`aim_${c.deviceId}`} position={tip} draggable zIndexOffset={1200}
                                 icon={L.divIcon({ className: "bg-transparent border-0", html: `<div style="width:16px;height:16px;border-radius:50%;background:${col};border:2px solid #fff;box-shadow:0 2px 5px rgba(0,0,0,.5);cursor:grab"></div>`, iconSize: [16, 16], iconAnchor: [8, 8] })}
                                 eventHandlers={{
-                                    drag: (e) => { const ll = (e.target as L.Marker).getLatLng(); setAimDeg(Math.round(bearingOf([c.lat, c.lng], [ll.lat, ll.lng]))); },
-                                    dragend: (e) => { const ll = (e.target as L.Marker).getLatLng(); const deg = Math.round(bearingOf([c.lat, c.lng], [ll.lat, ll.lng])); setAimDeg(null); persistNow({ ...data, cameras: data.cameras.map((x) => x.deviceId === c.deviceId ? { ...x, rumbo: deg } : x) }, "Cámara apuntada"); },
+                                    drag: (e) => { const ll = (e.target as L.Marker).getLatLng(); apuntar.mover(c.deviceId, [c.lat, c.lng], [ll.lat, ll.lng]); },
+                                    dragend: (e) => { const ll = (e.target as L.Marker).getLatLng(); const deg = apuntar.soltar([c.lat, c.lng], [ll.lat, ll.lng]); persistNow({ ...data, cameras: data.cameras.map((x) => x.deviceId === c.deviceId ? { ...x, rumbo: deg } : x) }, "Cámara apuntada"); },
                                 }} />
                         </>;
                     })()}
@@ -1554,21 +1562,21 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                         </Marker>
                     ))}
 
-                    {show.puntos && ((data.puntos || []) as Punto[]).filter((p) => !mapBounds || mapBounds.contains([p.lat, p.lng] as LL)).map((p) => {
-                        const adm = p.administracionId ? admPorId[p.administracionId] : undefined;
-                        const color = adm?.color || COLOR_SIN_ADMINISTRACION;
-                        return (
-                            <Marker key={`pt_${p.id}`} position={[p.lat, p.lng]} draggable={editing && tool === "select"}
-                                opacity={resaltadaViva && (p.administracionId && admPorId[p.administracionId] ? p.administracionId : "sin") !== resaltadaViva ? 0.3 : 1}
-                                icon={L.divIcon({ className: "bg-transparent border-0", html: puntoIconHtml(p.n, color, adm?.sigla || ""), iconSize: [24, 24], iconAnchor: [12, 12] })}
-                                eventHandlers={{
-                                    contextmenu: (e) => openCtx(e, "punto", p.id),
-                                    dragend: (e) => { const ll = (e.target as L.Marker).getLatLng(); movePunto(p.id, [ll.lat, ll.lng]); },
-                                }}>
-                                <LTooltip direction="top" offset={[0, -10]}>{`#${p.n}${adm ? ` · Etapa ${adm.sigla}` : " · sin administración"}${p.deviceIds?.length ? ` · ${p.deviceIds.length} cám` : ""}${p.nota ? ` · ${p.nota}` : ""}`}</LTooltip>
-                            </Marker>
-                        );
-                    })}
+                    {show.puntos && infra.datos && (
+                        <CapaPuntos datos={infra.datos} admPorId={admPorId} enVista={(ll) => !mapBounds || mapBounds.contains(ll)}
+                            editando={editing} herramientaSeleccion={tool === "select"} mostrarConos={show.fov} resaltada={resaltadaViva}
+                            seleccion={selInfra} rumboDe={apuntar.rumboDe}
+                            alMoverPunto={(id, ll) => void infra.ops.moverPunto(id, ll[0], ll[1])}
+                            alApuntar={(id, poste, v) => apuntar.mover(id, poste, v)}
+                            alSoltarApunte={(id, poste, v) => { const deg = apuntar.soltar(poste, v); void infra.ops.orientar(id, deg); }}
+                            alElegir={(sel) => {
+                                setSelInfra(sel);
+                                // Con el cajón abierto, tocar una cámara de otro poste lleva el cajón a ese poste.
+                                if (drawerPunto && sel?.tipo === "camara") { const c = infra.datos?.camaras.find((x) => x.id === sel.id); if (c) setDrawerPunto(c.puntoId); }
+                                if (drawerPunto && sel?.tipo === "punto") setDrawerPunto(sel.id);
+                            }}
+                            alMenu={(e, tipo, id) => openCtx(e, tipo === "punto" ? "punto" : "camInst", id)} />
+                    )}
 
                     {show.garitas && (data.garitas || []).filter((g) => !mapBounds || mapBounds.contains([g.lat, g.lng] as LL)).map((g: Garita) => (
                         <Marker key={g.id} position={[g.lat, g.lng]} draggable={editing && tool === "select"}
@@ -1588,7 +1596,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                         </Marker>
                     ))}
 
-                    {show.cameras && data.cameras.filter((c) => !mapBounds || mapBounds.contains([c.lat, c.lng] as any)).map((c) => (
+                    {show.cameras && data.cameras.filter((c) => !enPoste.has(c.deviceId) && (!mapBounds || mapBounds.contains([c.lat, c.lng] as any))).map((c) => (
                         <Marker key={`${c.deviceId}_${(c as any).rumbo ?? "n"}_${(c as any).size ?? 30}_${(c as any).color ?? "d"}`} position={[c.lat, c.lng]}
                             draggable={editing && tool === "select"}
                             icon={camIconDe({ rumbo: (c as any).rumbo, size: (c as any).size, color: (c as any).color }, located?.type === "camera" && located.id === c.deviceId ? "cam-locate" : "")}
@@ -1957,33 +1965,35 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                             <button onClick={() => { setGaleria({ clase: "camara", id: ctx.id, nombre: devById[ctx.id]?.name || "Cámara" }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Images size={13} className="text-blue-400" /> Galería{enGaleria.camara[ctx.id] ? <span className="ml-auto text-[10.5px] font-semibold text-muted-foreground tabular-nums">{enGaleria.camara[ctx.id]}</span> : null}</button>
                             <button onClick={() => { setMovingCam(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Move size={13} className="text-blue-400" /> Editar posición</button>
                             <button onClick={() => { const c = data.cameras.find((x) => x.deviceId === ctx.id); if (c) setCamCustom({ deviceId: c.deviceId, rumbo: (c as any).rumbo ?? 0, size: (c as any).size ?? 30, color: (c as any).color ?? "#2563eb" }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Compass size={13} className="text-purple-400" /> Dirección / tamaño / color</button>
+                            {infra.datos?.puede.editar && <button onClick={() => { const c = data.cameras.find((x) => x.deviceId === ctx.id); if (c) setAsociando({ deviceId: c.deviceId, nombre: devById[c.deviceId]?.name || "Cámara", lat: c.lat, lng: c.lng, rumbo: (c as { rumbo?: number | null }).rumbo ?? null }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><MapPinPlus size={13} className="text-blue-400" /> Asociar a un punto</button>}
                             <button onClick={() => { removeCameraPersist(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-red-400"><Trash2 size={13} /> Eliminar del mapa</button>
                         </>) : ctx.type === "punto" ? (() => {
-                            const p = (data.puntos || []).find((x) => x.id === ctx.id);
+                            const p = infra.datos?.puntos.find((x) => x.id === ctx.id);
                             if (!p) return null;
-                            const actual = p.administracionId || null;
-                            const opcion = (id: string | null, rotulo: string, color: string, sigla?: string) => (
-                                <button key={id || "sin"} role="menuitemradio" aria-checked={actual === id || (!id && !admPorId[actual || ""])} onClick={() => { asignarPunto(ctx.id, id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2">
-                                    <span aria-hidden className="size-3 shrink-0 rounded-[4px] ring-1 ring-white/30" style={{ background: color }} />
-                                    <span className="min-w-0 truncate">{rotulo}</span>{sigla && <span className="text-[10.5px] text-muted-foreground tabular-nums">{sigla}</span>}
-                                    {(actual === id || (!id && !admPorId[actual || ""])) && <Check size={13} className="ml-auto shrink-0 text-[var(--accion)]" />}
-                                </button>
+                            return (
+                                <MenuPunto punto={p} administraciones={administraciones}
+                                    camaras={(infra.datos?.camaras || []).filter((c) => c.puntoId === p.id).length}
+                                    fotos={enGaleria.punto?.[p.id] || 0} hayVivo={idsVivoDe(p.id).length > 0} puedeEditar={!!infra.datos?.puede.editar}
+                                    alCentrar={() => { if (mapRef.current) mapRef.current.setView([p.lat, p.lng], Math.max(mapRef.current.getZoom(), 18)); setCtx(null); }}
+                                    alGaleria={() => { setGaleria({ clase: "punto", id: p.id, nombre: `Punto #${p.n}` }); setCtx(null); }}
+                                    alEditar={() => { setDrawerPunto(p.id); setSelInfra({ tipo: "punto", id: p.id }); setCtx(null); }}
+                                    alVivo={() => { setVivoPunto(p.id); setCtx(null); }}
+                                    alCambiarAdmin={(id) => { void infra.ops.editarPunto(p.id, { administracionId: id }); setCtx(null); }}
+                                    alMover={() => { setEditing(true); setTool("select"); setCtx(null); }}
+                                    alBorrar={() => { setCtx(null); void borrarPunto(p.id); }} />
                             );
+                        })() : ctx.type === "camInst" ? (() => {
+                            const c = infra.datos?.camaras.find((x) => x.id === ctx.id);
+                            if (!c) return null;
+                            const p = infra.datos?.puntos.find((x) => x.id === c.puntoId);
+                            const puede = !!infra.datos?.puede.editar;
                             return (<>
-                                <div className="px-3 pt-1 pb-0.5 text-[11px] font-bold text-foreground truncate">Cámara #{p.n}{p.nota ? ` · ${p.nota}` : ""}</div>
-                                <button onClick={() => { if (mapRef.current) mapRef.current.setView([p.lat, p.lng], Math.max(mapRef.current.getZoom(), 18)); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><MapPin size={13} /> Centrar acá</button>
-                                <button onClick={() => { setGaleria({ clase: "punto", id: ctx.id, nombre: `Cámara #${p.n}` }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Images size={13} /> Galería</button>
-                                <button onClick={() => { setLinkPunto(ctx.id); setLinkQuery(""); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Video size={13} /> Enlazar cámaras{p.deviceIds?.length ? ` (${p.deviceIds.length})` : ""}</button>
-                                {!!p.deviceIds?.length && <button onClick={() => { setVivoPunto(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Radio size={13} className="text-red-400" /> Ver vivo</button>}
-                                {administraciones.length > 0 && (<>
-                                    <div className="h-px bg-border my-1" />
-                                    <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground">Administración</div>
-                                    {administraciones.map((a) => opcion(a.id, a.nombre, a.color, a.sigla))}
-                                    {opcion(null, "Sin administración", COLOR_SIN_ADMINISTRACION)}
-                                    <div className="h-px bg-border my-1" />
-                                </>)}
-                                <button onClick={() => { setEditing(true); setTool("select"); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Move size={13} /> Mover (arrastrar)</button>
-                                <button onClick={() => { borrarPunto(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-red-400"><Trash2 size={13} /> Borrar</button>
+                                <div className="px-3 pt-1 pb-0.5 text-[11px] font-bold text-foreground truncate">Cámara {c.numero}{c.deviceName ? <span className="font-semibold text-muted-foreground"> · {c.deviceName}</span> : null}</div>
+                                {!c.deviceId && <div className="px-3 pb-1 text-[11px] text-[var(--aviso)]">Sin equipo en el sistema</div>}
+                                {puede && <button onClick={() => { setDrawerPunto(c.puntoId); setSelInfra({ tipo: "camara", id: c.id }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><SlidersHorizontal size={13} /> Editar en el punto #{p?.n}</button>}
+                                {c.deviceId && <button onClick={() => { setVivoPunto(c.puntoId); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Radio size={13} className="text-red-400" /> Ver vivo</button>}
+                                {c.deviceId && <button onClick={() => { setGaleria({ clase: "camara", id: c.deviceId as string, nombre: c.deviceName || `Cámara ${c.numero}` }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Images size={13} /> Galería del equipo</button>}
+                                {puede && <button onClick={() => { void infra.ops.borrarCamara(c.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-red-400"><Trash2 size={13} /> Quitar del punto</button>}
                             </>);
                         })() : ctx.type === "guard" ? (<>
                             <button onClick={() => { const g = guards.find((x) => String(x.id) === ctx.id); abrirBitacora(g?.guardName || ""); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><BookText size={13} className="text-emerald-500" /> Bitácora</button>
@@ -2239,47 +2249,21 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                 {/* La galería del punto elegido en el menú contextual (9/12). */}
                 {!pared && <GaleriaPunto punto={galeria} alCerrar={() => setGaleria(null)}
                     alCambiar={(p, n) => setEnGaleria((e) => (e[p.clase][p.id] || 0) === n ? e : { ...e, [p.clase]: { ...e[p.clase], [p.id]: n } })} />}
-                {/* Enlazar cámaras a un punto: marcar cuáles de las del barrio están en ese poste (13/12). */}
-                {!pared && linkPunto && (() => {
-                    const p = (data.puntos || []).find((x) => x.id === linkPunto);
-                    if (!p) return null;
-                    const linked = new Set(p.deviceIds || []);
-                    const q = linkQuery.trim().toUpperCase();
-                    const lista = devices.filter((d) => !q || String(d.name || "").toUpperCase().includes(q));
-                    return (
-                        <div className="fixed inset-0 z-[650] bg-black/40 grid place-items-center p-4" onClick={() => setLinkPunto(null)}>
-                            <div onClick={(e) => e.stopPropagation()} className="w-[360px] max-h-[75vh] bg-popover border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden">
-                                <div className="px-4 pt-3 pb-2 border-b border-border">
-                                    <p className="text-sm font-bold">Cámaras del punto #{p.n}{p.nota ? ` · ${p.nota}` : ""}</p>
-                                    <p className="text-[11px] text-muted-foreground mb-2">Marcá las cámaras instaladas en este poste. Un punto puede tener varias.</p>
-                                    <input autoFocus value={linkQuery} onChange={(e) => setLinkQuery(e.target.value)} placeholder="Buscar cámara…"
-                                        className="w-full h-8 px-2.5 rounded-lg border border-border bg-background text-sm outline-none focus:ring-2 focus:ring-[var(--accion)]" />
-                                </div>
-                                <div className="overflow-y-auto custom-scrollbar p-1">
-                                    {lista.length === 0 && <p className="text-[12px] text-muted-foreground px-3 py-4 text-center">Ninguna cámara con «{linkQuery}».</p>}
-                                    {lista.map((d) => {
-                                        const on = linked.has(d.id);
-                                        return (
-                                            <button key={d.id} onClick={() => toggleLink(p.id, d.id)} className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-accent flex items-center gap-2.5">
-                                                <span className={cn("size-4 shrink-0 rounded-[5px] border flex items-center justify-center", on ? "bg-[var(--accion)] border-[var(--accion)]" : "border-border")}>{on && <Check size={12} className="text-white" />}</span>
-                                                <span className="min-w-0 truncate text-[13px] font-medium">{d.name || "Cámara"}</span>
-                                                <span className={cn("ml-auto text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0", d.deviceType === "LPR_CAMERA" ? "bg-amber-500/15 text-amber-400" : "bg-sky-500/15 text-sky-400")}>{d.deviceType === "LPR_CAMERA" ? "LPR" : d.deviceType === "LPR_INTERIOR" ? "LPR int" : "Cámara"}</span>
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                                <div className="px-4 py-2.5 border-t border-border flex items-center justify-between">
-                                    <span className="text-[11px] text-muted-foreground tabular-nums">{linked.size} enlazada{linked.size === 1 ? "" : "s"}</span>
-                                    <button onClick={() => setLinkPunto(null)} className="h-8 px-4 rounded-lg bg-[var(--accion)] text-white text-[12px] font-bold">Listo</button>
-                                </div>
-                            </div>
-                        </div>
-                    );
-                })()}
+                {/* «Editar punto» (14/12): sin velo, el mapa sigue de uso detrás. */}
+                {!pared && infra.datos && (
+                    <DrawerPunto puntoId={drawerPunto} datos={infra.datos} ops={infra.ops} administraciones={administraciones}
+                        equipos={devices.map((d: { id: string; name: string }) => ({ id: d.id, name: d.name })).sort((a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, "es"))}
+                        legado={drawerPunto ? legadoDe(drawerPunto) : []} seleccion={selInfra} alElegir={setSelInfra}
+                        alCerrar={() => { setDrawerPunto(null); setSelInfra(null); }} />
+                )}
+                {!pared && infra.datos && (
+                    <AsociarAPunto camara={asociando} puntos={infra.datos.puntos} ops={infra.ops} alCerrar={() => setAsociando(null)}
+                        alListo={(puntoId) => { setAsociando(null); setDrawerPunto(puntoId); setSelInfra({ tipo: "punto", id: puntoId }); toast.success({ title: "Cámara asociada al punto" }); }} />
+                )}
                 {/* Ver el vivo de las cámaras de un punto (13/12). El video se monta sólo con el modal abierto. */}
                 {!pared && vivoPunto && (() => {
-                    const p = (data.puntos || []).find((x) => x.id === vivoPunto);
-                    const ids = p?.deviceIds || [];
+                    const p = infra.datos?.puntos.find((x) => x.id === vivoPunto);
+                    const ids = idsVivoDe(vivoPunto);
                     if (!p) return null;
                     return (
                         <div className="fixed inset-0 z-[650] bg-black/70 grid place-items-center p-4" onClick={() => setVivoPunto(null)}>

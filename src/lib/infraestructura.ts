@@ -29,8 +29,6 @@ export const ROTULO_ENLACE: Record<TipoEnlace, string> = { fibra: "Fibra", ether
 /** Lo que el mapa dibujaba fijo antes de que cada cámara tuviera lo suyo. */
 export const FOV_POR_DEFECTO = 52;
 export const ALCANCE_POR_DEFECTO = 42;
-/** Gris para lo que no tiene administración: neutro, para que no se confunda con ninguna. */
-export const COLOR_SIN_ADMINISTRACION = "#6b7280";
 
 const esDe = <T extends readonly string[]>(lista: T) => (x: unknown): x is T[number] => typeof x === "string" && (lista as readonly string[]).includes(x);
 export const esTipoPunto = esDe(TIPOS_PUNTO);

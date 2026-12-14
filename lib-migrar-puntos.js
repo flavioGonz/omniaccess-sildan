@@ -50,4 +50,36 @@ function planMigracion(puntos, existentes) {
     return r;
 }
 
-module.exports = { planMigracion };
+/**
+ * Mientras el mapa viejo siga escribiendo el JSON, lo que se edite ahí (mover, cambiar de
+ * administración) no llega a la tabla. Antes de pasar la pantalla a la tabla se sincroniza: a los
+ * puntos que NADIE tocó todavía en el sistema nuevo (updatedAt igual a createdAt) se les copia
+ * posición, administración y nota del JSON. Los que ya se editaron en la tabla mandan: no se pisan.
+ *
+ * @param {unknown} puntos BARRIO_MAP.puntos
+ * @param {Array<{id:string,lat:number,lng:number,administracionId:string|null,nota:string|null,sinTocar:boolean}>} tabla
+ * @param {Iterable<string>} administraciones ids válidos
+ * @returns {{ actualizar: Array<{id:string,lat:number,lng:number,administracionId:string|null,nota:string|null}>, editadosEnLaTabla: number, iguales: number }}
+ */
+function planSincronizacion(puntos, tabla, administraciones) {
+    const admins = new Set(administraciones);
+    const porId = new Map(tabla.map((t) => [t.id, t]));
+    const r = { actualizar: [], editadosEnLaTabla: 0, iguales: 0 };
+    if (!Array.isArray(puntos)) return r;
+    // Diferencias menores a esto son ruido de punto flotante, no un punto movido (~1 mm).
+    const EPS = 1e-8;
+    for (const p of puntos) {
+        const t = p && porId.get(p.id);
+        if (!t || !numeroValido(p.lat) || !numeroValido(p.lng)) continue;
+        let administracionId = typeof p.administracionId === "string" && p.administracionId ? p.administracionId : null;
+        if (administracionId && !admins.has(administracionId)) administracionId = null;
+        const nota = typeof p.nota === "string" && p.nota.trim() ? p.nota.trim().slice(0, 500) : null;
+        const igual = Math.abs(t.lat - p.lat) < EPS && Math.abs(t.lng - p.lng) < EPS && (t.administracionId || null) === administracionId && (t.nota || null) === nota;
+        if (igual) { r.iguales++; continue; }
+        if (!t.sinTocar) { r.editadosEnLaTabla++; continue; }
+        r.actualizar.push({ id: t.id, lat: p.lat, lng: p.lng, administracionId, nota });
+    }
+    return r;
+}
+
+module.exports = { planMigracion, planSincronizacion };
