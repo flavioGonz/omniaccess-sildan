@@ -45,6 +45,7 @@ import { ubicacionesDeLotes, type UbicacionDeLote } from "@/app/actions/administ
 
 type Tool = "select" | "perimeter" | "camera" | "lote" | "division" | "street" | "garita";
 type Garita = { id: string; name: string; lat: number; lng: number; administracionId?: string | null };
+type Punto = { n: number; lat: number; lng: number; administracionId?: string | null; deviceId?: string | null; nota?: string };
 type LL = [number, number];
 type Base = "Táctico" | "Satélite" | "Híbrido" | "Calles";
 type SelKind = "street" | "camera" | "lote";
@@ -105,6 +106,12 @@ const garitaIconHtml = (name: string, color = GARITA_AZUL, sigla = "") => {
     <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="${tinta}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 3l9 6.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/></svg>
   </span>
 </div>`;
+};
+
+/** Punto de cámara relevado en obra: un círculo chico con su número, del color de su administración. */
+const puntoIconHtml = (n: number, color: string, sigla = "") => {
+    const tinta = tintaSobre(color);
+    return `<div title="${sigla}" style="width:24px;height:24px;border-radius:50%;background:${color};border:2.5px solid #fff;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,.45);font-family:Outfit,system-ui,sans-serif;font-size:11px;font-weight:800;color:${tinta}">${n}</div>`;
 };
 
 // Nombre de la calle escrito SOBRE la línea y rotado como en Google. Halo negro para que se lea sobre el satélite.
@@ -1258,6 +1265,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     const fondos: Base[] = ["Satélite", "Híbrido", "Táctico", "Calles"];
     const capas: { key: keyof typeof show; label: string; Icon: any }[] = [
         { key: "cameras", label: "Cámaras", Icon: CamIco },
+        { key: "puntos", label: "Puntos de cámara", Icon: CamIco },
         { key: "intrusion", label: "Cruces / Zonas", Icon: ShieldAlert },
         { key: "fov", label: "Campo de visión", Icon: Eye },
         { key: "lotes", label: "Lotes (polígonos)", Icon: LoteIco },
@@ -1517,6 +1525,17 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                             </Popup>
                         </Marker>
                     ))}
+
+                    {show.puntos && ((data.puntos || []) as Punto[]).filter((p) => !mapBounds || mapBounds.contains([p.lat, p.lng] as LL)).map((p) => {
+                        const adm = p.administracionId ? admPorId[p.administracionId] : undefined;
+                        const color = adm?.color || COLOR_SIN_ADMINISTRACION;
+                        return (
+                            <Marker key={`pt_${p.n}`} position={[p.lat, p.lng]}
+                                icon={L.divIcon({ className: "bg-transparent border-0", html: puntoIconHtml(p.n, color, adm?.sigla || ""), iconSize: [24, 24], iconAnchor: [12, 12] })}>
+                                <LTooltip direction="top" offset={[0, -10]}>{`#${p.n}${adm ? ` · Etapa ${adm.sigla}` : " · sin administración"}${p.nota ? ` · ${p.nota}` : ""}`}</LTooltip>
+                            </Marker>
+                        );
+                    })}
 
                     {show.garitas && (data.garitas || []).filter((g) => !mapBounds || mapBounds.contains([g.lat, g.lng] as LL)).map((g: Garita) => (
                         <Marker key={g.id} position={[g.lat, g.lng]} draggable={editing && tool === "select"}

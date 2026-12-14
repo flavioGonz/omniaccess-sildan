@@ -16,6 +16,8 @@ export interface BarrioMapData {
     lotes: { id: string; name?: string; points: [number, number][]; parkingSlotId?: string }[];
     divisions: { id: string; tipo: string; points: [number, number][]; color?: string; weight?: number }[];
     intrusions?: { id: string; deviceId: string; kind: "line" | "zone"; points: [number, number][] }[];
+    /** Puntos de cámara relevados en obra (13/12): numerados y por administración, pueden no tener equipo todavía. */
+    puntos?: { n: number; lat: number; lng: number; administracionId?: string | null; deviceId?: string | null; nota?: string }[];
 }
 
 const DEFAULT: BarrioMapData = {
@@ -28,6 +30,7 @@ const DEFAULT: BarrioMapData = {
     lotes: [],
     divisions: [],
     intrusions: [],
+    puntos: [],
 };
 
 // Los lotes de San Nicolás se guardaron durante meses bajo `lots` (con `label` y `unitId`);
@@ -64,6 +67,7 @@ export async function getBarrioMap(): Promise<BarrioMapData> {
             lotes: normalizarLotes(d),
             divisions: Array.isArray(d.divisions) ? d.divisions : [],
             intrusions: Array.isArray(d.intrusions) ? d.intrusions : [],
+            puntos: Array.isArray(d.puntos) ? d.puntos : [],
         };
     } catch {
         return DEFAULT;
