@@ -758,6 +758,10 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     // es cuántos tiene cada punto, para decirlo en el menú sin abrirla; quien no puede verla recibe un
     // 403 y el menú queda sin número, que es lo correcto.
     const [galeria, setGaleria] = useState<PuntoGaleria | null>(null);
+    // Enlazar cámaras a un punto (13/12): un punto puede tener varias. Y ver su vivo desde el mapa.
+    const [linkPunto, setLinkPunto] = useState<string | null>(null);
+    const [linkQuery, setLinkQuery] = useState("");
+    const [vivoPunto, setVivoPunto] = useState<string | null>(null);
     const [enGaleria, setEnGaleria] = useState<ResumenGaleria>({ garita: {}, camara: {}, punto: {} });
     const { confirmar, elemento: confirmacion } = useConfirmar();
     useEffect(() => {
@@ -1119,6 +1123,11 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         persistNow({ ...data, puntos: (data.puntos || []).map((p) => p.id === id ? { ...p, administracionId } : p) }, adm ? `Punto de ${adm.nombre}` : "Punto sin administración");
     };
     const movePunto = (id: string, ll: LL) => persistNow({ ...data, puntos: (data.puntos || []).map((p) => p.id === id ? { ...p, lat: ll[0], lng: ll[1] } : p) }, "Punto movido");
+    const toggleLink = (pid: string, did: string) => persistNow({ ...data, puntos: (data.puntos || []).map((p) => {
+        if (p.id !== pid) return p;
+        const set = new Set(p.deviceIds || []); if (set.has(did)) set.delete(did); else set.add(did);
+        return { ...p, deviceIds: [...set] };
+    }) }, "Cámaras del punto actualizadas");
     // Un punto con galería no se borra de un clic: el material se va con él (como las garitas).
     const borrarPunto = async (id: string) => {
         const cuantas = enGaleria.punto?.[id] || 0;
@@ -1556,7 +1565,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                                     contextmenu: (e) => openCtx(e, "punto", p.id),
                                     dragend: (e) => { const ll = (e.target as L.Marker).getLatLng(); movePunto(p.id, [ll.lat, ll.lng]); },
                                 }}>
-                                <LTooltip direction="top" offset={[0, -10]}>{`#${p.n}${adm ? ` · Etapa ${adm.sigla}` : " · sin administración"}${p.nota ? ` · ${p.nota}` : ""}`}</LTooltip>
+                                <LTooltip direction="top" offset={[0, -10]}>{`#${p.n}${adm ? ` · Etapa ${adm.sigla}` : " · sin administración"}${p.deviceIds?.length ? ` · ${p.deviceIds.length} cám` : ""}${p.nota ? ` · ${p.nota}` : ""}`}</LTooltip>
                             </Marker>
                         );
                     })}
@@ -1964,6 +1973,8 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                                 <div className="px-3 pt-1 pb-0.5 text-[11px] font-bold text-foreground truncate">Cámara #{p.n}{p.nota ? ` · ${p.nota}` : ""}</div>
                                 <button onClick={() => { if (mapRef.current) mapRef.current.setView([p.lat, p.lng], Math.max(mapRef.current.getZoom(), 18)); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><MapPin size={13} /> Centrar acá</button>
                                 <button onClick={() => { setGaleria({ clase: "punto", id: ctx.id, nombre: `Cámara #${p.n}` }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Images size={13} /> Galería</button>
+                                <button onClick={() => { setLinkPunto(ctx.id); setLinkQuery(""); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Video size={13} /> Enlazar cámaras{p.deviceIds?.length ? ` (${p.deviceIds.length})` : ""}</button>
+                                {!!p.deviceIds?.length && <button onClick={() => { setVivoPunto(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Radio size={13} className="text-red-400" /> Ver vivo</button>}
                                 {administraciones.length > 0 && (<>
                                     <div className="h-px bg-border my-1" />
                                     <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground">Administración</div>
@@ -2228,6 +2239,68 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                 {/* La galería del punto elegido en el menú contextual (9/12). */}
                 {!pared && <GaleriaPunto punto={galeria} alCerrar={() => setGaleria(null)}
                     alCambiar={(p, n) => setEnGaleria((e) => (e[p.clase][p.id] || 0) === n ? e : { ...e, [p.clase]: { ...e[p.clase], [p.id]: n } })} />}
+                {/* Enlazar cámaras a un punto: marcar cuáles de las del barrio están en ese poste (13/12). */}
+                {!pared && linkPunto && (() => {
+                    const p = (data.puntos || []).find((x) => x.id === linkPunto);
+                    if (!p) return null;
+                    const linked = new Set(p.deviceIds || []);
+                    const q = linkQuery.trim().toUpperCase();
+                    const lista = devices.filter((d) => !q || String(d.name || "").toUpperCase().includes(q));
+                    return (
+                        <div className="fixed inset-0 z-[650] bg-black/40 grid place-items-center p-4" onClick={() => setLinkPunto(null)}>
+                            <div onClick={(e) => e.stopPropagation()} className="w-[360px] max-h-[75vh] bg-popover border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+                                <div className="px-4 pt-3 pb-2 border-b border-border">
+                                    <p className="text-sm font-bold">Cámaras del punto #{p.n}{p.nota ? ` · ${p.nota}` : ""}</p>
+                                    <p className="text-[11px] text-muted-foreground mb-2">Marcá las cámaras instaladas en este poste. Un punto puede tener varias.</p>
+                                    <input autoFocus value={linkQuery} onChange={(e) => setLinkQuery(e.target.value)} placeholder="Buscar cámara…"
+                                        className="w-full h-8 px-2.5 rounded-lg border border-border bg-background text-sm outline-none focus:ring-2 focus:ring-[var(--accion)]" />
+                                </div>
+                                <div className="overflow-y-auto custom-scrollbar p-1">
+                                    {lista.length === 0 && <p className="text-[12px] text-muted-foreground px-3 py-4 text-center">Ninguna cámara con «{linkQuery}».</p>}
+                                    {lista.map((d) => {
+                                        const on = linked.has(d.id);
+                                        return (
+                                            <button key={d.id} onClick={() => toggleLink(p.id, d.id)} className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-accent flex items-center gap-2.5">
+                                                <span className={cn("size-4 shrink-0 rounded-[5px] border flex items-center justify-center", on ? "bg-[var(--accion)] border-[var(--accion)]" : "border-border")}>{on && <Check size={12} className="text-white" />}</span>
+                                                <span className="min-w-0 truncate text-[13px] font-medium">{d.name || "Cámara"}</span>
+                                                <span className={cn("ml-auto text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0", d.deviceType === "LPR_CAMERA" ? "bg-amber-500/15 text-amber-400" : "bg-sky-500/15 text-sky-400")}>{d.deviceType === "LPR_CAMERA" ? "LPR" : d.deviceType === "LPR_INTERIOR" ? "LPR int" : "Cámara"}</span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                                <div className="px-4 py-2.5 border-t border-border flex items-center justify-between">
+                                    <span className="text-[11px] text-muted-foreground tabular-nums">{linked.size} enlazada{linked.size === 1 ? "" : "s"}</span>
+                                    <button onClick={() => setLinkPunto(null)} className="h-8 px-4 rounded-lg bg-[var(--accion)] text-white text-[12px] font-bold">Listo</button>
+                                </div>
+                            </div>
+                        </div>
+                    );
+                })()}
+                {/* Ver el vivo de las cámaras de un punto (13/12). El video se monta sólo con el modal abierto. */}
+                {!pared && vivoPunto && (() => {
+                    const p = (data.puntos || []).find((x) => x.id === vivoPunto);
+                    const ids = p?.deviceIds || [];
+                    if (!p) return null;
+                    return (
+                        <div className="fixed inset-0 z-[650] bg-black/70 grid place-items-center p-4" onClick={() => setVivoPunto(null)}>
+                            <div onClick={(e) => e.stopPropagation()} className="w-[min(760px,95vw)] max-h-[90vh] bg-popover border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+                                <div className="px-4 py-2.5 border-b border-border flex items-center justify-between">
+                                    <p className="text-sm font-bold flex items-center gap-1.5"><Radio size={13} className="text-red-400" /> Cámaras del punto #{p.n}{p.nota ? ` · ${p.nota}` : ""}</p>
+                                    <button onClick={() => setVivoPunto(null)} className="text-muted-foreground hover:text-foreground"><X size={18} /></button>
+                                </div>
+                                <div className={cn("p-2 grid gap-2 overflow-y-auto", ids.length <= 1 ? "grid-cols-1" : "grid-cols-2")}>
+                                    {ids.map((id) => (
+                                        <div key={id} className="rounded-lg overflow-hidden bg-black">
+                                            <LiveMp4 deviceId={id} className="block w-full aspect-video object-cover bg-black" />
+                                            <div className="px-2 py-1 bg-black/80 text-white text-[11px] font-bold truncate">{devById[id]?.name || "Cámara"}</div>
+                                        </div>
+                                    ))}
+                                    {ids.length === 0 && <p className="text-[12px] text-muted-foreground p-6 text-center">Este punto no tiene cámaras enlazadas todavía.</p>}
+                                </div>
+                            </div>
+                        </div>
+                    );
+                })()}
                 {confirmacion}
                 {/* Renombrar puesto o calle desde el menú contextual (6/12). Diálogo mínimo: Enter guarda, Escape cierra. */}
                 {renEl && (() => {
