@@ -159,7 +159,7 @@ async function vuelta(prisma, { emitir = () => { }, telegram = async () => { }, 
         });
         const filas = dets.length ? await prisma.alarmaAtendida.findMany({ where: { clave: { in: dets.map((d) => `d:${d.id}`) } }, select: { clave: true, operador: true, atendida: true } }) : [];
         const fila = new Map(filas.map((f) => [f.clave, f]));
-        const pend = dets.filter((d) => !(fila.get(`d:${d.id}`) || {}).atendida).map((d) => ({ clave: `d:${d.id}`, cliente: de[d.deviceId] || null, ts: d.timestamp, operador: (fila.get(`d:${d.id}`) || {}).operador || null, alguien: false }));
+        const pend = dets.filter((d) => !(fila.get(`d:${d.id}`) || {}).atendida).map((d) => ({ clave: `d:${d.id}`, deviceId: d.deviceId, cliente: de[d.deviceId] || null, ts: d.timestamp, operador: (fila.get(`d:${d.id}`) || {}).operador || null, alguien: false }));
         const carga = new Map(disponibles.map((o) => [o, 0]));
         for (const p of pend) if (p.operador && carga.has(p.operador)) carga.set(p.operador, carga.get(p.operador) + 1);
         const candidatos = () => disponibles.map((o) => ({ operador: o, casos: carga.get(o) || 0 }));
@@ -212,6 +212,21 @@ async function vuelta(prisma, { emitir = () => { }, telegram = async () => { }, 
                 carga.set(a, (carga.get(a) || 0) + lista.length);
                 hecho.asignados += lista.length;
                 emitir("caso_tomado", { clienteId, cliente: lista[0].cliente.nombre, operador: a, cuantas: lista.length, auto: true, texto: `${lista[0].cliente.nombre} asignado a ${a} · ${plural(lista.length, "evento", "eventos")}` });
+            }
+        }
+
+        // 4 bis. Las cámaras que no son de ningún cliente (14/12: quedaban 6 eventos sin dueño después de repartir
+        //        todo lo demás). No hay cliente que tomar: se asignan sus eventos, cámara por cámara.
+        if (aj.reparto && disponibles.length) {
+            const porCamara = new Map();
+            for (const p of pend) if (!p.operador && !p.cliente) porCamara.set(p.deviceId, [...(porCamara.get(p.deviceId) || []), p]);
+            for (const lista of porCamara.values()) {
+                const a = elegirOperador(candidatos());
+                if (!a) break;
+                await asignar(prisma, lista.map((p) => p.clave), a);
+                for (const p of lista) p.operador = a;
+                carga.set(a, (carga.get(a) || 0) + lista.length);
+                hecho.asignados += lista.length;
             }
         }
 
