@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
             case "geometria": return NextResponse.json(await getAnalyticsGeometryBatch((sp.get("ids") || "").split(",").filter(Boolean)), { headers: SIN_CACHE });
             case "detecciones": return NextResponse.json(await getDetectionHistory({ pageSize: Math.min(60, parseInt(sp.get("n") || "14") || 14) }), { headers: SIN_CACHE });
             // Los clientes con punto (14/12): la pared los ve igual que el panel. `autorizarMonitor` ya dejó pasar.
-            case "clientes": { const { leerClientes } = await import("@/lib/bandeja"); const { clientesEnMapa } = await import("@/lib/clientes-mapa"); return NextResponse.json(clientesEnMapa(await leerClientes()), { headers: SIN_CACHE }); }
+            case "clientes": { const { clientesDelMapa } = await import("@/lib/clientes-mapa-datos"); return NextResponse.json(await clientesDelMapa(), { headers: SIN_CACHE }); }
             case "conteos": return NextResponse.json(await getTodayIntrusionCounts(), { headers: SIN_CACHE });
             default: return NextResponse.json({ error: "que=barrio|dispositivos|plazas|chapas|camaras|geometria|detecciones|conteos|clientes" }, { status: 400 });
         }

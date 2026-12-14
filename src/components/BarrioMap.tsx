@@ -19,7 +19,7 @@ import { sileo as toast } from "sileo";
 import { getBarrioMap, getClientesEnMapa, type BarrioMapData } from "@/app/actions/barriomap";
 import dynamic from "next/dynamic";
 import type { Asignables, ClienteGuardado } from "@/lib/bandeja";
-import { encuadreDeClientes, inicialDe, type ClienteEnMapa } from "@/lib/clientes-mapa";
+import { encuadreDeClientes, estadoDelPin, haceCuanto, inicialDe, PIN_VIVO_MS, type ClienteEnMapa } from "@/lib/clientes-mapa";
 import { getParkingSlots, getPlateSlotMap } from "@/app/actions/parking";
 import { getSlotDetail, type SlotDetail } from "@/app/actions/plazas";
 import { getBitacoraPage } from "@/app/actions/bitacora";
@@ -275,16 +275,30 @@ function LiveMp4({ deviceId, className }: { deviceId: string; className?: string
 // al punto durante zoom/pan, sin el "salto" que tenían los divIcon con transform).
 /** El pin de un cliente: su color y su inicial, con el nombre al lado cuando los nombres están a la vista. */
 const escaparHtml = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
-function pinDeCliente(c: ClienteEnMapa, conNombre: boolean) {
+type EstadoPin = ReturnType<typeof estadoDelPin>;
+/** Los pines ya armados: Leaflet rehace el pin cada vez que recibe un ícono nuevo, y eso reinicia su animación. */
+const pinesArmados = new Map<string, L.DivIcon>();
+function pinDeCliente(c: ClienteEnMapa, conNombre: boolean, estado: EstadoPin = "calma") {
+    const clave = [c.id, c.color, c.nombre, conNombre, estado, c.pendientes || 0].join("|");
+    const ya = pinesArmados.get(clave);
+    if (ya) return ya;
+    if (pinesArmados.size > 400) pinesArmados.clear();
+    const pin = armarPinDeCliente(c, conNombre, estado);
+    pinesArmados.set(clave, pin);
+    return pin;
+}
+function armarPinDeCliente(c: ClienteEnMapa, conNombre: boolean, estado: EstadoPin) {
     /*
      * Chico y cuidado (14/12, «muy grandes, más premium»): una gota de 22 px con su color en degradé, aro blanco
      * fino y la inicial; el nombre, en una píldora de vidrio pegada al pin. La punta de la gota cae en el sitio.
      */
     const id = c.id.replace(/[^\w-]/g, "");
+    const n = c.pendientes || 0;
     const nombre = conNombre ? `<span class="pin-cliente-nombre">${escaparHtml(c.nombre)}</span>` : "";
     return L.divIcon({
-        className: "bg-transparent border-0 pin-cliente",
-        html: `<span class="pin-cliente-gota"><svg width="22" height="28" viewBox="0 0 22 28" aria-hidden="true"><defs><linearGradient id="pc${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".34"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></linearGradient></defs><path d="M11 27C11 27 20.5 16.6 20.5 10.5a9.5 9.5 0 1 0-19 0C1.5 16.6 11 27 11 27z" fill="${c.color}"/><path d="M11 27C11 27 20.5 16.6 20.5 10.5a9.5 9.5 0 1 0-19 0C1.5 16.6 11 27 11 27z" fill="url(#pc${id})" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/><text x="11" y="14.2" text-anchor="middle" fill="#fff" font-family="Outfit,system-ui,sans-serif" font-size="9.5" font-weight="700">${escaparHtml(inicialDe(c.nombre))}</text></svg></span>${nombre}`,
+        className: `bg-transparent border-0 pin-cliente pin-cliente--${estado}`,
+        // Con eventos esperando: una onda lenta en la base y cuántos son. Sonando: dos ondas rápidas y el pin salta.
+        html: `${estado === "calma" ? "" : `<span class="pin-cliente-onda"></span>${estado === "vivo" ? `<span class="pin-cliente-onda pin-cliente-onda--2"></span>` : ""}`}${n > 0 ? `<span class="pin-cliente-cuenta">${n > 99 ? "99+" : n}</span>` : ""}<span class="pin-cliente-gota"><svg width="22" height="28" viewBox="0 0 22 28" aria-hidden="true"><defs><linearGradient id="pc${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".34"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></linearGradient></defs><path d="M11 27C11 27 20.5 16.6 20.5 10.5a9.5 9.5 0 1 0-19 0C1.5 16.6 11 27 11 27z" fill="${c.color}"/><path d="M11 27C11 27 20.5 16.6 20.5 10.5a9.5 9.5 0 1 0-19 0C1.5 16.6 11 27 11 27z" fill="url(#pc${id})" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/><text x="11" y="14.2" text-anchor="middle" fill="#fff" font-family="Outfit,system-ui,sans-serif" font-size="9.5" font-weight="700">${escaparHtml(inicialDe(c.nombre))}</text></svg></span>${nombre}`,
         iconSize: [22, 28], iconAnchor: [11, 27], popupAnchor: [0, -26],
     });
 }
@@ -691,6 +705,12 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     const [show, setShow] = useState({ cameras: true, lotes: false, loteNames: false, ubicLotes: true, divisions: true, perimeter: true, guards: true, names: true, intrusion: true, fov: false, clientes: true });
     const [clientes, setClientes] = useState<ClienteEnMapa[]>([]);
     const encuadrado = useRef(false);
+    /** Los pines que están sonando: cliente → cuándo entró su último evento. Y el reloj que los apaga. */
+    const [clientesVivos, setClientesVivos] = useState<Record<string, number>>({});
+    const [ahoraPines, setAhoraPines] = useState(() => Date.now());
+    const clienteDeEquipo = useRef<Map<string, string>>(new Map());
+    const traerClientesRef = useRef<() => void>(() => { });
+    const releerClientes = useRef<ReturnType<typeof setTimeout> | null>(null);
     /** El cajón «Editar cliente» abierto desde el pin: la ficha entera se pide recién ahí (el mapa sólo trae el punto). */
     const [cajonCliente, setCajonCliente] = useState<null | { cargando: true } | { cargando: false; inicial: ClienteGuardado; asignables: Asignables; nombres: Record<string, string> }>(null);
     const editarCliente = useCallback(async (id: string) => {
@@ -813,6 +833,14 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         s.on("general_detection", (d: any) => {
             if (!d || !d.deviceId) return;
             const ms = d.timestamp ? new Date(d.timestamp).getTime() : Date.now();
+            // El pin del cliente dueño del equipo suena ya; cuántos eventos le quedan esperando lo dice el servidor,
+            // un momento después (no todo evento que entra queda para atender).
+            const dueno = clienteDeEquipo.current.get(String(d.deviceId));
+            if (dueno) {
+                setClientesVivos((p) => ({ ...p, [dueno]: Date.now() })); setAhoraPines(Date.now());
+                if (releerClientes.current) clearTimeout(releerClientes.current);
+                releerClientes.current = setTimeout(() => traerClientesRef.current(), 4_000);
+            }
             setRecentIntr((prev) => [{ id: d.id, deviceId: d.deviceId, name: d.deviceName, type: d.type, label: d.label, ms }, ...prev].slice(0, 14));
             setIntrCounts((p) => ({ ...p, [d.deviceId]: (p[d.deviceId] || 0) + 1 }));
             const kindForType = (d.type === "INTRUSION" || d.type === "REGION_ENTER" || d.type === "REGION_EXIT") ? "zone" : "line";
@@ -834,10 +862,21 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     useEffect(() => {
         F.barrio().then((d) => { setData(d); setZoom(d.zoom || 16); }).catch(() => setData(null));
         // Si no se pudieron leer, el mapa queda sin esa capa y se dice en la consola: el resto del mapa no depende de ellos.
-        F.clientes?.().then((c) => setClientes(Array.isArray(c) ? c : [])).catch((e) => console.warn("[mapa] no se pudieron leer los clientes:", e?.message || e));
+        const traerClientes = () => { F.clientes?.().then((c) => { setClientes(Array.isArray(c) ? c : []); setAhoraPines(Date.now()); }).catch((e) => console.warn("[mapa] no se pudieron leer los clientes:", e?.message || e)); };
+        traerClientesRef.current = traerClientes;
+        traerClientes();
+        // Los contadores de los pines se releen cada minuto (alguien pudo atender los eventos desde la bandeja) y el
+        // reloj apaga el pin que estaba sonando.
+        const cadaMinuto = setInterval(traerClientes, 60_000);
+        // Sin pines sonando no cambia nada y el mapa no se vuelve a dibujar.
+        const reloj = setInterval(() => setClientesVivos((p) => {
+            const t = Date.now(); const q = Object.fromEntries(Object.entries(p).filter(([, v]) => t - v < PIN_VIVO_MS));
+            return Object.keys(q).length === Object.keys(p).length ? p : q;
+        }), 5_000);
         F.dispositivos().then((d: any) => setDevices((d || []).filter((x: any) => x.deviceType === "LPR_CAMERA" || x.deviceType === "CAMERA" || x.deviceType === "LPR_INTERIOR"))).catch(() => { });
         F.plazas().then((s: any) => setSlots(s || [])).catch(() => { });
         F.chapasPorPlaza().then((m: any) => { plateMapRef.current = m || {}; }).catch(() => { });
+        return () => { clearInterval(cadaMinuto); clearInterval(reloj); if (releerClientes.current) clearTimeout(releerClientes.current); };
     }, []);
     useEffect(() => {
         const close = () => { setCtx(null); setIntrMenu(false); setSchedEdit(null); };
@@ -994,6 +1033,11 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
 
     // Un mapa sin nada dibujado (un centro de eventos, no un barrio) abre sobre sus clientes en vez de sobre el
     // centro por defecto. Una sola vez: después manda quien mueve el mapa. Con perímetro, cámaras o lotes, no se toca.
+    useEffect(() => {
+        const m = new Map<string, string>();
+        for (const c of clientes) for (const e of c.equipos || []) m.set(e, c.id);
+        clienteDeEquipo.current = m;
+    }, [clientes]);
     useEffect(() => {
         if (encuadrado.current || !data || !clientes.length) return;
         if (data.perimeter.length >= 3 || data.cameras.length || data.lotes.length) { encuadrado.current = true; return; }
@@ -1214,6 +1258,16 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                 .pin-cliente:hover .pin-cliente-gota{transform:scale(1.18)}
                 .pin-cliente-nombre{position:absolute;left:26px;top:3px;padding:2px 7px;border-radius:999px;background:rgba(15,23,42,.62);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.16);color:#fff;font:600 10.5px/1.35 Outfit,system-ui,sans-serif;letter-spacing:.01em;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.3);transition:background .18s}
                 .pin-cliente:hover .pin-cliente-nombre{background:rgba(15,23,42,.86)}
+                .pin-cliente-cuenta{position:absolute;z-index:2;left:13px;top:-6px;min-width:15px;height:15px;padding:0 4px;box-sizing:border-box;border-radius:999px;background:#ef4444;border:1.5px solid #fff;color:#fff;font:700 9px/12px Outfit,system-ui,sans-serif;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+                .pin-cliente-onda{position:absolute;left:11px;top:27px;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:2px solid #ef4444;background:rgba(239,68,68,.22);opacity:0;pointer-events:none;animation:pin-onda 2.6s cubic-bezier(.2,.6,.3,1) infinite}
+                .pin-cliente--vivo .pin-cliente-onda{animation-duration:1.15s}
+                .pin-cliente--vivo .pin-cliente-onda--2{animation-delay:.55s}
+                .pin-cliente--vivo .pin-cliente-gota{animation:pin-salto .9s cubic-bezier(.3,.7,.3,1) infinite}
+                .pin-cliente--vivo .pin-cliente-nombre{background:rgba(220,38,38,.92);border-color:rgba(255,255,255,.35)}
+                .pin-cliente--pendiente .pin-cliente-nombre{border-color:rgba(248,113,113,.6)}
+                @keyframes pin-onda{0%{transform:scale(.5);opacity:.85}100%{transform:scale(4.2);opacity:0}}
+                @keyframes pin-salto{0%,100%{transform:translateY(0)}45%{transform:translateY(-5px)}}
+                @media (prefers-reduced-motion:reduce){.pin-cliente-onda{animation:none;opacity:.6;transform:scale(1.6)}.pin-cliente--vivo .pin-cliente-gota{animation:none}}
                 .intr-pulse{position:absolute;left:-7px;top:-7px;width:14px;height:14px;border-radius:50%;background:#ef4444;box-shadow:0 0 0 0 rgba(239,68,68,.75);animation:intrPulse 1.1s ease-out infinite}
                 @keyframes intrPulse{0%{box-shadow:0 0 0 0 rgba(239,68,68,.75)}70%{box-shadow:0 0 0 30px rgba(239,68,68,0)}100%{box-shadow:0 0 0 0 rgba(239,68,68,0)}}
                 @keyframes intrBanner{0%,100%{opacity:1}50%{opacity:.62}}
@@ -1321,14 +1375,20 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
 
                     {/* Los clientes con su punto marcado en «Editar cliente» (14/12). */}
                     {show.clientes && clientes.map((c) => (
-                        <Marker key={"cli" + c.id} position={[c.lat, c.lng]} icon={pinDeCliente(c, show.names)} zIndexOffset={400}
+                        <Marker key={"cli" + c.id} position={[c.lat, c.lng]} icon={pinDeCliente(c, show.names, estadoDelPin(c, clientesVivos[c.id], ahoraPines))} zIndexOffset={estadoDelPin(c, clientesVivos[c.id], ahoraPines) === "vivo" ? 900 : (c.pendientes || 0) > 0 ? 600 : 400}
                             eventHandlers={{ contextmenu: (e) => openCtx(e, "cliente", c.id) }}>
                             <Popup>
                                 <div style={{ minWidth: 190, font: "13px/1.35 system-ui, sans-serif" }}>
                                     <b style={{ display: "block", fontSize: 14 }}>{c.nombre}</b>
                                     <span style={{ display: "block", opacity: .75 }}>{c.direccion || "Sin dirección cargada"}</span>
                                     {c.telefono && <a href={`tel:${c.telefono.replace(/[^\d+]/g, "")}`} style={{ display: "block", marginTop: 4, fontWeight: 600 }}>{c.telefono}</a>}
+                                    {/* Sin el dato no se dice «sin eventos»: no se sabe. */}
+                                    <span style={{ display: "block", marginTop: 6, fontWeight: 600, color: (c.pendientes || 0) > 0 ? "#dc2626" : undefined }}>
+                                        {c.total === undefined ? "No se pudieron leer sus eventos" : c.pendientes ? `${c.pendientes} evento${c.pendientes !== 1 ? "s" : ""} sin atender` : c.total ? "Sin eventos por atender" : "Sin eventos en 24 h"}
+                                    </span>
+                                    {c.total ? <span style={{ display: "block", opacity: .75 }}>{c.total} en 24 h · el último {haceCuanto(c.ultimo, ahoraPines)}</span> : null}
                                     <span style={{ display: "flex", gap: 12, marginTop: 6, fontWeight: 600 }}>
+                                        {!pared && (c.total || 0) > 0 && <a href="/admin/bandeja">Ver eventos</a>}
                                         <a href={`https://www.google.com/maps?q=${c.lat},${c.lng}`} target="_blank" rel="noreferrer">Cómo llegar</a>
                                         {!pared && <a href="#" onClick={(e) => { e.preventDefault(); mapRef.current?.closePopup(); editarCliente(c.id); }}>Editar cliente</a>}
                                     </span>
@@ -1631,6 +1691,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                             const it = "w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2";
                             return (<>
                                 <p className="px-3 pt-1 pb-1.5 text-[11px] font-bold truncate max-w-[220px]">{c.nombre}</p>
+                                {(c.pendientes || 0) > 0 && <a href="/admin/bandeja" className={it + " text-red-500 font-semibold"}><ShieldAlert size={13} /> {c.pendientes} evento{c.pendientes !== 1 ? "s" : ""} sin atender</a>}
                                 <button onClick={() => { setCtx(null); editarCliente(c.id); }} className={it}><PencilIcon size={13} className="text-blue-400" /> Editar cliente</button>
                                 <button onClick={() => { mapRef.current?.setView([c.lat, c.lng], Math.max(mapRef.current.getZoom(), 17)); setCtx(null); }} className={it}><Crosshair size={13} /> Centrar en el sitio</button>
                                 <a href={`https://www.google.com/maps?q=${c.lat},${c.lng}`} target="_blank" rel="noreferrer" onClick={() => setCtx(null)} className={it}><LocateFixed size={13} className="text-amber-500" /> Cómo llegar</a>

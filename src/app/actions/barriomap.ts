@@ -73,9 +73,8 @@ export async function getClientesEnMapa(): Promise<import("@/lib/clientes-mapa")
     const { permisosDeSesion, tieneAlguno } = await import("@/lib/permisos");
     const s: any = await getSession().catch(() => null);
     if (!s || !tieneAlguno(permisosDeSesion(s), ["mapa", "intrusion", "intrusion.reglas"])) return [];
-    const { leerClientes } = await import("@/lib/bandeja");
-    const { clientesEnMapa } = await import("@/lib/clientes-mapa");
-    return clientesEnMapa(await leerClientes());
+    const { clientesDelMapa } = await import("@/lib/clientes-mapa-datos");
+    return clientesDelMapa();
 }
 
 export async function saveBarrioMap(data: BarrioMapData): Promise<{ ok: boolean; error?: string }> {
