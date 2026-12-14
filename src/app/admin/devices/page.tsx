@@ -80,6 +80,7 @@ import { Badge } from "@/components/ui/badge";
 import { DeviceFormDialog } from "@/components/DeviceFormDialog";
 import { VistaGps } from "@/components/devices/VistaGps";
 import { VistaP2P, cuentaP2P, type DatosP2P } from "@/components/devices/VistaP2P";
+import { esTermica } from "@/lib/sensores-canal";
 import { rastreadoresGps, type Rastreador } from "@/app/actions/gps";
 import { CajonContadorFila } from "@/components/devices/CajonContadorFila";
 import { CajonPortero } from "@/components/devices/CajonPortero";
@@ -174,6 +175,7 @@ const TYPE_META: Record<string, { label: string; color: string; activeClass: str
     // Altavoces IP para disuasión de intrusión (2/12).
     SPEAKER: { label: "Altavoces", color: "text-orange-400", activeClass: "bg-orange-500/15 text-orange-300 border-orange-500/30" },
     // Equipos que llaman al centro (1/12, registro automático de Dahua). Es una vista: el equipo sigue en su tipo.
+    TERMICA: { label: "Térmicas", color: "text-orange-400", activeClass: "bg-orange-500/15 text-orange-300 border-orange-500/30" },
     P2P: { label: "P2P", color: "text-sky-400", activeClass: "bg-sky-500/15 text-sky-300 border-sky-500/30" },
 };
 
@@ -411,6 +413,8 @@ export default function DevicesPage() {
     // Porteros IP y control de acceso: su propia vista cuando hay al menos uno (como ALARM_HUB).
     if (devices.some((d) => vistaDe(d) === "DOOR_INTERCOM")) allowedTypes.push("DOOR_INTERCOM");
     if (devices.some((d) => vistaDe(d) === "ACCESS_CONTROL")) allowedTypes.push("ACCESS_CONTROL");
+    // Las térmicas (lib/sensores-canal), sólo si hay alguna: justo debajo de Intrusión, que es lo que son.
+    if (devices.some((d) => esTermica(d))) { const i = allowedTypes.indexOf("CAMERA"); allowedTypes.splice(i < 0 ? allowedTypes.length : i + 1, 0, "TERMICA"); }
     if (devices.some((d) => d.deviceType === "SPEAKER")) allowedTypes.push("SPEAKER");
     /* Los GPS se ven si hay alguno dado de alta O si alguno se presentó en el receptor: el
        rastreador se anota solo al conectarse (GpsEquipo) y, mirando sólo los Device, estaba
@@ -451,7 +455,8 @@ export default function DevicesPage() {
     const filteredDevices = devices.filter(d => {
         // Only show devices whose type belongs to an active module
         if (!allowedTypes.includes(vistaDe(d))) return false;
-        const matchesType = verTodos || vistaDe(d) === typeFilter;
+        // «Térmicas» es un recorte de las de intrusión (14/12): siguen contando en Intrusión, y acá se ven solas.
+        const matchesType = verTodos || (typeFilter === "TERMICA" ? esTermica(d) : vistaDe(d) === typeFilter);
         const matchesSearch = d.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
             d.ip.toLowerCase().includes(searchTerm.toLowerCase()) ||
             (d.location && d.location.toLowerCase().includes(searchTerm.toLowerCase()));
@@ -680,7 +685,7 @@ export default function DevicesPage() {
                             data-tooltip-content={grillaDisponible ? "Grilla: la última foto de cada cámara, para reconocerlas de un vistazo. No es el vivo." : "Esta vista no tiene cámaras para mostrar en grilla."}
                             className={cn("h-8 w-8 rounded-lg grid place-items-center transition-colors", enGrilla ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground")}><IcoGrilla size={16} /></button>
                     </div>
-                    {(typeFilter === "LPR_CAMERA" || typeFilter === "CAMERA") && (
+                    {(typeFilter === "LPR_CAMERA" || typeFilter === "CAMERA" || typeFilter === "TERMICA") && (
                         <button onClick={() => detectar(filteredDevices.map((d) => d.id))} disabled={!!detectando}
                             data-tooltip-id="tt-grab" data-tooltip-content={`Detectar grabaciones: busca cada cámara de esta vista (${filteredDevices.length}) en los canales de todos los NVR, por su IP, y vincula dónde graba. No borra vínculos existentes.`}
                             className="h-10 w-10 rounded-xl grid place-items-center border border-border/60 bg-background/70 hover:bg-accent hover:border-border transition-colors">
@@ -726,7 +731,7 @@ export default function DevicesPage() {
                     todos={{ cuenta: devices.filter((d) => allowedTypes.includes(vistaDe(d))).length, alertas: devices.filter((d) => allowedTypes.includes(vistaDe(d)) && alertasDe[d.id]?.length).length, activo: verTodos, alElegir: () => { setTipoFijo(true); setFilter("TODOS"); } }}
                     seleccion={areaSel} onSeleccion={setAreaSel} onAbrirEquipo={abrir} health={health} alertasDe={alertasDe} alBorrarEquipos={loadData}
                     colapsado={panelCerrado} onColapsar={colapsarPanel} onTipo={(t) => { if (t === typeFilter && tipoFijo && areaSel !== TODAS) { setTipoFijo(false); return; } setTipoFijo(true); setFilter(t); }}
-                    tipos={allowedTypes.map((t) => ({ tipo: t, rotulo: TYPE_META[t]?.label || t, cuenta: t === "P2P" ? cuentaP2P(p2p) : t === "GPS" ? Math.max(cuantosGps, devices.filter((d) => vistaDe(d) === t).length) : devices.filter((d) => vistaDe(d) === t).length, alertas: devices.filter((d) => vistaDe(d) === t && alertasDe[d.id]?.length).length }))} />
+                    tipos={allowedTypes.map((t) => ({ tipo: t, rotulo: TYPE_META[t]?.label || t, cuenta: t === "P2P" ? cuentaP2P(p2p) : t === "GPS" ? Math.max(cuantosGps, devices.filter((d) => vistaDe(d) === t).length) : devices.filter((d) => (t === "TERMICA" ? esTermica(d) : vistaDe(d) === t)).length, alertas: devices.filter((d) => (t === "TERMICA" ? esTermica(d) : vistaDe(d) === t) && alertasDe[d.id]?.length).length }))} />
                 <div className="flex-1 min-w-0 space-y-4">
             {enGrilla ? (
                 <GrillaEquipos devices={equiposDeGrilla} areas={areas} health={health} alertasDe={alertasDe} alAbrir={abrir}
@@ -749,7 +754,7 @@ export default function DevicesPage() {
             {typeFilter === "P2P" && <VistaP2P datos={p2p} busqueda={searchTerm} pedidoAsociar={asociarP2P}
                 alAbrir={(id) => { const d = devices.find((x) => x.id === id); if (d) abrir(d); }}
                 alCambiar={() => { traerP2p(); loadData(); }} />}
-            {typeFilter !== "NVR" && typeFilter !== "CAMERA" && typeFilter !== "ALARM_HUB" && typeFilter !== "GPS" && typeFilter !== "P2P" && (
+            {typeFilter !== "NVR" && typeFilter !== "CAMERA" && typeFilter !== "TERMICA" && typeFilter !== "ALARM_HUB" && typeFilter !== "GPS" && typeFilter !== "P2P" && (
             <div className="border border-border/60 rounded-lg overflow-hidden bg-background/50">
                 <Table>
                     <TableHeader className="bg-card/60">
@@ -1026,7 +1031,7 @@ export default function DevicesPage() {
             )}
 
             {/* ─────────────── Cámaras de intrusión ─────────────── */}
-            {typeFilter === "CAMERA" && (
+            {(typeFilter === "CAMERA" || typeFilter === "TERMICA") && (
                 <TablaIntrusion devices={filteredDevices} health={health} analyticsIds={analyticsIds} groups={groups} onReload={loadData} onEditar={setEditando} alertasDe={alertasDe} onVerSalud={setHealthHistory}
                     grab={grab} detectando={detectando} calculando={calculando} onDetectar={(ids) => detectar(ids)} onRetencion={retencion} />
             )}
