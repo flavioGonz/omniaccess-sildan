@@ -10,7 +10,7 @@ import {
     MapPin, Undo2, Radio, Pencil as PencilIcon, LandPlot,
     Layers3, ChevronDown, Plus, Minus, Crosshair, Maximize2, Minimize2, Search, Eye, EyeOff, SquareParking, Move, RotateCw, VideoOff,
     Camera as CamIco, Hexagon as PerimIco, Shield as GuardIco, Type as TypeIco, LandPlot as LoteIco,
-    MapPinPlus, BookText, LocateFixed, Tag, User as UserIcon, Fence, Car, Clock, StickyNote, Palette, Compass, Home, Route, ShieldAlert, Volume2, VolumeX, Play, Activity, ListFilter,
+    MapPinPlus, Box, Cable, EthernetPort, FileSpreadsheet, BookText, LocateFixed, Tag, User as UserIcon, Fence, Car, Clock, StickyNote, Palette, Compass, Home, Route, ShieldAlert, Volume2, VolumeX, Play, Activity, ListFilter,
 } from "lucide-react";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -47,14 +47,19 @@ import { CapaPuntos, type SeleccionInfra } from "@/components/mapa/infraestructu
 import { MenuPunto } from "@/components/mapa/infraestructura/MenuPunto";
 import { DrawerPunto } from "@/components/mapa/infraestructura/DrawerPunto";
 import { AsociarAPunto, type CamaraSuelta } from "@/components/mapa/infraestructura/AsociarAPunto";
+import { CapaRed, LeyendaRed, posicionDe } from "@/components/mapa/infraestructura/CapaRed";
+import { DrawerCaja } from "@/components/mapa/infraestructura/SeccionCaja";
+import { PanelAdministraciones, claveAdm, guardarOcultas, leerOcultas } from "@/components/mapa/infraestructura/PanelAdministraciones";
+import { ImportarPlanilla } from "@/components/mapa/infraestructura/ImportarPlanilla";
+import { metrosTramo, recorrido as calcularRecorrido } from "@/lib/infraestructura";
 import { ubicacionesDeLotes, type UbicacionDeLote } from "@/app/actions/administraciones";
 
-type Tool = "select" | "perimeter" | "camera" | "lote" | "division" | "street" | "garita" | "punto";
+type Tool = "select" | "perimeter" | "camera" | "lote" | "division" | "street" | "garita" | "punto" | "caja" | "fibra" | "ethernet";
 type Garita = { id: string; name: string; lat: number; lng: number; administracionId?: string | null };
 type LL = [number, number];
 type Base = "Táctico" | "Satélite" | "Híbrido" | "Calles";
 type SelKind = "street" | "camera" | "lote";
-type CtxKind = "street" | "camera" | "lote" | "lotep" | "guard" | "division" | "map" | "intr" | "garita" | "punto" | "camInst";
+type CtxKind = "street" | "camera" | "lote" | "lotep" | "guard" | "division" | "map" | "intr" | "garita" | "punto" | "camInst" | "caja" | "enlace";
 type DivTipo = "pared" | "tejido" | "alambrado";
 
 // Estilo de cada tipo de división (línea)
@@ -763,6 +768,21 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     const [asociando, setAsociando] = useState<CamaraSuelta | null>(null);
     // Los equipos que ya son una cámara de un poste: su versión suelta del JSON deja de dibujarse
     // (la dibuja el poste), pero no se borra.
+    // Trazar un tramo (14/12): origen, esquinas y destino. Esc cancela.
+    const [trazo, setTrazo] = useState<{ tipo: "fibra" | "ethernet"; desde: { tipo: "punto" | "camara" | "caja"; id: string } | null; vertices: LL[] } | null>(null);
+    const [recorridoVis, setRecorridoVis] = useState<{ camara: number; set: Set<string>; llega: boolean; corte: string | null } | null>(null);
+    const [cajaDrawer, setCajaDrawer] = useState<string | null>(null);
+    const [importando, setImportando] = useState(false);
+    const [destacadas, setDestacadas] = useState<Set<string> | null>(null);
+    // El filtro por administración: lo oculto no se dibuja. Se recuerda en este navegador.
+    const [admOcultas, setAdmOcultas] = useState<Set<string>>(() => leerOcultas());
+    const alternarOculta = (clave: string) => setAdmOcultas((o) => { const n = new Set(o); if (n.has(clave)) n.delete(clave); else n.add(clave); guardarOcultas(n); return n; });
+    useEffect(() => {
+        if (!trazo) return;
+        const tecla = (e: KeyboardEvent) => { if (e.key === "Escape") setTrazo((t) => (t ? { ...t, desde: null, vertices: [] } : t)); };
+        window.addEventListener("keydown", tecla);
+        return () => window.removeEventListener("keydown", tecla);
+    }, [trazo]);
     const enPoste = useMemo(() => new Set((infra.datos?.camaras || []).map((c) => c.deviceId).filter(Boolean) as string[]), [infra.datos]);
     const [enGaleria, setEnGaleria] = useState<ResumenGaleria>({ garita: {}, camara: {}, punto: {}, caja: {} });
     const { confirmar, elemento: confirmacion } = useConfirmar();
@@ -916,7 +936,20 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         return sin ? [...filas, { id: "sin", nombre: "Sin administración", sigla: "", color: COLOR_SIN_ADMINISTRACION, garitas: sin }] : filas;
     }, [data?.garitas, administraciones, admPorId]);
     // Si la resaltada dejó de existir (se reasignó su última garita), no queda todo apagado.
-    const resaltadaViva = referencia?.some((f) => f.id === resaltada) ? resaltada : null;
+    // Con la infraestructura, una administración se resalta aunque no tenga garitas (9/12 → 14/12).
+    const resaltadaViva = resaltada && (resaltada === "sin" || admPorId[resaltada] || referencia?.some((f) => f.id === resaltada)) ? resaltada : null;
+    const visibleAdm = (id: string | null) => !admOcultas.has(claveAdm(id, admPorId));
+    /** Tocar un poste, una cámara o una caja con «Fibra»/«Ethernet» activo: es un extremo del tramo. */
+    const tocarExtremo = (sel: { tipo: string; id: string } | null): boolean => {
+        if (!trazo || !sel || !(sel.tipo === "punto" || sel.tipo === "camara" || sel.tipo === "caja")) return false;
+        const ext = { tipo: sel.tipo as "punto" | "camara" | "caja", id: sel.id };
+        if (!trazo.desde) { setTrazo({ ...trazo, desde: ext, vertices: [] }); return true; }
+        if (trazo.desde.tipo === ext.tipo && trazo.desde.id === ext.id) return true;
+        const t = trazo;
+        setTrazo({ ...t, desde: null, vertices: [] });
+        void infra.ops.crearEnlace({ tipo: t.tipo, desde: t.desde!, hasta: ext, vertices: t.vertices }).then((r) => { if (r.ok) { setSelInfra({ tipo: "enlace", id: r.data.id }); toast.success({ title: t.tipo === "fibra" ? "Tramo de fibra agregado" : "Tramo de ethernet agregado" }); } });
+        return true;
+    };
     const colorDeGarita = (g: Garita) => (!referencia ? undefined : (g.administracionId && admPorId[g.administracionId]?.color) || COLOR_SIN_ADMINISTRACION);
     const camsNamed = useMemo(() => (data?.cameras || []).map((c) => ({ ...c, name: (devById as any)[c.deviceId]?.name })), [data, devById]);
     const flow = useFlow(data?.streets || [], camsNamed, liveSocket);
@@ -1092,6 +1125,14 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
             setPendingCam(""); setTool("select");
         }
         else if (tool === "garita") { placeGarita(ll); setTool("select"); }
+        else if (tool === "caja") {
+            setTool("select");
+            void infra.ops.crearCaja({ lat: ll[0], lng: ll[1] }).then((r) => { if (r.ok) { setSelInfra({ tipo: "caja", id: r.data.id }); setCajaDrawer(r.data.id); } });
+        }
+        else if (tool === "fibra" || tool === "ethernet") {
+            if (!trazo?.desde) { toast.info({ title: "Tocá primero dónde empieza el tramo", description: "Un poste, una cámara o una caja." }); return; }
+            setTrazo({ ...trazo, vertices: [...trazo.vertices, ll] });
+        }
         else if (tool === "punto") {
             setTool("select");
             void infra.ops.crearPunto({ lat: ll[0], lng: ll[1] }).then((r) => { if (r.ok) { setSelInfra({ tipo: "punto", id: r.data.id }); setDrawerPunto(r.data.id); } });
@@ -1297,11 +1338,17 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         { id: "garita", icon: Home, label: "Colocar garita / puesto del guardia" },
         // 14/12: la infraestructura de cámaras. Clic en el mapa crea el punto y abre su edición.
         ...(infra.datos?.puede.editar ? [{ id: "punto" as Tool, icon: MapPinPlus, label: "Agregar punto de instalación (poste o columna)" }] : []),
+        ...(infra.datos?.puede.red ? [
+            { id: "caja" as Tool, icon: Box, label: "Agregar caja estanca" },
+            { id: "fibra" as Tool, icon: Cable, label: "Trazar tramo de fibra: tocá el origen, las esquinas y el destino (Esc cancela)" },
+            { id: "ethernet" as Tool, icon: EthernetPort, label: "Trazar tramo de ethernet: tocá el origen, las esquinas y el destino (Esc cancela)" },
+        ] : []),
     ];
     const fondos: Base[] = ["Satélite", "Híbrido", "Táctico", "Calles"];
     const capas: { key: keyof typeof show; label: string; Icon: any }[] = [
         { key: "cameras", label: "Cámaras", Icon: CamIco },
         { key: "puntos", label: "Puntos de instalación", Icon: CamIco },
+        ...(infra.datos?.puede.red ? [{ key: "red" as const, label: "Red: cajas y tramos", Icon: Cable }] : []),
         { key: "intrusion", label: "Cruces / Zonas", Icon: ShieldAlert },
         { key: "fov", label: "Campo de visión", Icon: Eye },
         { key: "lotes", label: "Lotes (polígonos)", Icon: LoteIco },
@@ -1563,13 +1610,14 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     ))}
 
                     {show.puntos && infra.datos && (
-                        <CapaPuntos datos={infra.datos} admPorId={admPorId} enVista={(ll) => !mapBounds || mapBounds.contains(ll)}
+                        <CapaPuntos datos={infra.datos} admPorId={admPorId} enVista={(ll) => !mapBounds || mapBounds.contains(ll)} visible={visibleAdm} destacadas={destacadas}
                             editando={editing} herramientaSeleccion={tool === "select"} mostrarConos={show.fov} resaltada={resaltadaViva}
                             seleccion={selInfra} rumboDe={apuntar.rumboDe}
                             alMoverPunto={(id, ll) => void infra.ops.moverPunto(id, ll[0], ll[1])}
                             alApuntar={(id, poste, v) => apuntar.mover(id, poste, v)}
                             alSoltarApunte={(id, poste, v) => { const deg = apuntar.soltar(poste, v); void infra.ops.orientar(id, deg); }}
                             alElegir={(sel) => {
+                                if (tocarExtremo(sel)) return;
                                 setSelInfra(sel);
                                 // Con el cajón abierto, tocar una cámara de otro poste lleva el cajón a ese poste.
                                 if (drawerPunto && sel?.tipo === "camara") { const c = infra.datos?.camaras.find((x) => x.id === sel.id); if (c) setDrawerPunto(c.puntoId); }
@@ -1577,6 +1625,19 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                             }}
                             alMenu={(e, tipo, id) => openCtx(e, tipo === "punto" ? "punto" : "camInst", id)} />
                     )}
+                    {show.red && infra.datos?.red && (
+                        <CapaRed datos={infra.datos} admPorId={admPorId} visible={visibleAdm} enVista={(ll) => !mapBounds || mapBounds.contains(ll)}
+                            editando={editing} herramientaSeleccion={tool === "select"} seleccion={selInfra} resaltados={recorridoVis?.set ?? null}
+                            alElegir={(sel) => { if (tocarExtremo(sel)) return; setSelInfra(sel); }}
+                            alMenu={(e, tipo, id) => openCtx(e, tipo, id)}
+                            alMoverCaja={(id, ll) => void infra.ops.moverCaja(id, ll[0], ll[1])}
+                            alMoverVertices={(id, v) => void infra.ops.editarEnlaceVertices(id, v)} />
+                    )}
+                    {/* El tramo que se está trazando: del origen por las esquinas tocadas. */}
+                    {trazo?.desde && infra.datos && (() => {
+                        const o = posicionDe(infra.datos, trazo.desde.tipo, trazo.desde.id); if (!o) return null;
+                        return <Polyline positions={[o, ...trazo.vertices]} interactive={false} pathOptions={{ color: "#60a5fa", weight: trazo.tipo === "fibra" ? 3.5 : 2, dashArray: trazo.tipo === "fibra" ? "2 6" : "6 5", opacity: 0.95 }} />;
+                    })()}
 
                     {show.garitas && (data.garitas || []).filter((g) => !mapBounds || mapBounds.contains([g.lat, g.lng] as LL)).map((g: Garita) => (
                         <Marker key={g.id} position={[g.lat, g.lng]} draggable={editing && tool === "select"}
@@ -1766,7 +1827,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                             <>
                                 {tools.map((t) => (
                                     <Tooltip key={t.id}><TooltipTrigger asChild>
-                                        <button onClick={() => { setTool(t.id); setSelected(null); }} className={cn(pill, tool === t.id && pillOn)}><t.icon size={16} /></button>
+                                        <button onClick={() => { setTool(t.id); setSelected(null); setTrazo(t.id === "fibra" || t.id === "ethernet" ? { tipo: t.id, desde: null, vertices: [] } : null); }} className={cn(pill, tool === t.id && pillOn)}><t.icon size={16} /></button>
                                     </TooltipTrigger><TooltipContent>{t.label}</TooltipContent></Tooltip>
                                 ))}
                                 <div className="relative shrink-0">
@@ -1903,20 +1964,28 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     )}
                 </div>}
 
-                {/* Referencia de colores de las garitas (9/12): qué color es qué administración. Tocar una
-                    apaga las demás. No se muestra editando: ese rincón es del panel de edición. */}
-                {referencia && show.garitas && !editing && (
-                    <div className="absolute bottom-4 left-4 z-[500] max-w-[min(260px,calc(100vw-2rem))] rounded-xl border border-border bg-card/95 p-2 text-xs backdrop-blur" role="group" aria-label="Administraciones de las garitas">
-                        <p className="px-1.5 pb-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground">Garitas por administración</p>
-                        {referencia.map((f) => (
-                            <button key={f.id} type="button" aria-pressed={resaltadaViva === f.id} onClick={() => setResaltada(resaltadaViva === f.id ? null : f.id)}
-                                className={cn("flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-accent", resaltadaViva === f.id && "bg-accent", resaltadaViva && resaltadaViva !== f.id && "opacity-50")}>
-                                <span aria-hidden className="size-3.5 shrink-0 rounded-[4px] ring-1 ring-white/30" style={{ background: f.color }} />
-                                <span className="min-w-0 flex-1 truncate font-semibold">{f.nombre}</span>
-                                {f.sigla && <span className="shrink-0 text-[10.5px] text-muted-foreground tabular-nums">{f.sigla}</span>}
-                                <span className="shrink-0 tabular-nums text-muted-foreground">{f.garitas}</span>
-                            </button>
-                        ))}
+                {/* Por administración (9/12 → 14/12): resaltar, mostrar u ocultar, su resumen y exportar.
+                    No se muestra editando: ese rincón es del panel de edición. */}
+                {!editing && !pared && (referencia || (infra.datos?.puntos.length ?? 0) > 0) && (
+                    <PanelAdministraciones administraciones={administraciones} garitas={Object.fromEntries((referencia || []).map((f) => [f.id, f.garitas]))}
+                        datos={infra.datos} ocultas={admOcultas} resaltada={resaltadaViva} alAlternar={alternarOculta} alResaltar={setResaltada}
+                        alVerSinEquipo={(ids) => { setDestacadas(new Set(ids)); toast.info({ title: `${ids.length} ${ids.length === 1 ? "cámara" : "cámaras"} sin equipo en el sistema`, description: "Están marcadas en el mapa." }); }}
+                        pie={infra.datos?.puede.red ? (
+                            <div className="space-y-2">
+                                {show.red && <LeyendaRed />}
+                                <button type="button" onClick={() => setImportando(true)} className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--accion)] hover:underline"><FileSpreadsheet size={12} /> Importar planilla de cámaras</button>
+                            </div>
+                        ) : undefined} />
+                )}
+                {/* El recorrido resaltado o las cámaras señaladas: qué se está viendo y cómo salir. */}
+                {(recorridoVis || destacadas) && (
+                    <div className="absolute top-20 left-1/2 -translate-x-1/2 z-[560] flex items-center gap-2 rounded-full border border-border bg-card/95 pl-3 pr-1 py-1 text-[12px] backdrop-blur">
+                        <span className={cn("font-semibold", recorridoVis && (recorridoVis.llega ? "tono-bien" : "tono-mal"))}>
+                            {recorridoVis
+                                ? (recorridoVis.llega ? `Cámara ${recorridoVis.camara}: llega a la cabecera` : `Cámara ${recorridoVis.camara}: el recorrido se corta en ${recorridoVis.corte}`)
+                                : `${destacadas!.size} ${destacadas!.size === 1 ? "cámara" : "cámaras"} sin equipo en el sistema`}
+                        </span>
+                        <button type="button" onClick={() => { setRecorridoVis(null); setDestacadas(null); }} aria-label="Dejar de resaltar" className="size-6 grid place-items-center rounded-full hover:bg-accent"><X size={13} /></button>
                     </div>
                 )}
 
@@ -1991,9 +2060,47 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                                 <div className="px-3 pt-1 pb-0.5 text-[11px] font-bold text-foreground truncate">Cámara {c.numero}{c.deviceName ? <span className="font-semibold text-muted-foreground"> · {c.deviceName}</span> : null}</div>
                                 {!c.deviceId && <div className="px-3 pb-1 text-[11px] text-[var(--aviso)]">Sin equipo en el sistema</div>}
                                 {puede && <button onClick={() => { setDrawerPunto(c.puntoId); setSelInfra({ tipo: "camara", id: c.id }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><SlidersHorizontal size={13} /> Editar en el punto #{p?.n}</button>}
+                                {infra.datos?.puede.red && infra.datos.red && <button onClick={() => {
+                                    const red = infra.datos!.red!;
+                                    const r = calcularRecorrido({ tipo: "camara", id: c.id }, red.enlaces, red.cajas.filter((k) => k.cabecera).map((k) => k.id), {
+                                        camaras: Object.fromEntries(infra.datos!.camaras.map((x) => [x.id, x.puntoId])),
+                                        cajas: Object.fromEntries(red.cajas.map((k) => [k.id, k.puntoId])),
+                                    });
+                                    const corte = r.corteEn ? (r.corteEn.tipo === "caja" ? `la caja ${red.cajas.find((k) => k.id === r.corteEn!.id)?.nombre}` : r.corteEn.tipo === "punto" ? `el punto #${infra.datos!.puntos.find((x) => x.id === r.corteEn!.id)?.n}` : "la cámara") : null;
+                                    setRecorridoVis({ camara: c.numero, set: new Set([...r.enlaces, ...r.nodos]), llega: r.llega, corte });
+                                    setCtx(null);
+                                }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Route size={13} /> Ver recorrido</button>}
                                 {c.deviceId && <button onClick={() => { setVivoPunto(c.puntoId); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Radio size={13} className="text-red-400" /> Ver vivo</button>}
                                 {c.deviceId && <button onClick={() => { setGaleria({ clase: "camara", id: c.deviceId as string, nombre: c.deviceName || `Cámara ${c.numero}` }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Images size={13} /> Galería del equipo</button>}
                                 {puede && <button onClick={() => { void infra.ops.borrarCamara(c.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-red-400"><Trash2 size={13} /> Quitar del punto</button>}
+                            </>);
+                        })() : ctx.type === "caja" ? (() => {
+                            const k = infra.datos?.red?.cajas.find((x) => x.id === ctx.id);
+                            if (!k) return null;
+                            const fila = "w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2";
+                            const empezar = (tipo: "fibra" | "ethernet") => { setEditing(true); setTool(tipo); setTrazo({ tipo, desde: { tipo: "caja", id: k.id }, vertices: [] }); setCtx(null); };
+                            return (<>
+                                <div className="px-3 pt-1 pb-0.5 text-[11px] font-bold text-foreground truncate">Caja {k.nombre}<span className="font-semibold text-muted-foreground"> · {k.material === "plastica" ? "plástica" : "metálica"}{k.cabecera ? " · cabecera" : ""}</span></div>
+                                <button onClick={() => { if (k.puntoId) { setDrawerPunto(k.puntoId); setSelInfra({ tipo: "caja", id: k.id }); } else setCajaDrawer(k.id); setCtx(null); }} className={fila}><SlidersHorizontal size={13} /> Editar caja</button>
+                                <button onClick={() => empezar("fibra")} className={fila}><Cable size={13} /> Conectar con fibra</button>
+                                <button onClick={() => empezar("ethernet")} className={fila}><EthernetPort size={13} /> Conectar con ethernet</button>
+                                <button onClick={() => { setGaleria({ clase: "caja", id: k.id, nombre: `Caja ${k.nombre}` }); setCtx(null); }} className={fila}><Images size={13} /> Galería</button>
+                                <div className="h-px bg-border my-1" />
+                                <button onClick={() => { void infra.ops.borrarCaja(k.id); setCtx(null); }} className={`${fila} text-red-400`}><Trash2 size={13} /> Borrar caja</button>
+                            </>);
+                        })() : ctx.type === "enlace" ? (() => {
+                            const e = infra.datos?.red?.enlaces.find((x) => x.id === ctx.id);
+                            if (!e || !infra.datos) return null;
+                            const a = posicionDe(infra.datos, e.desdeTipo, e.desdeId), b = posicionDe(infra.datos, e.hastaTipo, e.hastaId);
+                            const m = a && b ? metrosTramo([a, ...e.vertices, b]) : null;
+                            const fila = "w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2";
+                            const otro = e.tipo === "fibra" ? "ethernet" : "fibra";
+                            return (<>
+                                <div className="px-3 pt-1 pb-0.5 text-[11px] font-bold text-foreground truncate">{e.tipo === "fibra" ? "Fibra" : "Ethernet"}{m != null ? <span className="font-semibold text-muted-foreground tabular-nums"> · {m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(2)} km`} aprox.</span> : null}</div>
+                                <button onClick={() => { setSelInfra({ tipo: "enlace", id: e.id }); setEditing(true); setTool("select"); setCtx(null); }} className={fila}><Move size={13} /> Editar el recorrido</button>
+                                <button onClick={() => { void infra.ops.editarEnlace(e.id, { tipo: otro }); setCtx(null); }} className={fila}>{otro === "fibra" ? <Cable size={13} /> : <EthernetPort size={13} />} Cambiar a {otro}</button>
+                                <div className="h-px bg-border my-1" />
+                                <button onClick={() => { void infra.ops.borrarEnlace(e.id); setCtx(null); }} className={`${fila} text-red-400`}><Trash2 size={13} /> Borrar tramo</button>
                             </>);
                         })() : ctx.type === "guard" ? (<>
                             <button onClick={() => { const g = guards.find((x) => String(x.id) === ctx.id); abrirBitacora(g?.guardName || ""); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><BookText size={13} className="text-emerald-500" /> Bitácora</button>
@@ -2249,6 +2356,10 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                 {/* La galería del punto elegido en el menú contextual (9/12). */}
                 {!pared && <GaleriaPunto punto={galeria} alCerrar={() => setGaleria(null)}
                     alCambiar={(p, n) => setEnGaleria((e) => (e[p.clase][p.id] || 0) === n ? e : { ...e, [p.clase]: { ...e[p.clase], [p.id]: n } })} />}
+                {!pared && infra.datos?.red && (
+                    <DrawerCaja caja={infra.datos.red.cajas.find((k) => k.id === cajaDrawer && !k.puntoId) || null} ops={infra.ops} alCerrar={() => setCajaDrawer(null)} />
+                )}
+                {!pared && infra.datos?.puede.red && <ImportarPlanilla abierto={importando} alCerrar={() => setImportando(false)} alAplicado={() => infra.recargar()} />}
                 {/* «Editar punto» (14/12): sin velo, el mapa sigue de uso detrás. */}
                 {!pared && infra.datos && (
                     <DrawerPunto puntoId={drawerPunto} datos={infra.datos} ops={infra.ops} administraciones={administraciones}

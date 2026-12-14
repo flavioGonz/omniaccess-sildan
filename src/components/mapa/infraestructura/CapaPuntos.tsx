@@ -45,12 +45,16 @@ export function anguloDeInsignia(c: CamaraInfra, i: number, total: number): numb
 export type SeleccionInfra = { tipo: "punto" | "camara" | "caja" | "enlace"; id: string } | null;
 
 export function CapaPuntos({
-    datos, admPorId, enVista, editando, herramientaSeleccion, mostrarConos, resaltada, seleccion,
+    datos, admPorId, enVista, visible = () => true, destacadas, editando, herramientaSeleccion, mostrarConos, resaltada, seleccion,
     rumboDe, alMoverPunto, alApuntar, alSoltarApunte, alElegir, alMenu,
 }: {
     datos: Infra;
     admPorId: Record<string, AdministracionDelMapa | undefined>;
     enVista: (ll: LL) => boolean;
+    /** El filtro por administración: lo oculto no se dibuja (el resaltado, en cambio, atenúa). */
+    visible?: (adminId: string | null) => boolean;
+    /** Cámaras a señalar (las «sin equipo» del resumen): llevan el anillo de selección. */
+    destacadas?: Set<string> | null;
     editando: boolean;
     /** La herramienta activa es la de seleccionar: sólo así se arrastra. */
     herramientaSeleccion: boolean;
@@ -86,7 +90,7 @@ export function CapaPuntos({
             {/* Conos primero, para que queden debajo de los marcadores. */}
             {datos.camaras.map((c) => {
                 const p = datos.puntos.find((x) => x.id === c.puntoId);
-                if (!p || !enVista([p.lat, p.lng])) return null;
+                if (!p || !enVista([p.lat, p.lng]) || !visible(c.administracionId)) return null;
                 const elegida = seleccion?.tipo === "camara" && seleccion.id === c.id;
                 const delPunto = seleccion?.tipo === "punto" && seleccion.id === p.id;
                 const h = rumboDe(c.id, c.rumbo);
@@ -101,7 +105,7 @@ export function CapaPuntos({
                     pathOptions={{ color: col, weight: fuerte ? 1.5 : 1, opacity: atenuar(c.administracionId) ? 0.1 : fuerte ? 0.7 : 0.35, fillColor: col, fillOpacity: atenuar(c.administracionId) ? 0.02 : fuerte ? 0.16 : 0.07 }} />;
             })}
 
-            {datos.puntos.filter((p) => enVista([p.lat, p.lng])).map((p) => {
+            {datos.puntos.filter((p) => enVista([p.lat, p.lng]) && visible(p.administracionId)).map((p) => {
                 const adm = p.administracionId ? admPorId[p.administracionId] : undefined;
                 const cams = camsPorPunto.get(p.id) || [];
                 const elegido = seleccion?.tipo === "punto" && seleccion.id === p.id;
@@ -122,12 +126,12 @@ export function CapaPuntos({
             })}
 
             {datos.puntos.filter((p) => enVista([p.lat, p.lng])).flatMap((p) => {
-                const cams = camsPorPunto.get(p.id) || [];
+                const cams = (camsPorPunto.get(p.id) || []).filter((c) => visible(c.administracionId));
                 const poste: LL = [p.lat, p.lng];
                 return cams.map((c, i) => {
                     const ang = anguloDeInsignia(c, i, cams.length);
                     const dx = DESVIO_PX * Math.sin((ang * Math.PI) / 180), dy = -DESVIO_PX * Math.cos((ang * Math.PI) / 180);
-                    const elegida = seleccion?.tipo === "camara" && seleccion.id === c.id;
+                    const elegida = (seleccion?.tipo === "camara" && seleccion.id === c.id) || !!destacadas?.has(c.id);
                     return (
                         <Marker key={`ci_${c.id}_${ang}`} position={poste} draggable={puedeMover} zIndexOffset={elegida ? 1000 : 600}
                             opacity={atenuar(c.administracionId) ? 0.3 : 1}

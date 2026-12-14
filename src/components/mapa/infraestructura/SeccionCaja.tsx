@@ -9,6 +9,7 @@
 import { useState } from "react";
 import { Plus, Star, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Cajon, CajonContenido } from "@/components/ui/cajon";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { MATERIALES_CAJA, ROTULO_EQUIPO, ROTULO_MATERIAL, TIPOS_EQUIPO, type TipoEquipo } from "@/lib/infraestructura";
@@ -76,5 +77,25 @@ export function SeccionCaja({ caja, ops, alBorrada }: { caja: CajaInfra; ops: Op
                 <Button size="icon-sm" onClick={agregar} aria-label="Agregar el equipo"><Plus size={14} /></Button>
             </div>
         </div>
+    );
+}
+
+/**
+ * El cajón de una caja SUELTA (no montada en un poste): la de un poste se edita en el cajón de su
+ * poste. Sin velo y sin cerrarse al tocar el mapa, como el de los puntos.
+ */
+export function DrawerCaja({ caja, ops, alCerrar }: { caja: CajaInfra | null; ops: OpsInfra; alCerrar: () => void }) {
+    return (
+        <Cajon open={!!caja} modal={false} onOpenChange={(v) => { if (!v) alCerrar(); }}>
+            {caja && (
+                <CajonContenido ancho="angosto" velo="tenue" titulo={`Caja ${caja.nombre}`}
+                    descripcion={`${ROTULO_MATERIAL[caja.material as keyof typeof ROTULO_MATERIAL] || "Caja"} · suelta · ${caja.equipos.length} ${caja.equipos.length === 1 ? "equipo" : "equipos"}`}
+                    onInteractOutside={(e) => e.preventDefault()} onPointerDownOutside={(e) => e.preventDefault()}>
+                    <div className="px-6 py-5 text-[13px]">
+                        <SeccionCaja key={`${caja.id}_${caja.nombre}`} caja={caja} ops={ops} alBorrada={alCerrar} />
+                    </div>
+                </CajonContenido>
+            )}
+        </Cajon>
     );
 }

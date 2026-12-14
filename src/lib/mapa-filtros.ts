@@ -14,7 +14,7 @@
  * versión vieja con otras capas, o no ser JSON. Sólo se toman las capas que existen hoy y sólo si
  * valen verdadero o falso; una capa nueva arranca con su valor de fábrica.
  */
-export const FILTROS_MAPA = { cameras: true, lotes: false, loteNames: false, ubicLotes: true, divisions: true, perimeter: true, guards: true, names: true, intrusion: true, fov: false, garitas: true, puntos: true };
+export const FILTROS_MAPA = { cameras: true, lotes: false, loteNames: false, ubicLotes: true, divisions: true, perimeter: true, guards: true, names: true, intrusion: true, fov: false, garitas: true, puntos: true, red: true };
 export type FiltrosMapa = typeof FILTROS_MAPA;
 
 export const FONDOS_MAPA = ["Satélite", "Híbrido", "Táctico", "Calles"] as const;
