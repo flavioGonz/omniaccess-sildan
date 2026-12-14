@@ -144,7 +144,7 @@ type Datos = { camaras: Cam[]; pendientes: Alarma[]; atendiendo: string[]; franj
     /** Cuántas veces disparó cada cámara en la última hora con el sitio armado (sólo la consola). */
     ruido?: Record<string, number>;
     /** Colas de operadores (14/12): quién soy, si puedo quitarle un cliente a otro, qué cliente tiene quién, y el dueño de cada detección. */
-    equipo?: import("@/components/monitor/BarraOperador").Companero[] | null; yo?: string | null; esAdmin?: boolean; tomados?: Record<string, { operador: string; desde: string }>; operadores?: Record<string, string> };
+    equipo?: import("@/components/monitor/BarraOperador").Companero[] | null; yo?: string | null; esAdmin?: boolean; tomados?: Record<string, { operador: string; desde: string; auto?: boolean; visto?: boolean }>; colas?: { reparto: boolean; telegram: boolean } | null; operadores?: Record<string, string> };
 /** Desde cuántos disparos por hora una cámara se marca como ruidosa. */
 const RUIDOSA_POR_HORA = 8;
 
@@ -456,6 +456,17 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
     // De quién es el evento elegido (colas de operadores, 14/12): sobre lo que tiene otro no se decide.
     const dueno = d && !d.acknowledged ? d.dueno || null : null;
     const ajeno = !!dueno && !d?.mio;
+    // «Lo vi» (etapa 3): al abrir un evento de un cliente que el reparto me asignó, se le dice al servidor para
+    // que no se lo ofrezca a otro. Una vez por cliente; si falla, el próximo evento que abra lo vuelve a intentar.
+    const acusados = useRef(new Set<string>());
+    const clienteDelElegido = cam ? (cam as { clienteId?: string | null }).clienteId || null : null;
+    const tomadoElegido = clienteDelElegido ? datos?.tomados?.[clienteDelElegido] : undefined;
+    useEffect(() => {
+        if (!clienteDelElegido || !tomadoElegido || tomadoElegido.operador !== datos?.yo || tomadoElegido.visto || acusados.current.has(clienteDelElegido)) return;
+        acusados.current.add(clienteDelElegido);
+        fetch("/api/operador/acuse", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clienteId: clienteDelElegido }) })
+            .then((r) => { if (!r.ok) acusados.current.delete(clienteDelElegido); }).catch(() => { acusados.current.delete(clienteDelElegido); });
+    }, [clienteDelElegido, tomadoElegido, datos?.yo]);
     /*
      * El segundo monitor (11/12): la consola le dice a la ventana de video qué cámara mirar. Se avisa
      * cuando el evento lleva un momento elegido —no en cada flecha—, por lo mismo que el vivo de acá:
@@ -656,7 +667,7 @@ function Consola({ datos, error, episodios: todos, filtro, setFiltro, camaras, p
             <div className="flex-1 min-h-0 grid gap-3" style={{ gridTemplateColumns: "minmax(300px, 340px) minmax(0, 1fr) minmax(260px, 300px)" }}>
                 {/* ── La cola ── */}
                 <section className="min-h-0 flex flex-col rounded-xl border border-foreground/10 bg-foreground/[0.025]" aria-label="Cola de eventos">
-                    {puedeDecidir && <BarraOperador yo={datos?.yo || null} esAdmin={!!datos?.esAdmin} equipo={datos?.equipo ?? null} sinDueno={cuenta("libres")} alCambiar={recargar} />}
+                    {puedeDecidir && <BarraOperador yo={datos?.yo || null} esAdmin={!!datos?.esAdmin} equipo={datos?.equipo ?? null} colas={datos?.colas ?? null} sinDueno={cuenta("libres")} alCambiar={recargar} />}
                     <div className="shrink-0 flex items-center gap-1 p-1.5 border-b border-foreground/10 overflow-x-auto [scrollbar-width:none]">
                         {FILTROS.map((f) => (
                             <button key={f.v} type="button" onClick={() => setFiltro(f.v)} aria-pressed={filtro === f.v}
@@ -944,7 +955,20 @@ export function VistaIntrusion() {
         return [...nuevas.filter((x) => !ids.has(x.id)), ...base].map((x) => { const dueno = duenoDe(x.id, x.deviceId); return { ...x, dueno, mio: !!dueno && dueno === datos?.yo }; });
     }, [datos, nuevas, duenoDe]);
     // Alguien tomó o soltó un cliente: se avisa a los demás y la cola se actualiza ya, sin esperar la próxima consulta.
-    useTiempoReal("caso_tomado", (x: { operador?: string; texto?: string }) => { if (x?.texto && x.operador !== datos?.yo) toast.info(x.texto); recargar(); });
+    useTiempoReal("caso_tomado", (x: { operador?: string; texto?: string; auto?: boolean; cliente?: string; cuantas?: number }) => {
+        // Lo que el reparto me asignó a mí se dice fuerte y suena: es mío desde ahora, y si no lo abro se le ofrece a otro.
+        if (x?.auto && x.operador === datos?.yo) { toast.success(`Te asignaron ${x.cliente || "un cliente"}${x.cuantas ? ` · ${x.cuantas} evento${x.cuantas !== 1 ? "s" : ""}` : ""}`); sonar("alarma"); }
+        else if (x?.texto && x.operador !== datos?.yo) toast.info(x.texto);
+        recargar();
+    });
+    useTiempoReal("caso_reofrecido", (x: { operador?: string; de?: string; texto?: string; cliente?: string }) => {
+        if (x?.operador === datos?.yo) { toast.success(`Te pasaron ${x.cliente || "un cliente"}: ${x.de} no lo abrió`); sonar("alarma"); }
+        else if (x?.texto) toast.info(x.texto);
+        recargar();
+    });
+    // Lo confirmado que espera sin dueño: a todos los que pueden atender, y suena.
+    useTiempoReal("eventos_sin_dueno", (x: { texto?: string }) => { if (x?.texto && puedeDecidir) { toast.error(x.texto); sonar("alarma"); } });
+    useTiempoReal("colas_ajustes", (x: { por?: string; texto?: string }) => { if (x?.texto && x.por !== datos?.yo) toast.info(x.texto); recargar(); });
     useTiempoReal("caso_soltado", (x: { operador?: string; texto?: string }) => { if (x?.texto && x.operador !== datos?.yo) toast.info(x.texto); recargar(); });
     // Un compañero se puso en pausa, volvió o se desconectó: lo suyo vuelve a la cola y hay que verlo ya.
     useTiempoReal("operador_estado", (x: { operador?: string; texto?: string }) => { if (x?.texto && x.operador !== datos?.yo) toast.info(x.texto); recargar(); });

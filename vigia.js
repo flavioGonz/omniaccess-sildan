@@ -606,4 +606,26 @@ async function main() {
     }
 }
 
+/*
+ * Las colas de operadores (14/12, lib-colas.js): cada 10 s, haya o no una consola abierta. Lo de quien se
+ * desconectó vuelve a la cola, lo que entra de un cliente tomado va a quien lo tiene, lo asignado que nadie
+ * abrió se le ofrece a otro, y lo confirmado que espera sin dueño se avisa. Va en su propio reloj y no en la
+ * vuelta de los servicios, que tarda lo que tarden en contestar y dejaría eventos esperando.
+ */
+const colas = require("./lib-colas");
+function emitirAConsolas(evento, datos) {
+    try {
+        const cuerpo = JSON.stringify({ __event: evento, ...datos });
+        const req = require("http").request({ hostname: "127.0.0.1", port: Number(process.env.WEBHOOK_PORT || 10000), path: "/internal/emit", method: "POST", headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(cuerpo) }, timeout: 2000 });
+        req.on("error", () => { }); req.on("timeout", () => req.destroy()); req.write(cuerpo); req.end();
+    } catch { /* un aviso en pantalla es una cortesía: lo asignado ya quedó en la base */ }
+}
+let colasFallando = 0;
+setInterval(() => {
+    colas.vuelta(prisma, { emitir: emitirAConsolas, telegram: (t) => encolar("telegram", t, "OmniAccess: eventos sin dueño"), log })
+        .then((h) => { colasFallando = 0; if (h && (h.soltados || h.reofrecidos || h.asignados)) log(`colas: ${h.soltados} soltados, ${h.reofrecidos} reofrecidos, ${h.asignados} asignados`); })
+        // Se dice la primera vez y después cada cinco minutos: una base caída no tiene que llenar el log.
+        .catch((e) => { if (colasFallando++ % 30 === 0) log("colas: la vuelta falló:", e.message); });
+}, 10_000).unref();
+
 main();

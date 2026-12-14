@@ -77,7 +77,7 @@ export async function tomarCliente(deviceId: string | null | undefined, yo: stri
     const vigente = actual && actual.operador !== yo && sigueTomado(actual, pend.filter((p) => p.operador === actual.operador).length, Date.now(), ms) ? actual : null;
     if (vigente && !esAdmin) return { ok: false, motivo: `${cl.nombre} lo está atendiendo ${vigente.operador}.`, operador: vigente.operador };
     const ahora = new Date();
-    await prisma.clienteTomado.upsert({ where: { clienteId: cl.id }, update: { operador: yo, desde: actual?.operador === yo ? actual.desde : ahora, actividad: ahora }, create: { clienteId: cl.id, operador: yo, desde: ahora, actividad: ahora } });
+    await prisma.clienteTomado.upsert({ where: { clienteId: cl.id }, update: { operador: yo, desde: actual?.operador === yo ? actual.desde : ahora, actividad: ahora, auto: false, visto: ahora, intentos: null }, create: { clienteId: cl.id, operador: yo, desde: ahora, actividad: ahora, visto: ahora } });
     // Suyo pasa a ser lo que nadie tenía y, si se lo quitó a otro, lo que tenía ese otro. Lo que tiene un tercero no se toca.
     const mias = pend.filter((p) => !p.operador || (vigente && p.operador === vigente.operador)).map((p) => p.clave);
     await asignar(mias, yo);
@@ -132,7 +132,7 @@ export async function repartirLoNuevo(): Promise<void> {
 /** Quién tiene cada cliente ahora. */
 export async function clientesTomados(): Promise<Record<string, Tomado>> {
     const filas = await prisma.clienteTomado.findMany().catch(() => []);
-    return Object.fromEntries(filas.map((f) => [f.clienteId, { operador: f.operador, desde: f.desde.toISOString(), actividad: f.actividad.toISOString() }]));
+    return Object.fromEntries(filas.map((f) => [f.clienteId, { operador: f.operador, desde: f.desde.toISOString(), actividad: f.actividad.toISOString(), auto: f.auto, visto: !!f.visto }]));
 }
 
 /** Quién tiene al cliente de esa cámara, si alguien: para que el servidor no deje decidir sobre lo ajeno. */
@@ -147,5 +147,12 @@ export async function duenoDeCamara(deviceId: string | null | undefined): Promis
 export async function tocarActividad(deviceId: string | null | undefined, yo: string | null): Promise<void> {
     if (!deviceId || !yo) return;
     const cl = (await clienteDeCamaras())[deviceId];
-    if (cl) await prisma.clienteTomado.updateMany({ where: { clienteId: cl.id, operador: yo }, data: { actividad: new Date() } }).catch(() => null);
+    // Hacer algo sobre el cliente también es haberlo visto: lo que el reparto le asignó ya no se le ofrece a otro.
+    if (cl) await prisma.clienteTomado.updateMany({ where: { clienteId: cl.id, operador: yo }, data: { actividad: new Date(), visto: new Date() } }).catch(() => null);
+}
+
+/** El operador abrió un evento del cliente que el reparto le asignó: ya lo vio, no se le ofrece a otro. */
+export async function acusarCliente(clienteId: string, yo: string): Promise<boolean> {
+    const r = await prisma.clienteTomado.updateMany({ where: { clienteId, operador: yo, visto: null }, data: { visto: new Date(), actividad: new Date() } }).catch(() => ({ count: 0 }));
+    return r.count > 0;
 }

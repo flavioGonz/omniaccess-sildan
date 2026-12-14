@@ -18,7 +18,9 @@ const ROTULO: Record<EstadoVisible, string> = { disponible: "Disponible", pausa:
 const PUNTO: Record<EstadoVisible, string> = { disponible: "bg-[var(--bien)]", pausa: "bg-amber-400", desconectado: "bg-foreground/30", fuera: "bg-foreground/30" };
 const minutosDesde = (iso: string) => Math.max(0, Math.round((Date.now() - +new Date(iso)) / 60_000));
 
-export function BarraOperador({ yo, esAdmin, equipo, sinDueno, alCambiar }: {
+export function BarraOperador({ yo, esAdmin, equipo, colas, sinDueno, alCambiar }: {
+    /** Los dos interruptores de la etapa 3 (reparto automático y aviso por Telegram); `null` si no se pudieron leer. */
+    colas: { reparto: boolean; telegram: boolean } | null;
     yo: string | null; esAdmin: boolean;
     /** `null`: el servidor no pudo leer el equipo. No se muestra como «no hay nadie». */
     equipo: Companero[] | null;
@@ -54,6 +56,17 @@ export function BarraOperador({ yo, esAdmin, equipo, sinDueno, alCambiar }: {
             alCambiar();
         } catch { toast.error("No se pudo cambiar tu estado"); } finally { setOcupado(false); }
     };
+    const ajustar = async (cual: "reparto" | "telegram", valor: boolean) => {
+        if (ocupado) return;
+        setOcupado(true);
+        try {
+            const r = await fetch("/api/operador/ajustes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ [cual]: valor }) });
+            const j = await r.json().catch(() => null);
+            if (!r.ok) { toast.error(j?.error || "No se pudo guardar"); return; }
+            toast.success(cual === "reparto" ? (valor ? "Reparto automático prendido: lo que no tiene dueño se asigna solo" : "Reparto automático apagado: cada uno toma de la cola") : (valor ? "Los eventos confirmados sin dueño se avisan por Telegram" : "Ya no se avisa por Telegram"));
+            alCambiar();
+        } catch { toast.error("No se pudo guardar"); } finally { setOcupado(false); }
+    };
     const opcion = "w-full flex items-center gap-2 h-8 px-2.5 rounded-md text-[12.5px] font-semibold text-left hover:bg-foreground/[0.07] transition-colors";
 
     return (
@@ -67,12 +80,13 @@ export function BarraOperador({ yo, esAdmin, equipo, sinDueno, alCambiar }: {
                         <span className={cn("h-2 w-2 rounded-full", estado ? PUNTO[estado] : "bg-foreground/30", estado === "disponible" && "animate-pulse")} />
                         {estado ? ROTULO[estado] : "Estado: no se sabe"}
                         {estado === "pausa" && mio && <span className="font-normal tabular-nums opacity-80">· {minutosDesde(mio.desde)} min</span>}
+                        {colas?.reparto && <span className="font-normal opacity-80" title="El reparto automático está prendido">· auto</span>}
                         <ChevronDown size={12} className={cn("transition-transform", abierto && "rotate-180")} />
                     </button>
                     <AnimatePresence>
                         {abierto && (
                             <motion.div role="menu" initial={{ opacity: 0, y: -4, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -4, scale: 0.98 }} transition={{ duration: 0.14 }}
-                                className="absolute left-0 top-8 z-[2600] w-[230px] rounded-xl border border-foreground/15 bg-popover text-popover-foreground shadow-2xl p-1.5">
+                                className="absolute left-0 top-8 z-[2600] w-[250px] rounded-xl border border-foreground/15 bg-popover text-popover-foreground shadow-2xl p-1.5">
                                 <button type="button" role="menuitem" onClick={() => pedir("DISPONIBLE")} className={opcion}><Headset size={13} className="text-[var(--bien-texto)]" /> Disponible {estado === "disponible" && <Check size={13} className="ml-auto" />}</button>
                                 <div className="px-2.5 pt-2 pb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Ponerme en pausa</div>
                                 {MOTIVOS_PAUSA.map((m) => (
@@ -83,6 +97,14 @@ export function BarraOperador({ yo, esAdmin, equipo, sinDueno, alCambiar }: {
                                     <button type="button" role="menuitem" onClick={() => pedir("FUERA")} className={opcion}><PowerOff size={13} className="text-muted-foreground" /> No recibir eventos {estado === "fuera" && <Check size={13} className="ml-auto" />}</button>
                                 </>}
                                 <p className="px-2.5 pt-1.5 pb-1 text-[10.5px] leading-snug text-muted-foreground">En pausa, lo que tenés tomado vuelve a la cola y tus compañeros reciben el aviso.</p>
+                                {esAdmin && <>
+                                    <div className="my-1 h-px bg-foreground/10" />
+                                    <div className="px-2.5 pt-1 pb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Reparto del centro</div>
+                                    {colas === null ? <p className="px-2.5 pb-1 text-[11px] text-muted-foreground">No se pudieron leer los ajustes.</p> : (<>
+                                        <Interruptor rotulo="Asignar solo" ayuda="Lo que no tiene dueño va al disponible con menos carga" puesto={colas.reparto} alCambiar={(v) => ajustar("reparto", v)} />
+                                        <Interruptor rotulo="Avisar por Telegram" ayuda="Lo confirmado que espera sin dueño, cada 10 min como mucho" puesto={colas.telegram} alCambiar={(v) => ajustar("telegram", v)} />
+                                    </>)}
+                                </>}
                             </motion.div>
                         )}
                     </AnimatePresence>
@@ -110,5 +132,16 @@ export function BarraOperador({ yo, esAdmin, equipo, sinDueno, alCambiar }: {
                 )}
             </AnimatePresence>
         </div>
+    );
+}
+
+function Interruptor({ rotulo, ayuda, puesto, alCambiar }: { rotulo: string; ayuda: string; puesto: boolean; alCambiar: (v: boolean) => void }) {
+    return (
+        <button type="button" role="switch" aria-checked={puesto} onClick={() => alCambiar(!puesto)} className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-left hover:bg-foreground/[0.07] transition-colors">
+            <span className="min-w-0 flex-1"><span className="block text-[12.5px] font-semibold">{rotulo}</span><span className="block text-[10.5px] leading-snug text-muted-foreground">{ayuda}</span></span>
+            <span className={cn("relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors", puesto ? "bg-[var(--bien)]" : "bg-foreground/20")}>
+                <span className={cn("inline-block h-3 w-3 rounded-full bg-white transition-transform", puesto ? "translate-x-3.5" : "translate-x-0.5")} />
+            </span>
+        </button>
     );
 }

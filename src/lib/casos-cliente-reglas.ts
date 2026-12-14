@@ -9,7 +9,7 @@
 /** Cuánto sigue siendo suyo el cliente después de resolver lo último, si no se configura otra cosa. */
 export const MARGEN_MIN_DEFECTO = 10;
 
-export type Tomado = { operador: string; desde: string; actividad: string };
+export type Tomado = { operador: string; desde: string; actividad: string; /** Se lo asignó el reparto. */ auto?: boolean; /** Ya lo abrió. */ visto?: boolean };
 
 /** ¿Sigue tomado? Mientras le quede algo pendiente, sí; sin nada pendiente, hasta que pase el margen. */
 export function sigueTomado(t: { actividad: string | Date }, pendientesSuyos: number, ahora: number, margenMs: number): boolean {

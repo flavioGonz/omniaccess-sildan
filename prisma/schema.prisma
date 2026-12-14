@@ -1982,6 +1982,12 @@ model ClienteTomado {
   desde     DateTime @default(now())
   /// La última vez que tomó, recibió o resolvió algo de este cliente.
   actividad DateTime @default(now())
+  /// Se lo asignó el reparto automático (etapa 3), no lo tomó él.
+  auto      Boolean  @default(false)
+  /// Cuándo el operador lo abrió o hizo algo: un asignado que nadie mira se le ofrece a otro.
+  visto     DateTime?
+  /// A quiénes ya se les ofreció sin que lo miraran (separados por salto de línea), para no volver a ofrecérselo.
+  intentos  String?
 }
 
 /// El estado de un operador (colas de operadores, etapa 2, 14/12/2026). `latido` lo refresca el panel

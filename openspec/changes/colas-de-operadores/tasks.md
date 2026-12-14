@@ -17,10 +17,14 @@
 - [ ] 2.4 Lo mismo en la bandeja de eventos y en la alerta global
 - [ ] 2.6 Probar con dos sesiones reales
 
-## 3. Reparto automático y red de seguridad
-- [ ] 3.1 Proceso de reparto al guardarse la detección
-- [ ] 3.2 Reofrecer lo que nadie abre y escalar lo que envejece
-- [ ] 3.3 Aviso al supervisor si no queda nadie disponible
+## 3. Reparto automático y red de seguridad (hecha el 14/12; el reparto y el Telegram vienen apagados)
+- [x] 3.1 El reparto corre en el vigía cada 10 s, haya o no una consola abierta (`lib-colas.js`)
+- [x] 3.2 Lo de un cliente tomado va a quien lo tiene; lo de quien se desconectó vuelve a la cola (también sin consolas abiertas)
+- [x] 3.3 Reparto automático por cliente al disponible con menos carga (`CASOS_REPARTO=auto`, apagado de fábrica)
+- [x] 3.4 Reofrecer lo asignado que nadie abrió (`CASOS_REOFRECER_SEG`, 60 s) y acuse de «lo vi» desde la consola
+- [x] 3.5 Avisar lo confirmado que espera sin dueño (`CASOS_ESCALAR_MIN`, 3 min): en pantalla siempre, por Telegram si se prende (`CASOS_ESCALAR_TELEGRAM`)
+- [x] 3.6 Interruptores para administradores en la consola
+- [ ] 3.7 Prender el reparto con operadores reales y medir
 
 ## 4. Tablero de supervisor y métricas
 - [ ] 4.1 Tablero en vivo y reasignación
