@@ -447,7 +447,8 @@ export async function canalesParaImportar(nvrDeviceId: string): Promise<{ ok: bo
      * (8/12: importó 26 duplicadas y le sacó 4 cámaras a otro grabador que usa las mismas IP)—. Cada canal es
      * la cámara «p2p:<ID>#<canal>», que ya se crea sola al adoptarlo.
      */
-    if (String(nvr.ip || "").startsWith("p2p:")) for (const c of r.channels || []) { c.ipReal = c.ip; c.ip = `${nvr.ip}#${c.channel}`; }
+    const { canalesConDireccionP2p } = await import("@/lib/canales-p2p");
+    r.channels = canalesConDireccionP2p(nvr.ip, r.channels || []);
     const ips = (r.channels || []).map((c: any) => c.ip).filter(Boolean);
     const existentes = await prisma.device.findMany({ where: { ip: { in: ips } }, select: { id: true, name: true, ip: true, deviceType: true, brand: true, username: true, password: true, authType: true } });
     const porIp = new Map(existentes.map((e) => [e.ip, e]));
@@ -507,7 +508,11 @@ export async function importarCanalesClasificados(nvrDeviceId: string, pedidos: 
     if (!leido || leido.r !== r) canalesLeidos.set(nvr.id, { al: Date.now(), r });
     /** Las que quedan en el área elegida: las nuevas y las que ya existían. */
     const paraArea: string[] = [];
-    const porCanal = new Map((r.channels || []).map((c: any) => [Number(c.channel), c]));
+    // Lo mismo que ve la lista del asistente (14/12): en un grabador por P2P cada canal es «p2p:<ID>#<canal>».
+    // Sin esto la importación buscaba por la IP de la red del cliente: si el canal no la informa se omitía
+    // («el canal no tiene IP») y si otra cámara de otro sitio tenía esa IP se la daba por existente.
+    const { canalesConDireccionP2p } = await import("@/lib/canales-p2p");
+    const porCanal = new Map(canalesConDireccionP2p(nvr.ip, r.channels || []).map((c: any) => [Number(c.channel), c]));
     const mapa = await getChannelMap();
     const nuevo: Record<string, { nvr: string | null; ch: number }> = {};
     for (const k of Object.keys(mapa)) nuevo[k] = { nvr: mapa[k].nvrId, ch: mapa[k].ch };

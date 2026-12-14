@@ -124,7 +124,13 @@ export function ImportarCanalesNvr({ nvr, groups = [], open, onOpenChange, onLis
                 });
             const r = await importarCanalesClasificados(nvr.id, pedidos);
             if (!r.ok) { toast.error({ title: "No se pudo importar", description: r.error }); return; }
-            toast.success({ title: `Importación lista: ${r.creadas} nueva${r.creadas !== 1 ? "s" : ""}`, description: `${r.mapeadas} ya existían y quedaron vinculadas a su grabación. La retención de cada una se calcula sola en segundo plano.` });
+            // Lo que no se importó se dice, con su motivo (14/12: 8 pedidas, 0 creadas y el aviso decía «lista»).
+            const omitidas = r.detalle.filter((d) => d.accion === "omitida");
+            if (omitidas.length) {
+                const motivos = [...new Set(omitidas.map((d) => d.motivo).filter(Boolean))].join(" · ");
+                toast.error({ title: `${omitidas.length} canal${omitidas.length !== 1 ? "es" : ""} no se import${omitidas.length !== 1 ? "aron" : "ó"}`, description: `${motivos || "Sin motivo informado"}. Se crearon ${r.creadas} y se vincularon ${r.mapeadas}.` });
+                if (!r.creadas && !r.mapeadas) return;
+            } else toast.success({ title: `Importación lista: ${r.creadas} nueva${r.creadas !== 1 ? "s" : ""}`, description: `${r.mapeadas} ya existían y quedaron vinculadas a su grabación. La retención de cada una se calcula sola en segundo plano.` });
             onListo(); onOpenChange(false);
         } finally { setImportando(false); }
     };
