@@ -64,6 +64,20 @@ export async function getBarrioMap(): Promise<BarrioMapData> {
     }
 }
 
+/**
+ * Los clientes con su punto marcado (lib/clientes-mapa). Va aparte de `getBarrioMap` a propósito: lo que esa
+ * devuelve vuelve entero al guardar el mapa, y los clientes no son parte del dibujo del mapa.
+ */
+export async function getClientesEnMapa(): Promise<import("@/lib/clientes-mapa").ClienteEnMapa[]> {
+    const { getSession } = await import("@/app/actions/auth");
+    const { permisosDeSesion, tieneAlguno } = await import("@/lib/permisos");
+    const s: any = await getSession().catch(() => null);
+    if (!s || !tieneAlguno(permisosDeSesion(s), ["mapa", "intrusion", "intrusion.reglas"])) return [];
+    const { leerClientes } = await import("@/lib/bandeja");
+    const { clientesEnMapa } = await import("@/lib/clientes-mapa");
+    return clientesEnMapa(await leerClientes());
+}
+
 export async function saveBarrioMap(data: BarrioMapData): Promise<{ ok: boolean; error?: string }> {
     try {
         // Se guarda ENCIMA de lo que hay, no en reemplazo: una pantalla que conoce menos

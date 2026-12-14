@@ -16,7 +16,8 @@ import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { sileo as toast } from "sileo";
-import { getBarrioMap, type BarrioMapData } from "@/app/actions/barriomap";
+import { getBarrioMap, getClientesEnMapa, type BarrioMapData } from "@/app/actions/barriomap";
+import { encuadreDeClientes, inicialDe, type ClienteEnMapa } from "@/lib/clientes-mapa";
 import { getParkingSlots, getPlateSlotMap } from "@/app/actions/parking";
 import { getSlotDetail, type SlotDetail } from "@/app/actions/plazas";
 import { getBitacoraPage } from "@/app/actions/bitacora";
@@ -270,6 +271,16 @@ function LiveMp4({ deviceId, className }: { deviceId: string; className?: string
  *    Las etiquetas de nombre se muestran solo con zoom alto (rendimiento con muchos lotes). */
 // Ancla invisible: el nombre lo dibuja un Tooltip permanente (Leaflet lo mantiene pegado
 // al punto durante zoom/pan, sin el "salto" que tenían los divIcon con transform).
+/** El pin de un cliente: su color y su inicial, con el nombre al lado cuando los nombres están a la vista. */
+const escaparHtml = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
+function pinDeCliente(c: ClienteEnMapa, conNombre: boolean) {
+    const nombre = conNombre ? `<span style="position:absolute;left:38px;top:5px;padding:3px 8px;border-radius:8px;background:rgba(15,23,42,.86);color:#fff;font:700 11px/1.2 system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 5px rgba(0,0,0,.45)">${escaparHtml(c.nombre)}</span>` : "";
+    return L.divIcon({
+        className: "bg-transparent border-0",
+        html: `<span style="position:relative;display:block;width:34px;height:44px;filter:drop-shadow(0 3px 5px rgba(0,0,0,.5))"><svg width="34" height="44" viewBox="0 0 34 44"><path d="M17 43C17 43 32 25.6 32 16.5 32 8.5 25.3 2 17 2S2 8.5 2 16.5C2 25.6 17 43 17 43z" fill="${c.color}" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/><text x="17" y="22" text-anchor="middle" fill="#fff" font-family="system-ui,sans-serif" font-size="14" font-weight="800">${escaparHtml(inicialDe(c.nombre))}</text></svg>${nombre}</span>`,
+        iconSize: [34, 44], iconAnchor: [17, 43], popupAnchor: [0, -40],
+    });
+}
 const emptyPin = L.divIcon({ className: "bg-transparent border-0", html: "", iconSize: [0, 0], iconAnchor: [0, 0] });
 // Manija (vértice) para editar los puntos de una división guardada.
 const vertexIcon = L.divIcon({ className: "bg-transparent border-0", html: `<span style="display:block;width:14px;height:14px;border-radius:50%;background:#f59e0b;border:2px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.55);cursor:grab"></span>`, iconSize: [14, 14], iconAnchor: [7, 7] });
@@ -634,8 +645,10 @@ export type FuenteMapa = {
     geometria: typeof getAnalyticsGeometryBatch;
     detecciones: typeof getDetectionHistory;
     conteosIntrusion: typeof getTodayIntrusionCounts;
+    /** Los clientes con su punto marcado. Opcional: una fuente vieja que no los trae deja el mapa como estaba. */
+    clientes?: () => Promise<ClienteEnMapa[]>;
 };
-const FUENTE_PANEL: FuenteMapa = { barrio: getBarrioMap, dispositivos: getDevices, plazas: getParkingSlots, chapasPorPlaza: getPlateSlotMap, camarasIntrusion: getIntrusionCameras, geometria: getAnalyticsGeometryBatch, detecciones: getDetectionHistory, conteosIntrusion: getTodayIntrusionCounts };
+const FUENTE_PANEL: FuenteMapa = { barrio: getBarrioMap, dispositivos: getDevices, plazas: getParkingSlots, chapasPorPlaza: getPlateSlotMap, camarasIntrusion: getIntrusionCameras, geometria: getAnalyticsGeometryBatch, detecciones: getDetectionHistory, conteosIntrusion: getTodayIntrusionCounts, clientes: getClientesEnMapa };
 
 export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" | "pantalla"; fuente?: FuenteMapa } = {}) {
     /** Pantalla de pared: sin edición, sin buscador, sin menús, sin acciones. Sólo mirar. */
@@ -667,7 +680,9 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     // Por rendimiento: por defecto NO se dibujan los polígonos de lotes, solo los nombres.
     /* Con la característica Rastreo GPS apagada (25/11), los vehículos no se dibujan. */
     const gpsOn = useFuncion("FUNC_GPS");
-    const [show, setShow] = useState({ cameras: true, lotes: false, loteNames: false, ubicLotes: true, divisions: true, perimeter: true, guards: true, names: true, intrusion: true, fov: false });
+    const [show, setShow] = useState({ cameras: true, lotes: false, loteNames: false, ubicLotes: true, divisions: true, perimeter: true, guards: true, names: true, intrusion: true, fov: false, clientes: true });
+    const [clientes, setClientes] = useState<ClienteEnMapa[]>([]);
+    const encuadrado = useRef(false);
     const [mapBounds, setMapBounds] = useState<L.LatLngBounds | null>(null);
     const [openCamPopup, setOpenCamPopup] = useState<string | null>(null); // cámara con popup de video abierto (lazy)
     const [pantalla, setPantalla] = useState(false);
@@ -795,6 +810,8 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
 
     useEffect(() => {
         F.barrio().then((d) => { setData(d); setZoom(d.zoom || 16); }).catch(() => setData(null));
+        // Si no se pudieron leer, el mapa queda sin esa capa y se dice en la consola: el resto del mapa no depende de ellos.
+        F.clientes?.().then((c) => setClientes(Array.isArray(c) ? c : [])).catch((e) => console.warn("[mapa] no se pudieron leer los clientes:", e?.message || e));
         F.dispositivos().then((d: any) => setDevices((d || []).filter((x: any) => x.deviceType === "LPR_CAMERA" || x.deviceType === "CAMERA" || x.deviceType === "LPR_INTERIOR"))).catch(() => { });
         F.plazas().then((s: any) => setSlots(s || [])).catch(() => { });
         F.chapasPorPlaza().then((m: any) => { plateMapRef.current = m || {}; }).catch(() => { });
@@ -951,6 +968,21 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         liveSocket.on("access_event", onEv);
         return () => liveSocket.off("access_event", onEv);
     }, [liveSocket, onPlate]);
+
+    // Un mapa sin nada dibujado (un centro de eventos, no un barrio) abre sobre sus clientes en vez de sobre el
+    // centro por defecto. Una sola vez: después manda quien mueve el mapa. Con perímetro, cámaras o lotes, no se toca.
+    useEffect(() => {
+        if (encuadrado.current || !data || !clientes.length) return;
+        if (data.perimeter.length >= 3 || data.cameras.length || data.lotes.length) { encuadrado.current = true; return; }
+        const t = setTimeout(() => {
+            const m = mapRef.current; const b = encuadreDeClientes(clientes);
+            if (!m || !b) return;
+            encuadrado.current = true;
+            if (clientes.length === 1) m.setView([clientes[0].lat, clientes[0].lng], 16);
+            else m.fitBounds(b, { padding: [80, 80], maxZoom: 16 });
+        }, 300);
+        return () => clearTimeout(t);
+    }, [data, clientes]);
 
     if (!data) return <div className="h-full w-full flex items-center justify-center text-muted-foreground"><Loader2 className="animate-spin mr-2" size={18} /> Cargando mapa…</div>;
 
@@ -1113,6 +1145,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         { key: "ubicLotes", label: "Lotes del padrón", Icon: TypeIco },
         { key: "divisions", label: "Divisiones", Icon: Fence },
         { key: "perimeter", label: "Perímetro", Icon: PerimIco },
+        { key: "clientes", label: "Clientes", Icon: PerimIco },
         { key: "guards", label: "Guardias", Icon: GuardIco },
         { key: "names", label: "Nombres", Icon: TypeIco },
     ];
@@ -1257,6 +1290,23 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     {draftIntr.length > 0 && (intrDraw?.kind === "zone"
                         ? <Polygon positions={draftIntr} pathOptions={{ color: "#3b82f6", weight: 2, dashArray: "6 6", fillOpacity: 0.08 }} />
                         : <Polyline positions={draftIntr} pathOptions={{ color: "#3b82f6", weight: 3, dashArray: "6 6", lineCap: "round" }} />)}
+
+                    {/* Los clientes con su punto marcado en «Editar cliente» (14/12). */}
+                    {show.clientes && clientes.map((c) => (
+                        <Marker key={"cli" + c.id} position={[c.lat, c.lng]} icon={pinDeCliente(c, show.names)} zIndexOffset={400}>
+                            <Popup>
+                                <div style={{ minWidth: 190, font: "13px/1.35 system-ui, sans-serif" }}>
+                                    <b style={{ display: "block", fontSize: 14 }}>{c.nombre}</b>
+                                    <span style={{ display: "block", opacity: .75 }}>{c.direccion || "Sin dirección cargada"}</span>
+                                    {c.telefono && <a href={`tel:${c.telefono.replace(/[^\d+]/g, "")}`} style={{ display: "block", marginTop: 4, fontWeight: 600 }}>{c.telefono}</a>}
+                                    <span style={{ display: "flex", gap: 12, marginTop: 6, fontWeight: 600 }}>
+                                        <a href={`https://www.google.com/maps?q=${c.lat},${c.lng}`} target="_blank" rel="noreferrer">Cómo llegar</a>
+                                        {!pared && <a href="/admin/clientes">Ver clientes</a>}
+                                    </span>
+                                </div>
+                            </Popup>
+                        </Marker>
+                    ))}
 
                     {show.guards && guards.map((g) => (
                         <Marker key={"g" + g.id} position={[g.lat, g.lng]}

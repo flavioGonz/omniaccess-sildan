@@ -26,6 +26,7 @@ export function VistaMapa() {
     useTiempoReal("general_detection", latir);
     const fuente = useMemo<FuenteMapa>(() => ({
         barrio: () => pedir("barrio"),
+        clientes: () => pedir("clientes"),
         dispositivos: () => pedir("dispositivos"),
         plazas: () => pedir("plazas"),
         chapasPorPlaza: () => pedir("chapas"),
