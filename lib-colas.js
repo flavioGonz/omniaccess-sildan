@@ -10,8 +10,13 @@
  *   4. si el reparto automático está prendido, lo que no tiene dueño va al disponible con menos carga;
  * y al final avisa de lo que sigue sin dueño y ya esperó demasiado.
  *
- * El reparto automático y el aviso por Telegram vienen APAGADOS (CASOS_REPARTO, CASOS_ESCALAR_TELEGRAM): los
- * prende un administrador desde la consola. Los puntos 1 a 3 y el aviso en pantalla corren siempre.
+ * El reparto automático y el aviso de lo que espera sin dueño vienen APAGADOS (CASOS_REPARTO, CASOS_ESCALAR):
+ * los prende un administrador desde la consola. Los puntos 1 a 3 corren siempre.
+ *
+ * Por qué el aviso también viene apagado: el día que se escribió esto (14/12) había 102 eventos con alguien
+ * en la imagen esperando sin dueño, el más viejo de hacía 13 horas, porque hasta ese día nadie «tomaba»
+ * nada. Prendido de fábrica habría sonado cada dos minutos en todas las consolas, para siempre. Por lo mismo
+ * sólo se avisa lo de la última hora: lo más viejo es atraso, no una urgencia.
  *
  * Quién tiene cada alarma es AlarmaAtendida.operador y quién tiene cada cliente es ClienteTomado, lo mismo
  * que usa la web (src/lib/casos-cliente.ts): una sola verdad, en la base.
@@ -36,7 +41,7 @@ function num(v, defecto, min, max) { const n = Number(v); return Number.isFinite
 function ajustesDe(m) {
     return {
         reparto: m.CASOS_REPARTO === "auto",
-        telegram: m.CASOS_ESCALAR_TELEGRAM === "true",
+        escalar: m.CASOS_ESCALAR === "true",
         reofrecerMs: num(m.CASOS_REOFRECER_SEG, 60, 15, 900) * 1000,
         escalarMs: num(m.CASOS_ESCALAR_MIN, 3, 1, 120) * 60_000,
     };
@@ -64,13 +69,15 @@ function hayAlguien(estado, analisis) {
     return analisis.objetos.some((o) => o && (o.confianza == null || o.confianza >= 0.5) && ["persona", "vehiculo"].includes(grupoDe(o)));
 }
 
-/** Lo que hay que escalar: eventos sin dueño, con alguien en la imagen, que ya esperaron el plazo. */
-const paraEscalar = (sinDueno, ahora, ms) => sinDueno.filter((e) => e.alguien && ahora - new Date(e.ts).getTime() > ms);
+/** Más viejo que esto ya no es una urgencia que avisar: es atraso de la cola. */
+const ESCALAR_HASTA_MS = 60 * 60_000;
+/** Lo que hay que escalar: eventos sin dueño, con alguien en la imagen, que ya esperaron el plazo y son de la última hora. */
+const paraEscalar = (sinDueno, ahora, ms) => sinDueno.filter((e) => { const espera = ahora - new Date(e.ts).getTime(); return e.alguien && espera > ms && espera <= ESCALAR_HASTA_MS; });
 
 const plural = (n, uno, muchos) => `${n} ${n === 1 ? uno : muchos}`;
 function textoEscalar({ cuantos, minutos, clientes, disponibles }) {
     const donde = clientes.length ? ` (${clientes.slice(0, 3).join(", ")}${clientes.length > 3 ? ` y ${clientes.length - 3} más` : ""})` : "";
-    return `${plural(cuantos, "evento confirmado sin dueño", "eventos confirmados sin dueño")}${donde} · el más viejo espera ${minutos} min${disponibles ? "" : " · ningún operador disponible"}`;
+    return `${plural(cuantos, "evento con alguien en la imagen sin dueño", "eventos con alguien en la imagen sin dueño")}${donde} · el más viejo espera ${minutos} min${disponibles ? "" : " · ningún operador disponible"}`;
 }
 
 // ── La vuelta ──────────────────────────────────────────────────────────────────
@@ -117,7 +124,7 @@ async function vuelta(prisma, { emitir = () => { }, telegram = async () => { }, 
     try {
         const ahora = Date.now();
         const [filasAj, operadores] = await Promise.all([
-            prisma.setting.findMany({ where: { key: { in: ["CASOS_REPARTO", "CASOS_ESCALAR_TELEGRAM", "CASOS_REOFRECER_SEG", "CASOS_ESCALAR_MIN"] } } }),
+            prisma.setting.findMany({ where: { key: { in: ["CASOS_REPARTO", "CASOS_ESCALAR", "CASOS_REOFRECER_SEG", "CASOS_ESCALAR_MIN"] } } }),
             prisma.operadorEstado.findMany({ where: { latido: { gte: new Date(ahora - EQUIPO_VENTANA_MS) } } }),
         ]);
         const aj = ajustesDe(Object.fromEntries(filasAj.map((f) => [f.key, f.value])));
@@ -197,14 +204,14 @@ async function vuelta(prisma, { emitir = () => { }, telegram = async () => { }, 
             }
         }
 
-        // 5. Lo que sigue sin dueño y ya esperó demasiado: en pantalla siempre, por Telegram si está prendido.
+        // 5. Lo que sigue sin dueño y ya esperó demasiado (sólo si está prendido): en pantalla y por Telegram.
         const viejos = paraEscalar(pend.filter((p) => !p.operador), ahora, aj.escalarMs);
         hecho.escalados = viejos.length;
-        if (viejos.length) {
+        if (aj.escalar && viejos.length) {
             const datos = { cuantos: viejos.length, minutos: Math.round((ahora - new Date(viejos[0].ts).getTime()) / 60_000), clientes: [...new Set(viejos.map((p) => p.cliente && p.cliente.nombre).filter(Boolean))], disponibles: disponibles.length };
             const texto = textoEscalar(datos);
             if (ahora - avisado.pantalla > REPETIR_PANTALLA_MS) { avisado.pantalla = ahora; emitir("eventos_sin_dueno", { ...datos, texto }); }
-            if (aj.telegram && ahora - avisado.telegram > REPETIR_TELEGRAM_MS) { avisado.telegram = ahora; await telegram(`⚠️ OmniAccess · ${texto}`).catch((e) => log("no se pudo avisar por Telegram:", e.message)); }
+            if (ahora - avisado.telegram > REPETIR_TELEGRAM_MS) { avisado.telegram = ahora; await telegram(`⚠️ OmniAccess · ${texto}`).catch((e) => log("no se pudo avisar por Telegram:", e.message)); }
         }
         return hecho;
     } finally { corriendo = false; }

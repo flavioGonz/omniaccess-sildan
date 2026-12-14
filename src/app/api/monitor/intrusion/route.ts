@@ -104,7 +104,7 @@ export async function GET(req: NextRequest) {
         hoy: { total: hoyTotal, reales: hoyReales, falsas: hoyFalsas }, incompleto, sitios, ruido,
         yo: (sesion?.name as string) || (sesion?.sub as string) || null, esAdmin: sesion?.role === "ADMIN", tomados, operadores,
         // Si no se pudo leer el equipo va `null` (no se sabe), no una lista vacía que parecería «no hay nadie».
-        colas: await prisma.setting.findMany({ where: { key: { in: ["CASOS_REPARTO", "CASOS_ESCALAR_TELEGRAM"] } } }).then((f) => ({ reparto: f.some((x) => x.key === "CASOS_REPARTO" && x.value === "auto"), telegram: f.some((x) => x.key === "CASOS_ESCALAR_TELEGRAM" && x.value === "true") })).catch(() => null),
+        colas: await prisma.setting.findMany({ where: { key: { in: ["CASOS_REPARTO", "CASOS_ESCALAR"] } } }).then((f) => ({ reparto: f.some((x) => x.key === "CASOS_REPARTO" && x.value === "auto"), escalar: f.some((x) => x.key === "CASOS_ESCALAR" && x.value === "true") })).catch(() => null),
         equipo: await equipoDeOperadores().catch((e) => { console.error("[monitor/intrusion] equipo:", e?.message || e); return null; }),
     }, { headers: SIN_CACHE });
 }

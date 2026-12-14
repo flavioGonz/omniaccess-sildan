@@ -22,7 +22,7 @@
 - [x] 3.2 Lo de un cliente tomado va a quien lo tiene; lo de quien se desconectó vuelve a la cola (también sin consolas abiertas)
 - [x] 3.3 Reparto automático por cliente al disponible con menos carga (`CASOS_REPARTO=auto`, apagado de fábrica)
 - [x] 3.4 Reofrecer lo asignado que nadie abrió (`CASOS_REOFRECER_SEG`, 60 s) y acuse de «lo vi» desde la consola
-- [x] 3.5 Avisar lo confirmado que espera sin dueño (`CASOS_ESCALAR_MIN`, 3 min): en pantalla siempre, por Telegram si se prende (`CASOS_ESCALAR_TELEGRAM`)
+- [x] 3.5 Avisar lo que tiene alguien en la imagen y espera sin dueño entre 3 y 60 min (`CASOS_ESCALAR_MIN`): en pantalla y por Telegram, apagado de fábrica (`CASOS_ESCALAR`)
 - [x] 3.6 Interruptores para administradores en la consola
 - [ ] 3.7 Prender el reparto con operadores reales y medir
 

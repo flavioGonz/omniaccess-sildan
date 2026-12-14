@@ -144,7 +144,7 @@ type Datos = { camaras: Cam[]; pendientes: Alarma[]; atendiendo: string[]; franj
     /** Cuántas veces disparó cada cámara en la última hora con el sitio armado (sólo la consola). */
     ruido?: Record<string, number>;
     /** Colas de operadores (14/12): quién soy, si puedo quitarle un cliente a otro, qué cliente tiene quién, y el dueño de cada detección. */
-    equipo?: import("@/components/monitor/BarraOperador").Companero[] | null; yo?: string | null; esAdmin?: boolean; tomados?: Record<string, { operador: string; desde: string; auto?: boolean; visto?: boolean }>; colas?: { reparto: boolean; telegram: boolean } | null; operadores?: Record<string, string> };
+    equipo?: import("@/components/monitor/BarraOperador").Companero[] | null; yo?: string | null; esAdmin?: boolean; tomados?: Record<string, { operador: string; desde: string; auto?: boolean; visto?: boolean }>; colas?: { reparto: boolean; escalar: boolean } | null; operadores?: Record<string, string> };
 /** Desde cuántos disparos por hora una cámara se marca como ruidosa. */
 const RUIDOSA_POR_HORA = 8;
 

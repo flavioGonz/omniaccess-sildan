@@ -19,8 +19,8 @@ const PUNTO: Record<EstadoVisible, string> = { disponible: "bg-[var(--bien)]", p
 const minutosDesde = (iso: string) => Math.max(0, Math.round((Date.now() - +new Date(iso)) / 60_000));
 
 export function BarraOperador({ yo, esAdmin, equipo, colas, sinDueno, alCambiar }: {
-    /** Los dos interruptores de la etapa 3 (reparto automático y aviso por Telegram); `null` si no se pudieron leer. */
-    colas: { reparto: boolean; telegram: boolean } | null;
+    /** Los dos interruptores de la etapa 3 (reparto automático y aviso de lo que espera); `null` si no se pudieron leer. */
+    colas: { reparto: boolean; escalar: boolean } | null;
     yo: string | null; esAdmin: boolean;
     /** `null`: el servidor no pudo leer el equipo. No se muestra como «no hay nadie». */
     equipo: Companero[] | null;
@@ -56,14 +56,14 @@ export function BarraOperador({ yo, esAdmin, equipo, colas, sinDueno, alCambiar 
             alCambiar();
         } catch { toast.error("No se pudo cambiar tu estado"); } finally { setOcupado(false); }
     };
-    const ajustar = async (cual: "reparto" | "telegram", valor: boolean) => {
+    const ajustar = async (cual: "reparto" | "escalar", valor: boolean) => {
         if (ocupado) return;
         setOcupado(true);
         try {
             const r = await fetch("/api/operador/ajustes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ [cual]: valor }) });
             const j = await r.json().catch(() => null);
             if (!r.ok) { toast.error(j?.error || "No se pudo guardar"); return; }
-            toast.success(cual === "reparto" ? (valor ? "Reparto automático prendido: lo que no tiene dueño se asigna solo" : "Reparto automático apagado: cada uno toma de la cola") : (valor ? "Los eventos confirmados sin dueño se avisan por Telegram" : "Ya no se avisa por Telegram"));
+            toast.success(cual === "reparto" ? (valor ? "Reparto automático prendido: lo que no tiene dueño se asigna solo" : "Reparto automático apagado: cada uno toma de la cola") : (valor ? "Lo que espera sin dueño con alguien en la imagen se avisa en pantalla y por Telegram" : "Ya no se avisa lo que espera sin dueño"));
             alCambiar();
         } catch { toast.error("No se pudo guardar"); } finally { setOcupado(false); }
     };
@@ -102,7 +102,7 @@ export function BarraOperador({ yo, esAdmin, equipo, colas, sinDueno, alCambiar 
                                     <div className="px-2.5 pt-1 pb-1 text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Reparto del centro</div>
                                     {colas === null ? <p className="px-2.5 pb-1 text-[11px] text-muted-foreground">No se pudieron leer los ajustes.</p> : (<>
                                         <Interruptor rotulo="Asignar solo" ayuda="Lo que no tiene dueño va al disponible con menos carga" puesto={colas.reparto} alCambiar={(v) => ajustar("reparto", v)} />
-                                        <Interruptor rotulo="Avisar por Telegram" ayuda="Lo confirmado que espera sin dueño, cada 10 min como mucho" puesto={colas.telegram} alCambiar={(v) => ajustar("telegram", v)} />
+                                        <Interruptor rotulo="Avisar lo que espera" ayuda="Con alguien en la imagen y sin dueño hace más de 3 min: en pantalla y por Telegram" puesto={colas.escalar} alCambiar={(v) => ajustar("escalar", v)} />
                                     </>)}
                                 </>}
                             </motion.div>
