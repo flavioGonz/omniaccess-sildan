@@ -11,6 +11,7 @@ import { EstadoArmado } from "@/components/intrusion/EstadoArmado";
 import { SilenciarAvisos } from "@/components/intrusion/SilenciarAvisos";
 import { BotonDisuadir } from "@/components/intrusion/Disuasion";
 import { cn } from "@/lib/utils";
+import { toast } from "@/lib/avisos";
 import { useTiempoReal } from "@/lib/tiempo-real";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -53,7 +54,7 @@ import type { ClienteBandeja, ClienteGuardado, Asignables } from "@/lib/bandeja"
  */
 type Evento = Alarma & { cliente: string; dibujo?: DibujoAnalitica | null };
 type Via = { via: "directo" | "p2p"; respaldoP2P: boolean };
-type Datos = { horas: number; eventos: Evento[]; clientes: ClienteBandeja[]; vias?: Record<string, Via>; ahora: string };
+type Datos = { horas: number; eventos: Evento[]; clientes: ClienteBandeja[]; vias?: Record<string, Via>; ahora: string; /** Quién mira y si puede decidir sobre lo que tiene otro (colas de operadores). */ yo?: string | null; esAdmin?: boolean };
 type Caso = { clave: string; cliente: string; deviceId: string | null; estado: "pendiente" | "atendida"; senales: Evento[] };
 type Modo = "evento" | "vivo" | "grabacion";
 
@@ -133,6 +134,8 @@ export default function BandejaDeEventos() {
     useEffect(() => { if (!pulso) return; const t = setTimeout(traer, 1500); return () => clearTimeout(t); }, [pulso, traer]);
     const { conectado } = useTiempoReal("general_detection", latir);
     useTiempoReal("detection_snapshot", latir);
+    // Alguien tomó, soltó o le asignaron un cliente: se ve ya quién lo tiene.
+    useTiempoReal("caso_tomado", latir); useTiempoReal("caso_soltado", latir); useTiempoReal("caso_reofrecido", latir); useTiempoReal("operador_estado", latir);
     useTiempoReal("aviso_guardia", latir);
     useTiempoReal("alarma_atendida", latir);
 
@@ -197,17 +200,17 @@ export default function BandejaDeEventos() {
         const pendientes = c.senales.filter((e) => e.estado === "pendiente" && e.tipo !== "CENTRAL");
         if (!pendientes.length || ocupado) return;
         setOcupado(true);
-        let fallaron = 0;
+        let fallaron = 0, motivo = "";
         const texto = nota.trim();
         for (const [n, e] of pendientes.entries()) {
             // La nota va en la señal más nueva del caso: es la que queda arriba en la bitácora.
             const cuerpo = { id: e.id, atender: true, resultado, ...(n === 0 && texto ? { nota: texto } : {}) };
             const r = await fetch("/api/alarmas", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(cuerpo) }).catch(() => null);
-            if (!r || !r.ok) fallaron++;
+            if (!r || !r.ok) { fallaron++; if (r?.status === 409) { const j = await r.json().catch(() => null); if (j?.error) motivo = j.error; } }
         }
         setOcupado(false);
         const de = `${c.senales[0].titulo}${c.senales[0].camara ? ` · ${c.senales[0].camara}` : ""}`;
-        setAviso(fallaron ? { texto: `No se pudieron guardar ${fallaron} de ${pendientes.length} señales de «${de}».`, mal: true } : { texto: `${de}: ${resultado === "real" ? "real" : "falsa alarma"}${pendientes.length > 1 ? ` (${pendientes.length} señales)` : ""}` });
+        setAviso(fallaron ? { texto: motivo ? `«${de}»: ${motivo}` : `No se pudieron guardar ${fallaron} de ${pendientes.length} señales de «${de}».`, mal: true } : { texto: `${de}: ${resultado === "real" ? "real" : "falsa alarma"}${pendientes.length > 1 ? ` (${pendientes.length} señales)` : ""}` });
         // Lo que sigue en la cola pasa a estar elegido: se atiende de corrido, sin volver a apuntar.
         const i = casos.findIndex((x) => x.clave === c.clave);
         setSel(casos[i + 1]?.clave || casos[i - 1]?.clave || null);
@@ -333,7 +336,7 @@ export default function BandejaDeEventos() {
                                             ayuda={t ? "Probá con el nombre de la cámara o del cliente." : estado === "pendiente" ? `La bandeja está al día${cliente !== TODOS ? " para este cliente" : ""}. Lo que llegue aparece acá solo.` : "Los casos que se decidan van a quedar acá."} />
                                     ) : (
                                         <ul className="flex flex-col gap-1">
-                                            {casos.map((c) => <TarjetaCaso key={c.clave} c={c} nuevo={nuevos.has(c.clave)} activo={c.clave === sel} cliente={clientePorId.get(c.cliente) || null} ahora={ahora} alElegir={() => setSel(c.clave)} alAbrir={() => abrirFicha(c.senales[0])} />)}
+                                            {casos.map((c) => <TarjetaCaso key={c.clave} c={c} yo={datos?.yo} nuevo={nuevos.has(c.clave)} activo={c.clave === sel} cliente={clientePorId.get(c.cliente) || null} ahora={ahora} alElegir={() => setSel(c.clave)} alAbrir={() => abrirFicha(c.senales[0])} />)}
                                         </ul>
                                     )}
                                 </div>
@@ -345,7 +348,7 @@ export default function BandejaDeEventos() {
                             {/* ── El escenario: se decide mirando ── */}
                             <main className="min-h-0 hidden lg:flex flex-col">
                                 {caso ? (
-                                    <Escenario key={caso.clave} c={caso} eventos={eventos} via={(caso.deviceId && datos?.vias?.[caso.deviceId]) || null} modo={modo} setModo={setModo} cliente={clientePorId.get(caso.cliente) || null} ocupado={ocupado} ahora={ahora}
+                                    <Escenario key={caso.clave} c={caso} yo={datos?.yo || null} esAdmin={!!datos?.esAdmin} eventos={eventos} via={(caso.deviceId && datos?.vias?.[caso.deviceId]) || null} modo={modo} setModo={setModo} cliente={clientePorId.get(caso.cliente) || null} ocupado={ocupado} ahora={ahora}
                                         nota={nota} setNota={setNota} aviso={aviso} alCerrarAviso={() => setAviso(null)} alDecidir={(r) => void decidir(caso, r)} alAbrir={abrirFicha} />
                                 ) : (
                                     <div className="flex-1 grid place-items-center">
@@ -399,10 +402,11 @@ function Captura({ src, className }: { src: string | null; className?: string })
     return <img src={src} alt="" loading="lazy" onError={() => setOk(false)} className={cn("object-cover bg-black", className)} />;
 }
 
-function TarjetaCaso({ c, activo, nuevo, cliente, ahora, alElegir, alAbrir }: { c: Caso; nuevo?: boolean; activo: boolean; cliente: ClienteBandeja | null; ahora: number; alElegir: () => void; alAbrir: () => void }) {
+function TarjetaCaso({ c, activo, nuevo, cliente, ahora, yo, alElegir, alAbrir }: { c: Caso; nuevo?: boolean; yo?: string | null; activo: boolean; cliente: ClienteBandeja | null; ahora: number; alElegir: () => void; alAbrir: () => void }) {
     const e = c.senales[0];
     const I = ICONO_FUENTE[origenDe(e)];
     const pendiente = c.estado === "pendiente";
+    const dueno = (c.senales.find((s) => s.estado === "pendiente") as { dueno?: string | null } | undefined)?.dueno || null;
     const espera = ahora - new Date(e.ts).getTime();
     const recien = pendiente && espera < RECIEN_MS;
     const ref = useRef<HTMLLIElement>(null);
@@ -428,6 +432,7 @@ function TarjetaCaso({ c, activo, nuevo, cliente, ahora, alElegir, alAbrir }: { 
                     <span className="truncate text-[12px] text-foreground/80">{e.camara || "Sin cámara"}</span>
                     <span className="flex items-center gap-2 min-w-0 text-[11px] text-muted-foreground">
                         <span className="truncate">{cliente?.nombre || "Sin cliente"}</span>
+                        {pendiente && dueno && <span className={cn("shrink-0 max-w-[90px] truncate rounded px-1.5 text-[10px] font-bold", dueno === yo ? "bg-[color-mix(in_oklab,var(--accion)_16%,transparent)] text-[var(--accion)]" : "bg-muted text-muted-foreground")} title={dueno === yo ? "Lo tenés vos" : `Lo atiende ${dueno}`}>{dueno === yo ? "Mío" : dueno}</span>}
                         <span className="ml-auto shrink-0 tabular-nums">
                             {pendiente ? <span className={cn(espera > ESPERA_LARGA_MS && "tono-aviso font-semibold")}>hace {duracion(espera)}</span>
                                 : <span className={cn(e.resultado === "real" && "tono-mal font-semibold")}>{e.resultado === "real" ? "Real" : e.resultado === "falsa" ? "Falsa" : "Atendida"} · {hora(e.ts, false)}</span>}
@@ -440,13 +445,16 @@ function TarjetaCaso({ c, activo, nuevo, cliente, ahora, alElegir, alAbrir }: { 
 }
 
 /** El centro de la pantalla: el evento, el vivo y la grabación en el mismo lugar, y la decisión abajo. */
-function Escenario({ c, eventos, via, modo, setModo, cliente, ocupado, ahora, nota, setNota, aviso, alCerrarAviso, alDecidir, alAbrir }: {
-    c: Caso; /** Todos los eventos de la ventana: de ahí salen los anteriores de esta cámara. */ eventos: Evento[]; via: Via | null; modo: Modo; setModo: (m: Modo) => void; cliente: ClienteBandeja | null; ocupado: boolean; ahora: number;
+function Escenario({ c, yo, esAdmin, eventos, via, modo, setModo, cliente, ocupado, ahora, nota, setNota, aviso, alCerrarAviso, alDecidir, alAbrir }: {
+    yo: string | null; esAdmin: boolean; c: Caso; /** Todos los eventos de la ventana: de ahí salen los anteriores de esta cámara. */ eventos: Evento[]; via: Via | null; modo: Modo; setModo: (m: Modo) => void; cliente: ClienteBandeja | null; ocupado: boolean; ahora: number;
     nota: string; setNota: (s: string) => void; aviso: { texto: string; mal?: boolean } | null; alCerrarAviso: () => void;
     alDecidir: (r: "real" | "falsa") => void; alAbrir: (e: Evento) => void;
 }) {
     const [i, setI] = useState(() => Math.max(0, c.senales.findIndex((s) => s.foto)));
     const e = c.senales[i] || c.senales[0];
+    // De quién es el caso (colas de operadores, 14/12): lo que tiene otro no se decide desde acá.
+    const duenoCaso = (c.senales.find((s) => s.estado === "pendiente") as { dueno?: string | null } | undefined)?.dueno || null;
+    const ajeno = !!duenoCaso && duenoCaso !== yo;
     /* Los anteriores de esta misma cámara (con foto), del más nuevo al más viejo: «¿es lo mismo de siempre?» se contesta mirando. */
     const anteriores = useMemo(() => {
         const mios = new Set(c.senales.map((x) => x.id));
@@ -580,14 +588,15 @@ function Escenario({ c, eventos, via, modo, setModo, cliente, ocupado, ahora, no
                 ) : (
                     <p className="flex-1 min-w-0 truncate text-[12.5px] text-muted-foreground">{esCentral ? "Un evento de central se trata en su ficha, con cierre y texto." : `${e.resultado === "real" ? "Marcado real" : e.resultado === "falsa" ? "Marcado falsa alarma" : "Atendido"}${e.atendidaPor ? ` por ${e.atendidaPor}` : ""}${e.nota ? ` · «${e.nota}»` : ""}`}</p>
                 )}
-                {pendiente && !esCentral && <Button variant="outline" className="h-10" title="Queda a tu nombre: aparece en «Mis casos» y tus compañeros ven que lo tenés vos (T)"
-                    onClick={() => { void tomarGestion(c.senales[0].id, c.senales[0].deviceId).then(() => window.dispatchEvent(new Event("oa-mis-casos"))); }}><Hand size={15} /> Tomar</Button>}
+                {pendiente && !esCentral && ajeno && <span className="shrink-0 rounded-lg bg-muted px-2.5 py-2 text-[12px] font-semibold" title="Este cliente está tomado: sus eventos le llegan a ese operador">Lo atiende {duenoCaso}</span>}
+                {pendiente && !esCentral && duenoCaso !== yo && (!ajeno || esAdmin) && <Button variant="outline" className="h-10" title={ajeno ? "Como administrador podés tomárselo; queda registrado" : "Queda a tu nombre: toma al cliente entero, aparece en «Mis casos» y tus compañeros ven que lo tenés vos (T)"}
+                    onClick={() => { void tomarGestion(c.senales[0].id, c.senales[0].deviceId).then((r) => { if (r && !r.ok && r.motivo) toast.error(r.motivo); window.dispatchEvent(new Event("oa-mis-casos")); }); }}><Hand size={15} /> {ajeno ? "Tomárselo" : "Tomar"}</Button>}
                 {!esCentral && <BotonDisuadir camaraId={e.deviceId} clave={c.senales[0].id} />}
                 <Button variant="outline" className="h-10" onClick={() => alAbrir(e)} title="La ficha completa de la detección (Enter)"><FileText size={15} /> Ficha</Button>
                 {esCentral ? (pendiente && <Button className="h-10 pleno-mal hover:brightness-110" onClick={() => alAbrir(e)}><Check size={15} /> Tratar evento</Button>)
                     : pendiente ? (<>
-                        <Button variant="outline" className="h-10 min-w-[150px]" disabled={ocupado} onClick={() => alDecidir("falsa")}>{ocupado ? <Loader2 size={15} /> : <X size={15} />} Falsa alarma <Tecla>F</Tecla></Button>
-                        <Button className="h-10 min-w-[150px] pleno-mal hover:brightness-110" disabled={ocupado} onClick={() => alDecidir("real")}><Check size={15} /> Es real{pendientes > 1 ? ` (${pendientes})` : ""} <Tecla claro>R</Tecla></Button>
+                        <Button variant="outline" className="h-10 min-w-[150px]" disabled={ocupado || (ajeno && !esAdmin)} onClick={() => alDecidir("falsa")}>{ocupado ? <Loader2 size={15} /> : <X size={15} />} Falsa alarma <Tecla>F</Tecla></Button>
+                        <Button className="h-10 min-w-[150px] pleno-mal hover:brightness-110" disabled={ocupado || (ajeno && !esAdmin)} onClick={() => alDecidir("real")}><Check size={15} /> Es real{pendientes > 1 ? ` (${pendientes})` : ""} <Tecla claro>R</Tecla></Button>
                     </>) : null}
             </div>
         </div>

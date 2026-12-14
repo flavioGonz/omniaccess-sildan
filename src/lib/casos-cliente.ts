@@ -18,14 +18,15 @@ let mapa: { t: number; de: Record<string, { id: string; nombre: string } | null>
 export async function clienteDeCamaras(): Promise<Record<string, { id: string; nombre: string } | null>> {
     if (mapa && Date.now() - mapa.t < 20_000) return mapa.de;
     const [cams, fila] = await Promise.all([
-        prisma.device.findMany({ where: { deviceType: { in: ["CAMERA", "LPR_INTERIOR"] as never } }, select: { id: true, ip: true } }),
+        // Con los grabadores, como lib-colas.js: el evento de un canal sin cámara cargada cuelga del grabador.
+        prisma.device.findMany({ where: { deviceType: { in: ["CAMERA", "LPR_INTERIOR", "NVR"] as never } }, select: { id: true, ip: true, deviceType: true } }),
         prisma.setting.findUnique({ where: { key: "NVR_CHANNEL_MAP" } }),
     ]);
     let canales: Record<string, { nvr?: string; nvrId?: string }> = {};
     try { canales = JSON.parse(fila?.value || "{}") || {}; } catch { canales = {}; }
     const de: Record<string, { id: string; nombre: string } | null> = {};
     for (const c of cams) {
-        const nvr = canales[c.ip]?.nvr || canales[c.ip]?.nvrId || null;
+        const nvr = String(c.deviceType) === "NVR" ? c.id : (canales[c.ip]?.nvr || canales[c.ip]?.nvrId || null);
         const cl = await L.clienteDe(prisma, c.id, nvr).catch(() => null);
         de[c.id] = cl ? { id: String(cl.id), nombre: String(cl.nombre || "Cliente") } : null;
     }

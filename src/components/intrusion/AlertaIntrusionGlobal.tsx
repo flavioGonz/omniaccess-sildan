@@ -237,6 +237,9 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
             s.on("intrusion_atencion", () => releerRef.current());
             // Alguien tomó o pasó una alarma: se relee quién opera cada una.
             s.on("alarma_gestion", () => setPulsoOps((n) => n + 1));
+            // El reparto asignó, alguien tomó o soltó un cliente: se vuelve a leer quién tiene cada alarma, para que
+            // lo que es de otro deje de imponerse acá (colas de operadores, 14/12).
+            for (const ev of ["caso_tomado", "caso_soltado", "caso_reofrecido", "operador_estado"]) s.on(ev, () => setPulsoOps((n) => n + 1));
         } catch { /* sin socket: queda la relectura periódica */ }
         return () => { try { s && s.disconnect(); } catch { } };
     }, []);

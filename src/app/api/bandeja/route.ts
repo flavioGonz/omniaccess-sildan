@@ -48,7 +48,12 @@ export async function GET(req: NextRequest) {
             const porP2P = soloP2P || (videoP2P && !!nvrId && !!conId[nvrId]);
             vias[e.id] = { via: porP2P ? "p2p" : "directo", respaldoP2P: !porP2P && !!nvrId && !!conId[nvrId] };
         }
-        return NextResponse.json({ horas: h, eventos, clientes, vias, ahora: new Date().toISOString() }, { headers: SIN_CACHE });
+        // Quién tiene cada evento pendiente (colas de operadores, 14/12): la bandeja lo muestra y no deja decidir sobre lo ajeno.
+        const { operadoresDe } = await import("@/lib/gestion-alarma");
+        const duenos = await operadoresDe(eventos.filter((e: any) => e.estado === "pendiente").map((e: any) => e.id)).catch(() => ({} as Record<string, { operador: string | null }>));
+        const { getSession } = await import("@/app/actions/auth");
+        const sesion: any = await getSession().catch(() => null);
+        return NextResponse.json({ horas: h, eventos: eventos.map((e: any) => ({ ...e, dueno: duenos[e.id]?.operador || null })), clientes, vias, ahora: new Date().toISOString(), yo: sesion?.name || sesion?.sub || null, esAdmin: sesion?.role === "ADMIN" }, { headers: SIN_CACHE });
     } catch (e: any) {
         console.error("[bandeja]", e?.message || e);
         return NextResponse.json({ error: "No se pudieron leer los eventos." }, { status: 500, headers: SIN_CACHE });

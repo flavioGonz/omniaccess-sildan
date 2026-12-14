@@ -14,7 +14,7 @@
 - [x] 2.2 Al pausarse o desconectarse, lo suyo vuelve a la cola general y los demás reciben el aviso
 - [x] 2.3 La consola: barra de estado y compañeros, filtros «Míos», «Sin dueño» y «De otros», aviso rojo sin nadie disponible
 - [x] 2.5 Pausa con tope (15 min, `CASOS_PAUSA_MAX_MIN`) y aviso a los administradores; los administradores entran sin recibir
-- [ ] 2.4 Lo mismo en la bandeja de eventos y en la alerta global
+- [x] 2.4 La bandeja muestra el dueño y no deja decidir sobre lo ajeno (la ruta también lo rechaza); la alerta global relee el dueño cuando cambia
 - [ ] 2.6 Probar con dos sesiones reales
 
 ## 3. Reparto automático y red de seguridad (hecha el 14/12; el reparto y el Telegram vienen apagados)

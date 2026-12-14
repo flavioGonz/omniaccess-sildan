@@ -48,6 +48,13 @@ export async function POST(req: NextRequest) {
     const resultado = b.resultado === "real" || b.resultado === "falsa" ? b.resultado : null;
     const nota = typeof b.nota === "string" ? b.nota.trim().slice(0, 1000) : null;
     if (!atender && nota === null) return NextResponse.json({ error: "No hay nada que guardar." }, { status: 400 });
+    // Sobre lo que tiene tomado otro operador no se decide (colas de operadores, 14/12); una nota sí se puede dejar.
+    if (atender && b.id.startsWith("d:") && auth.role !== "ADMIN") {
+        const yo = auth.name || auth.userId || null;
+        const { operadoresDe } = await import("@/lib/gestion-alarma");
+        const dueno = (await operadoresDe([b.id]).catch(() => ({} as Record<string, { operador: string | null }>)))[b.id]?.operador || null;
+        if (dueno && dueno !== yo) return NextResponse.json({ error: `Lo está atendiendo ${dueno}.` }, { status: 409 });
+    }
     const ok = await gestionarAlarma(b.id, { atender, resultado, nota }, auth.name || auth.userId || null);
     if (!ok) return NextResponse.json({ error: "No existe esa alarma." }, { status: 404 });
     return NextResponse.json({ ok: true, gestion: await leerGestion(b.id) });
