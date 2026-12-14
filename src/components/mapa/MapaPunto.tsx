@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { MapContainer, TileLayer, useMap, useMapEvents } from "react-leaflet";
+import { MapContainer, useMap, useMapEvents } from "react-leaflet";
+import CapaSatelite from "@/components/mapa/CapaSatelite";
 import "leaflet/dist/leaflet.css";
 
 /**
@@ -64,8 +65,7 @@ export default function MapaPunto({ punto, centro, alElegir, soloVer, alto = 280
             <MapContainer center={punto || centro} zoom={punto ? ZOOM_CERCA : ZOOM_LEJOS} className="h-full w-full"
                 zoomControl={false} attributionControl={false} scrollWheelZoom={false}
                 dragging={!soloVer} doubleClickZoom={!soloVer} touchZoom={!soloVer} keyboard={!soloVer}>
-                <TileLayer attribution="&copy; Esri" maxNativeZoom={19} maxZoom={21}
-                    url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" />
+                <CapaSatelite />
                 {alElegir && !soloVer && <AlMover alSoltar={alElegir} />}
                 <Seguir punto={punto} />
             </MapContainer>

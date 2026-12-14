@@ -1,7 +1,8 @@
 "use client";
 
+import CapaSatelite from "@/components/mapa/CapaSatelite";
 import { useEffect } from "react";
-import { MapContainer, TileLayer, Polygon, Polyline, CircleMarker, Tooltip, useMap } from "react-leaflet";
+import { MapContainer, Polygon, Polyline, CircleMarker, Tooltip, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import type { AnalisisDeteccion } from "@/lib/intrusion/analisis";
 
@@ -39,7 +40,7 @@ export default function MapaCruce({ mapa, alto = 220 }: { mapa: NonNullable<Anal
     return (
         <div style={{ height: alto }} className="relative w-full rounded-[10px] overflow-hidden border border-border bg-neutral-900">
             <MapContainer center={mapa.centro} zoom={mapa.zoom} zoomControl={false} attributionControl={false} scrollWheelZoom={false} doubleClickZoom={false} className="absolute inset-0 h-full w-full">
-                <TileLayer url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" maxNativeZoom={19} maxZoom={21} />
+                <CapaSatelite />
                 {mapa.figuras.map((f, i) => f.kind === "line" || f.points.length === 2
                     ? <Polyline key={i} positions={f.points} pathOptions={{ color: mal, weight: 4 }} />
                     : <Polygon key={i} positions={f.points} pathOptions={{ color: mal, weight: 2, fillColor: mal, fillOpacity: 0.28 }} />)}

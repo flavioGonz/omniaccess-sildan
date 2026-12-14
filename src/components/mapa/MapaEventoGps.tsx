@@ -1,7 +1,8 @@
 "use client";
 
+import CapaSatelite from "@/components/mapa/CapaSatelite";
 import { useEffect, useMemo, useState } from "react";
-import { CircleMarker, MapContainer, Polyline, TileLayer, useMap } from "react-leaflet";
+import { CircleMarker, MapContainer, Polyline, useMap } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { entornoEventoGps, type PuntoGps } from "@/app/actions/gps";
@@ -53,7 +54,7 @@ export default function MapaEventoGps({ imei, cuando, lat, lon, tono = "#ef4444"
     return (
         <div className="relative w-full overflow-hidden bg-black" style={{ height: alto }}>
             <MapContainer key={clave} center={centro} zoom={17} className="h-full w-full" zoomControl={false} attributionControl={false} scrollWheelZoom={false}>
-                <TileLayer attribution="&copy; Esri" maxNativeZoom={19} maxZoom={21} url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" />
+                <CapaSatelite />
                 <Encuadrar puntos={todos} centro={centro} />
                 {despues.length > 1 && <Polyline positions={despues} pathOptions={{ color: "#fff", weight: 3, opacity: 0.55, dashArray: "2 7", lineCap: "round" }} />}
                 {antes.length > 1 && (
