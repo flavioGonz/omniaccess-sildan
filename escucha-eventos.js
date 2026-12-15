@@ -24,6 +24,7 @@
  */
 const http = require("http");
 const crypto = require("crypto");
+const { crearLector, crearArmador } = require("./lib-flujo-eventos.js");
 const { PrismaClient } = require("@prisma/client");
 
 // Claves de los equipos cifradas en la base: se leen descifradas (lib-cifrado-datos, punto 5).
@@ -145,51 +146,31 @@ function abrir(est, autorizacion) {
         setTimeout(() => { if (gen === est.gen) est.espera = ESPERA_MIN_MS; }, 30_000);
         /*
          * El flujo es multipart: un XML por evento, y detrás las fotos de ese evento (una lectura de
-         * matrícula trae la chapa y el cuadro). Se arma cada evento con sus fotos y se manda cuando
-         * llega el siguiente XML o pasan 800 ms. Sin boundary en la cabecera, se buscan los XML a mano.
+         * matrícula trae la chapa y el cuadro). Cortarlo en partes y juntar cada XML con TODAS sus
+         * fotos lo hace lib-flujo-eventos.js (15/12: con el plazo fijo de 800 ms, nueve de cada diez
+         * lecturas de LPR Salida salían sólo con el recorte). Sin boundary en la cabecera, se buscan
+         * los XML a mano, sin fotos.
          */
         const m = String(res.headers["content-type"] || "").match(/boundary="?([^";]+)"?/i);
-        const sep = m ? Buffer.from("--" + m[1]) : null;
+        const armador = crearArmador((xml, imgs) => { procesar(est, xml, imgs).catch(() => { }); });
+        const leer = m ? crearLector(Buffer.from("--" + m[1]), armador.parte) : null;
         let cola = Buffer.alloc(0);
-        let pendiente = null;
-        const soltar = () => { if (!pendiente) return; const p = pendiente; pendiente = null; clearTimeout(p.t); procesar(est, p.xml, p.imgs).catch(() => { }); };
-        const parte = (crudo) => {
-            const fin = crudo.indexOf("\r\n\r\n");
-            if (fin < 0) return;
-            const cab = crudo.subarray(0, fin).toString("latin1");
-            let cuerpo = crudo.subarray(fin + 4);
-            if (cuerpo.length >= 2 && cuerpo[cuerpo.length - 2] === 13 && cuerpo[cuerpo.length - 1] === 10) cuerpo = cuerpo.subarray(0, cuerpo.length - 2);
-            const ct = (cab.match(/content-type:\s*([^\r\n;]+)/i) || [])[1] || "";
-            if (/xml/i.test(ct) || cuerpo.subarray(0, 64).toString("latin1").includes("<EventNotificationAlert")) {
-                soltar();
-                pendiente = { xml: cuerpo.toString("utf8"), imgs: [], t: setTimeout(soltar, 800) };
-            } else if (/image/i.test(ct) && pendiente && pendiente.imgs.length < 4) {
-                const nombre = (cab.match(/filename="?([^"\r\n;]+)"?/i) || [])[1] || null;
-                pendiente.imgs.push({ nombre, tipo: ct.trim(), buf: Buffer.from(cuerpo) });
-            }
-        };
         res.on("data", (t) => {
             if (gen !== est.gen) return;
+            if (leer) { leer(t); armador.actividad(); return; }
             cola = Buffer.concat([cola, t]);
-            if (sep) {
-                for (;;) {
-                    const i = cola.indexOf(sep); if (i < 0) break;
-                    const j = cola.indexOf(sep, i + sep.length); if (j < 0) break;
-                    parte(cola.subarray(i + sep.length, j));
-                    cola = cola.subarray(j);
-                }
-            } else {
-                for (;;) {
-                    const i = cola.indexOf(INICIO); if (i < 0) break;
-                    const f = cola.indexOf(FIN, i); if (f < 0) break;
-                    const bloque = cola.subarray(i, f + FIN.length).toString("utf8");
-                    cola = cola.subarray(f + FIN.length);
-                    procesar(est, bloque).catch(() => { });
-                }
+            for (;;) {
+                const i = cola.indexOf(INICIO); if (i < 0) break;
+                const f = cola.indexOf(FIN, i); if (f < 0) break;
+                const bloque = cola.subarray(i, f + FIN.length).toString("utf8");
+                cola = cola.subarray(f + FIN.length);
+                procesar(est, bloque).catch(() => { });
             }
-            // Una parte que nunca cierra (una foto enorme cortada) no puede crecer sin fin.
+            // Un XML que nunca cierra no puede crecer sin fin.
             if (cola.length > 8 * 1024 * 1024) cola = cola.subarray(cola.length - 64 * 1024);
         });
+        // Lo que quedó armado cuando se corta el flujo sale igual: una lectura con una foto es mejor que ninguna.
+        res.on("close", () => armador.soltar());
         res.on("end", () => reintentar(est, "el flujo se cerró"));
         res.on("close", () => reintentar(est, "el flujo se cerró"));
     });

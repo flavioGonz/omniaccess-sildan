@@ -24,4 +24,11 @@ async function achicarEscena(buf) {
     } catch { return buf; }
 }
 
-module.exports = { achicarEscena };
+/**
+ * ¿Esta imagen es el recorte de la chapa y no el cuadro del vehículo? Se sabe por el nombre con que
+ * la manda la cámara (licensePlatePicture.jpg, plateImage…). Hikvision manda las dos en cada lectura;
+ * si sólo llegó ésta, el evento no tiene foto del vehículo (15/12).
+ */
+const esRecorteDeChapa = (nombre) => /plate|licen|patent/i.test(String(nombre || ""));
+
+module.exports = { achicarEscena, esRecorteDeChapa };

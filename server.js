@@ -29,7 +29,7 @@ const axios = require("axios");
 const https = require("https");
 const crypto = require("crypto");
 const { uploadToS3 } = require("./lib-s3");
-const { achicarEscena } = require("./lib-escena");
+const { achicarEscena, esRecorteDeChapa } = require("./lib-escena");
 // La decisión de acceso de una matrícula: una sola regla para la lectora, la cámara leída por el
 // servidor, la corrección a mano y la relectura (lista negra, padrón, proveedores, invitados).
 const { evaluar: evaluarDecision, anotarRepeticion } = require("./lib-decision-lpr");
@@ -1531,7 +1531,12 @@ const handleWebhook = async (req, res, logPrefix) => {
         if (images.length > 1) {
             images.sort((a, b) => b.size - a.size);
         }
-        const imageFile = images.length > 0 ? images[0] : null;
+        // Si lo ÚNICO que llegó es el recorte de la chapa, no se guarda como si fuera la escena (15/12).
+        // Pasó con la escucha directa: el cuadro del vehículo no llegaba a tiempo, y el recorte agrandado
+        // quedaba de foto del evento en el historial, en el monitor y en la ventana del evento. Sin
+        // escena se dice «sin foto del vehículo», que es la verdad, y el recorte va a su lugar.
+        const soloRecorte = images.length === 1 && esRecorteDeChapa(images[0].name);
+        const imageFile = images.length > 0 && !soloRecorte ? images[0] : null;
 
         if (imageFile) {
             try {
@@ -1551,7 +1556,7 @@ const handleWebhook = async (req, res, logPrefix) => {
         // Recorte de patente (licensePlatePicture) + guardarlo aparte
         let plateCropPath = "";
         try {
-            const cropImg = images.find(i => /plate|licen|patent/i.test(i.name || "")) || (images.length > 1 ? images[images.length - 1] : null);
+            const cropImg = images.find(i => esRecorteDeChapa(i.name)) || (images.length > 1 ? images[images.length - 1] : null);
             if (cropImg && cropImg.buffer && cropImg !== imageFile && cropImg.size > 300) {
                 const cfn = `plate_${finalPlate}_${eventTimestamp.getTime()}.jpg`;
                 plateCropPath = await uploadToS3(cropImg.buffer, cfn, cropImg.mimeType || "image/jpeg", "lpr");
