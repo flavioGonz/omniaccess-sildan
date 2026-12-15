@@ -6,14 +6,17 @@
  * ubicaciones». Antes era un formulario de arriba abajo (tipo, select, nota, campos de número y
  * rumbo, select de 74 equipos). Ahora, en este orden:
  *
- *  1. Cabecera: qué es («Poste #51»), su administración como chip con color (se cambia ahí) y
- *     poste/columna como control segmentado. Lo que identifica al punto, arriba y junto.
- *  2. El objeto: el poste dibujado con sus cámaras y su caja, y al lado la vista desde arriba
- *     donde se APUNTA arrastrando (no hay campo de grados). Tocar una cámara en cualquiera de
- *     los dos la elige en los dos, en la lista y en el mapa.
- *  3. Cámaras: una fila compacta por cámara (número, equipo con buscador, estado en vivo, hacia
+ *  1. El objeto, ARRIBA DE TODO (Nico, 15/12: «el dibujo debe ir arriba del todo, y scroll down
+ *     cuando hacés scroll; los datos al pie, no arriba, así se luce la ilustración»): el poste
+ *     dibujado con sus cámaras y su caja, y al lado la vista desde arriba donde se APUNTA
+ *     arrastrando (no hay campo de grados). Tocar una cámara en cualquiera de los dos la elige en
+ *     los dos, en la lista y en el mapa. Todo el cajón scrollea: el dibujo se va hacia arriba.
+ *  2. Qué es («Poste #51»), su administración como chip con color y poste/columna, debajo.
+ *  3. Fotos (pegar con Ctrl+V las sube a la galería del poste) y Conexión: de dónde le llega la
+ *     red, leído de los tramos dibujados.
+ *  4. Cámaras: una fila compacta por cámara (número, equipo con buscador, estado en vivo, hacia
  *     dónde mira, y un menú para lo poco frecuente). Agregar abre una fila en el lugar.
- *  4. Cajas (con el permiso de la red) y la nota, que es lo que menos se toca, al final.
+ *  5. Cajas (con el permiso de la red), cada una dibujada con su puerta, y la nota, que es lo que menos se toca, al final.
  *
  * Sin velo y sin cerrarse al tocar el mapa: el mapa sigue de uso detrás. Cada cambio se guarda
  * al momento; los que se hacen arrastrando o quitando ofrecen «Deshacer» unos segundos.
@@ -37,6 +40,8 @@ import type { CamaraInfra } from "@/lib/infraestructura-servidor";
 import type { Infra, OpsInfra } from "./useInfraestructura";
 import type { SeleccionInfra } from "./CapaPuntos";
 import { SeccionCaja } from "./SeccionCaja";
+import { FotosDelLugar } from "./FotosDelLugar";
+import { ConexionDelLugar } from "./ConexionDelLugar";
 import { ComboEquipo, type Equipo } from "./ComboEquipo";
 import { IlustracionPoste } from "./ilustraciones/IlustracionPoste";
 import { VistaAerea } from "./ilustraciones/VistaAerea";
@@ -123,7 +128,7 @@ function FilaCamara({ c, equipos, ocupados, admins, colorPunto, elegida, ops, al
 }
 
 export function DrawerPunto({
-    puntoId, datos, ops, administraciones, equipos, legado, seleccion, alElegir, alCerrar,
+    puntoId, datos, ops, administraciones, equipos, legado, seleccion, alElegir, alCerrar, fotos, alAbrirGaleria, alCambiarFotos,
 }: {
     puntoId: string | null;
     datos: Infra;
@@ -135,6 +140,10 @@ export function DrawerPunto({
     seleccion: SeleccionInfra;
     alElegir: (s: SeleccionInfra) => void;
     alCerrar: () => void;
+    /** Cuántas fotos cuenta el mapa para este punto (para releer la tira cuando cambia). */
+    fotos?: number;
+    alAbrirGaleria: (puntoId: string, nombre: string) => void;
+    alCambiarFotos?: (puntoId: string, n: number) => void;
 }) {
     const p = datos.puntos.find((x) => x.id === puntoId) || null;
     const camaras = useMemo(() => datos.camaras.filter((c) => c.puntoId === puntoId), [datos.camaras, puntoId]);
@@ -181,60 +190,15 @@ export function DrawerPunto({
                     // El mapa sigue de uso mientras esto está abierto: tocarlo no lo cierra.
                     onInteractOutside={(e) => e.preventDefault()} onPointerDownOutside={(e) => e.preventDefault()}>
                     <div className="flex h-full flex-col text-[13px]">
-                        {/* 1 · Qué es */}
-                        <header className="shrink-0 border-b border-border px-6 pt-5 pb-4">
-                            <div className="flex items-start gap-3">
-                                <div className="min-w-0 flex-1">
-                                    <h2 className="text-[19px] font-bold tracking-[-0.01em] leading-tight">
-                                        {ROTULO_TIPO_PUNTO[p.tipo as keyof typeof ROTULO_TIPO_PUNTO] || "Punto"} <span className="tabular-nums">#{p.n}</span>
-                                    </h2>
-                                    <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-                                        {camaras.length} {camaras.length === 1 ? "cámara" : "cámaras"}{datos.puede.red ? ` · ${cajas.length} ${cajas.length === 1 ? "caja" : "cajas"}` : ""}{p.nota ? ` · ${p.nota}` : ""}
-                                    </p>
-                                </div>
+                        <div className="relative min-h-0 flex-1 overflow-y-auto">
+                            {/* La X queda a mano aunque el dibujo se vaya con el scroll. */}
+                            <div className="sticky top-0 z-10 flex h-0 justify-end overflow-visible pr-4 pt-4">
                                 <CajonCerrar asChild>
-                                    <button type="button" aria-label="Cerrar" className="size-8 grid place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"><X size={17} /></button>
+                                    <button type="button" aria-label="Cerrar" className="size-8 grid place-items-center rounded-md bg-background/85 text-muted-foreground ring-1 ring-border hover:bg-accent hover:text-foreground"><X size={17} /></button>
                                 </CajonCerrar>
                             </div>
-                            <div className="mt-3 flex flex-wrap items-center gap-2">
-                                <Popover open={admAbierto} onOpenChange={setAdmAbierto}>
-                                    <PopoverTrigger asChild>
-                                        <button type="button" className="h-8 inline-flex items-center gap-2 rounded-full border border-border pl-2.5 pr-2 text-[12.5px] font-semibold hover:bg-accent">
-                                            <span aria-hidden className="size-3 rounded-full ring-1 ring-white/30" style={{ background: colorPunto }} />
-                                            {adm ? adm.nombre : "Sin administración"}
-                                            <ChevronDown size={13} className="text-muted-foreground" />
-                                        </button>
-                                    </PopoverTrigger>
-                                    <PopoverContent align="start" className="w-60 p-1">
-                                        {[...administraciones, null].map((a) => {
-                                            const marcada = (a?.id ?? null) === (p.administracionId ?? null);
-                                            return (
-                                                <button key={a?.id || "sin"} type="button" role="menuitemradio" aria-checked={marcada}
-                                                    onClick={() => { setAdmAbierto(false); if (!marcada) void ops.editarPunto(p.id, { administracionId: a?.id ?? null }); }}
-                                                    className="w-full flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] hover:bg-accent">
-                                                    <span aria-hidden className="size-3 rounded-[4px]" style={{ background: a?.color || COLOR_SIN_ADMINISTRACION }} />
-                                                    <span className="flex-1 truncate">{a ? a.nombre : "Sin administración"}</span>
-                                                    {a?.sigla && <span className="text-[11px] text-muted-foreground tabular-nums">{a.sigla}</span>}
-                                                    {marcada && <Check size={13} className="text-[var(--accion)]" />}
-                                                </button>
-                                            );
-                                        })}
-                                    </PopoverContent>
-                                </Popover>
-                                <div role="radiogroup" aria-label="Tipo" className="inline-flex h-8 items-center rounded-full bg-muted p-0.5">
-                                    {TIPOS_PUNTO.map((t) => (
-                                        <button key={t} type="button" role="radio" aria-checked={p.tipo === t} onClick={() => p.tipo !== t && ops.editarPunto(p.id, { tipo: t })}
-                                            className={cn("h-7 rounded-full px-3.5 text-[12px] font-semibold transition-colors", p.tipo === t ? "bg-background text-foreground ring-1 ring-border" : "text-muted-foreground hover:text-foreground")}>
-                                            {ROTULO_TIPO_PUNTO[t]}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-                        </header>
-
-                        <div className="min-h-0 flex-1 overflow-y-auto">
-                            {/* 2 · El objeto: el poste y hacia dónde mira cada cámara */}
-                            <section className="grid grid-cols-1 sm:grid-cols-[180px_1fr] items-center gap-4 border-b border-border bg-muted/30 px-6 py-5">
+                            {/* 1 · El objeto, arriba de todo: el poste y hacia dónde mira cada cámara */}
+                            <section className="grid grid-cols-1 sm:grid-cols-[180px_1fr] items-center gap-4 border-b border-border bg-muted/30 px-6 pt-12 pb-5">
                                 <div className="mx-auto h-[250px] w-[180px]">
                                     <IlustracionPoste tipo={p.tipo} cajas={datos.puede.red ? cajas.map((k) => ({ id: k.id, material: k.material, nombre: k.nombre })) : []}
                                         alElegir={(id) => alElegir({ tipo: "camara", id })}
@@ -262,7 +226,60 @@ export function DrawerPunto({
                                     }} />
                             </section>
 
-                            {/* 3 · Cámaras */}
+                            {/* 2 · Qué es: debajo del dibujo */}
+                            <header className="px-6 pt-5 pb-1">
+                                <div className="flex items-start gap-3">
+                                    <div className="min-w-0 flex-1">
+                                        <h2 className="text-[19px] font-bold tracking-[-0.01em] leading-tight">
+                                            {ROTULO_TIPO_PUNTO[p.tipo as keyof typeof ROTULO_TIPO_PUNTO] || "Punto"} <span className="tabular-nums">#{p.n}</span>
+                                        </h2>
+                                        <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+                                            {camaras.length} {camaras.length === 1 ? "cámara" : "cámaras"}{datos.puede.red ? ` · ${cajas.length} ${cajas.length === 1 ? "caja" : "cajas"}` : ""}{p.nota ? ` · ${p.nota}` : ""}
+                                        </p>
+                                    </div>
+                                </div>
+                                <div className="mt-3 flex flex-wrap items-center gap-2">
+                                    <Popover open={admAbierto} onOpenChange={setAdmAbierto}>
+                                        <PopoverTrigger asChild>
+                                            <button type="button" className="h-8 inline-flex items-center gap-2 rounded-full border border-border pl-2.5 pr-2 text-[12.5px] font-semibold hover:bg-accent">
+                                                <span aria-hidden className="size-3 rounded-full ring-1 ring-white/30" style={{ background: colorPunto }} />
+                                                {adm ? adm.nombre : "Sin administración"}
+                                                <ChevronDown size={13} className="text-muted-foreground" />
+                                            </button>
+                                        </PopoverTrigger>
+                                        <PopoverContent align="start" className="w-60 p-1">
+                                            {[...administraciones, null].map((a) => {
+                                                const marcada = (a?.id ?? null) === (p.administracionId ?? null);
+                                                return (
+                                                    <button key={a?.id || "sin"} type="button" role="menuitemradio" aria-checked={marcada}
+                                                        onClick={() => { setAdmAbierto(false); if (!marcada) void ops.editarPunto(p.id, { administracionId: a?.id ?? null }); }}
+                                                        className="w-full flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] hover:bg-accent">
+                                                        <span aria-hidden className="size-3 rounded-[4px]" style={{ background: a?.color || COLOR_SIN_ADMINISTRACION }} />
+                                                        <span className="flex-1 truncate">{a ? a.nombre : "Sin administración"}</span>
+                                                        {a?.sigla && <span className="text-[11px] text-muted-foreground tabular-nums">{a.sigla}</span>}
+                                                        {marcada && <Check size={13} className="text-[var(--accion)]" />}
+                                                    </button>
+                                                );
+                                            })}
+                                        </PopoverContent>
+                                    </Popover>
+                                    <div role="radiogroup" aria-label="Tipo" className="inline-flex h-8 items-center rounded-full bg-muted p-0.5">
+                                        {TIPOS_PUNTO.map((t) => (
+                                            <button key={t} type="button" role="radio" aria-checked={p.tipo === t} onClick={() => p.tipo !== t && ops.editarPunto(p.id, { tipo: t })}
+                                                className={cn("h-7 rounded-full px-3.5 text-[12px] font-semibold transition-colors", p.tipo === t ? "bg-background text-foreground ring-1 ring-border" : "text-muted-foreground hover:text-foreground")}>
+                                                {ROTULO_TIPO_PUNTO[t]}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            </header>
+
+                            {/* 3 · Fotos y conexión */}
+                            <FotosDelLugar clase="punto" id={p.id} cuantas={fotos} alAbrirGaleria={() => alAbrirGaleria(p.id, `${ROTULO_TIPO_PUNTO[p.tipo as keyof typeof ROTULO_TIPO_PUNTO] || "Punto"} #${p.n}`)}
+                                alCambiar={(n) => alCambiarFotos?.(p.id, n)} />
+                            {datos.red && <ConexionDelLugar de={{ tipo: "punto", id: p.id }} datos={datos} ops={ops} />}
+
+                            {/* 4 · Cámaras */}
                             <section className="px-6 pt-5 pb-2">
                                 <div className="mb-2 flex items-center justify-between">
                                     <h3 className={rotulo}>Cámaras <span className="tabular-nums">· {camaras.length}</span></h3>
@@ -305,7 +322,7 @@ export function DrawerPunto({
                                 )}
                             </section>
 
-                            {/* 4 · Cajas */}
+                            {/* 5 · Cajas, dibujadas */}
                             {datos.puede.red && (
                                 <section className="px-6 pt-4 pb-2">
                                     <div className="mb-2 flex items-center justify-between">
@@ -323,7 +340,7 @@ export function DrawerPunto({
                                 </section>
                             )}
 
-                            {/* 5 · Nota */}
+                            {/* 6 · Nota */}
                             <section className="px-6 pt-4 pb-6">
                                 <h3 className={cn(rotulo, "mb-2")}>Nota</h3>
                                 <Textarea value={nota ?? p.nota ?? ""} onChange={(e) => setNota(e.target.value)} placeholder="Calle, altura, qué hay en el poste…" rows={2}

@@ -2437,7 +2437,10 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                 {!pared && <GaleriaPunto punto={galeria} alCerrar={() => setGaleria(null)}
                     alCambiar={(p, n) => setEnGaleria((e) => (e[p.clase][p.id] || 0) === n ? e : { ...e, [p.clase]: { ...e[p.clase], [p.id]: n } })} />}
                 {!pared && infra.datos?.red && (
-                    <DrawerCaja caja={infra.datos.red.cajas.find((k) => k.id === cajaDrawer && !k.puntoId) || null} ops={infra.ops} alCerrar={() => setCajaDrawer(null)} />
+                    <DrawerCaja caja={infra.datos.red.cajas.find((k) => k.id === cajaDrawer && !k.puntoId) || null} datos={infra.datos} ops={infra.ops} alCerrar={() => setCajaDrawer(null)}
+                        fotos={cajaDrawer ? enGaleria.caja[cajaDrawer] : undefined}
+                        alAbrirGaleria={(k) => setGaleria({ clase: "caja", id: k.id, nombre: `Caja ${k.nombre}` })}
+                        alCambiarFotos={(k, n) => setEnGaleria((e) => (e.caja[k.id] || 0) === n ? e : { ...e, caja: { ...e.caja, [k.id]: n } })} />
                 )}
                 {!pared && infra.datos?.puede.red && <ImportarPlanilla abierto={importando} alCerrar={() => setImportando(false)} alAplicado={() => infra.recargar()} />}
                 {/* «Editar punto» (14/12): sin velo, el mapa sigue de uso detrás. */}
@@ -2445,7 +2448,10 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     <DrawerPunto puntoId={drawerPunto} datos={infra.datos} ops={infra.ops} administraciones={administraciones}
                         equipos={devices.map((d: { id: string; name: string }) => ({ id: d.id, name: d.name })).sort((a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, "es"))}
                         legado={drawerPunto ? legadoDe(drawerPunto) : []} seleccion={selInfra} alElegir={setSelInfra}
-                        alCerrar={() => { setDrawerPunto(null); setSelInfra(null); }} />
+                        alCerrar={() => { setDrawerPunto(null); setSelInfra(null); }}
+                        fotos={drawerPunto ? enGaleria.punto[drawerPunto] : undefined}
+                        alAbrirGaleria={(id, nombre) => setGaleria({ clase: "punto", id, nombre })}
+                        alCambiarFotos={(id, n) => setEnGaleria((e) => (e.punto[id] || 0) === n ? e : { ...e, punto: { ...e.punto, [id]: n } })} />
                 )}
                 {!pared && infra.datos && (
                     <AsociarAPunto camara={asociando} puntos={infra.datos.puntos} ops={infra.ops} alCerrar={() => setAsociando(null)}

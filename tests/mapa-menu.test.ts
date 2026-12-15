@@ -32,3 +32,10 @@ test("como mucho dos: el menú no se llena de vecinos", () => {
 test("coordenadas con cinco decimales", () => {
     assert.equal(textoCoordenadas([-34.859043121, -56.070537567]), "-34.85904, -56.07054");
 });
+
+import { nombreDePegada } from "../src/lib/galeria-subir";
+test("lo pegado se nombra con la fecha y hora de Uruguay, no «image.png»", () => {
+    assert.equal(nombreDePegada("image/png", new Date("2026-12-15T13:05:09Z")), "pegada-2026-12-15-100509.png");
+    assert.equal(nombreDePegada("image/jpeg", new Date("2026-12-15T13:05:09Z")).endsWith(".jpg"), true);
+    assert.equal(nombreDePegada("image/raro", new Date("2026-12-15T13:05:09Z")).endsWith(".png"), true);
+});

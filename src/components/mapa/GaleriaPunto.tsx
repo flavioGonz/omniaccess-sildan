@@ -26,10 +26,11 @@ import { Progress } from "@/components/ui/progress";
 import { Cargando, ErrorEstado, Vacio } from "@/components/ui/estados";
 import { useConfirmar } from "@/components/ui/use-confirmar";
 import { usePermisos } from "@/hooks/usePermisos";
+import { idDeSubida, subirArchivoGaleria } from "@/lib/galeria-subir";
 import { fechaHora } from "@/lib/fechas";
 import { cn } from "@/lib/utils";
 import {
-    FOTO_MAX_BYTES, NOTA_MAX, PARTE_BYTES, partesDe, pesoLegible, PUEDE_GALERIA, urlDeItem, VIDEO_MAX_BYTES,
+    FOTO_MAX_BYTES, NOTA_MAX, pesoLegible, PUEDE_GALERIA, urlDeItem, VIDEO_MAX_BYTES,
     type ClasePunto, type ItemGaleria,
 } from "@/lib/galeria";
 
@@ -42,13 +43,7 @@ type EnCola = {
     hecho: number; error?: string;
 };
 
-const INTENTOS_POR_PARTE = 3;
-const idDeSubida = () => {
-    const b = new Uint8Array(24); crypto.getRandomValues(b);
-    return [...b].map((x) => "abcdefghijklmnopqrstuvwxyz0123456789"[x % 36]).join("");
-};
 const duracionCorta = (s: number | null) => (s == null ? "" : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`);
-const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Lo que se sabe antes de mandar un byte. El servidor vuelve a decidir mirando el archivo. */
 function reparoPrevio(a: File): string | null {
@@ -119,30 +114,9 @@ export function GaleriaPunto({ punto, alCerrar, alCambiar }: {
 
     const cambiar = (clave: string, cambio: Partial<EnCola>) => setCola((c) => c.map((x) => (x.clave === clave ? { ...x, ...cambio } : x)));
 
-    /** Sube UN archivo, parte por parte. Devuelve el ítem creado o tira con el mensaje para mostrar. */
-    const subirUno = useCallback(async (p: PuntoGaleria, e: EnCola, senal: AbortSignal): Promise<ItemGaleria> => {
-        const total = partesDe(e.archivo.size);
-        const base = `/api/galeria/subir?subida=${e.clave}&clase=${p.clase}&punto=${encodeURIComponent(p.id)}&bytes=${e.archivo.size}&nombre=${encodeURIComponent(e.archivo.name)}`;
-        for (let i = 0; i < total; i++) {
-            const trozo = e.archivo.slice(i * PARTE_BYTES, (i + 1) * PARTE_BYTES);
-            for (let intento = 1; ; intento++) {
-                let r: Response | null = null;
-                try { r = await fetch(`${base}&parte=${i}`, { method: "POST", body: trozo, headers: { "Content-Type": "application/octet-stream" }, signal: senal }); }
-                catch (err) { if (senal.aborted) throw err; }
-                const j = r ? await r.json().catch(() => null) : null;
-                if (r?.ok && j?.ok) {
-                    cambiar(e.clave, { hecho: j.recibido });
-                    if (j.item) return j.item as ItemGaleria;
-                    break;
-                }
-                // Lo que el servidor rechazó con motivo no mejora insistiendo; la red y un 5xx, sí.
-                const insistir = !r || r.status >= 500;
-                if (!insistir || intento >= INTENTOS_POR_PARTE) throw new Error(j?.error || (r ? `El servidor contestó ${r.status}.` : "Se cortó la conexión."));
-                await espera(intento * 1500);
-            }
-        }
-        throw new Error("El servidor no confirmó el archivo.");
-    }, []);
+    /** Sube UN archivo, parte por parte (lib/galeria-subir, compartido con el pegado del cajón del poste). */
+    const subirUno = useCallback((p: PuntoGaleria, e: EnCola, senal: AbortSignal): Promise<ItemGaleria> =>
+        subirArchivoGaleria({ clase: p.clase, punto: p.id, archivo: e.archivo, nombre: e.archivo.name, clave: e.clave, senal, alAvanzar: (hecho) => cambiar(e.clave, { hecho }) }), []);
 
     // La cola: de a uno. Dos videos a la vez por una red de obra tardan más que uno detrás del otro.
     useEffect(() => {
