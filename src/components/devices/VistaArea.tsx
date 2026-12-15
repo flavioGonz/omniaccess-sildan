@@ -4,11 +4,12 @@ import { MiniaturaGuardada, useFotosDeEquipos } from "@/components/devices/fotos
 import { SIN_FOTO } from "@/lib/fotos-equipos-reglas";
 import { useMemo, useState } from "react";
 import { BotonWebEquipo } from "@/components/devices/WebEquipo";
+import { BotonReiniciar } from "@/components/devices/BotonReiniciar";
 import { ChevronRight, Folder, FolderOpen, Eye, Settings2, Crosshair, Wand2, Inbox, Layers, GripVertical, Activity, PowerOff, BellRing } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { NumeroEquipo } from "@/components/devices/NumeroEquipo";
 import { esLprDeAcceso } from "@/lib/modo-camara";
-import { IconoTipo, ICONO_TIPO, arrastrarEquipos, SIN_AREA } from "@/components/devices/ArbolAreas";
+import { IconoTipo, ICONO_TIPO, arrastrarEquipos, SIN_AREA, TODAS } from "@/components/devices/ArbolAreas";
 import { AlertasFila, type AlertaEquipo } from "@/components/devices/AlertasFila";
 import { AvisosArea } from "@/components/devices/avisos/AvisosEquipo";
 import { CeldaGrabacion } from "@/components/devices/CeldaGrabacion";
@@ -40,7 +41,12 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
     const q = busqueda.trim().toLowerCase();
     const pasa = (d: any) => (tipo === "todos" || d.deviceType === tipo) && (!q || d.name.toLowerCase().includes(q) || (d.ip || "").includes(q) || (d.location || "").toLowerCase().includes(q));
     const directos = (id: string) => devices.filter((d) => (id === SIN_AREA ? !estado.equipos[d.id] || !estado.areas.some((a) => a.id === estado.equipos[d.id]) : estado.equipos[d.id] === id)).filter(pasa).sort((a, b) => a.name.localeCompare(b.name));
-    const todos = (id: string): any[] => [...directos(id), ...(id === SIN_AREA ? [] : hijas(id).flatMap((h) => todos(h.id)))];
+    /* «Todas» las áreas (15/12, tipo «Todos» de Dispositivos): el parque entero. No es un área: sus
+       equipos son los de todas las áreas raíz más los que no tienen área. */
+    const esTodas = areaId === TODAS;
+    const todos = (id: string): any[] => id === TODAS
+        ? [...hijas(null).flatMap((h) => todos(h.id)), ...directos(SIN_AREA)]
+        : [...directos(id), ...(id === SIN_AREA ? [] : hijas(id).flatMap((h) => todos(h.id)))];
 
     // Camino (migas) hasta el área
     const camino: Area[] = [];
@@ -50,7 +56,7 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
     // Las miniaturas salen de la foto guardada (components/devices/fotos-guardadas), no de un pedido a cada cámara.
     const { fotos } = useFotosDeEquipos(lista.filter((d) => !SIN_FOTO.has(d.deviceType)).map((d) => d.id as string).sort());
     const porTipo = useMemo(() => {
-        const base = (function sinFiltro(id: string): any[] {
+        const base = esTodas ? devices : (function sinFiltro(id: string): any[] {
             const dir = devices.filter((d) => (id === SIN_AREA ? !estado.equipos[d.id] || !estado.areas.some((a) => a.id === estado.equipos[d.id]) : estado.equipos[d.id] === id));
             return [...dir, ...(id === SIN_AREA ? [] : hijas(id).flatMap((h) => sinFiltro(h.id)))];
         })(areaId);
@@ -124,6 +130,7 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
                         <button onClick={() => onCalibrarIntrusion(d)} data-tooltip-id="tt-grab" data-tooltip-content="Calibrar intrusión (analítica de la cámara)" className="h-7 w-7 grid place-items-center rounded-md text-muted-foreground hover:text-red-500 hover:bg-red-500/10"><Crosshair size={14} /></button>
                     )}
                     <BotonWebEquipo device={d} tt="tt-grab" className="h-7 w-7" />
+                    <BotonReiniciar device={d} tt="tt-grab" className="h-7 w-7" />
                     <button onClick={() => onSalud(d)} data-tooltip-id="tt-grab" data-tooltip-content="Historial de salud" className="h-7 w-7 grid place-items-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent"><Activity size={14} /></button>
                     <button onClick={() => onEditar(d)} data-tooltip-id="tt-grab" data-tooltip-content="Editar" className="h-7 w-7 grid place-items-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent"><Settings2 size={14} /></button>
                 </div>
@@ -158,7 +165,7 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
             {/* Encabezado del área */}
             <div className="px-4 py-3 border-b border-border/60 bg-card/50 space-y-2.5">
                 <div className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground flex-wrap">
-                    <button onClick={() => onElegirArea("__todas__")} className="inline-flex items-center gap-1 hover:text-foreground"><Layers size={12} /> Todas</button>
+                    <button onClick={() => onElegirArea("__todas__")} className={cn("inline-flex items-center gap-1 hover:text-foreground", esTodas && "font-bold text-foreground")}><Layers size={12} /> {esTodas ? "Todos los equipos" : "Todas"}</button>
                     {sinArea ? <><ChevronRight size={12} /><span className="font-bold text-foreground inline-flex items-center gap-1"><Inbox size={12} /> Sin área</span></> :
                         camino.map((c, i) => (
                             <span key={c.id} className="inline-flex items-center gap-1.5">
@@ -180,7 +187,7 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
                     <div className="ml-auto flex items-center gap-2 text-[11px]">
                         {porTipo.alertas > 0 && <span className="px-2 py-1 rounded-full bg-red-500/10 text-red-500 font-bold">{porTipo.alertas} con alertas</span>}
                         {porTipo.off > 0 && <span className="px-2 py-1 rounded-full bg-red-500/10 text-red-500 font-bold">{porTipo.off} sin respuesta</span>}
-                        {!sinArea && (
+                        {!sinArea && area && (
                             <button onClick={() => setAvisosAbierto(true)} className="h-7 px-2.5 rounded-md border border-border/60 font-semibold hover:bg-accent inline-flex items-center gap-1.5" data-tooltip-id="tt-grab" data-tooltip-content="Prender o apagar los avisos (imagen tapada, movida, sin respuesta…) y Telegram de todos los equipos de esta área"><BellRing size={12} /> Avisos</button>
                         )}
                         {lista.some((d) => d.deviceType !== "NVR") && (
@@ -196,9 +203,21 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
             {lista.length === 0 ? (
                 <div className="py-16 text-center text-[12.5px] text-muted-foreground space-y-2 border-t border-border/50">
                     <FolderOpen size={26} className="mx-auto opacity-40" />
-                    <p>{q || tipo !== "todos" ? "Ningún equipo de esta área coincide con el filtro." : "Esta área está vacía. Arrastrá equipos desde el árbol o desde la tabla de cada tipo."}</p>
+                    <p>{q || tipo !== "todos" ? (esTodas ? "Ningún equipo coincide con el filtro." : "Ningún equipo de esta área coincide con el filtro.") : esTodas ? "Todavía no hay equipos cargados." : "Esta área está vacía. Arrastrá equipos desde el árbol o desde la tabla de cada tipo."}</p>
                 </div>
-            ) : (<>
+            ) : esTodas ? (<>
+                {hijas(null).map((h) => grupo(h, 0))}
+                {/* Los que no tienen área, al final y con su propio renglón (sólo si hay áreas: sin ninguna, son todos). */}
+                {directos(SIN_AREA).length > 0 && estado.areas.length > 0 && (
+                    <div className="flex items-center gap-2 px-3 h-9 bg-muted/30 border-t border-border/60">
+                        <Inbox size={14} className="text-muted-foreground" />
+                        <span className="text-[12px] font-bold">Sin área</span>
+                        <span className="h-[17px] px-1.5 rounded-full bg-background text-[10px] font-bold text-muted-foreground grid place-items-center tabular-nums">{directos(SIN_AREA).length}</span>
+                        <button onClick={() => onElegirArea(SIN_AREA)} className="ml-auto text-[10.5px] font-semibold text-muted-foreground hover:text-[var(--accion)]">Abrir</button>
+                    </div>
+                )}
+                {directos(SIN_AREA).map(fila)}
+            </>) : (<>
                 {directos(areaId).map(fila)}
                 {!sinArea && hijas(areaId).map((h) => grupo(h, 0))}
             </>)}

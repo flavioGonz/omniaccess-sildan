@@ -6,6 +6,7 @@ import { Girando as Loader2 } from "@/components/brand/CargaOmni";
 import { Button } from "@/components/ui/button";
 import { IconoTipo, SIN_AREA } from "@/components/devices/ArbolAreas";
 import { BotonWebEquipo } from "@/components/devices/WebEquipo";
+import { BotonReiniciar } from "@/components/devices/BotonReiniciar";
 import { useFotosDeEquipos } from "@/components/devices/fotos-guardadas";
 import type { AlertaEquipo } from "@/components/devices/AlertasFila";
 import type { EstadoAreas } from "@/app/actions/areas";
@@ -66,6 +67,7 @@ const Baldosa = memo(function Baldosa({ d, foto, sinFoto, sacando, ahora, grande
             </span>
             <span className="absolute right-1.5 top-1.5 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                 <BotonWebEquipo device={d} className="h-7 w-7 bg-black/55 text-white hover:bg-black/75 hover:text-white" />
+                <BotonReiniciar device={d} className="h-7 w-7 bg-black/55 text-white hover:bg-black/75 hover:text-white" />
                 <button type="button" onClick={() => alTamano(d.id, !grande)} title={grande ? "Achicar esta baldosa" : "Agrandar esta baldosa"} aria-label={grande ? `Achicar ${d.name}` : `Agrandar ${d.name}`}
                     className="hidden sm:grid h-7 w-7 place-items-center rounded-md bg-black/55 text-white hover:bg-black/75">{grande ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>
             </span>

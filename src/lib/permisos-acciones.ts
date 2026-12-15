@@ -77,6 +77,8 @@ export const ACCIONES: Record<string, Archivo> = {
         defecto: P("dispositivos.editar"),
         por: {
             getCredencialesDispositivo: P("dispositivos.editar"),
+            // 15/12: reiniciar un equipo corta su video y su grabación: es de quien edita equipos.
+            reiniciarEquipo: P("dispositivos.editar"),
             // Registrar una matrícula desde la captura del monitor, o desde la ficha del vehículo.
             addDevicePlate: P("lpr.operar", "vehiculos.editar", "dispositivos.editar"),
             importPlateBatch: P("vehiculos.editar", "dispositivos.editar"),

@@ -1214,3 +1214,39 @@ export async function deleteDriverLogo(brand: string) {
     revalidatePath("/admin/settings");
     return { success: true };
 }
+
+/**
+ * Reiniciar un equipo desde Dispositivos (15/12, Nico). Hikvision por ISAPI (PUT /System/reboot),
+ * Dahua por CGI (magicBox reboot). Pide «Editar dispositivos» (permisos-acciones) y queda en
+ * Auditoría con quién lo hizo. La pantalla confirma antes: se corta el video y la grabación.
+ * Un equipo de una red marcada de sólo lectura para este servidor (OMNI_EQUIPOS_SOLO_LECTURA) no
+ * se reinicia salvo OMNI_PERMITE_REINICIO=1 (lib/solo-lectura).
+ */
+export async function reiniciarEquipo(id: string): Promise<{ ok: boolean; error?: string }> {
+    const { getSession } = await import("@/app/actions/auth");
+    const { auditar } = await import("@/lib/centrales/sesion");
+    const { esSoloLectura, reinicioPermitidoEnSoloLectura } = await import("@/lib/solo-lectura");
+    const { authenticatedRequest } = await import("@/lib/digest-auth");
+    const s = await getSession();
+    if (!s) return { ok: false, error: "Sin sesión." };
+    const d = await prisma.device.findUnique({ where: { id: String(id) }, select: { id: true, name: true, ip: true, brand: true, username: true, password: true, authType: true } });
+    if (!d) return { ok: false, error: "Ese equipo ya no existe." };
+    const ruta = d.brand === "HIKVISION" ? "/ISAPI/System/reboot" : d.brand === "DAHUA" ? "/cgi-bin/magicBox.cgi?action=reboot" : null;
+    if (!ruta) return { ok: false, error: "Reiniciar desde acá está disponible para equipos Hikvision y Dahua." };
+    if (esSoloLectura(d.ip) && !reinicioPermitidoEnSoloLectura()) {
+        return { ok: false, error: "Este servidor tiene ese equipo en sólo lectura: no lo reinicia. Hacelo desde el servidor de ese barrio." };
+    }
+    const dev = { ip: d.ip, username: d.username, password: d.password, authType: (d.authType || "DIGEST") as "DIGEST" };
+    try {
+        if (d.brand === "HIKVISION") await authenticatedRequest("PUT", ruta, dev, { responseType: "text", accept: "application/xml", timeout: 8000 });
+        else await authenticatedRequest("GET", ruta, dev, { responseType: "text", timeout: 8000 });
+        await auditar(s, "Reinició un equipo", d.name, true);
+        return { ok: true };
+    } catch (e) {
+        const st = (e as { response?: { status?: number } })?.response?.status;
+        const motivo = st === 401 ? "el equipo rechazó el usuario o la clave guardados" : st === 403 ? "ese usuario no tiene permiso para reiniciar" : st ? `el equipo contestó ${st}` : "el equipo no contestó (para reiniciarlo hay que llegar a él: si figura sin respuesta, el problema está antes, en la red o en la corriente)";
+        await auditar(s, "Reinició un equipo", d.name, false, motivo);
+        return { ok: false, error: `No se pudo reiniciar: ${motivo}.` };
+    }
+}
+

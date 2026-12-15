@@ -91,6 +91,7 @@ import { ProvisionButton } from "@/components/ProvisionButton";
 import { HealthHistoryDialog } from "@/components/HealthHistoryDialog";
 import { ReadRateDialog } from "@/components/ReadRateDialog";
 import { AnfitrionWebEquipo, BotonWebEquipo } from "@/components/devices/WebEquipo";
+import { BotonReiniciar } from "@/components/devices/BotonReiniciar";
 
 import {
     DropdownMenu,
@@ -138,6 +139,8 @@ import { ArbolAreas, arrastrarEquipos, enArea, IconoTipo, SIN_AREA, TODAS, TODOS
 
 /** Las cámaras con video: graban en un NVR, tienen vivo y reloj (LPR de acceso, LPR interior e intrusión). */
 const CAMARAS_VIDEO = ["LPR_CAMERA", "LPR_INTERIOR", "CAMERA"];
+/** El valor de ?type= para «Todos» los tipos de equipo. */
+const TIPO_TODOS = "todos";
 import { leerAreas, type EstadoAreas } from "@/app/actions/areas";
 import { codecsVivo } from "@/lib/codec-vivo";
 import { motivoConocido, ROTULO_MOTIVO, DETALLE_MOTIVO } from "@/lib/salud-motivo";
@@ -404,6 +407,10 @@ export default function DevicesPage() {
     if (gpsOn !== false && (devices.some((d) => vistaDe(d) === "GPS") || cuantosGps > 0)) allowedTypes.push("GPS");
     const pedido = searchParams.get('type');
     const typeFilter = pedido && allowedTypes.includes(pedido) ? pedido : (allowedTypes[0] || "LPR_CAMERA");
+    /* «Todos» (15/12, Nico: «un tipo de equipo Todos, para poder mostrar todo»). Va en la dirección
+       (?type=todos) como los demás tipos: se puede recargar y compartir. Con «Todas» las áreas muestra
+       el parque entero agrupado por área; con un área elegida, todos los tipos de esa área. */
+    const verTodos = pedido === TIPO_TODOS;
     // Alta: un solo botón que pregunta qué se agrega (LPR, intrusión o NVR) e importar canales de un NVR.
     const [alta, setAlta] = useState<null | "lpr" | "intrusion" | "nvr" | "otro">(null);
     /** El barrido de red, y con qué datos arranca el alta de lo que se encontró (17/11). */
@@ -453,9 +460,9 @@ export default function DevicesPage() {
     });
 
     // La grilla muestra lo mismo que se está mirando en la lista: el área elegida entera, o el tipo con sus filtros.
-    const enVistaDeArea = areaSel !== TODAS && !tipoFijo;
+    const enVistaDeArea = verTodos || (areaSel !== TODAS && !tipoFijo);
     const equiposDeGrilla = enVistaDeArea
-        ? devices.filter((d) => { const q = searchTerm.toLowerCase(); return allowedTypes.includes(vistaDe(d)) && enArea(areas, d.id, areaSel) && (!q || d.name.toLowerCase().includes(q) || (d.ip || "").toLowerCase().includes(q) || (d.location || "").toLowerCase().includes(q)); })
+        ? devices.filter((d) => { const q = searchTerm.toLowerCase(); return allowedTypes.includes(vistaDe(d)) && (areaSel === TODAS || enArea(areas, d.id, areaSel)) && (!q || d.name.toLowerCase().includes(q) || (d.ip || "").toLowerCase().includes(q) || (d.location || "").toLowerCase().includes(q)); })
         : filteredDevices;
     // Centrales y GPS tienen su propia vista (no salen de la lista de equipos): ahí no hay grilla.
     const grillaDisponible = enVistaDeArea || !["GPS", "ALARM_HUB"].includes(typeFilter);
@@ -650,7 +657,7 @@ export default function DevicesPage() {
                     <div>
                         <h1 className="text-2xl font-bold text-foreground leading-tight">Dispositivos</h1>
                         <p className="text-[11px] text-muted-foreground">
-                            {filteredDevices.length} {TYPE_META[typeFilter]?.label || typeFilter}{areaSel !== TODAS ? ` · ${areaSel === "__sin__" ? "sin área" : areas.areas.find((a) => a.id === areaSel)?.nombre || "área"}` : ""}{searchTerm ? ` · «${searchTerm}»` : ""}
+                            {enVistaDeArea ? `${equiposDeGrilla.length} equipos` : `${filteredDevices.length} ${TYPE_META[typeFilter]?.label || typeFilter}`}{areaSel !== TODAS ? ` · ${areaSel === "__sin__" ? "sin área" : areas.areas.find((a) => a.id === areaSel)?.nombre || "área"}` : ""}{searchTerm ? ` · «${searchTerm}»` : ""}
                         </p>
                     </div>
                 </div>
@@ -723,16 +730,20 @@ export default function DevicesPage() {
             </header>
 
             <div className="flex gap-4 items-start">
-                <ArbolAreas estado={areas} setEstado={setAreas} devices={devices} tiposVisibles={allowedTypes} tipoActual={tipoFijo || areaSel === TODAS ? typeFilter : TODOS_LOS_TIPOS}
+                <ArbolAreas estado={areas} setEstado={setAreas} devices={devices} tiposVisibles={allowedTypes} tipoActual={enVistaDeArea ? TODOS_LOS_TIPOS : typeFilter}
                     seleccion={areaSel} onSeleccion={setAreaSel} onAbrirEquipo={abrir} health={health} alertasDe={alertasDe} alBorrarEquipos={loadData}
-                    colapsado={panelCerrado} onColapsar={colapsarPanel} onTipo={(t) => { if (t === typeFilter && tipoFijo && areaSel !== TODAS) { setTipoFijo(false); return; } setTipoFijo(true); setFilter(t); }}
+                    colapsado={panelCerrado} onColapsar={colapsarPanel} onTipo={(t) => {
+                        if (t === TODOS_LOS_TIPOS) { setTipoFijo(false); setFilter(TIPO_TODOS); return; }
+                        if (t === typeFilter && tipoFijo && !verTodos && areaSel !== TODAS) { setTipoFijo(false); return; }
+                        setTipoFijo(true); setFilter(t);
+                    }}
                     tipos={allowedTypes.map((t) => ({ tipo: t, rotulo: TYPE_META[t]?.label || t, cuenta: t === "GPS" ? Math.max(cuantosGps, devices.filter((d) => vistaDe(d) === t).length) : devices.filter((d) => vistaDe(d) === t).length, alertas: devices.filter((d) => vistaDe(d) === t && alertasDe[d.id]?.length).length }))} />
                 <div className="flex-1 min-w-0 space-y-4">
             {enGrilla ? (
                 <GrillaEquipos devices={equiposDeGrilla} areas={areas} health={health} alertasDe={alertasDe} alAbrir={abrir}
                     // Con un área elegida ya se sabe de dónde son; con todas, se separan por área.
                     agrupar={areaSel === TODAS} />
-            ) : areaSel !== TODAS && !tipoFijo ? (
+            ) : enVistaDeArea ? (
                 <VistaArea estado={areas} areaId={areaSel} busqueda={searchTerm}
                     // vistaDe y no deviceType: con todas las LPR_INTERIOR mirando un acceso, LPR_INTERIOR no está
                     // en allowedTypes y las cámaras de lectura OmniVision desaparecían de la vista del área.
@@ -926,6 +937,7 @@ export default function DevicesPage() {
 
                                             {/* La web del propio equipo, sin abrir su ficha (30/11, Nico: «un ícono en la fila, tipo internet»). */}
                                             <BotonWebEquipo device={dev} tt="tt-grab" className="h-7 w-7 border border-border/50 bg-card/50" />
+                                            <BotonReiniciar device={dev} tt="tt-grab" className="h-7 w-7 border border-border/50 bg-card/50" />
 
                                             {dev.deviceType === 'LPR_CAMERA' && dev.brand === 'HIKVISION' && (
                                                 <ProvisionButton deviceId={dev.id} deviceName={dev.name} onDone={() => handleRefreshStats(dev.id)} />
@@ -1107,6 +1119,7 @@ export default function DevicesPage() {
                                                     </div>
                                                     {/* La web del grabador, al lado de su dirección. */}
                                                     <BotonWebEquipo device={dev} tt="tt-grab" className="h-7 w-7" />
+                                                    <BotonReiniciar device={dev} tt="tt-grab" className="h-7 w-7" />
                                                 </div>
                                             </TableCell>
                                             <TableCell>

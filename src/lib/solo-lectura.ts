@@ -80,8 +80,19 @@ const PERMITIDO = [
     /\/AccessControl\/RemoteControl\/door\/\d+/i,
 ];
 
+/**
+ * Reiniciar (15/12, botón de Dispositivos). Tampoco configura nada, pero corta el video y la
+ * grabación unos minutos en el barrio de ese equipo: por eso NO va en PERMITIDO, sino detrás de
+ * su propio interruptor, OMNI_PERMITE_REINICIO=1, que se prende a propósito en el servidor que
+ * tenga que poder hacerlo. Apagado, un equipo de sólo lectura no se reinicia desde acá.
+ */
+const REINICIO = [/\/ISAPI\/System\/reboot(\?|$)/i, /magicBox\.cgi\?action=reboot\b/i];
+export const reinicioPermitidoEnSoloLectura = () => process.env.OMNI_PERMITE_REINICIO === "1";
+export const esReinicio = (ruta: string) => REINICIO.some((r) => r.test(ruta));
+
 export function cambiaAlgo(metodo: string, ruta: string): boolean {
     const m = metodo.toUpperCase();
+    if (esReinicio(ruta) && reinicioPermitidoEnSoloLectura()) return false;
     /*
      * Dahua configura por GET (26/11): `configManager.cgi?action=setConfig&…`, `recordUpdater.cgi?
      * action=insert`, `magicBox.cgi?action=reboot`. Contar todo GET como lectura dejaba pasar esas

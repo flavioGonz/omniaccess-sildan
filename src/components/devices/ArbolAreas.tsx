@@ -383,6 +383,24 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
     const filtros = tipos.length > 0 && (
         <div className="p-2 border-t border-border/60 space-y-0.5">
             <div className="px-2.5 pt-1 pb-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Tipo de equipo</div>
+            {/* «Todos» (15/12, Nico: «un tipo de equipo Todos, para poder mostrar todo»): sin él, ver el
+                parque entero pedía ir tipo por tipo. No lleva interruptor: apagar todo no es un tipo. */}
+            {(() => {
+                const activo = tipoActual === TODOS_LOS_TIPOS;
+                const alertas = tipos.reduce((s, t) => s + (t.alertas || 0), 0);
+                return (
+                    <div role="button" tabIndex={0} onClick={() => onTipo?.(TODOS_LOS_TIPOS)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onTipo?.(TODOS_LOS_TIPOS); } }}
+                        className={cn("w-full flex items-center gap-2.5 h-8 px-2.5 rounded-lg transition-colors text-left cursor-pointer",
+                            activo ? "bg-[color-mix(in_oklab,var(--accion)_14%,transparent)]" : "hover:bg-accent/70")}>
+                        <Layers size={14} className="shrink-0 text-muted-foreground" />
+                        <span className={cn("flex-1 text-[12.5px] font-semibold", !activo && "text-foreground/85")}>Todos</span>
+                        <span className="flex items-center gap-1.5">
+                            {!!alertas && <Punto titulo={`${alertas} con alertas o sin respuesta`} />}
+                            <Cuenta n={tipos.reduce((s, t) => s + t.cuenta, 0)} activo={activo} />
+                        </span>
+                    </div>
+                );
+            })()}
             {tipos.map((t) => {
                 const activo = t.tipo === tipoActual; const m = ICONO_TIPO[t.tipo];
                 return (
@@ -412,6 +430,12 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
             <button type="button" onClick={() => onColapsar?.(false)} data-tooltip-id="tt-areas" data-tooltip-content="Mostrar áreas y filtros"
                 className="h-9 w-9 grid place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"><PanelLeftOpen size={17} /></button>
             <span className="w-6 h-px bg-border my-1" />
+            {tipos.length > 0 && (
+                <button type="button" onClick={() => onTipo?.(TODOS_LOS_TIPOS)} data-tooltip-id="tt-areas" data-tooltip-content={`Todos (${tipos.reduce((s, t) => s + t.cuenta, 0)})`}
+                    className={cn("h-9 w-9 grid place-items-center rounded-lg transition-colors", tipoActual === TODOS_LOS_TIPOS ? "bg-[color-mix(in_oklab,var(--accion)_14%,transparent)] ring-1 ring-[var(--accion)]" : "hover:bg-accent")}>
+                    <Layers size={16} className="text-muted-foreground" />
+                </button>
+            )}
             {tipos.map((t) => (
                 <button key={t.tipo} type="button" onClick={() => onTipo?.(t.tipo)} data-tooltip-id="tt-areas" data-tooltip-content={`${t.rotulo} (${t.cuenta})`}
                     className={cn("relative h-9 w-9 grid place-items-center rounded-lg transition-colors", t.tipo === tipoActual ? "bg-[color-mix(in_oklab,var(--accion)_14%,transparent)] ring-1 ring-[var(--accion)]" : "hover:bg-accent")}>

@@ -3,6 +3,7 @@
 import { MiniaturaGuardada, useFotosDeEquipos } from "@/components/devices/fotos-guardadas";
 import { ChipModo } from "@/components/devices/ModoCamara";
 import { BotonWebEquipo } from "@/components/devices/WebEquipo";
+import { BotonReiniciar } from "@/components/devices/BotonReiniciar";
 import { modoIntrusionDe } from "@/lib/modo-camara";
 import { NumeroEquipo } from "@/components/devices/NumeroEquipo";
 
@@ -132,6 +133,7 @@ export function TablaIntrusion({ devices, health, analyticsIds, groups, onReload
                                             <button onClick={() => setCalibrando(d)} data-tooltip-id="tt-intr" data-tooltip-content="Calibrar la intrusión: línea, zona, sentido, sensibilidad, objetivo y aviso a OmniAccess, sobre el video en vivo."
                                                 className="h-8 px-2.5 rounded-md bg-red-500/10 text-red-500 border border-red-500/30 hover:bg-red-500/20 text-[11px] font-bold inline-flex items-center gap-1.5"><Crosshair size={13} /> Calibrar</button>
                                             <BotonWebEquipo device={d} tt="tt-intr" />
+                                            <BotonReiniciar device={d} tt="tt-intr" />
                                             <button onClick={() => onVerSalud?.(d)} className="h-8 w-8 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground grid place-items-center" data-tooltip-id="tt-intr" data-tooltip-content="Historial de salud: si respondió, latencia y alertas de las últimas horas"><Activity size={14} /></button>
                                             <button onClick={() => onEditar?.(d)} className="h-8 w-8 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground grid place-items-center" data-tooltip-id="tt-intr" data-tooltip-content="Editar la cámara: nombre, conexión y grabación"><Settings2 size={14} /></button>
                                             <DeleteConfirmDialog id={d.id} title={d.name} description="Se borra de todo OmniAccess: su historial (accesos, detecciones, alarmas, lecturas), sus reglas, su área, su video en vivo y su lugar en OmniVision. Queda sólo el registro en Auditoría. La cámara y su grabación en el NVR no se tocan." onDelete={deleteDevice} onSuccess={onReload}>
