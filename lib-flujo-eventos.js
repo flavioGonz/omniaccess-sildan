@@ -30,8 +30,13 @@
 const QUIETO_MS = 800;
 /** Con fotos anunciadas y todavia sin llegar: se espera mas, el cuadro pesa y el enlace puede ser lento. */
 const QUIETO_CON_FOTOS_MS = 2500;
-/** Lo maximo que espera un evento, pase lo que pase. */
-const TOPE_MS = 6000;
+/**
+ * Lo maximo que espera un evento, pase lo que pase. Medido el 15/12 en LPR Salida por el enlace del
+ * lab: el cuadro del vehiculo pesa 1,5 MB y tarda 8,5 s en bajar. Con el primer tope (6 s) seguia
+ * saliendo sin el: diez de trece lecturas con una sola foto. Mientras bajen bytes se espera hasta
+ * aca; con el flujo quieto el evento sale mucho antes (QUIETO_*).
+ */
+const TOPE_MS = 20000;
 const FOTOS_MAX = 4;
 /** Una parte que nunca cierra no puede crecer sin fin. */
 const COLA_MAX = 8 * 1024 * 1024;
@@ -79,6 +84,23 @@ function recortar(b) {
     return b.length >= 2 && b[b.length - 2] === 13 && b[b.length - 1] === 10 ? b.subarray(0, b.length - 2) : b;
 }
 
+/**
+ * Que es cada foto. En el flujo las fotos NO vienen con su nombre: vienen con un identificador
+ * («2026121515195296700mPRK….jpg») y es el XML el que dice cual es cual (pictureInfo: fileName + pId).
+ * El receptor distingue el recorte de la chapa por el nombre (licensePlatePicture), asi que sin
+ * traducirlo no podia saber que la unica foto que le habia llegado era el recorte.
+ * @returns {Map<string, string>} identificador → nombre (licensePlatePicture.jpg, detectionPicture.jpg…)
+ */
+function nombresDeFotos(xml) {
+    const m = new Map();
+    for (const b of String(xml).match(/<pictureInfo[\s>][\s\S]*?<\/pictureInfo>/g) || []) {
+        const nombre = (b.match(/<fileName>([^<]+)</) || [])[1];
+        const id = (b.match(/<pId>([^<]+)</) || [])[1];
+        if (nombre && id) m.set(id, nombre);
+    }
+    return m;
+}
+
 /** Cuantas fotos anuncia el XML de un evento (0: no dice). */
 function fotosAnunciadas(xml) {
     const n = (String(xml).match(/<pictureInfo[\s>]/g) || []).length;
@@ -115,10 +137,12 @@ function crearArmador(alEvento, reloj = { ahora: () => Date.now(), poner: setTim
             if (/xml/i.test(ct) || cuerpo.subarray(0, 64).toString("latin1").includes("<EventNotificationAlert")) {
                 soltar();
                 const xml = cuerpo.toString("utf8");
-                pendiente = { xml, imgs: [], esperadas: fotosAnunciadas(xml), desde: reloj.ahora(), t: null };
+                pendiente = { xml, imgs: [], esperadas: fotosAnunciadas(xml), nombres: nombresDeFotos(xml), desde: reloj.ahora(), t: null };
                 armarReloj();
             } else if (/image/i.test(ct) && pendiente && pendiente.imgs.length < FOTOS_MAX) {
-                const nombre = (cab.match(/filename="?([^"\r\n;]+)"?/i) || cab.match(/name="?([^"\r\n;]+)"?/i) || [])[1] || null;
+                const crudo = (cab.match(/filename="?([^"\r\n;]+)"?/i) || cab.match(/name="?([^"\r\n;]+)"?/i) || [])[1] || null;
+                // El identificador se cambia por el nombre que el XML le da (ver nombresDeFotos).
+                const nombre = (crudo && pendiente.nombres.get(crudo.replace(/\.[A-Za-z0-9]+$/, ""))) || crudo;
                 pendiente.imgs.push({ nombre, tipo: ct.trim(), buf: cuerpo });
                 if (pendiente.esperadas && pendiente.imgs.length >= pendiente.esperadas) soltar(); else armarReloj();
             }
@@ -126,4 +150,4 @@ function crearArmador(alEvento, reloj = { ahora: () => Date.now(), poner: setTim
     };
 }
 
-module.exports = { crearLector, crearArmador, fotosAnunciadas, QUIETO_MS, QUIETO_CON_FOTOS_MS, TOPE_MS };
+module.exports = { crearLector, crearArmador, fotosAnunciadas, nombresDeFotos, QUIETO_MS, QUIETO_CON_FOTOS_MS, TOPE_MS };

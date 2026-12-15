@@ -94,6 +94,21 @@ test("un evento sin fotos (un cruce de línea) sale cuando llega el siguiente o 
     m.pasar(1); assert.equal(m.eventos.length, 1);
 });
 
+test("lo medido en LPR Salida: fotos con identificador por nombre, y un cuadro de 1,5 MB que tarda 8,5 s", () => {
+    const m = montar();
+    const xml = `<EventNotificationAlert><eventType>ANPR</eventType><ANPR><licensePlate>ABC1234</licensePlate><pictureInfoList>
+<pictureInfo><fileName>licensePlatePicture.jpg</fileName><type>licensePlatePicture</type><pId>20261215151952967002K7Dz</pId></pictureInfo>
+<pictureInfo><fileName>detectionPicture.jpg</fileName><type>detectionPicture</type><pId>2026121515195296700mPRKQ</pId></pictureInfo>
+</pictureInfoList><picNum>2</picNum></ANPR></EventNotificationAlert>`;
+    const cuadro = parteFoto("2026121515195296700mPRKQ.jpg", jpeg(1_500_000));
+    m.dato(Buffer.concat([parteXml(xml), parteFoto("20261215151952967002K7Dz.jpg", jpeg(3400))]));
+    // 1,5 MB a unos 176 KB por segundo, de a medio segundo: ocho segundos y medio.
+    for (let i = 0; i < cuadro.length; i += 88_000) { m.pasar(500); assert.equal(m.eventos.length, 0, "salió sin el cuadro del vehículo"); m.dato(cuadro.subarray(i, i + 88_000)); }
+    assert.equal(m.eventos.length, 1);
+    // El receptor distingue el recorte por el nombre: tiene que llegarle el que dice el XML, no el identificador.
+    assert.deepEqual(m.eventos[0].fotos, ["licensePlatePicture.jpg", "detectionPicture.jpg"]);
+});
+
 test("las fotos anunciadas se cuentan del XML, con tope", () => {
     assert.deepEqual([F.fotosAnunciadas(XML(0)), F.fotosAnunciadas(XML(2)), F.fotosAnunciadas(XML(9))], [0, 2, 4]);
 });
