@@ -265,13 +265,16 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
     const ajena = (clave: string) => { const o = ops[clave]; return (!!o?.operador && !o.soyYo) || pasadas.has(clave) || postergadas.has(clave); };
     /*
      * Una cámara SILENCIADA no se impone (11/12, Mauricio: «si los eventos están pausados, el popup
-     * no debe saltar»): ni ventana ni sonido. Su detección sigue pendiente y a la vista — en la pila
-     * de avisos, en la bandeja y en la consola — porque silenciar no es desarmar.
+     * no debe saltar»): ni ventana, ni sonido, ni franja en la pila de avisos. Su detección sigue pendiente
+     * y a la vista en la bandeja y en la consola, porque silenciar no es desarmar.
      */
     const callada = (c: { lista: Alarma[] }) => !!c.lista[0].silenciada;
     const porCamaraViva = useMemo(() => porCamara.filter((c) => !callada(c)), [porCamara]);
     const alarmasVivas = useMemo(() => alarmas.filter((a) => !a.silenciada).length, [alarmas]);
-    const pendientesAjenas = soloLectura ? [] : porCamara.filter((c) => callada(c) || ajena(claveDe(c)));
+    // 15/12 (Mauricio, con la captura de una franja roja que decía «Avisos silenciados: no salta ni suena»:
+    // «incluso esto sigue avisando»). Lo silenciado tampoco va a la pila de avisos: una franja roja en pantalla
+    // es un aviso, diga lo que diga su letra chica. Queda pendiente y a la vista en la bandeja y en la consola.
+    const pendientesAjenas = soloLectura ? [] : porCamara.filter((c) => !callada(c) && ajena(claveDe(c)));
     const porCamaraMias = soloLectura ? porCamaraViva : porCamaraViva.filter((c) => !ajena(claveDe(c)));
     /**
      * La ventana propia queda sólo para la pared que NO decide (un enlace de pantalla, sin sesión:
