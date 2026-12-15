@@ -768,8 +768,8 @@ export default function DevicesPage() {
                         return FILTROS_ESTADO.map((f) => ({ ...f, cuenta: n[f.clave], icono: ICONO_ESTADO[f.clave] }));
                     })()}
                     estadoActual={estadoSel} onEstado={setEstadoSel}
-                    estadoPie={!datosEstado ? null : datosEstado.censados === 0 ? "Clave, P2P, analítica y MicroSD salen del Censo del parque: todavía no se pasó."
-                        : `Clave, P2P, analítica y MicroSD: según el censo del ${datosEstado.ultimoCenso ? new Date(datosEstado.ultimoCenso).toLocaleDateString("es-UY", { timeZone: "America/Montevideo", day: "2-digit", month: "2-digit" }) : "—"}.`}
+                    estadoPie={!datosEstado ? null : datosEstado.censados === 0 ? "Conexión, clave y error: lo que contestó cada equipo recién. P2P, analítica y MicroSD salen del Censo del parque: todavía no se pasó."
+                        : `Conexión, clave y error: lo que contestó cada equipo recién. P2P, analítica y MicroSD: según el censo del ${datosEstado.ultimoCenso ? new Date(datosEstado.ultimoCenso).toLocaleDateString("es-UY", { timeZone: "America/Montevideo", day: "2-digit", month: "2-digit" }) : "—"}.`}
                     tipos={allowedTypes.map((t) => ({ tipo: t, rotulo: TYPE_META[t]?.label || t, cuenta: t === "GPS" ? Math.max(cuantosGps, devices.filter((d) => vistaDe(d) === t).length) : devices.filter((d) => vistaDe(d) === t).length, alertas: devices.filter((d) => vistaDe(d) === t && alertasDe[d.id]?.length).length }))} />
                 <div className="flex-1 min-w-0 space-y-4">
             {enGrilla ? (
