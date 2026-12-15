@@ -1329,8 +1329,10 @@ export function VisorCuadro({
 
                     </>)}
 
-                    {/* ── Por qué quedó permitido o denegado, cómo llegó la lectura y qué pasó con la barrera ── */}
-                    {datos?.decision && <PorqueDecision decision={datos.decision.decision} porque={datos.decision.porque} />}
+                    {/* ── Los hábitos de la chapa: frecuencia, horarios y cámaras habituales. Acá, debajo de
+                        quién es (15/12, Nico: «hábitos en lugar de decisiones, invertí de lugar estos dos
+                        bloques»): la decisión pasó a la derecha, encima del padrón. ── */}
+                    {(chapaVisor.plate || fila.plate) && !esSinLectura(chapaVisor.plate || fila.plate) && <PerfilChapa plate={chapaVisor.plate || fila.plate} />}
 
 
                     {/* ── Lo que dijo la cámara LPR ── separado de OmniVision: son dos equipos distintos
@@ -1440,19 +1442,21 @@ export function VisorCuadro({
                 </div>
                 </div>
 
-                {/* ── ABAJO A LA DERECHA · LOS HÁBITOS Y EL PADRÓN ───────────────────
-                    15/12, Nico: «trasladar el bloque del padrón aquí», y después: «donde dice Residente
-                    y K 11 (1-3), eso también al bloque de padrón; la gráfica de frecuencia, encima del
-                    padrón». A la izquierda queda lo que se LEE del evento (la chapa, de quién es, por
-                    qué se decidió así); acá, lo que se sabe de esa chapa de antes y dónde se ACTÚA
-                    sobre ella. Del lado de los controles, sin tapar el vehículo. Si no entran los dos,
-                    se desplazan los hábitos: el padrón, con sus botones, queda siempre a la vista. */}
+                {/* ── ABAJO A LA DERECHA · LA DECISIÓN Y EL PADRÓN ───────────────────
+                    15/12, Nico, en tres pasos el mismo día: «trasladar el bloque del padrón aquí»;
+                    «donde dice Residente y K 11 (1-3), eso también al bloque de padrón»; y, después de
+                    ver los hábitos acá arriba, «hábitos en lugar de decisiones, invertí estos dos
+                    bloques». Queda: a la izquierda, la chapa, de quién es y cómo se mueve; a la
+                    derecha, qué se decidió y por qué, y debajo el padrón, que es donde se ACTÚA sobre
+                    ella. Del lado de los controles, sin tapar el vehículo. Si no entran los dos, se
+                    desplaza la decisión: el padrón, con sus botones, queda siempre a la vista. */}
                 <div className={cn("visor-zona absolute right-[68px] md:right-[76px] top-[88px] z-20 w-[min(380px,40vw)] flex flex-col justify-end gap-2 pointer-events-none transition-opacity duration-200",
                     panel === "pasos" ? "bottom-[214px]" : modo === "grabacion" ? "bottom-[150px]" : "bottom-12",
                     (acercado || limpio) && "opacity-0 [&_*]:pointer-events-none")}>
-                {(chapaVisor.plate || fila.plate) && !esSinLectura(chapaVisor.plate || fila.plate) && (
+                {/* Por qué quedó permitido o denegado, cómo llegó la lectura y qué pasó con la barrera. */}
+                {datos?.decision && (
                     <div className="visor-panel pointer-events-auto min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:none] rounded-[14px] px-4 pt-1 pb-3 [&>section:first-child]:border-t-0">
-                        <PerfilChapa plate={chapaVisor.plate || fila.plate} />
+                        <PorqueDecision decision={datos.decision.decision} porque={datos.decision.porque} />
                     </div>
                 )}
                 <div className="visor-panel pointer-events-auto shrink-0 rounded-[14px] px-4 pt-1 pb-3">
