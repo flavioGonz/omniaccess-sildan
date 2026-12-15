@@ -125,7 +125,32 @@ export type Leido = {
     analiticas: Analiticas | null;
     /** Lo que el equipo dijo al rechazar («le quedan 3 intentos»), si dijo algo. */
     detalle?: string | null;
+    /** El acceso por la nube del fabricante (Hik-Connect) está prendido. null/ausente: no se pudo leer. (15/12) */
+    p2p?: boolean | null;
+    /** La tarjeta de memoria: en buen estado, con falla, o sin tarjeta. null/ausente: no se miró. (15/12) */
+    tarjeta?: "ok" | "falla" | "sin" | null;
 };
+
+/** Dónde se le pregunta a una Hikvision por la nube del fabricante y por su almacenamiento. */
+export const RUTA_P2P = "/ISAPI/System/Network/EZVIZ";
+export const RUTA_ALMACENAMIENTO = "/ISAPI/ContentMgmt/Storage/hdd";
+
+/** ¿Tiene prendido Hik-Connect? Lo dice <enabled> dentro de <EZVIZ>. Sin ese dato, null. */
+export function leerP2p(xml: string): boolean | null {
+    if (!/<EZVIZ[\s>]/i.test(xml)) return null;
+    const m = xml.match(/<enabled>\s*(true|false)\s*<\/enabled>/i);
+    return m ? m[1].toLowerCase() === "true" : null;
+}
+
+/**
+ * La tarjeta de una cámara, por la lista de sus discos: sin ninguno, «sin»; con alguno en «ok»,
+ * «ok»; con alguno pero ninguno sano (sin formato, con error), «falla».
+ */
+export function leerTarjeta(xml: string): "ok" | "falla" | "sin" {
+    const discos = xml.match(/<hdd[\s>][\s\S]*?<\/hdd>/gi) || [];
+    if (!discos.length) return "sin";
+    return discos.some((d) => /<status>\s*ok\s*<\/status>/i.test(d)) ? "ok" : "falla";
+}
 
 const etiqueta = (xml: string, k: string): string | null => {
     const m = xml.match(new RegExp(`<${k}(?:\\s[^>]*)?>\\s*([^<]*?)\\s*</${k}>`, "i"));

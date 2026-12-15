@@ -103,11 +103,16 @@ type Zona = "antes" | "dentro" | "despues";
  * anda mal, un punto rojo. El interruptor y las acciones aparecen al pasar el mouse, y un área
  * apagada lo dice con un ícono chico, que es lo único que distingue su estado.
  */
-export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActual, seleccion, onSeleccion, onAbrirEquipo, health = {}, alertasDe = {}, tipos = [], onTipo, colapsado = false, onColapsar, alBorrarEquipos }: {
+export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActual, seleccion, onSeleccion, onAbrirEquipo, health = {}, alertasDe = {}, tipos = [], onTipo, estados = [], estadoActual = null, onEstado, estadoPie, colapsado = false, onColapsar, alBorrarEquipos }: {
     estado: EstadoAreas; setEstado: (e: EstadoAreas) => void; devices: any[]; tiposVisibles: string[]; tipoActual: string;
     seleccion: string; onSeleccion: (id: string) => void; onAbrirEquipo?: (d: any) => void; health?: Record<string, any>; alertasDe?: Record<string, any[]>;
     /** Filtros por tipo de equipo (debajo de las áreas). */
     tipos?: { tipo: string; rotulo: string; cuenta: number; alertas?: number }[]; onTipo?: (t: string) => void;
+    /** Filtros por estado (debajo de los tipos, 15/12): se suman al tipo y al área. Tocar el elegido lo suelta. */
+    estados?: { clave: string; rotulo: string; ayuda: string; cuenta: number; alerta?: boolean; icono: React.ComponentType<{ size?: number; className?: string }> }[];
+    estadoActual?: string | null; onEstado?: (clave: string | null) => void;
+    /** Una línea al pie del bloque de estado (de cuándo es el censo). */
+    estadoPie?: React.ReactNode;
     colapsado?: boolean; onColapsar?: (v: boolean) => void;
     /** Se borraron equipos desde el árbol: la pantalla vuelve a traer la lista. */
     alBorrarEquipos?: () => void;
@@ -424,6 +429,27 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
             })}
         </div>
     );
+    /* El bloque «Estado» (15/12, Nico): lo que se le pregunta a un parque para aprontarlo. Se suma al
+       tipo y al área elegidos; el número es de todo el parque. Un número en rojo es algo para atender. */
+    const filtrosEstado = estados.length > 0 && (
+        <div className="p-2 border-t border-border/60 space-y-0.5">
+            <div className="px-2.5 pt-1 pb-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Estado</div>
+            {estados.map((e) => {
+                const activo = e.clave === estadoActual; const Ico = e.icono;
+                return (
+                    <button key={e.clave} type="button" aria-pressed={activo} onClick={() => onEstado?.(activo ? null : e.clave)}
+                        data-tooltip-id="tt-areas" data-tooltip-content={e.ayuda}
+                        className={cn("w-full flex items-center gap-2.5 h-8 px-2.5 rounded-lg transition-colors text-left",
+                            activo ? "bg-[color-mix(in_oklab,var(--accion)_14%,transparent)]" : "hover:bg-accent/70", !e.cuenta && !activo && "opacity-55")}>
+                        <Ico size={14} className={cn("shrink-0", e.alerta && e.cuenta ? "text-[var(--mal)]" : "text-muted-foreground")} />
+                        <span className={cn("flex-1 text-[12.5px] font-semibold", !activo && "text-foreground/85")}>{e.rotulo}</span>
+                        <span className={cn("min-w-[18px] text-right text-[11px] font-semibold tabular-nums", activo ? "tono-accion" : e.alerta && e.cuenta ? "tono-mal" : "text-muted-foreground")}>{e.cuenta}</span>
+                    </button>
+                );
+            })}
+            {estadoPie && <div className="px-2.5 pt-1.5 text-[10.5px] leading-snug text-muted-foreground">{estadoPie}</div>}
+        </div>
+    );
 
     if (colapsado) return (
         <aside className="w-[52px] shrink-0 rounded-xl border border-border/60 bg-card/50 flex flex-col items-center py-2 gap-1 sticky top-4">
@@ -485,6 +511,7 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
                 </div>
             </div>
             {filtros}
+            {filtrosEstado}
             <ModalApagado pedido={pidiendo} equipos={pidiendo ? afectados(pidiendo.clave) : []} aplicando={aplicando} onConfirmar={confirmar} onCancelar={() => !aplicando && setPidiendo(null)} />
             <CajonBorrar pedido={borrarPedido} borrando={!!borrandoAhora} cual={borrandoAhora}
                 resumen={resumenBorrar?.clave === claveBorrar ? resumenBorrar.r : null}

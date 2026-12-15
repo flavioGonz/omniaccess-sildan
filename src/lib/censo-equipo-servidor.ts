@@ -14,7 +14,7 @@ import { frenado, limpiarRechazo, leerUserCheck } from "@/lib/equipo-rechazo";
 import { respondeWeb, olvidarRespuesta } from "@/lib/equipo-responde";
 import { esSoloLectura } from "@/lib/solo-lectura";
 import { cabeEnElEquipo } from "@/lib/numero-equipo";
-import { leerDeviceInfo, ponerNumero, reglaPrendida, seVuelveAProbar, clavesAProbar, seguirProbando, REGLAS, type Analiticas, type EstadoClave, type IntentoClave, type Leido } from "@/lib/censo-equipo";
+import { leerDeviceInfo, leerP2p, leerTarjeta, ponerNumero, reglaPrendida, seVuelveAProbar, clavesAProbar, seguirProbando, REGLAS, RUTA_ALMACENAMIENTO, RUTA_P2P, type Analiticas, type EstadoClave, type IntentoClave, type Leido } from "@/lib/censo-equipo";
 
 const FICHA = "/ISAPI/System/deviceInfo";
 const TIEMPO_FICHA_MS = 6000;
@@ -88,6 +88,21 @@ async function leerAnaliticas(d: Equipo, entrada: Entrada): Promise<Analiticas> 
 }
 
 /**
+ * La nube del fabricante y la tarjeta (15/12, para el filtro «Estado» de Dispositivos). Con la clave
+ * ya aceptada: no gastan intentos. Lo que el modelo no contesta (403, 404) queda en null: no se sabe.
+ */
+async function leerExtras(d: Equipo, entrada: Entrada): Promise<Pick<Leido, "p2p" | "tarjeta">> {
+    const pedir = async (ruta: string): Promise<string | null> => {
+        try { return String((await authenticatedRequest("GET", ruta, credencial(d, entrada), { responseType: "text", accept: "application/xml", timeout: TIEMPO_REGLA_MS })) ?? ""); }
+        catch { return null; }
+    };
+    const nube = await pedir(RUTA_P2P);
+    // La tarjeta sólo en las cámaras: los discos de un grabador ya los mira la salud de equipos.
+    const discos = ES_CAMARA.has(String(d.deviceType)) ? await pedir(RUTA_ALMACENAMIENTO) : null;
+    return { p2p: nube == null ? null : leerP2p(nube), tarjeta: discos == null ? null : leerTarjeta(discos) };
+}
+
+/**
  * Pregunta a un equipo y guarda el resultado. `forzar` vuelve a probar aunque haya rechazado hace
  * poco: es para cuando alguien acaba de corregir la clave, equipo por equipo.
  */
@@ -125,7 +140,7 @@ export async function censarEquipo(id: string, o: { forzar?: boolean } = {}): Pr
     const analiticas = ES_CAMARA.has(String(d.deviceType)) ? await leerAnaliticas(d, ficha.entrada) : null;
     // Lo que el equipo dice de sí mismo queda en su ficha, como hace «Comprobar»: sólo lo que vino.
     // También con qué forma de ingreso entró: es la que van a usar la salud y las demás consultas.
-    return guardar("ok", { ...base, analiticas }, {
+    return guardar("ok", { ...base, analiticas, ...(await leerExtras(d, ficha.entrada)) }, {
         comprobadoAt: ahora, authType: ficha.entrada,
         ...(base.modelo ? { deviceModel: base.modelo.slice(0, 120) } : {}),
         ...(base.firmware ? { firmware: base.firmware.slice(0, 120) } : {}),
@@ -222,7 +237,7 @@ export async function probarClaves(id: string, candidatas: string[]): Promise<Pr
             // Entró: se guarda esta clave en la ficha y se lee lo que haga falta, ya con la clave buena.
             const base = leerDeviceInfo(res.xml || "");
             const analiticas = ES_CAMARA.has(String(d.deviceType)) ? await leerAnaliticas({ ...d, password: clave, authType: res.entrada } as Equipo, res.entrada || "DIGEST") : null;
-            const censo: Leido = { ...base, analiticas };
+            const censo: Leido = { ...base, analiticas, ...(await leerExtras({ ...d, password: clave, authType: res.entrada } as Equipo, res.entrada || "DIGEST")) };
             await prisma.device.update({ where: { id }, data: {
                 password: clave, authType: res.entrada || "DIGEST", claveEstado: "ok", claveVista: ahora, comprobadoAt: ahora, censo: censo as never,
                 ...(base.modelo ? { deviceModel: base.modelo.slice(0, 120) } : {}),

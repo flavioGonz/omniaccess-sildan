@@ -2,7 +2,7 @@
 
 import { useFuncion } from "@/lib/funciones-cliente";
 
-import { useEffect, useState, useRef, useMemo } from "react";
+import { useCallback, useEffect, useState, useRef, useMemo } from "react";
 import { Tooltip as ReactTooltip } from "react-tooltip";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import {
@@ -103,6 +103,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { MoreHorizontal, DownloadCloud, UploadCloud, Info, PowerOff, Crosshair } from "lucide-react";
 import { Radar } from "lucide-react";
+import { BellRing, Cloud, KeyRound, ScanEye, ServerOff } from "lucide-react";
+import { contarEstados, esFiltroEstado, FILTROS_ESTADO, pasaEstado, type DatoEstado, type FiltroEstado } from "@/lib/estado-equipo";
 import { DescubrirRed } from "@/components/devices/DescubrirRed";
 import { ExportarEquipos } from "@/components/devices/ExportarEquipos";
 import { useSessionRole } from "@/hooks/useSessionRole";
@@ -141,6 +143,10 @@ import { ArbolAreas, arrastrarEquipos, enArea, IconoTipo, SIN_AREA, TODAS, TODOS
 const CAMARAS_VIDEO = ["LPR_CAMERA", "LPR_INTERIOR", "CAMERA"];
 /** El valor de ?type= para «Todos» los tipos de equipo. */
 const TIPO_TODOS = "todos";
+/** El dibujo de cada filtro de estado (lib/estado-equipo). */
+const ICONO_ESTADO: Record<FiltroEstado, React.ComponentType<{ size?: number; className?: string }>> = {
+    "en-linea": Wifi, "sin-respuesta": WifiOff, clave: KeyRound, p2p: Cloud, avisa: BellRing, analitica: ScanEye, "sin-nvr": ServerOff, microsd: MemoryStick,
+};
 import { leerAreas, type EstadoAreas } from "@/app/actions/areas";
 import { codecsVivo } from "@/lib/codec-vivo";
 import { motivoConocido, ROTULO_MOTIVO, DETALLE_MOTIVO } from "@/lib/salud-motivo";
@@ -307,6 +313,14 @@ export default function DevicesPage() {
     const alertasDe = useMemo(() => { const m: Record<string, AlertaEquipo[]> = {}; for (const a of alertasDeFila(alerts)) (m[a.deviceId] ||= []).push(a); return m; }, [alerts]);
     const [healthHistory, setHealthHistory] = useState<any>(null);
     const [showReadRate, setShowReadRate] = useState(false);
+    /* El filtro «Estado» (15/12): lo que hace falta de cada equipo para contestarlo, leído de lo
+       guardado (censo, eventos, canales de NVR). Se vuelve a pedir al cerrar el censo. */
+    const [datosEstado, setDatosEstado] = useState<{ equipos: Record<string, DatoEstado>; censados: number; ultimoCenso: string | null } | null>(null);
+    const traerEstado = useCallback(() => {
+        fetch("/api/devices/estado", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null))
+            .then((j) => { if (j?.ok) setDatosEstado({ equipos: j.equipos || {}, censados: j.censados || 0, ultimoCenso: j.ultimoCenso || null }); }).catch(() => { });
+    }, []);
+    useEffect(() => { traerEstado(); }, [traerEstado]);
     // Grabaciones de las camaras LPR: NVR + canal (detectado) y retencion calculada.
     const [grab, setGrab] = useState<Record<string, FilaGrabacion>>({});
     const [detectando, setDetectando] = useState<string | null>(null);
@@ -411,6 +425,16 @@ export default function DevicesPage() {
        (?type=todos) como los demás tipos: se puede recargar y compartir. Con «Todas» las áreas muestra
        el parque entero agrupado por área; con un área elegida, todos los tipos de esa área. */
     const verTodos = pedido === TIPO_TODOS;
+    /* El estado elegido (?estado=…) se SUMA al tipo y al área: «Clave incorrecta» dentro de «Intrusión»
+       muestra las de intrusión que rechazan la clave. */
+    const pedidoEstado = searchParams.get("estado");
+    const estadoSel: FiltroEstado | null = esFiltroEstado(pedidoEstado) ? pedidoEstado : null;
+    const pasaElEstado = (d: { id: string }) => !estadoSel || pasaEstado(estadoSel, datosEstado?.equipos[d.id], health[d.id]);
+    const setEstadoSel = (e: string | null) => {
+        const params = new URLSearchParams(searchParams.toString());
+        if (e) params.set("estado", e); else params.delete("estado");
+        router.push(`${pathname}?${params.toString()}`);
+    };
     // Alta: un solo botón que pregunta qué se agrega (LPR, intrusión o NVR) e importar canales de un NVR.
     const [alta, setAlta] = useState<null | "lpr" | "intrusion" | "nvr" | "otro">(null);
     /** El barrido de red, y con qué datos arranca el alta de lo que se encontró (17/11). */
@@ -456,13 +480,13 @@ export default function DevicesPage() {
             d.ip.toLowerCase().includes(searchTerm.toLowerCase()) ||
             (d.location && d.location.toLowerCase().includes(searchTerm.toLowerCase()));
         const matchesArea = areaSel === TODAS || !areas.areas.length && areaSel !== "__sin__" ? true : enArea(areas, d.id, areaSel);
-        return matchesType && matchesSearch && matchesArea;
+        return matchesType && matchesSearch && matchesArea && pasaElEstado(d);
     });
 
     // La grilla muestra lo mismo que se está mirando en la lista: el área elegida entera, o el tipo con sus filtros.
     const enVistaDeArea = verTodos || (areaSel !== TODAS && !tipoFijo);
     const equiposDeGrilla = enVistaDeArea
-        ? devices.filter((d) => { const q = searchTerm.toLowerCase(); return allowedTypes.includes(vistaDe(d)) && (areaSel === TODAS || enArea(areas, d.id, areaSel)) && (!q || d.name.toLowerCase().includes(q) || (d.ip || "").toLowerCase().includes(q) || (d.location || "").toLowerCase().includes(q)); })
+        ? devices.filter((d) => { const q = searchTerm.toLowerCase(); return allowedTypes.includes(vistaDe(d)) && pasaElEstado(d) && (areaSel === TODAS || enArea(areas, d.id, areaSel)) && (!q || d.name.toLowerCase().includes(q) || (d.ip || "").toLowerCase().includes(q) || (d.location || "").toLowerCase().includes(q)); })
         : filteredDevices;
     // Centrales y GPS tienen su propia vista (no salen de la lista de equipos): ahí no hay grilla.
     const grillaDisponible = enVistaDeArea || !["GPS", "ALARM_HUB"].includes(typeFilter);
@@ -657,7 +681,7 @@ export default function DevicesPage() {
                     <div>
                         <h1 className="text-2xl font-bold text-foreground leading-tight">Dispositivos</h1>
                         <p className="text-[11px] text-muted-foreground">
-                            {enVistaDeArea ? `${equiposDeGrilla.length} equipos` : `${filteredDevices.length} ${TYPE_META[typeFilter]?.label || typeFilter}`}{areaSel !== TODAS ? ` · ${areaSel === "__sin__" ? "sin área" : areas.areas.find((a) => a.id === areaSel)?.nombre || "área"}` : ""}{searchTerm ? ` · «${searchTerm}»` : ""}
+                            {enVistaDeArea ? `${equiposDeGrilla.length} equipos` : `${filteredDevices.length} ${TYPE_META[typeFilter]?.label || typeFilter}`}{areaSel !== TODAS ? ` · ${areaSel === "__sin__" ? "sin área" : areas.areas.find((a) => a.id === areaSel)?.nombre || "área"}` : ""}{estadoSel ? ` · ${FILTROS_ESTADO.find((f) => f.clave === estadoSel)?.rotulo.toLowerCase()}` : ""}{searchTerm ? ` · «${searchTerm}»` : ""}
                         </p>
                     </div>
                 </div>
@@ -737,6 +761,14 @@ export default function DevicesPage() {
                         if (t === typeFilter && tipoFijo && !verTodos && areaSel !== TODAS) { setTipoFijo(false); return; }
                         setTipoFijo(true); setFilter(t);
                     }}
+                    estados={(() => {
+                        const ids = devices.filter((d) => allowedTypes.includes(vistaDe(d))).map((d) => d.id as string);
+                        const n = contarEstados(ids, datosEstado?.equipos || {}, health);
+                        return FILTROS_ESTADO.map((f) => ({ ...f, cuenta: n[f.clave], icono: ICONO_ESTADO[f.clave] }));
+                    })()}
+                    estadoActual={estadoSel} onEstado={setEstadoSel}
+                    estadoPie={!datosEstado ? null : datosEstado.censados === 0 ? "Clave, P2P, analítica y MicroSD salen del Censo del parque: todavía no se pasó."
+                        : `Clave, P2P, analítica y MicroSD: según el censo del ${datosEstado.ultimoCenso ? new Date(datosEstado.ultimoCenso).toLocaleDateString("es-UY", { timeZone: "America/Montevideo", day: "2-digit", month: "2-digit" }) : "—"}.`}
                     tipos={allowedTypes.map((t) => ({ tipo: t, rotulo: TYPE_META[t]?.label || t, cuenta: t === "GPS" ? Math.max(cuantosGps, devices.filter((d) => vistaDe(d) === t).length) : devices.filter((d) => vistaDe(d) === t).length, alertas: devices.filter((d) => vistaDe(d) === t && alertasDe[d.id]?.length).length }))} />
                 <div className="flex-1 min-w-0 space-y-4">
             {enGrilla ? (
@@ -747,7 +779,7 @@ export default function DevicesPage() {
                 <VistaArea estado={areas} areaId={areaSel} busqueda={searchTerm}
                     // vistaDe y no deviceType: con todas las LPR_INTERIOR mirando un acceso, LPR_INTERIOR no está
                     // en allowedTypes y las cámaras de lectura OmniVision desaparecían de la vista del área.
-                    devices={devices.filter((d) => allowedTypes.includes(vistaDe(d)))}
+                    devices={devices.filter((d) => allowedTypes.includes(vistaDe(d)) && pasaElEstado(d))}
                     health={health} alertasDe={alertasDe} grab={grab} detectando={detectando} calculando={calculando} gps={gpsDe}
                     onDetectar={(ids) => detectar(ids)} onRetencion={retencion} onEditar={abrir}
                     onCalibrar={(d) => (d.deviceType === "CAMERA" ? setCalibIntr(d) : setCalibrating(d))}
@@ -1244,7 +1276,7 @@ export default function DevicesPage() {
                 alCambiarAbierto={(v) => { if (!v) { setAlta(null); setAltaInicial(undefined); } }} />
 
             <ExportarEquipos abierto={exportando} alCerrar={() => setExportando(false)} puedeClaves={sesion.tiene("dispositivos.editar")} />
-            {sesion.tiene("dispositivos.editar") && <CensoParque abierto={censando} alCerrar={() => setCensando(false)} alCambiar={loadData} />}
+            {sesion.tiene("dispositivos.editar") && <CensoParque abierto={censando} alCerrar={() => { setCensando(false); traerEstado(); }} alCambiar={loadData} />}
             <DescubrirRed abierto={descubriendo} alCerrar={() => setDescubriendo(false)}
                 alDarDeAlta={(d) => {
                     // El alta general y no la guiada: lo descubierto puede ser cualquier cosa, y la
