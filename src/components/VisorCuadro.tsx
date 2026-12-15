@@ -20,7 +20,6 @@ import { CartelRequerida } from "@/components/CartelRequerida";
 import { cn } from "@/lib/utils";
 import { ChapaMercosur } from "@/components/tracking/ChapaMercosur";
 import { ContornoDeteccion } from "@/components/tracking/ContornoDeteccion";
-import { Skeleton } from "@/components/ui/skeleton";
 import { montarVivo } from "@/lib/vivo";
 import { leerRecuadro } from "@/lib/deteccion";
 import { leerChapa } from "@/lib/categoria-chapa";
@@ -222,8 +221,8 @@ const dato = (v?: string | null) => (v && !SIN_DATO.test(v.trim()) ? v : null);
  * apaga: el lavado, la ficha, los rótulos. Quien acerca vino a ver píxeles.
  */
 
-/** Cuánto espera el riel de controles antes de plegarse cuando el mouse sale. */
-const RIEL_ESPERA_MS = 350;
+/** Dónde se recuerda, en este navegador, si el riel de controles quedó desplegado. */
+const RIEL_CLAVE = "visor.riel";
 const ESCALA_MAX = 8;
 const ESCALA_DOBLE_CLIC = 3;
 
@@ -443,7 +442,17 @@ export function VisorCuadro({
     const [avisoCalidad, setAvisoCalidad] = useState(0);
     useEffect(() => { if (!avisoCalidad) return; const t = setTimeout(() => setAvisoCalidad(0), 1200); return () => clearTimeout(t); }, [avisoCalidad]);
     /** Siguiendo a otra cámara con el seguimiento visual (null = la del evento). */
-    const [camVivo, setCamVivo] = useState<{ id: string; nombre: string } | null>(null);
+    /* El rastro del seguimiento en vivo (15/12, Nico: «estiliza al cambiar a cámaras de seguimiento,
+       y permite volver atrás»). Antes se recordaba una sola cámara: de la tercera sólo se podía
+       volver a la del evento. Ahora queda el camino entero, y «atrás» deshace de a un paso. */
+    const [camPila, setCamPila] = useState<{ id: string; nombre: string }[]>([]);
+    const camVivo = camPila[camPila.length - 1] || null;
+    const seguirCamara = (c: { id: string; nombre: string }) => setCamPila((pila) => {
+        if (c.id === fila.deviceId) return [];
+        const ya = pila.findIndex((x) => x.id === c.id);
+        return ya >= 0 ? pila.slice(0, ya + 1) : [...pila, c];   // volver a una del camino lo corta ahí
+    });
+    const camAtras = () => setCamPila((pila) => pila.slice(0, -1));
     const vivoRef = useRef<HTMLVideoElement | null>(null);
     const marco = useRef<HTMLDivElement | null>(null);
     /** La caja de la imagen: mas chica que la ventana cuando la foto no es 16:9. */
@@ -453,18 +462,15 @@ export function VisorCuadro({
 
     const acercado = escala > 1.01;
     const recuadro = leerRecuadro(fila.bbox);
-    /* El riel de controles, plegado (ver «DERECHA» más abajo). Se despliega con el mouse o el foco
-       encima, queda fijo si se toca su pestaña, y abierto mientras la imagen está acercada. Al salir
-       espera un momento antes de plegarse: el mouse que cruza hacia un botón no lo cierra. */
-    const [rielEncima, setRielEncima] = useState(false);
+    /* El riel de controles, plegado (ver «DERECHA» más abajo). Se abre y se cierra SÓLO con su
+       pestaña, y queda como se lo dejó (se recuerda en este navegador). La primera versión se
+       desplegaba sola al pasarle el mouse y Nico la devolvió el mismo día: «se estira y contrae sin
+       mucho control, queda raro, más sólido». Con la imagen acercada queda abierto: ahí están
+       alejar y volver al tamaño original. */
     const [rielFijo, setRielFijo] = useState(false);
-    const rielSalida = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const rielSobre = (encima: boolean) => {
-        if (rielSalida.current) clearTimeout(rielSalida.current);
-        if (encima) setRielEncima(true); else rielSalida.current = setTimeout(() => setRielEncima(false), RIEL_ESPERA_MS);
-    };
-    useEffect(() => () => { if (rielSalida.current) clearTimeout(rielSalida.current); }, []);
-    const rielAbierto = rielEncima || rielFijo || acercado;
+    useEffect(() => { try { if (localStorage.getItem(RIEL_CLAVE) === "1") setTimeout(() => setRielFijo(true), 0); } catch { /* sin almacenamiento: plegado */ } }, []);
+    const alternarRiel = () => setRielFijo((v) => { try { localStorage.setItem(RIEL_CLAVE, v ? "0" : "1"); } catch { /* idem */ } return !v; });
+    const rielAbierto = rielFijo || acercado;
     /** Lo que está prendido y, con el riel plegado, no se ve: se cuenta en la pestaña. */
     const rielPrendidos = (clipEv.clipOn ? 1 : 0) + (verContorno && recuadro ? 1 : 0) + (verSiluetas && vision ? 1 : 0);
 
@@ -525,8 +531,8 @@ export function VisorCuadro({
      * días no tiene por qué levantar un RTSP.
      */
     const idVivo = camVivo?.id || fila.deviceId;
-    useEffect(() => { if (modo !== "vivo") setCamVivo(null); }, [modo]);
-    useEffect(() => { setCamVivo(null); }, [fila.deviceId]);
+    useEffect(() => { if (modo !== "vivo") setCamPila([]); }, [modo]);
+    useEffect(() => { setCamPila([]); }, [fila.deviceId]);
     useEffect(() => {
         if (modo !== "vivo") return;
         const v = vivoRef.current;
@@ -588,6 +594,7 @@ export function VisorCuadro({
         const tecla = (e: KeyboardEvent) => {
             // Con el visor completo de la cámara abierto encima, las teclas son de él.
             if (tapado || abrirCamara || compartir || clip || parecidos || grabacionDe) return;
+            if (e.key === "Backspace" && modo === "vivo" && camPila.length && !(e.target as HTMLElement)?.closest?.("input,textarea,[contenteditable]")) { e.preventDefault(); camAtras(); return; }
             if (e.key === "Escape") {
                 // Esc deshace de a una cosa, de la más nueva a la más vieja: no cierra el evento
                 // de golpe estando en un paso anterior o con un panel abierto.
@@ -614,7 +621,7 @@ export function VisorCuadro({
         };
         window.addEventListener("keydown", tecla);
         return () => window.removeEventListener("keydown", tecla);
-    }, [hayAnterior, haySiguiente, onAnterior, onSiguiente, onCerrar, acercado, escala, zoomEn, reiniciar, irALaChapa, recuadro, vision, verSiluetas, setVerSiluetas, abrirCamara, compartir, pasoViendo, panel, limpio, modo, clip, parecidos, grabacionDe, tapado, hayGrabacion, clipEv.clipOn]);
+    }, [hayAnterior, haySiguiente, onAnterior, onSiguiente, onCerrar, acercado, escala, zoomEn, reiniciar, irALaChapa, recuadro, vision, verSiluetas, setVerSiluetas, abrirCamara, compartir, pasoViendo, panel, limpio, modo, clip, parecidos, grabacionDe, tapado, camPila.length, hayGrabacion, clipEv.clipOn]);
 
     // La rueda se escucha a mano y no con onWheel: React lo registra como pasivo y no
     // deja frenar el desplazamiento de la página detrás del visor.
@@ -999,24 +1006,40 @@ export function VisorCuadro({
                                 <video ref={vivoRef} muted autoPlay playsInline
                                     className="absolute inset-0 w-full h-full object-contain" />
                                 {/* Los enlaces del seguimiento visual: tocar uno sigue en la cámara vecina. */}
-                                {vivoListo && idVivo && <SeguimientoVivo deviceId={idVivo} onSeguir={(c) => { setCamVivo(c.id === fila.deviceId ? null : c); }} />}
+                                {vivoListo && idVivo && <SeguimientoVivo deviceId={idVivo} onSeguir={seguirCamara} />}
                                 {avisoCalidad > 0 && (
                                     <div className="absolute inset-0 grid place-items-center pointer-events-none z-[8]">
                                         <span className="px-5 py-2.5 rounded-2xl bg-black/55 backdrop-blur-md text-white text-lg font-extrabold tracking-[0.25em] ring-1 ring-white/15">{calidad === "hd" ? "HD · ALTA" : "SD · ESTÁNDAR"}</span>
                                     </div>
                                 )}
-                                {/* Mientras go2rtc levanta el flujo. Un rectángulo negro y
-                                    quieto no se distingue de una cámara caída; el esqueleto
-                                    dice que algo está viniendo. */}
-                                {!vivoListo && (
-                                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#05070b]">
-                                        <Skeleton brillo superficie="oscura" className="absolute inset-0 rounded-none" />
-                                        <span className="relative flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/55 backdrop-blur-xl border border-white/15">
-                                            <Radio size={11} className="animate-pulse" style={{ color: "var(--visor-tono)" }} />
-                                            <span className="text-[11.5px] font-semibold text-white/80">Conectando con la cámara…</span>
-                                        </span>
+                                {/* Mientras go2rtc levanta el flujo. Era un rectángulo negro con un cartel chico: al
+                                    saltar de una cámara a otra parecía que se había roto. Ahora se ve la última
+                                    foto guardada de ESA cámara, desenfocada (se sabe a dónde se está yendo), con
+                                    su nombre y de cuál se viene; al llegar el video, se funde. */}
+                                <div className={cn("absolute inset-0 overflow-hidden bg-[#05070b] transition-opacity duration-500", vivoListo ? "opacity-0 pointer-events-none" : "opacity-100")} aria-hidden={vivoListo}>
+                                    {idVivo && (
+                                        /* eslint-disable-next-line @next/next/no-img-element */
+                                        <img key={idVivo} src={`/api/devices/fotos/${idVivo}?w=640`} alt="" onError={(e) => { e.currentTarget.style.display = "none"; }}
+                                            className="visor-espera-foto absolute inset-0 h-full w-full scale-110 object-cover blur-2xl saturate-[.8]" />
+                                    )}
+                                    <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(5,7,11,.35),rgba(5,7,11,.85))]" />
+                                    <div className="absolute inset-0 grid place-items-center">
+                                        <div className="visor-panel flex min-w-[260px] max-w-[80%] flex-col items-center gap-3 rounded-[14px] px-7 py-6 text-center">
+                                            <span className="relative grid h-12 w-12 place-items-center">
+                                                <span className="visor-espera-onda absolute inset-0 rounded-full border border-white/30" />
+                                                <span className="visor-espera-onda absolute inset-0 rounded-full border border-white/30 [animation-delay:.7s]" />
+                                                <Cctv size={22} className="relative text-white" />
+                                            </span>
+                                            <div className="min-w-0">
+                                                <p className="truncate text-[19px] font-bold leading-tight tracking-[-0.01em] text-white">{camVivo?.nombre || camNombre || "Cámara"}</p>
+                                                <p className="mt-1 text-[12px] text-white/60">
+                                                    {camVivo ? <>Siguiendo desde <b className="font-semibold text-white/85">{camPila[camPila.length - 2]?.nombre || camNombre || "la cámara del evento"}</b></> : "Conectando con la cámara…"}
+                                                </p>
+                                            </div>
+                                            <span className="visor-espera-barra h-[3px] w-40 overflow-hidden rounded-full bg-white/12"><span /></span>
+                                        </div>
                                     </div>
-                                )}
+                                </div>
                             </>
                         )}
 
@@ -1146,39 +1169,24 @@ export function VisorCuadro({
                     </div>
                 </div>
 
-                {/* Sin nada encima: lo único que queda es la forma de volver. Apagado hasta que se
-                    le pasa el mouse, para no ensuciar lo que se pidió ver limpio. */}
-                {limpio && !clip && (
-                    <div className="absolute top-4 right-4 z-40 flex items-center gap-2 opacity-60 hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                        {/* Qué se está mirando: un punto y la cámara. Es lo único con texto, porque el
-                            nombre de la cámara no tiene ícono. */}
-                        {modo !== "foto" && (
-                            <span className="h-9 pl-2.5 pr-3 rounded-full bg-black/50 backdrop-blur-xl border border-white/15 text-white/85 text-[12px] font-semibold flex items-center gap-2 max-w-[260px]">
-                                {modo === "vivo"
-                                    ? <Radio size={14} className="animate-pulse text-[var(--mal)] shrink-0" />
-                                    : <PlayCircle size={14} className="text-[var(--accion-en-oscuro)] shrink-0" />}
-                                <span className="truncate">{modo === "vivo" ? (camVivo?.nombre || camNombre || "Cámara") : (camNombre || "Cámara")}</span>
-                            </span>
-                        )}
-                        <span className="h-9 rounded-full bg-black/50 backdrop-blur-xl border border-white/15 p-0.5 flex items-center gap-0.5">
-                            {modo === "vivo" && camVivo && (
-                                <IconoLimpio onClick={() => setCamVivo(null)} titulo={`Volver a ${fila.cameraName || "la cámara del evento"}`}><Undo2 size={15} /></IconoLimpio>
-                            )}
-                            {modo === "vivo" && (
-                                <IconoLimpio onClick={() => { setCalidad((c) => (c === "hd" ? "sd" : "hd")); setAvisoCalidad(Date.now()); }} activo={calidad === "hd"}
-                                    titulo={calidad === "hd" ? "Flujo principal (HD) · cambiar a sub-flujo, más liviano" : "Sub-flujo (SD) · cambiar a flujo principal (HD)"}>
-                                    <span className="text-[10px] font-bold tracking-wide">{calidad === "hd" ? "HD" : "SD"}</span>
-                                </IconoLimpio>
-                            )}
-                            {modo === "grabacion" && (
-                                <IconoLimpio onClick={() => setClip(true)} activo={clip} titulo="Exportar un clip: descargarlo o mandarlo por WhatsApp"><Download size={15} /></IconoLimpio>
-                            )}
-                            {modo !== "foto" && (
-                                <IconoLimpio onClick={() => { setModo("foto"); setLimpio(false); }} titulo="Volver a la foto del evento  ( Esc )"><IconoFoto size={15} /></IconoLimpio>
-                            )}
-                            <IconoLimpio onClick={() => setLimpio(false)} titulo="Mostrar la ficha y los controles  ( H )"><Eye size={15} /></IconoLimpio>
-                            <span className="w-px h-4 bg-white/15 mx-0.5" />
-                            <IconoLimpio onClick={onCerrar} titulo="Cerrar el visor"><X size={15} /></IconoLimpio>
+                {/* El rastro del seguimiento en vivo: por qué cámaras se vino, y cómo volver. Cada una se
+                    puede tocar; «atrás» deshace un paso. Sin seguimiento no se dibuja: no hay camino. */}
+                {modo === "vivo" && camPila.length > 0 && !clip && (
+                    <div className="absolute left-4 top-4 z-40 flex max-w-[calc(100%-120px)] items-center gap-1 rounded-full border border-white/15 bg-black/50 p-1 text-[12px] text-white/85 backdrop-blur-xl">
+                        <button type="button" onClick={camAtras} title="Volver a la cámara anterior  ( Retroceso )"
+                            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-white px-3 font-semibold text-black hover:bg-white/90">
+                            <Undo2 size={14} /> Atrás
+                        </button>
+                        <span className="flex min-w-0 items-center gap-1 overflow-hidden px-1.5">
+                            <button type="button" onClick={() => setCamPila([])} className="truncate rounded px-1 py-0.5 text-white/60 hover:bg-white/10 hover:text-white" title="Volver a la cámara del evento">{camNombre || "Cámara del evento"}</button>
+                            {camPila.map((c, i) => (
+                                <span key={c.id} className="flex min-w-0 items-center gap-1">
+                                    <ChevronRight size={12} className="shrink-0 text-white/35" />
+                                    {i === camPila.length - 1
+                                        ? <span className="flex min-w-0 items-center gap-1.5 font-semibold text-white"><Radio size={12} className="shrink-0 animate-pulse text-[var(--mal)]" /><span className="truncate">{c.nombre}</span></span>
+                                        : <button type="button" onClick={() => seguirCamara(c)} className="truncate rounded px-1 py-0.5 text-white/60 hover:bg-white/10 hover:text-white">{c.nombre}</button>}
+                                </span>
+                            ))}
                         </span>
                     </div>
                 )}
@@ -1278,22 +1286,16 @@ export function VisorCuadro({
                         modelo y colocar ahí los datos del reconocimiento, residente, lote, con ese tamaño
                         estilizado»). Lo que el guardia vino a saber es de quién es la chapa; la marca que
                         adivina la cámara («BYD · Unknown») ocupaba el lugar principal y queda en un renglón. */}
-                    <div className="flex items-center gap-3.5">
+                    <div className="flex items-start gap-3.5 pt-1">
                         <span className={cn("relative w-11 h-11 rounded-[10px] grid place-items-center shrink-0 text-[15px] font-bold",
                             quien ? (quien.tono === "bien" ? "pleno-bien" : quien.tono === "info" ? "pleno-info" : "pleno-aviso") : "bg-white/10 border border-white/20 text-white/70")}>
                             {quien ? (quien.icono ? <quien.icono size={20} /> : quien.iniciales) : <Car size={20} />}
                         </span>
                         <div className="min-w-0">
                             {cargandoFicha && !quien ? <div className="h-7 w-56 rounded bg-white/10 animate-pulse" /> : (
-                                <h2 className="text-2xl md:text-[28px] font-bold tracking-[0.04em] uppercase text-white truncate leading-none" title={quien?.titulo}>
+                                <h2 className="text-2xl md:text-[28px] font-bold tracking-[0.04em] uppercase text-white truncate leading-tight" title={quien?.titulo}>
                                     {quien ? quien.titulo : chapaVisor.plate ? "No registrada" : "Sin identificar"}
                                 </h2>
-                            )}
-                            {quien && (
-                                <p className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                                    <span className={cn("rounded-full px-2 py-0.5 text-[11.5px] font-bold", quien.tono === "bien" ? "chip-bien" : quien.tono === "info" ? "chip-info" : "chip-aviso")}>{quien.rol}</span>
-                                    {quien.lote && <span className="inline-flex items-center gap-1 text-[15px] font-semibold text-white"><Home size={14} className="text-white/60" />{quien.lote}</span>}
-                                </p>
                             )}
                             {/* El vehículo, en un renglón: del padrón si está cargado, si no lo que dijo la cámara. */}
                             {([marca, modelo, color, tipoVeh].some(Boolean)) && (
@@ -1330,9 +1332,6 @@ export function VisorCuadro({
                     {/* ── Por qué quedó permitido o denegado, cómo llegó la lectura y qué pasó con la barrera ── */}
                     {datos?.decision && <PorqueDecision decision={datos.decision.decision} porque={datos.decision.porque} />}
 
-                    {/* ── Los hábitos de la chapa: frecuencia, horarios y cámaras habituales (lo que tenía
-                        la pestaña «Perfil» de la ficha vieja del monitor LPR). ── */}
-                    {(chapaVisor.plate || fila.plate) && !esSinLectura(chapaVisor.plate || fila.plate) && <PerfilChapa plate={chapaVisor.plate || fila.plate} />}
 
                     {/* ── Lo que dijo la cámara LPR ── separado de OmniVision: son dos equipos distintos
                         mirando la misma foto, y cuando no coinciden hay que poder ver quién dijo qué. */}
@@ -1441,14 +1440,22 @@ export function VisorCuadro({
                 </div>
                 </div>
 
-                {/* ── ABAJO A LA DERECHA · EL PADRÓN ─────────────────────────────────
-                    15/12, Nico: «trasladar el bloque del padrón aquí». Estaba en la columna, entre la
-                    marca y la decisión, y empujaba hacia abajo todo lo demás. Es donde se ACTÚA sobre
-                    la chapa (registrar, lista negra), así que va aparte de lo que se lee, del lado de
-                    los controles, sin tapar el vehículo. */}
-                <div className={cn("visor-zona absolute right-[68px] md:right-[76px] z-20 w-[min(380px,40vw)] visor-panel rounded-[14px] px-4 pt-1 pb-3 transition-opacity duration-200",
+                {/* ── ABAJO A LA DERECHA · LOS HÁBITOS Y EL PADRÓN ───────────────────
+                    15/12, Nico: «trasladar el bloque del padrón aquí», y después: «donde dice Residente
+                    y K 11 (1-3), eso también al bloque de padrón; la gráfica de frecuencia, encima del
+                    padrón». A la izquierda queda lo que se LEE del evento (la chapa, de quién es, por
+                    qué se decidió así); acá, lo que se sabe de esa chapa de antes y dónde se ACTÚA
+                    sobre ella. Del lado de los controles, sin tapar el vehículo. Si no entran los dos,
+                    se desplazan los hábitos: el padrón, con sus botones, queda siempre a la vista. */}
+                <div className={cn("visor-zona absolute right-[68px] md:right-[76px] top-[88px] z-20 w-[min(380px,40vw)] flex flex-col justify-end gap-2 pointer-events-none transition-opacity duration-200",
                     panel === "pasos" ? "bottom-[214px]" : modo === "grabacion" ? "bottom-[150px]" : "bottom-12",
-                    (acercado || limpio) && "opacity-0 pointer-events-none")}>
+                    (acercado || limpio) && "opacity-0 [&_*]:pointer-events-none")}>
+                {(chapaVisor.plate || fila.plate) && !esSinLectura(chapaVisor.plate || fila.plate) && (
+                    <div className="visor-panel pointer-events-auto min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:none] rounded-[14px] px-4 pt-1 pb-3 [&>section:first-child]:border-t-0">
+                        <PerfilChapa plate={chapaVisor.plate || fila.plate} />
+                    </div>
+                )}
+                <div className="visor-panel pointer-events-auto shrink-0 rounded-[14px] px-4 pt-1 pb-3">
                 {/* Dentro del panel la sección no lleva su línea de arriba: el borde lo pone el panel. */}
                 <Seccion titulo="Padrón" icono={Home} className="border-t-0"
                     extra={<span className={cn("text-[11px] font-semibold", cargandoFicha ? "text-white/45" : conocida ? "visor-bien" : ficha?.proveedor ? "text-sky-300" : ficha?.visita ? "visor-aviso" : "text-white/55")}>
@@ -1456,10 +1463,14 @@ export function VisorCuadro({
                     </span>}>
                     {cargandoFicha && !dueno ? (
                         <div className="h-4 w-48 rounded bg-white/10 animate-pulse my-1" />
-                    ) : quien && quien.renglones.length > 0 ? (
-                        /* El nombre, el papel y el lote ya van en grande, arriba a la izquierda: acá,
-                           lo que sirve para actuar (teléfono, cochera, cuándo viene). */
+                    ) : quien ? (
+                        /* El nombre va en grande, arriba a la izquierda. Acá, su papel y su lote, y lo
+                           que sirve para actuar (teléfono, cochera, cuándo viene). */
                         <div className="space-y-1.5 pb-1">
+                            <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pb-0.5">
+                                <span className={cn("rounded-full px-2 py-0.5 text-[11.5px] font-bold", quien.tono === "bien" ? "chip-bien" : quien.tono === "info" ? "chip-info" : "chip-aviso")}>{quien.rol}</span>
+                                {quien.lote && <span className="inline-flex items-center gap-1 text-[16px] font-semibold text-white"><Home size={14} className="text-white/60" />{quien.lote}</span>}
+                            </p>
                             {quien.renglones.map(({ I: Ico, t }, i) => (
                                 <p key={i} className="flex items-center gap-2 text-[13.5px] tabular-nums text-white/85"><Ico size={14} className="shrink-0 text-white/50" />{t}</p>
                             ))}
@@ -1505,19 +1516,19 @@ export function VisorCuadro({
                     )}
                 </Seccion>
                 </div>
+                </div>
 
                 {/* ── DERECHA · LOS CONTROLES, EN VERTICAL ─────────────────────────── */}
                 {/* Plegado (15/12, Nico: «más compacta, contraída, animada, como ocultando íconos, pocos a
                     la vista siempre… la actual ocupa mucho espacio»). Eran hasta trece botones de punta a
-                    punta de la ventana. Quedan a la vista los dos que cambian QUÉ se mira (el vivo y la
-                    grabación) y una pestaña; el resto se despliega en cascada al acercar el mouse, al
-                    llegar con el teclado, o tocando la pestaña (que lo deja fijo: en una pantalla táctil
-                    no hay mouse que acercar). Con la imagen acercada queda abierto: ahí están alejar y
-                    volver al tamaño original. Lo que está prendido y escondido se cuenta en la pestaña. */}
-                <div className={cn("visor-zona absolute right-4 md:right-5 top-1/2 -translate-y-1/2 z-30 visor-panel rounded-full p-1.5 flex flex-col items-center gap-1.5 transition-opacity duration-200",
-                    limpio && "opacity-0 pointer-events-none")}
-                    onMouseEnter={() => rielSobre(true)} onMouseLeave={() => rielSobre(false)}
-                    onFocus={() => rielSobre(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) rielSobre(false); }}>
+                    punta de la ventana. Quedan a la vista los que cambian QUÉ se mira y una pestaña, que
+                    despliega el resto y lo deja así hasta que se la vuelve a tocar. Va anclado arriba y
+                    crece hacia abajo: centrado, al desplegarse se movían también los botones que ya
+                    estaban a la vista. Lo que está prendido y escondido se cuenta en la pestaña. */}
+                <div className={cn("visor-zona absolute right-4 md:right-5 top-[92px] visor-panel rounded-full p-1.5 flex flex-col items-center gap-1.5 transition-opacity duration-200",
+                    // En la vista limpia queda, pero apagado hasta que se le acerca el mouse: es la forma de volver.
+                    limpio ? "z-40 opacity-55 hover:opacity-100 focus-within:opacity-100" : "z-30", clip && "opacity-0 pointer-events-none")}
+                >
                     {fila.deviceId && (
                         <>
                             <BotonRiel activo={modo === "vivo"}
@@ -1540,7 +1551,24 @@ export function VisorCuadro({
                             )}
                         </>
                     )}
-                    <div className={cn("visor-riel-pliegue", rielAbierto && "abierto")} inert={!rielAbierto}><div>
+                    {/* Lo que estaba en una cápsula aparte, arriba a la derecha (15/12, Nico: «estos controles
+                        deben ser parte de la otra barra de control vertical que ya tenemos»). */}
+                    {modo === "vivo" && (
+                        <BotonRiel activo={calidad === "hd"} onClick={() => { setCalidad((c) => (c === "hd" ? "sd" : "hd")); setAvisoCalidad(Date.now()); }}
+                            title={calidad === "hd" ? "Flujo principal (HD) · cambiar a sub-flujo, más liviano" : "Sub-flujo (SD) · cambiar a flujo principal (HD)"}>
+                            <span className="text-[10px] font-bold tracking-wide">{calidad === "hd" ? "HD" : "SD"}</span>
+                        </BotonRiel>
+                    )}
+                    {modo === "grabacion" && (
+                        <BotonRiel activo={clip} onClick={() => setClip(true)} title="Exportar un clip: descargarlo o mandarlo por WhatsApp"><Download size={15} /></BotonRiel>
+                    )}
+                    {limpio && (
+                        <>
+                            <BotonRiel onClick={() => setLimpio(false)} title="Mostrar la ficha y los controles  ( H )"><Eye size={15} /></BotonRiel>
+                            <BotonRiel onClick={onCerrar} title="Cerrar el visor"><X size={15} /></BotonRiel>
+                        </>
+                    )}
+                    <div className={cn("visor-riel-pliegue", rielAbierto && !limpio && "abierto")} inert={!rielAbierto || limpio}><div>
                     {/* El video del evento en loop, y cuánto trae (21/10). */}
                     {modo === "foto" && !enPaso && hayGrabacion && (
                         <>
@@ -1597,16 +1625,16 @@ export function VisorCuadro({
                         </>
                     )}
                     </div></div>
-                    <button type="button" onClick={() => setRielFijo((v) => !v)} aria-expanded={rielAbierto} aria-pressed={rielFijo}
-                        title={rielFijo ? "Contraer los controles" : rielAbierto ? "Dejar los controles desplegados" : "Más controles: acercar, buscar parecidos, contorno, OmniVision…"}
-                        aria-label={rielFijo ? "Contraer los controles" : "Más controles"}
+                    {!limpio && <button type="button" onClick={alternarRiel} aria-expanded={rielAbierto} disabled={acercado && !rielFijo}
+                        title={rielAbierto ? "Contraer los controles" : "Más controles: acercar, buscar parecidos, contorno, OmniVision…"}
+                        aria-label={rielAbierto ? "Contraer los controles" : "Más controles"}
                         className="relative grid h-6 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white">
                         <ChevronDown size={15} className={cn("transition-transform duration-300", rielAbierto && "rotate-180")} />
                         {!rielAbierto && rielPrendidos > 0 && (
                             <span className="absolute -top-0.5 -right-0.5 grid h-3.5 min-w-[14px] place-items-center rounded-full bg-[var(--accion)] px-0.5 text-[9px] font-bold tabular-nums text-white pointer-events-none"
                                 title={`${rielPrendidos} ${rielPrendidos === 1 ? "control prendido" : "controles prendidos"}`}>{rielPrendidos}</span>
                         )}
-                    </button>
+                    </button>}
                 </div>
 
                 {/* ── ABAJO · con qué se está mirando ──────────────────────────────── */}
@@ -1731,21 +1759,6 @@ function Relectura({ r }: { r: NonNullable<DatosVisor["relectura"]> }) {
                 )}
             </span>
         </div>
-    );
-}
-
-/**
- * Un ícono de la cápsula de arriba a la derecha, en la vista limpia (vivo y grabación). Eran
- * píldoras con texto —«Volver a la foto», «Mostrar controles»— que tapaban una franja del video;
- * ahora son íconos con su explicación al pasar el mouse. `activo` marca lo que está prendido.
- */
-function IconoLimpio({ children, onClick, titulo, activo }: { children: React.ReactNode; onClick: () => void; titulo: string; activo?: boolean }) {
-    return (
-        <button type="button" onClick={onClick} title={titulo} aria-label={titulo} aria-pressed={activo}
-            className={cn("w-8 h-8 rounded-full grid place-items-center transition-colors",
-                activo ? "bg-white text-black" : "text-white/80 hover:text-white hover:bg-white/15")}>
-            {children}
-        </button>
     );
 }
 
