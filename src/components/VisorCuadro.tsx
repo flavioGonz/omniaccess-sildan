@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-    X, ChevronLeft, ChevronRight, Camera, ZoomIn, ZoomOut, Maximize2,
+    X, ChevronLeft, ChevronRight, ChevronDown, Camera, ZoomIn, ZoomOut, Maximize2,
     Scan, Car, Home, ParkingSquare, ShieldAlert, Star, Search as Lupa,
     UserPlus, Radio, LogIn, LogOut, Image as IconoFoto, Video, Eye, EyeOff,
     PlayCircle, Download, Archive, ShieldBan, ScanFace, Sparkles, Activity, GalleryHorizontal, Cctv, Undo2, Share2, ScanSearch,
@@ -222,6 +222,8 @@ const dato = (v?: string | null) => (v && !SIN_DATO.test(v.trim()) ? v : null);
  * apaga: el lavado, la ficha, los rótulos. Quien acerca vino a ver píxeles.
  */
 
+/** Cuánto espera el riel de controles antes de plegarse cuando el mouse sale. */
+const RIEL_ESPERA_MS = 350;
 const ESCALA_MAX = 8;
 const ESCALA_DOBLE_CLIC = 3;
 
@@ -451,6 +453,20 @@ export function VisorCuadro({
 
     const acercado = escala > 1.01;
     const recuadro = leerRecuadro(fila.bbox);
+    /* El riel de controles, plegado (ver «DERECHA» más abajo). Se despliega con el mouse o el foco
+       encima, queda fijo si se toca su pestaña, y abierto mientras la imagen está acercada. Al salir
+       espera un momento antes de plegarse: el mouse que cruza hacia un botón no lo cierra. */
+    const [rielEncima, setRielEncima] = useState(false);
+    const [rielFijo, setRielFijo] = useState(false);
+    const rielSalida = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const rielSobre = (encima: boolean) => {
+        if (rielSalida.current) clearTimeout(rielSalida.current);
+        if (encima) setRielEncima(true); else rielSalida.current = setTimeout(() => setRielEncima(false), RIEL_ESPERA_MS);
+    };
+    useEffect(() => () => { if (rielSalida.current) clearTimeout(rielSalida.current); }, []);
+    const rielAbierto = rielEncima || rielFijo || acercado;
+    /** Lo que está prendido y, con el riel plegado, no se ve: se cuenta en la pestaña. */
+    const rielPrendidos = (clipEv.clipOn ? 1 : 0) + (verContorno && recuadro ? 1 : 0) + (verSiluetas && vision ? 1 : 0);
 
     const reiniciar = useCallback(() => { setEscala(1); setPos({ x: 0, y: 0 }); }, []);
 
@@ -680,6 +696,26 @@ export function VisorCuadro({
     const deLaCamara = !ficha?.marca && !!datoDeCamara(dato(meta.Marca));
 
     const logo = getCarLogo(marca);
+    /**
+     * De quién es la chapa, para decirlo en grande (15/12): el residente, el proveedor de un lote o
+     * la visita. Null: nadie del padrón la reconoce.
+     */
+    const dueno_ = ficha?.dueno || null;
+    type Renglon = { I: React.ComponentType<{ size?: number; className?: string }>; t: string };
+    const renglonesDe = (xs: (Renglon | null)[]): Renglon[] => xs.filter((r): r is Renglon => !!r);
+    const quien: { titulo: string; rol: string; tono: "bien" | "info" | "aviso"; lote: string | null; iniciales?: string; icono?: React.ComponentType<{ size?: number }>; renglones: Renglon[] } | null = dueno_ ? {
+        titulo: dueno_.nombre || "Sin nombre", rol: rolEtiqueta(dueno_.rol) || "Residente", tono: "bien", iniciales: iniciales(dueno_.nombre),
+        lote: [dueno_.unidad, dueno_.apartamento].filter(Boolean).join(" · ") || null,
+        renglones: renglonesDe([dueno_.telefono ? { I: Phone, t: dueno_.telefono } : null, plazasOn ? { I: ParkingSquare, t: dueno_.cochera ? `Cochera ${dueno_.cochera}` : "Cochera sin asignar" } : null]),
+    } : ficha?.proveedor ? {
+        titulo: ficha.proveedor.nombre || ficha.proveedor.tipo || "Proveedor", rol: `Proveedor${ficha.proveedor.tipo ? ` · ${ficha.proveedor.tipo}` : ""}`, tono: "info", icono: Wrench,
+        lote: ficha.proveedor.lote || null,
+        renglones: renglonesDe([ficha.proveedor.cuando ? { I: CalendarClock, t: ficha.proveedor.cuando } : null, { I: ShieldAlert, t: ficha.proveedor.entra ? "Entra solo en su horario" : "Identificado, sin entrada propia" }]),
+    } : ficha?.visita ? {
+        titulo: ficha.visita.nombre || ficha.visita.empresa || ficha.visita.tipo || "Visita", rol: `Visita${ficha.visita.tipo ? ` · ${ficha.visita.tipo}` : ""}`, tono: "aviso", icono: UserPlus,
+        lote: ficha.visita.lote ? `a ${ficha.visita.lote}` : null,
+        renglones: [{ I: CalendarClock, t: ficha.visita.sale ? `Salió ${hora(new Date(ficha.visita.sale))}` : ficha.visita.vence ? `Hasta las ${hora(new Date(ficha.visita.vence))}` : "Visita abierta" }],
+    } : null;
     const tono = tonoDelEstado(fila, ficha);
     const momentoEst = momentoDeLaEstadia(fila, limiteMin);
 
@@ -1238,26 +1274,37 @@ export function VisorCuadro({
                         </div>
                     )}
 
-                    {/* La marca: del padrón si está cargada, si no la que reconoció la cámara. */}
+                    {/* Quién es, en grande, donde antes iba la marca del vehículo (15/12, Nico: «retirar el
+                        modelo y colocar ahí los datos del reconocimiento, residente, lote, con ese tamaño
+                        estilizado»). Lo que el guardia vino a saber es de quién es la chapa; la marca que
+                        adivina la cámara («BYD · Unknown») ocupaba el lugar principal y queda en un renglón. */}
                     <div className="flex items-center gap-3.5">
-                        {/* Fondo claro: los logos de marca son oscuros (los anillos de Audi, el león de
-                            Peugeot) y sobre vidrio oscuro no se veían. */}
-                        <span className={cn("relative w-11 h-11 rounded-[10px] flex items-center justify-center shrink-0",
-                            logo ? "bg-white/90" : "bg-white/10 border border-white/20")}>
-                            {logo
-                                ? <Image src={logo} alt={marca || ""} fill sizes="44px" className="object-contain p-2" />
-                                : <Car size={20} className="text-white/70" />}
+                        <span className={cn("relative w-11 h-11 rounded-[10px] grid place-items-center shrink-0 text-[15px] font-bold",
+                            quien ? (quien.tono === "bien" ? "pleno-bien" : quien.tono === "info" ? "pleno-info" : "pleno-aviso") : "bg-white/10 border border-white/20 text-white/70")}>
+                            {quien ? (quien.icono ? <quien.icono size={20} /> : quien.iniciales) : <Car size={20} />}
                         </span>
                         <div className="min-w-0">
-                            <h2 className="text-2xl md:text-[28px] font-bold tracking-[0.04em] uppercase text-white truncate leading-none">
-                                {marca || "Sin marca"}
-                            </h2>
-                            {([modelo, color, tipoVeh].some(Boolean) || deLaCamara) && (
-                                <p className="text-[12.5px] text-white/70 truncate mt-1.5">
-                                    {[modelo, color, tipoVeh].filter(Boolean).join(" · ")}
-                                    {/* "Peugeot gris" cargado por el administrador y adivinado por una
-                                        cámara no valen lo mismo: se dice de dónde salió. */}
-                                    {deLaCamara && <span className="text-white/45 italic">{[modelo, color, tipoVeh].some(Boolean) ? " · " : ""}según la cámara</span>}
+                            {cargandoFicha && !quien ? <div className="h-7 w-56 rounded bg-white/10 animate-pulse" /> : (
+                                <h2 className="text-2xl md:text-[28px] font-bold tracking-[0.04em] uppercase text-white truncate leading-none" title={quien?.titulo}>
+                                    {quien ? quien.titulo : chapaVisor.plate ? "No registrada" : "Sin identificar"}
+                                </h2>
+                            )}
+                            {quien && (
+                                <p className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                                    <span className={cn("rounded-full px-2 py-0.5 text-[11.5px] font-bold", quien.tono === "bien" ? "chip-bien" : quien.tono === "info" ? "chip-info" : "chip-aviso")}>{quien.rol}</span>
+                                    {quien.lote && <span className="inline-flex items-center gap-1 text-[15px] font-semibold text-white"><Home size={14} className="text-white/60" />{quien.lote}</span>}
+                                </p>
+                            )}
+                            {/* El vehículo, en un renglón: del padrón si está cargado, si no lo que dijo la cámara. */}
+                            {([marca, modelo, color, tipoVeh].some(Boolean)) && (
+                                <p className="text-[12.5px] text-white/70 truncate mt-1.5 flex items-center gap-1.5">
+                                    {logo
+                                        ? <span className="relative h-4 w-4 shrink-0 rounded-[3px] bg-white/90"><Image src={logo} alt="" fill sizes="16px" className="object-contain p-px" /></span>
+                                        : <Car size={12} className="shrink-0 text-white/45" />}
+                                    <span className="truncate">{[marca, modelo, color, tipoVeh].filter(Boolean).join(" · ")}
+                                        {/* "Peugeot gris" cargado por el administrador y adivinado por una
+                                            cámara no valen lo mismo: se dice de dónde salió. */}
+                                        {deLaCamara && <span className="text-white/45 italic"> · según la cámara</span>}</span>
                                 </p>
                             )}
                             {/* Cómo se ve siempre este vehículo según OmniVision: lo aprende de sus propias
@@ -1279,67 +1326,6 @@ export function VisorCuadro({
                     </div>
 
                     </>)}
-
-                    {/* ── El padrón: quién es y a dónde va ── */}
-                    <Seccion titulo="Padrón" icono={Home}
-                        extra={<span className={cn("text-[11px] font-semibold", cargandoFicha ? "text-white/45" : conocida ? "visor-bien" : ficha?.proveedor ? "text-sky-300" : ficha?.visita ? "visor-aviso" : "text-white/55")}>
-                            {cargandoFicha ? "Consultando…" : conocida ? "Registrada" : ficha?.proveedor ? "Proveedor de un lote" : ficha?.visita ? "Visita" : "No figura"}
-                        </span>}>
-                        {cargandoFicha && !dueno ? (
-                            <div className="h-4 w-48 rounded bg-white/10 animate-pulse my-1" />
-                        ) : dueno ? (
-                            /* Quién es, en grande (27/11, Nico: «resaltar más los datos del padrón y de la
-                               persona: residente, proveedor… están muy chicos»). Es lo que el guardia
-                               vino a saber; antes eran renglones de 12 px con el rótulo al costado. */
-                            <TarjetaQuien icono={null} iniciales={iniciales(dueno.nombre)} titulo={dueno.nombre || "Sin nombre"}
-                                rol={rolEtiqueta(dueno.rol) || "Residente"} tono="bien"
-                                lote={[dueno.unidad, dueno.apartamento].filter(Boolean).join(" · ") || null}
-                                renglones={[dueno.telefono ? { I: Phone, t: dueno.telefono } : null, plazasOn ? { I: ParkingSquare, t: dueno.cochera ? `Cochera ${dueno.cochera}` : "Cochera sin asignar" } : null]} />
-                        ) : ficha?.proveedor ? (
-                            <TarjetaQuien icono={Wrench} titulo={ficha.proveedor.nombre || ficha.proveedor.tipo || "Proveedor"}
-                                rol={`Proveedor${ficha.proveedor.tipo ? ` · ${ficha.proveedor.tipo}` : ""}`} tono="info"
-                                lote={ficha.proveedor.lote || null}
-                                renglones={[ficha.proveedor.cuando ? { I: CalendarClock, t: ficha.proveedor.cuando } : null, { I: ShieldAlert, t: ficha.proveedor.entra ? "Entra solo en su horario" : "Identificado, sin entrada propia" }]} />
-                        ) : null}
-                        {cargandoFicha && !dueno ? null : dueno || ficha?.proveedor ? (
-                            listaNegraBoton && <div className="flex justify-end pt-1">{listaNegraBoton}</div>
-                        ) : (
-                            <div className="flex items-center justify-between gap-3 py-0.5">
-                                {/* Lo que dice la chapa sola (18/10, Nico: «dar una mejor descripción a desconocidos»). */}
-                                <span className="text-[12.5px] text-white/60">
-                                    {abreConRostro ? (dr?.nombre && dr.identidad !== "padron" ? <>No está en el padrón. El sistema la conoce como <b className="text-white/90">{dr.nombre}</b>.</> : rostro || esRostro ? "Esta persona no está en el padrón." : "Nadie quedó identificado en este paso.") : null}
-                                    {!abreConRostro && (() => { const l = chapaVisor.plate ? leerChapa(chapaVisor.plate) : null; return l && (l.categoria || l.extranjera) ? <>No está en el padrón. <b className="text-white/90">{l.frase}</b>{l.confianza === "probable" ? " (probable)" : ""}.</> : "Esta matrícula no está en el padrón."; })()}
-                                </span>
-                                {/* Con la chapa que se ve (la releída, en una NO_LEIDA). Sin chapa no hay qué dar de alta. */}
-                                {/* Lista negra al lado de Registrar (19/10, Nico): son las dos decisiones sobre
-                                    una chapa que no está en el padrón, y la lista negra quedaba abajo, entre
-                                    Clip y Exportar. */}
-                                <span className="flex items-center gap-1.5 shrink-0">
-                                    {listaNegraBoton}
-                                    {onRegistrar && chapaVisor.plate && (
-                                        <BotonVisor icono={UserPlus} destacada onClick={() => onRegistrar(chapaVisor.plate!)}>Registrar</BotonVisor>
-                                    )}
-                                    {/* Por rostro: el alta arranca con esta cara (quien abrió el visor sabe cómo). */}
-                                    {onRegistrar && esRostro && !chapaVisor.plate && rostro && (
-                                        <BotonVisor icono={UserPlus} destacada onClick={() => onRegistrar("")}>Registrar</BotonVisor>
-                                    )}
-                                </span>
-                            </div>
-                        )}
-                        {ficha?.visita && (
-                            <div className={cn(dueno || ficha?.proveedor ? "mt-2.5" : "")}>
-                                <TarjetaQuien icono={UserPlus} titulo={ficha.visita.nombre || ficha.visita.empresa || ficha.visita.tipo || "Visita"}
-                                    rol={`Visita${ficha.visita.tipo ? ` · ${ficha.visita.tipo}` : ""}`} tono="aviso"
-                                    lote={ficha.visita.lote ? `a ${ficha.visita.lote}` : null}
-                                    renglones={[{ I: CalendarClock, t: ficha.visita.sale ? `Salió ${hora(new Date(ficha.visita.sale))}` : ficha.visita.vence ? `Hasta las ${hora(new Date(ficha.visita.vence))}` : "Visita abierta" }]} />
-                            </div>
-                        )}
-                        {datos?.porRelectura && datos.plate && (
-                            <p className="text-[11.5px] text-white/55 mt-1 leading-snug">
-                                La cámara no leyó la chapa: estos datos son de <b className="text-white/90 tracking-wider">{datos.plate}</b>, la que releyó OmniVision. Confirmalo mirando la foto.
-                            </p>
-                        )}
-                    </Seccion>
 
                     {/* ── Por qué quedó permitido o denegado, cómo llegó la lectura y qué pasó con la barrera ── */}
                     {datos?.decision && <PorqueDecision decision={datos.decision.decision} porque={datos.decision.porque} />}
@@ -1455,9 +1441,83 @@ export function VisorCuadro({
                 </div>
                 </div>
 
+                {/* ── ABAJO A LA DERECHA · EL PADRÓN ─────────────────────────────────
+                    15/12, Nico: «trasladar el bloque del padrón aquí». Estaba en la columna, entre la
+                    marca y la decisión, y empujaba hacia abajo todo lo demás. Es donde se ACTÚA sobre
+                    la chapa (registrar, lista negra), así que va aparte de lo que se lee, del lado de
+                    los controles, sin tapar el vehículo. */}
+                <div className={cn("visor-zona absolute right-[68px] md:right-[76px] z-20 w-[min(380px,40vw)] visor-panel rounded-[14px] px-4 pt-1 pb-3 transition-opacity duration-200",
+                    panel === "pasos" ? "bottom-[214px]" : modo === "grabacion" ? "bottom-[150px]" : "bottom-12",
+                    (acercado || limpio) && "opacity-0 pointer-events-none")}>
+                {/* Dentro del panel la sección no lleva su línea de arriba: el borde lo pone el panel. */}
+                <Seccion titulo="Padrón" icono={Home} className="border-t-0"
+                    extra={<span className={cn("text-[11px] font-semibold", cargandoFicha ? "text-white/45" : conocida ? "visor-bien" : ficha?.proveedor ? "text-sky-300" : ficha?.visita ? "visor-aviso" : "text-white/55")}>
+                        {cargandoFicha ? "Consultando…" : conocida ? "Registrada" : ficha?.proveedor ? "Proveedor de un lote" : ficha?.visita ? "Visita" : "No figura"}
+                    </span>}>
+                    {cargandoFicha && !dueno ? (
+                        <div className="h-4 w-48 rounded bg-white/10 animate-pulse my-1" />
+                    ) : quien && quien.renglones.length > 0 ? (
+                        /* El nombre, el papel y el lote ya van en grande, arriba a la izquierda: acá,
+                           lo que sirve para actuar (teléfono, cochera, cuándo viene). */
+                        <div className="space-y-1.5 pb-1">
+                            {quien.renglones.map(({ I: Ico, t }, i) => (
+                                <p key={i} className="flex items-center gap-2 text-[13.5px] tabular-nums text-white/85"><Ico size={14} className="shrink-0 text-white/50" />{t}</p>
+                            ))}
+                        </div>
+                    ) : null}
+                    {cargandoFicha && !dueno ? null : dueno || ficha?.proveedor ? (
+                        listaNegraBoton && <div className="flex justify-end pt-1">{listaNegraBoton}</div>
+                    ) : (
+                        <div className="flex items-center justify-between gap-3 py-0.5">
+                            {/* Lo que dice la chapa sola (18/10, Nico: «dar una mejor descripción a desconocidos»). */}
+                            <span className="text-[12.5px] text-white/60">
+                                {abreConRostro ? (dr?.nombre && dr.identidad !== "padron" ? <>No está en el padrón. El sistema la conoce como <b className="text-white/90">{dr.nombre}</b>.</> : rostro || esRostro ? "Esta persona no está en el padrón." : "Nadie quedó identificado en este paso.") : null}
+                                {!abreConRostro && (() => { const l = chapaVisor.plate ? leerChapa(chapaVisor.plate) : null; return l && (l.categoria || l.extranjera) ? <>No está en el padrón. <b className="text-white/90">{l.frase}</b>{l.confianza === "probable" ? " (probable)" : ""}.</> : "Esta matrícula no está en el padrón."; })()}
+                            </span>
+                            {/* Con la chapa que se ve (la releída, en una NO_LEIDA). Sin chapa no hay qué dar de alta. */}
+                            {/* Lista negra al lado de Registrar (19/10, Nico): son las dos decisiones sobre
+                                una chapa que no está en el padrón, y la lista negra quedaba abajo, entre
+                                Clip y Exportar. */}
+                            <span className="flex items-center gap-1.5 shrink-0">
+                                {listaNegraBoton}
+                                {onRegistrar && chapaVisor.plate && (
+                                    <BotonVisor icono={UserPlus} destacada onClick={() => onRegistrar(chapaVisor.plate!)}>Registrar</BotonVisor>
+                                )}
+                                {/* Por rostro: el alta arranca con esta cara (quien abrió el visor sabe cómo). */}
+                                {onRegistrar && esRostro && !chapaVisor.plate && rostro && (
+                                    <BotonVisor icono={UserPlus} destacada onClick={() => onRegistrar("")}>Registrar</BotonVisor>
+                                )}
+                            </span>
+                        </div>
+                    )}
+                    {ficha?.visita && (dueno || ficha?.proveedor) && (
+                        <div className="mt-2.5">
+                            <TarjetaQuien icono={UserPlus} titulo={ficha.visita.nombre || ficha.visita.empresa || ficha.visita.tipo || "Visita"}
+                                rol={`Visita${ficha.visita.tipo ? ` · ${ficha.visita.tipo}` : ""}`} tono="aviso"
+                                lote={ficha.visita.lote ? `a ${ficha.visita.lote}` : null}
+                                renglones={[{ I: CalendarClock, t: ficha.visita.sale ? `Salió ${hora(new Date(ficha.visita.sale))}` : ficha.visita.vence ? `Hasta las ${hora(new Date(ficha.visita.vence))}` : "Visita abierta" }]} />
+                        </div>
+                    )}
+                    {datos?.porRelectura && datos.plate && (
+                        <p className="text-[11.5px] text-white/55 mt-1 leading-snug">
+                            La cámara no leyó la chapa: estos datos son de <b className="text-white/90 tracking-wider">{datos.plate}</b>, la que releyó OmniVision. Confirmalo mirando la foto.
+                        </p>
+                    )}
+                </Seccion>
+                </div>
+
                 {/* ── DERECHA · LOS CONTROLES, EN VERTICAL ─────────────────────────── */}
+                {/* Plegado (15/12, Nico: «más compacta, contraída, animada, como ocultando íconos, pocos a
+                    la vista siempre… la actual ocupa mucho espacio»). Eran hasta trece botones de punta a
+                    punta de la ventana. Quedan a la vista los dos que cambian QUÉ se mira (el vivo y la
+                    grabación) y una pestaña; el resto se despliega en cascada al acercar el mouse, al
+                    llegar con el teclado, o tocando la pestaña (que lo deja fijo: en una pantalla táctil
+                    no hay mouse que acercar). Con la imagen acercada queda abierto: ahí están alejar y
+                    volver al tamaño original. Lo que está prendido y escondido se cuenta en la pestaña. */}
                 <div className={cn("visor-zona absolute right-4 md:right-5 top-1/2 -translate-y-1/2 z-30 visor-panel rounded-full p-1.5 flex flex-col items-center gap-1.5 transition-opacity duration-200",
-                    limpio && "opacity-0 pointer-events-none")}>
+                    limpio && "opacity-0 pointer-events-none")}
+                    onMouseEnter={() => rielSobre(true)} onMouseLeave={() => rielSobre(false)}
+                    onFocus={() => rielSobre(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) rielSobre(false); }}>
                     {fila.deviceId && (
                         <>
                             <BotonRiel activo={modo === "vivo"}
@@ -1478,9 +1538,9 @@ export function VisorCuadro({
                                     <PlayCircle size={15} />
                                 </BotonRiel>
                             )}
-                            <span className="w-4 h-px bg-white/15" />
                         </>
                     )}
+                    <div className={cn("visor-riel-pliegue", rielAbierto && "abierto")} inert={!rielAbierto}><div>
                     {/* El video del evento en loop, y cuánto trae (21/10). */}
                     {modo === "foto" && !enPaso && hayGrabacion && (
                         <>
@@ -1536,6 +1596,17 @@ export function VisorCuadro({
                             </span>
                         </>
                     )}
+                    </div></div>
+                    <button type="button" onClick={() => setRielFijo((v) => !v)} aria-expanded={rielAbierto} aria-pressed={rielFijo}
+                        title={rielFijo ? "Contraer los controles" : rielAbierto ? "Dejar los controles desplegados" : "Más controles: acercar, buscar parecidos, contorno, OmniVision…"}
+                        aria-label={rielFijo ? "Contraer los controles" : "Más controles"}
+                        className="relative grid h-6 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white">
+                        <ChevronDown size={15} className={cn("transition-transform duration-300", rielAbierto && "rotate-180")} />
+                        {!rielAbierto && rielPrendidos > 0 && (
+                            <span className="absolute -top-0.5 -right-0.5 grid h-3.5 min-w-[14px] place-items-center rounded-full bg-[var(--accion)] px-0.5 text-[9px] font-bold tabular-nums text-white pointer-events-none"
+                                title={`${rielPrendidos} ${rielPrendidos === 1 ? "control prendido" : "controles prendidos"}`}>{rielPrendidos}</span>
+                        )}
+                    </button>
                 </div>
 
                 {/* ── ABAJO · con qué se está mirando ──────────────────────────────── */}

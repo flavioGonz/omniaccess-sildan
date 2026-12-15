@@ -1962,6 +1962,28 @@ video::-webkit-media-controls { display: none !important; }
   box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.65), inset 0 1px 1px rgba(255, 255, 255, 0.2);
 }
 
+/* El riel de controles del visor, plegado (15/12). Los controles que no cambian QUÉ se mira viven
+   en un pliegue que crece de alto (grid 0fr → 1fr) y aparecen en cascada, de arriba abajo. Plegado,
+   no se ven ni se tocan (el componente además le pone `inert`). Sin recorte (overflow) a propósito:
+   el ajuste del video abre un cuadro hacia la izquierda desde adentro del pliegue. */
+.visor-riel-pliegue { display: grid; grid-template-rows: 0fr; margin-block: -3px; pointer-events: none; transition: grid-template-rows .32s cubic-bezier(.3, .7, .2, 1), margin .32s; }
+.visor-riel-pliegue.abierto { grid-template-rows: 1fr; margin-block: 0; pointer-events: auto; }
+.visor-riel-pliegue > div { min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.visor-riel-pliegue > div > * { opacity: 0; transform: translateY(-8px) scale(.7); transition: opacity .16s, transform .22s cubic-bezier(.3, .7, .2, 1); }
+.visor-riel-pliegue.abierto > div > * { opacity: 1; transform: none; transition-duration: .22s, .3s; }
+.visor-riel-pliegue.abierto > div > :nth-child(2) { transition-delay: 25ms; }
+.visor-riel-pliegue.abierto > div > :nth-child(3) { transition-delay: 50ms; }
+.visor-riel-pliegue.abierto > div > :nth-child(4) { transition-delay: 75ms; }
+.visor-riel-pliegue.abierto > div > :nth-child(5) { transition-delay: 100ms; }
+.visor-riel-pliegue.abierto > div > :nth-child(6) { transition-delay: 125ms; }
+.visor-riel-pliegue.abierto > div > :nth-child(7) { transition-delay: 150ms; }
+.visor-riel-pliegue.abierto > div > :nth-child(8) { transition-delay: 175ms; }
+.visor-riel-pliegue.abierto > div > :nth-child(9) { transition-delay: 200ms; }
+.visor-riel-pliegue.abierto > div > :nth-child(n+10) { transition-delay: 225ms; }
+@media (prefers-reduced-motion: reduce) {
+  .visor-riel-pliegue, .visor-riel-pliegue > div > * { transition: none; }
+}
+
 /* Un vehículo en la lista negra sobre la imagen (CapaAnalisis): la silueta entera late en rojo. */
 .capa-alerta { fill-opacity: 0.42; animation: capa-alerta 1.4s ease-in-out infinite; }
 @keyframes capa-alerta { 0%, 100% { fill-opacity: 0.22; } 50% { fill-opacity: 0.6; } }
