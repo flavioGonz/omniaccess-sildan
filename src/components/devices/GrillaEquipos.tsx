@@ -12,7 +12,7 @@ import type { AlertaEquipo } from "@/components/devices/AlertasFila";
 import type { EstadoAreas } from "@/app/actions/areas";
 import { edadDeFoto, esBaldosaGrande, SIN_FOTO, VIGENCIA_MS } from "@/lib/fotos-equipos-reglas";
 import { cn } from "@/lib/utils";
-import { motivoConocido, ROTULO_MOTIVO, DETALLE_MOTIVO, type MotivoSalud } from "@/lib/salud-motivo";
+import { motivoConocido, CLASE_DE, ROTULO_CLASE, ROTULO_MOTIVO, DETALLE_MOTIVO, type MotivoSalud } from "@/lib/salud-motivo";
 
 /**
  * Dispositivos en grilla, con la última foto de cada cámara (1/12). Nico: «¿podés darle un tipo de
@@ -38,7 +38,7 @@ const Baldosa = memo(function Baldosa({ d, foto, sinFoto, sacando, ahora, grande
     d: Equipo; foto: number | null | undefined; sinFoto: boolean; sacando: boolean; ahora: number; grande: boolean;
     alTamano: (id: string, grande: boolean) => void;
     /** null = no se sabe todavía. */
-    enLinea: boolean | null; /** Si no responde por la clave, cuál (lib/salud-motivo). */ motivo: MotivoSalud | null; alertas: number; area: string | null; alAbrir: (d: Equipo) => void;
+    enLinea: boolean | null; /** Si no responde, por qué (lib/salud-motivo): sólo la falla de conexión va en rojo. */ motivo: MotivoSalud | null; alertas: number; area: string | null; alAbrir: (d: Equipo) => void;
 }) {
     const tieneCamara = !SIN_FOTO.has(d.deviceType);
     const edad = foto ? edadDeFoto(foto, ahora || foto) : null;
@@ -61,8 +61,8 @@ const Baldosa = memo(function Baldosa({ d, foto, sinFoto, sacando, ahora, grande
                 )}
             {/* Arriba: cómo está el equipo y si tiene algo abierto. */}
             <span className="absolute left-2 top-2 flex items-center gap-1.5">
-                <span title={enLinea == null ? "Todavía no se sabe si responde" : enLinea ? "Responde" : motivo ? `${ROTULO_MOTIVO[motivo]}. ${DETALLE_MOTIVO[motivo]}` : "No responde"}
-                    className={cn("h-2 w-2 rounded-full ring-2 ring-black/30", enLinea == null ? "bg-white/60" : enLinea ? "bg-[var(--bien)]" : motivo ? "bg-[var(--aviso)]" : "bg-[var(--mal)]")} />
+                <span title={enLinea == null ? "Todavía no se sabe si responde" : enLinea ? "Responde" : motivo ? `${ROTULO_MOTIVO[motivo]}. ${ROTULO_CLASE[CLASE_DE[motivo]]}. ${DETALLE_MOTIVO[motivo]}` : "No responde"}
+                    className={cn("h-2 w-2 rounded-full ring-2 ring-black/30", enLinea == null ? "bg-white/60" : enLinea ? "bg-[var(--bien)]" : motivo && CLASE_DE[motivo] !== "conexion" ? "bg-[var(--aviso)]" : "bg-[var(--mal)]")} />
                 {alertas > 0 && <span className="pleno-mal inline-flex h-[18px] items-center gap-1 rounded-full px-1.5 text-[10.5px] font-bold tabular-nums"><AlertTriangle size={10} /> {alertas}</span>}
             </span>
             <span className="absolute right-1.5 top-1.5 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>

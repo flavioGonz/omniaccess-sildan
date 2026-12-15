@@ -46,7 +46,8 @@ export async function GET() {
             const vieja = ahora - +m.ts > MUESTRA_VIGENTE_MS;
             if (off) { estado = "caido"; detalle = off.message; }
             else if (vieja) { estado = "sinDato"; detalle = "la última muestra es vieja: el muestreo no está corriendo"; }
-            else if (!m.reachable) { estado = "degradado"; detalle = "no respondió en la última muestra (todavía sin alerta)"; }
+            // El que rechaza la clave está en la red: no es «caído», y su alerta («clave») dice qué pasa.
+            else if (!m.reachable) { estado = "degradado"; detalle = al.find((a) => a.type === "clave")?.message || "no respondió en la última muestra (todavía sin alerta)"; }
             else if (al.length) { estado = "degradado"; detalle = al.map((a) => a.message).join(" · "); }
             else { estado = "bien"; detalle = m.latencyMs != null ? `responde en ${m.latencyMs} ms` : "responde"; }
         }

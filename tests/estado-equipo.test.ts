@@ -25,13 +25,28 @@ test("lo que no se sabe no pasa ningún filtro: ni sin censar, ni sin muestra de
     for (const f of FILTROS_ESTADO) assert.equal(pasaEstado(f.clave, sinCensar, undefined), false, f.clave);
     for (const f of FILTROS_ESTADO) assert.equal(pasaEstado(f.clave, undefined, undefined), false, f.clave);
     assert.equal(pasaEstado("sin-respuesta", base, { reachable: false, apagado: true }), false);
+    assert.equal(pasaEstado("clave", { ...base, clave: "rechaza" }, { reachable: null, apagado: true }), false);
     assert.equal(pasaEstado("en-linea", base, { reachable: null }), false);
 });
 
+test("conexión, credenciales y estado se excluyen: cada equipo que no contesta cae en uno solo", () => {
+    // 15/12: «Sin respuesta» y «Clave incorrecta» marcaban los mismos 22 equipos.
+    const cae = (salud: Parameters<typeof pasaEstado>[2], d: DatoEstado = base) => (["en-linea", "sin-respuesta", "clave", "error"] as const).filter((f) => pasaEstado(f, d, salud));
+    assert.deepEqual(cae({ reachable: true }), ["en-linea"]);
+    assert.deepEqual(cae({ reachable: false, motivo: "sin-red" }), ["sin-respuesta"]);
+    assert.deepEqual(cae({ reachable: false }), ["sin-respuesta"]); // no se sabe por qué: hasta saber más, no se llega
+    for (const motivo of ["clave", "falta-clave", "bloqueado"]) assert.deepEqual(cae({ reachable: false, motivo }), ["clave"], motivo);
+    for (const motivo of ["colgada", "error"]) assert.deepEqual(cae({ reachable: false, motivo }), ["error"], motivo);
+    // La salud de ahora le gana al censo viejo, en los dos sentidos.
+    assert.deepEqual(cae({ reachable: true }, { ...base, clave: "rechaza" }), ["en-linea"]);
+    assert.deepEqual(cae({ reachable: false, motivo: "sin-red" }, { ...base, clave: "rechaza" }), ["sin-respuesta"]);
+    assert.deepEqual(cae({ reachable: false, motivo: "clave" }, { ...base, clave: "ok" }), ["clave"]);
+});
+
 test("los números del bloque cuentan sobre los equipos dados", () => {
-    const datos = { a: { ...base, clave: "rechaza", sinNvr: true }, b: { ...base, avisa: true, p2p: true }, c: base };
-    const n = contarEstados(["a", "b", "c", "no-esta"], datos, { a: { reachable: false }, b: { reachable: true }, c: { reachable: true } });
-    assert.deepEqual([n["en-linea"], n["sin-respuesta"], n.clave, n.p2p, n.avisa, n["sin-nvr"], n.microsd], [2, 1, 1, 1, 1, 1, 0]);
+    const datos = { a: { ...base, clave: "rechaza", sinNvr: true }, b: { ...base, avisa: true, p2p: true }, c: base, d: base };
+    const n = contarEstados(["a", "b", "c", "d", "no-esta"], datos, { a: { reachable: false, motivo: "clave" }, b: { reachable: true }, c: { reachable: true }, d: { reachable: false, motivo: "sin-red" } });
+    assert.deepEqual([n["en-linea"], n["sin-respuesta"], n.clave, n.error, n.p2p, n.avisa, n["sin-nvr"], n.microsd], [2, 1, 1, 0, 1, 1, 1, 0]);
 });
 
 test("el filtro de la dirección se valida", () => {

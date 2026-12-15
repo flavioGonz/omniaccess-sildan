@@ -1026,6 +1026,8 @@ model DeviceHealthSample {
   deviceId  String
   ts        DateTime @default(now())
   reachable Boolean
+  /// Si no contestó, por qué (lib/salud-motivo): sin-red, clave, falta-clave, bloqueado, colgada, error. Null: contestó, o no se sabe (y todas las de antes del 15/12).
+  motivo    String?
   latencyMs Int?
   memPct    Int?
   uptimeSec Int?
@@ -1039,7 +1041,7 @@ model DeviceHealthSample {
 model DeviceAlert {
   id         String    @id @default(cuid())
   deviceId   String
-  type       String // offline | disk | mem | drift
+  type       String // offline | clave | disk | mem | drift | vca | silencio | lectura | imagen
   severity   String    @default("warning") // warning | critical
   message    String
   openedAt   DateTime  @default(now())

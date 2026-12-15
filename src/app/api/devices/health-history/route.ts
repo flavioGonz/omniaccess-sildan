@@ -12,9 +12,12 @@ export async function GET(req: NextRequest) {
     const [samples, alerts] = await Promise.all([
         prisma.deviceHealthSample.findMany({
             where: { deviceId: id, ts: { gte: since } }, orderBy: { ts: "asc" },
-            select: { ts: true, reachable: true, latencyMs: true, memPct: true, driftSec: true, disksOk: true, viewers: true },
+            select: { ts: true, reachable: true, motivo: true, latencyMs: true, memPct: true, driftSec: true, disksOk: true, viewers: true },
         }),
-        prisma.deviceAlert.findMany({ where: { deviceId: id }, orderBy: { openedAt: "desc" }, take: 20 }),
+        /* Las del período que se está mirando: las que siguen abiertas, las que se abrieron adentro y las
+           que se cerraron adentro. Antes venían «las últimas veinte», de cuando fueran: mirando seis
+           horas aparecían alertas de la semana pasada, y en una semana movida faltaban. */
+        prisma.deviceAlert.findMany({ where: { deviceId: id, OR: [{ active: true }, { openedAt: { gte: since } }, { resolvedAt: { gte: since } }] }, orderBy: { openedAt: "desc" }, take: 200 }),
     ]);
     // uptime %: fracción de muestras reachable en la ventana
     const up = samples.length ? Math.round((samples.filter((s) => s.reachable).length / samples.length) * 100) : null;

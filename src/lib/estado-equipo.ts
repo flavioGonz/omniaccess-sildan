@@ -8,13 +8,20 @@
  * cuáles reportan eventos, cuáles no graba ningún NVR.
  *
  * De dónde sale cada respuesta (ninguna se adivina; lo que no se sabe NO pasa el filtro):
- *  · en línea / sin respuesta — la salud de equipos (una muestra por minuto);
- *  · clave incorrecta, P2P, analítica, MicroSD — lo que leyó el Censo del parque la última vez;
+ *  · en línea / sin conexión / clave incorrecta / error del equipo — la consulta de salud, que dice
+ *    por qué no contestó (lib/salud-motivo). Los cuatro se excluyen: un equipo cae en uno solo, y
+ *    la suma da los equipos consultados. Antes «Sin respuesta» y «Clave incorrecta» marcaban los
+ *    mismos 22 equipos (15/12, Nico: «debemos identificar cuándo es error de conexión, estado, o
+ *    error de credenciales»);
+ *  · clave incorrecta, si la salud todavía no dijo nada de ese equipo — lo que leyó el Censo;
+ *  · P2P, analítica, MicroSD — lo que leyó el Censo del parque la última vez;
  *  · avisa — llegó algún evento suyo en los últimos 30 días (lib/silencio);
  *  · sin NVR — es una cámara y no figura en el canal de ningún grabador.
  *
  * Sin base ni red: lo usan la ruta que junta los datos, la pantalla y las pruebas.
  */
+
+import { claseDe } from "./salud-motivo";
 
 export type Tarjeta = "ok" | "falla" | "sin";
 export type DatoEstado = {
@@ -26,13 +33,16 @@ export type DatoEstado = {
     avisa: boolean;
     sinNvr: boolean;
 };
-export type Salud = { reachable?: boolean | null; apagado?: boolean } | undefined;
+export type Salud = { reachable?: boolean | null; apagado?: boolean; motivo?: unknown } | undefined;
 
-export type FiltroEstado = "en-linea" | "sin-respuesta" | "clave" | "p2p" | "avisa" | "analitica" | "sin-nvr" | "microsd";
+export type FiltroEstado = "en-linea" | "sin-respuesta" | "clave" | "error" | "p2p" | "avisa" | "analitica" | "sin-nvr" | "microsd";
 export const FILTROS_ESTADO: { clave: FiltroEstado; rotulo: string; ayuda: string; /** Lo que cuenta es un problema: el número va en tono de alerta. */ alerta?: boolean }[] = [
     { clave: "en-linea", rotulo: "En línea", ayuda: "Contestaron en la última revisión de salud (una por minuto)." },
-    { clave: "sin-respuesta", rotulo: "Sin respuesta", ayuda: "No contestaron en la última revisión de salud.", alerta: true },
-    { clave: "clave", rotulo: "Clave incorrecta", ayuda: "El equipo rechazó la clave guardada (o quedó bloqueado) la última vez que el Censo del parque le preguntó.", alerta: true },
+    /* La clave sigue siendo `sin-respuesta` (está en direcciones guardadas), pero lo que cuenta es la
+       CONEXIÓN: los que no contestan por la clave o por un error propio van a los dos de abajo. */
+    { clave: "sin-respuesta", rotulo: "Sin conexión", ayuda: "Error de conexión: no se llega al equipo por la red. Revisar que esté prendido, su cable o enlace, el switch y la fuente.", alerta: true },
+    { clave: "clave", rotulo: "Clave incorrecta", ayuda: "Error de credenciales: el equipo está en la red, pero rechaza la clave guardada, no tiene ninguna cargada o bloqueó al usuario. Se corrige en su ficha.", alerta: true },
+    { clave: "error", rotulo: "Error del equipo", ayuda: "El equipo está en la red pero anda mal: acepta la conexión y su web no contesta (colgado), o contesta con un error que no es de clave.", alerta: true },
     { clave: "p2p", rotulo: "P2P prendido", ayuda: "Tienen prendido el acceso por la nube del fabricante (Hik-Connect), según el último censo. Un equipo así se puede ver desde afuera sin pasar por OmniAccess." },
     { clave: "avisa", rotulo: "Avisa", ayuda: "Llegó a OmniAccess algún evento suyo (lectura o analítica) en los últimos 30 días." },
     { clave: "analitica", rotulo: "Con analítica", ayuda: "Tienen prendida alguna regla (cruce de línea, zona, entrada o salida), según el último censo." },
@@ -45,8 +55,13 @@ export const esFiltroEstado = (x: unknown): x is FiltroEstado => FILTROS_ESTADO.
 export function pasaEstado(filtro: FiltroEstado, d: DatoEstado | undefined, salud: Salud): boolean {
     switch (filtro) {
         case "en-linea": return !salud?.apagado && salud?.reachable === true;
-        case "sin-respuesta": return !salud?.apagado && salud?.reachable === false;
-        case "clave": return d?.clave === "rechaza" || d?.clave === "bloqueado";
+        // Sin motivo conocido también cuenta acá: «no contestó y no se sabe por qué» es, hasta saber más, no llegar.
+        case "sin-respuesta": return !salud?.apagado && salud?.reachable === false && (claseDe(salud.motivo) ?? "conexion") === "conexion";
+        /* Manda lo que dice la salud AHORA. El censo sólo se escucha si la salud todavía no dijo nada de
+           este equipo: uno que hoy contesta bien no tiene la clave mal aunque el censo viejo lo diga, y
+           de uno al que hoy no se llega no se sabe. */
+        case "clave": return salud?.apagado ? false : salud?.reachable == null ? (d?.clave === "rechaza" || d?.clave === "bloqueado") : salud.reachable === false && claseDe(salud.motivo) === "credenciales";
+        case "error": return !salud?.apagado && salud?.reachable === false && claseDe(salud.motivo) === "estado";
         case "p2p": return d?.p2p === true;
         case "avisa": return d?.avisa === true;
         case "analitica": return d?.analitica === true;

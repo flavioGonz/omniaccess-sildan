@@ -11,7 +11,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { authenticatedRequest } from "@/lib/digest-auth";
 import { xmlField } from "@/lib/isapi-camera";
-import { motivoDeFalla } from "@/lib/salud-motivo";
+import { codigoDeFalla, motivoDeFalla } from "@/lib/salud-motivo";
 
 export const dynamic = "force-dynamic";
 
@@ -50,8 +50,14 @@ async function probe(d: any, streams: Record<string, { consumers: number; produc
         res.latencyMs = Date.now() - t0;
     } catch (e) {
         res.reachable = false;
-        // Si fue por la clave, se dice (lib/salud-motivo): no es lo mismo que no estar en la red.
+        // Se dice por qué (lib/salud-motivo): no llegar, rechazar la clave y andar mal se arreglan en lugares distintos.
         res.motivo = motivoDeFalla(e, !!d.password);
+        if (res.motivo === "error") res.codigo = codigoDeFalla(e);
+        /* Cuando el equipo avisó cuántos intentos le quedan (o que bloqueó al usuario), eso se muestra:
+           es lo que dice si se puede reintentar. Sólo ese texto, que arma lib/equipo-rechazo; el
+           mensaje de cualquier otro error no sale del servidor. */
+        const dice = String((e as { message?: unknown } | null)?.message ?? "");
+        if (/le quedan \d+ intento|bloque[óo] al usuario/i.test(dice)) res.nota = dice;
         return res;
     }
     // uptime + memoria

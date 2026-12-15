@@ -1,6 +1,6 @@
 "use client";
 
-import { WifiOff, HardDrive, MemoryStick, Clock, AlertTriangle, ImageOff } from "lucide-react";
+import { WifiOff, HardDrive, MemoryStick, Clock, AlertTriangle, ImageOff, KeyRound } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PREFIJOS_ALERTA } from "@/lib/usuarios-equipo/inventario";
 
@@ -21,6 +21,7 @@ export type AlertaEquipo = { id: string; deviceId: string; type: string; severit
 
 const TIPO: Record<string, { t: string; I: any }> = {
     offline: { t: "Sin respuesta", I: WifiOff },
+    clave: { t: "Clave incorrecta", I: KeyRound },
     disk: { t: "Disco", I: HardDrive },
     mem: { t: "Memoria", I: MemoryStick },
     drift: { t: "Hora corrida", I: Clock },

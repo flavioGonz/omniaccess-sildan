@@ -8,6 +8,7 @@ import { authenticatedRequest } from "@/lib/digest-auth";
 import { xmlField } from "@/lib/isapi-camera";
 import { sendTelegramMessage, enviarFotoTelegram } from "@/lib/telegram";
 import { claveDeAlerta, leerAjuste, prendido, type AjusteAvisos, type ClaveAviso } from "@/lib/avisos-equipo";
+import { CLASE_DE, codigoDeFalla, motivoDeFalla, type MotivoSalud } from "@/lib/salud-motivo";
 
 const GO2RTC = process.env.GO2RTC_API || "http://127.0.0.1:1984";
 
@@ -16,6 +17,8 @@ export interface HealthResult {
     reachable: boolean; latencyMs: number | null;
     memPct: number | null; uptimeSec: number | null; driftSec: number | null;
     disksOk: boolean | null; viewers: number;
+    /** Si no contestó, por qué (lib/salud-motivo): conexión, credenciales o estado. null: no se sabe. */
+    motivo?: MotivoSalud | null; codigo?: number | null;
     vcaMode: string | null;   // cámaras LPR: 'roadDetection' = ANPR activo; 'smart' = el NVR le robó el motor (AcuSearch/eventos) y NO lee matrículas
 }
 
@@ -46,7 +49,7 @@ async function probe(d: any, viewers: Record<string, number>): Promise<HealthRes
         statusXml = await authenticatedRequest("GET", "/ISAPI/System/status", auth(d), { responseType: "text", accept: "application/xml", timeout: 5000 });
         res.reachable = true;
         res.latencyMs = Date.now() - t0;
-    } catch { return res; }
+    } catch (e) { res.motivo = motivoDeFalla(e, !!d.password); res.codigo = res.motivo === "error" ? codigoDeFalla(e) : null; return res; }
 
     const up = xmlField(statusXml, "deviceUpTime"); if (up) res.uptimeSec = parseInt(up, 10);
     const memUse = parseFloat(xmlField(statusXml, "memoryUsage") || "");
@@ -126,6 +129,15 @@ export async function probeAllDevices(): Promise<HealthResult[]> {
 
 // ── Reglas de alerta ──
 const DRIFT_LIMIT = 120;
+/** Lo que dice la alerta según por qué no contestó: primero la clase (dónde se arregla), después el hecho. */
+const TEXTO_FALLA: Record<MotivoSalud, string> = {
+    "sin-red": "Error de conexión: no se llega al equipo por la red",
+    clave: "Error de credenciales: está en la red pero rechaza la clave guardada",
+    "falta-clave": "Error de credenciales: pide clave y no hay ninguna guardada",
+    bloqueado: "Error de credenciales: bloqueó al usuario por intentos fallidos",
+    colgada: "Error del equipo: acepta la conexión pero su web no contesta (colgado)",
+    error: "Error del equipo: contesta, pero con un error",
+};
 
 /** Lo que el equipo tiene prendido (Device.avisos). Sin fila o sin ajuste: todo prendido. */
 async function ajusteAvisos(deviceId: string): Promise<AjusteAvisos> {
@@ -186,7 +198,7 @@ export async function resolveAlert(deviceId: string, name: string, type: string,
     if (!existing) return;
     await prisma.deviceAlert.update({ where: { id: existing.id }, data: { active: false, resolvedAt: new Date() } });
     if (opc.silencioso) return;
-    await avisar(await ajusteAvisos(deviceId), `🟢 <b>NORMALIZADO · ${name}</b>\n${type === "offline" ? "Volvió a responder" : type === "imagen" ? "La imagen volvió a lo habitual" : type === "lectura" ? "Volvió a leer como lee siempre" : type === "silencio" ? "Volvieron a llegar sus eventos" : "Condición resuelta (" + type + ")"}`, opc.foto);
+    await avisar(await ajusteAvisos(deviceId), `🟢 <b>NORMALIZADO · ${name}</b>\n${type === "offline" ? "Volvió a responder" : type === "clave" ? "Volvió a aceptar la clave" : type === "imagen" ? "La imagen volvió a lo habitual" : type === "lectura" ? "Volvió a leer como lee siempre" : type === "silencio" ? "Volvieron a llegar sus eventos" : "Condición resuelta (" + type + ")"}`, opc.foto);
 }
 
 export async function persistAndAlert(results: HealthResult[]) {
@@ -194,14 +206,25 @@ export async function persistAndAlert(results: HealthResult[]) {
         // muestra previa (para anti-flap de offline)
         const prev = await prisma.deviceHealthSample.findFirst({ where: { deviceId: r.id }, orderBy: { ts: "desc" }, select: { reachable: true } }).catch(() => null);
         await prisma.deviceHealthSample.create({
-            data: { deviceId: r.id, reachable: r.reachable, latencyMs: r.latencyMs ?? undefined, memPct: r.memPct ?? undefined, uptimeSec: r.uptimeSec ?? undefined, driftSec: r.driftSec ?? undefined, disksOk: r.disksOk ?? undefined, viewers: r.viewers },
+            data: { deviceId: r.id, reachable: r.reachable, motivo: r.reachable ? undefined : r.motivo ?? undefined, latencyMs: r.latencyMs ?? undefined, memPct: r.memPct ?? undefined, uptimeSec: r.uptimeSec ?? undefined, driftSec: r.driftSec ?? undefined, disksOk: r.disksOk ?? undefined, viewers: r.viewers },
         }).catch(() => { });
 
-        // OFFLINE (2 muestras seguidas sin respuesta, para no titilar)
+        // SIN RESPUESTA (2 muestras seguidas, para no titilar)
         if (!r.reachable) {
-            if (prev && prev.reachable === false) await ensureAlert(r.id, r.name, "offline", "critical", "Sin respuesta ISAPI (offline)");
+            /* Se dice POR QUÉ (15/12). Antes todo era «Sin respuesta ISAPI (offline)», en rojo: un
+               equipo que rechazaba la clave mandaba a alguien a revisar un cable que estaba bien.
+               El que rechaza la clave ESTÁ en la red: no es «offline», es otra alerta («clave»), que
+               gobierna el mismo interruptor de avisos y sale como aviso, no como crítica. */
+            const clase = r.motivo ? CLASE_DE[r.motivo] : null;
+            if (clase === "credenciales") {
+                await resolveAlert(r.id, r.name, "offline");
+                if (prev && prev.reachable === false) await ensureAlert(r.id, r.name, "clave", "warning", TEXTO_FALLA[r.motivo!], { clave: "offline" });
+            } else if (prev && prev.reachable === false) {
+                await ensureAlert(r.id, r.name, "offline", "critical", r.motivo ? TEXTO_FALLA[r.motivo] + (r.motivo === "error" && r.codigo ? ` (HTTP ${r.codigo})` : "") : "Sin respuesta: no contestó la consulta de salud");
+            }
         } else {
             await resolveAlert(r.id, r.name, "offline");
+            await resolveAlert(r.id, r.name, "clave");
             // DISCO (NVR)
             if (r.disksOk === false) await ensureAlert(r.id, r.name, "disk", "critical", "Disco del NVR degradado / SMART no OK");
             else if (r.disksOk === true) await resolveAlert(r.id, r.name, "disk");

@@ -5,7 +5,9 @@ import { SIN_FOTO } from "@/lib/fotos-equipos-reglas";
 import { useMemo, useState } from "react";
 import { BotonWebEquipo } from "@/components/devices/WebEquipo";
 import { BotonReiniciar } from "@/components/devices/BotonReiniciar";
-import { ChevronRight, Folder, FolderOpen, Eye, Settings2, Crosshair, Wand2, Inbox, Layers, GripVertical, Activity, PowerOff, BellRing } from "lucide-react";
+import { ChevronRight, Folder, FolderOpen, Eye, Settings2, Crosshair, Wand2, Inbox, Layers, GripVertical, Activity, BellRing, WifiOff, KeyRound, TriangleAlert } from "lucide-react";
+import { ChipSalud, contarFallas } from "@/components/devices/ChipSalud";
+import { diagnosticoDe } from "@/lib/salud-motivo";
 import { cn } from "@/lib/utils";
 import { NumeroEquipo } from "@/components/devices/NumeroEquipo";
 import { esLprDeAcceso } from "@/lib/modo-camara";
@@ -62,7 +64,8 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
         })(areaId);
         const m: Record<string, number> = {};
         for (const d of base) m[d.deviceType] = (m[d.deviceType] || 0) + 1;
-        return { m, total: base.length, alertas: base.filter((d) => alertasDe[d.id]?.length).length, off: base.filter((d) => health[d.id]?.reachable === false).length };
+        // Un GPS no se alcanza por red: su «en línea» sale de sus reportes, no de esta consulta.
+        return { m, total: base.length, alertas: base.filter((d) => alertasDe[d.id]?.length).length, fallas: contarFallas(base.filter((d) => d.deviceType !== "GPS").map((d) => health[d.id])) };
     }, [estado, areaId, devices, alertasDe, health]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const fila = (d: any) => {
@@ -115,10 +118,10 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
                         <CeldaGrabacion g={grab[d.id]} detectando={detectando === d.id || detectando === "__todas__"} calculando={calculando === d.id} onDetectar={() => onDetectar([d.id])} onRetencion={() => onRetencion(d.id)} />}
                 </div>
                 <span className="inline-flex items-center gap-1 min-w-0">
-                {h?.apagado ? <span className="h-6 px-2 rounded-md text-[9.5px] font-bold uppercase inline-flex items-center gap-1 border w-fit text-muted-foreground border-border bg-muted/40" data-tooltip-id="tt-grab" data-tooltip-content="Su área está apagada: OmniAccess no la consume (sin vivo, análisis ni consultas). Se reactiva desde el árbol de áreas."><PowerOff size={10} /> Apagado</span> : <span className={cn("h-6 px-2 rounded-md text-[9.5px] font-bold uppercase inline-flex items-center gap-1 border w-fit",
-                    on === null ? "text-muted-foreground border-border" : on ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/25" : "bg-red-500/10 text-red-500 border-red-500/25")}>
-                    <span className={cn("w-1.5 h-1.5 rounded-full", on === null ? "bg-muted-foreground/40" : on ? "bg-emerald-500" : "bg-red-500")} />{on === null ? "…" : on ? "On" : "Off"}
-                </span>}
+                {/* Por qué no contesta, no sólo que no contesta (ChipSalud). El GPS va aparte: «está» si reportó hace poco. */}
+                {d.deviceType === "GPS"
+                    ? <ChipSalud tooltipId="tt-grab" diagnostico={on === null ? diagnosticoDe(undefined) : on ? { ...diagnosticoDe({ reachable: true }), detalle: "Reportó su posición hace poco." } : { ...diagnosticoDe({ reachable: false }), detalle: "Hace rato que no reporta su posición." }} />
+                    : <ChipSalud tooltipId="tt-grab" h={h} />}
                 {!h?.apagado && <AlertasFila alertas={alertasDe[d.id]} onVer={() => onSalud(d)} />}
                 </span>
                 <div className="flex items-center justify-end gap-0.5">
@@ -186,7 +189,10 @@ export function VistaArea({ estado, areaId, devices, busqueda = "", health = {},
                     ))}
                     <div className="ml-auto flex items-center gap-2 text-[11px]">
                         {porTipo.alertas > 0 && <span className="px-2 py-1 rounded-full bg-red-500/10 text-red-500 font-bold">{porTipo.alertas} con alertas</span>}
-                        {porTipo.off > 0 && <span className="px-2 py-1 rounded-full bg-red-500/10 text-red-500 font-bold">{porTipo.off} sin respuesta</span>}
+                        {/* Tres cuentas y no una: cada una se arregla en otro lado (lib/salud-motivo). */}
+                        {porTipo.fallas.conexion > 0 && <span className="chip-mal border px-2 py-1 rounded-full font-bold inline-flex items-center gap-1" data-tooltip-id="tt-grab" data-tooltip-content="Error de conexión: no se llega a estos equipos por la red."><WifiOff size={11} /> {porTipo.fallas.conexion} sin conexión</span>}
+                        {porTipo.fallas.credenciales > 0 && <span className="chip-aviso border px-2 py-1 rounded-full font-bold inline-flex items-center gap-1" data-tooltip-id="tt-grab" data-tooltip-content="Error de credenciales: están en la red, pero rechazan la clave guardada (o no tienen ninguna). Se corrige en la ficha de cada uno."><KeyRound size={11} /> {porTipo.fallas.credenciales} con clave incorrecta</span>}
+                        {porTipo.fallas.estado > 0 && <span className="chip-aviso border px-2 py-1 rounded-full font-bold inline-flex items-center gap-1" data-tooltip-id="tt-grab" data-tooltip-content="Error del equipo: están en la red pero andan mal (web colgada, o contestan con error)."><TriangleAlert size={11} /> {porTipo.fallas.estado} con error</span>}
                         {!sinArea && area && (
                             <button onClick={() => setAvisosAbierto(true)} className="h-7 px-2.5 rounded-md border border-border/60 font-semibold hover:bg-accent inline-flex items-center gap-1.5" data-tooltip-id="tt-grab" data-tooltip-content="Prender o apagar los avisos (imagen tapada, movida, sin respuesta…) y Telegram de todos los equipos de esta área"><BellRing size={12} /> Avisos</button>
                         )}

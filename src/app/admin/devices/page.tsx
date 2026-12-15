@@ -88,7 +88,7 @@ import { AkuvoxActionUrlDialog } from "@/components/AkuvoxActionUrlDialog";
 import { DRIVER_MODELS, DEVICE_MODELS } from "@/lib/driver-models";
 import { Calibrador, type ModuloId } from "@/components/calibrador/Calibrador";
 import { ProvisionButton } from "@/components/ProvisionButton";
-import { HealthHistoryDialog } from "@/components/HealthHistoryDialog";
+import { CajonSalud } from "@/components/devices/CajonSalud";
 import { ReadRateDialog } from "@/components/ReadRateDialog";
 import { AnfitrionWebEquipo, BotonWebEquipo } from "@/components/devices/WebEquipo";
 import { BotonReiniciar } from "@/components/devices/BotonReiniciar";
@@ -101,7 +101,7 @@ import {
     DropdownMenuLabel,
     DropdownMenuSeparator
 } from "@/components/ui/dropdown-menu";
-import { MoreHorizontal, DownloadCloud, UploadCloud, Info, PowerOff, Crosshair } from "lucide-react";
+import { MoreHorizontal, DownloadCloud, UploadCloud, Info, PowerOff, Crosshair, TriangleAlert } from "lucide-react";
 import { Radar } from "lucide-react";
 import { BellRing, Cloud, KeyRound, ScanEye, ServerOff } from "lucide-react";
 import { contarEstados, esFiltroEstado, FILTROS_ESTADO, pasaEstado, type DatoEstado, type FiltroEstado } from "@/lib/estado-equipo";
@@ -145,11 +145,12 @@ const CAMARAS_VIDEO = ["LPR_CAMERA", "LPR_INTERIOR", "CAMERA"];
 const TIPO_TODOS = "todos";
 /** El dibujo de cada filtro de estado (lib/estado-equipo). */
 const ICONO_ESTADO: Record<FiltroEstado, React.ComponentType<{ size?: number; className?: string }>> = {
-    "en-linea": Wifi, "sin-respuesta": WifiOff, clave: KeyRound, p2p: Cloud, avisa: BellRing, analitica: ScanEye, "sin-nvr": ServerOff, microsd: MemoryStick,
+    "en-linea": Wifi, "sin-respuesta": WifiOff, clave: KeyRound, error: TriangleAlert, p2p: Cloud, avisa: BellRing, analitica: ScanEye, "sin-nvr": ServerOff, microsd: MemoryStick,
 };
 import { leerAreas, type EstadoAreas } from "@/app/actions/areas";
 import { codecsVivo } from "@/lib/codec-vivo";
-import { motivoConocido, ROTULO_MOTIVO, DETALLE_MOTIVO } from "@/lib/salud-motivo";
+import { diagnosticoDe } from "@/lib/salud-motivo";
+import { ChipSalud } from "@/components/devices/ChipSalud";
 
 // Inline SVG data URIs for fallback images (avoid 404s for missing placeholder files)
 const PLACEHOLDER_DEVICE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none"><rect width="48" height="48" rx="8" fill="%23262626"/><path d="M24 14a4 4 0 100 8 4 4 0 000-8zm-6 14c0-2 4-3.1 6-3.1S30 26 30 28v1H18v-1z" fill="%23525252"/><rect x="14" y="32" width="20" height="3" rx="1.5" fill="%23525252"/></svg>')}`;
@@ -905,15 +906,12 @@ export default function DevicesPage() {
                                             const lastPush = dev.lastOnlinePush ? new Date(dev.lastOnlinePush).getTime() : 0;
                                             const probed = h && typeof h.reachable === "boolean";
                                             const on = probed ? h.reachable : ((lastPull > 0 && now - lastPull < 600000) || (lastPush > 0 && now - lastPush < 600000));
-                                            const msg = probed ? (h.reachable ? `Responde · ${h.latencyMs ?? "?"} ms` : motivoConocido(h.motivo) ? `${ROTULO_MOTIVO[motivoConocido(h.motivo)!]}. ${DETALLE_MOTIVO[motivoConocido(h.motivo)!]}` : "Sin respuesta") : "Sin sondeo todavía";
                                             if (h?.apagado) return <span className="h-6 px-2 rounded-md text-[9.5px] font-bold uppercase inline-flex items-center gap-1 border w-fit text-muted-foreground border-border bg-muted/40" data-tooltip-id="tt-grab" data-tooltip-content="Su área está apagada: OmniAccess no la consume (sin vivo, análisis ni consultas). Se reactiva desde el árbol de áreas."><PowerOff size={10} /> Apagado</span>;
                                             return (
                                                 <div className="inline-flex items-center gap-1">
                                                     <AlertasFila alertas={alertasDe[dev.id]} onVer={() => setHealthHistory(dev)} />
-                                                    <span className={cn("h-6 px-2 rounded-md text-[9.5px] font-bold uppercase inline-flex items-center gap-1 border", on ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/25" : "bg-red-500/10 text-red-500 border-red-500/25")}
-                                                        data-tooltip-id="tt-grab" data-tooltip-content={msg}>
-                                                        <span className={cn("w-1.5 h-1.5 rounded-full", on ? "bg-emerald-500 animate-pulse" : "bg-red-500")} />{on ? "On" : "Off"}
-                                                    </span>
+                                                    {/* Sondeado: conexión, credenciales o estado (ChipSalud). Sin sondeo: lo que digan sus últimos pull/push. */}
+                                                    {probed ? <ChipSalud h={h} tooltipId="tt-grab" /> : <ChipSalud tooltipId="tt-grab" diagnostico={{ ...diagnosticoDe(on ? { reachable: true } : { reachable: false }), detalle: on ? "Sin sondeo todavía. Tuvo actividad en los últimos diez minutos." : "Sin sondeo todavía, y sin actividad en los últimos diez minutos." }} />}
                                                     <span className={cn("h-6 w-6 rounded grid place-items-center", pull ? "text-emerald-500 bg-emerald-500/10" : "text-muted-foreground/50")} data-tooltip-id="tt-grab" data-tooltip-content={`Pull: ${dev.lastOnlinePull ? new Date(dev.lastOnlinePull).toLocaleTimeString("es-UY") : "nunca"}`}><DownloadCloud size={12} /></span>
                                                     <span className={cn("h-6 w-6 rounded grid place-items-center", push ? "text-blue-500 bg-blue-500/10" : "text-muted-foreground/50")} data-tooltip-id="tt-grab" data-tooltip-content={`Push (eventos): ${dev.lastOnlinePush ? new Date(dev.lastOnlinePush).toLocaleTimeString("es-UY") : "nunca"}`}><UploadCloud size={12} /></span>
                                                     {CAMARAS_VIDEO.includes(dev.deviceType) && (
@@ -1130,15 +1128,9 @@ export default function DevicesPage() {
                                             <TableCell>
                                                 <span className="inline-flex items-center gap-1.5">
                                                 {h ? (
-                                                    <span className={cn(
-                                                        "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-wide",
-                                                        !h.reachable ? (motivoConocido(h.motivo) ? "chip-aviso" : "bg-red-500/10 text-red-400 border-red-500/25")
-                                                            : healthy ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/25"
-                                                                : "bg-amber-500/10 text-amber-400 border-amber-500/25"
-                                                    )}>
-                                                        <span className={cn("w-1.5 h-1.5 rounded-full", !h.reachable ? (motivoConocido(h.motivo) ? "bg-[var(--aviso)]" : "bg-red-500") : healthy ? "bg-emerald-500 animate-pulse" : "bg-amber-500")} />
-                                                        {!h.reachable ? (motivoConocido(h.motivo) ? ROTULO_MOTIVO[motivoConocido(h.motivo)!] : "Offline") : healthy ? "Saludable" : "Atención"}
-                                                    </span>
+                                                    /* Si no contesta, se dice por qué (ChipSalud). Si contesta, «Saludable» o «Atención» según sus discos, memoria y reloj. */
+                                                    !h.reachable ? <ChipSalud h={h} largo tooltipId="tt-grab" />
+                                                        : <ChipSalud tooltipId="tt-grab" diagnostico={{ ...diagnosticoDe(h), tono: healthy ? "bien" : "aviso", corto: healthy ? "Saludable" : "Atención" }} />
                                                 ) : <span className="text-muted-foreground text-xs">Sondeando…</span>}
                                                 <AlertasFila alertas={alertasDe[dev.id]} onVer={() => setHealthHistory(dev)} />
                                                 </span>
@@ -1291,9 +1283,7 @@ export default function DevicesPage() {
 
             <ImportarCanalesNvr nvr={importandoDe} groups={groups} open={!!importandoDe} onOpenChange={(v) => !v && setImportandoDe(null)} onListo={() => { loadData(); cargarGrab(); }} />
 
-            {healthHistory && (
-                <HealthHistoryDialog device={healthHistory} onClose={() => setHealthHistory(null)} />
-            )}
+            <CajonSalud equipo={healthHistory} saludAhora={healthHistory ? health[healthHistory.id] : undefined} onCerrar={() => setHealthHistory(null)} />
 
             {showReadRate && (
                 <ReadRateDialog onClose={() => setShowReadRate(false)} />
