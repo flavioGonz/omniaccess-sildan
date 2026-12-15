@@ -29,7 +29,7 @@ async function get(c: DahuaConn, name: string): Promise<string> {
     const key = `${c.ip}:${name}`;
     const hit = _cfgCache.get(key);
     if (hit && Date.now() - hit.ts < 20000) return hit.txt;
-    const txt = await authenticatedRequest("GET", `/cgi-bin/configManager.cgi?action=getConfig&name=${name}`, dev(c), { responseType: "text", timeout: 9000 });
+    const txt = await authenticatedRequest("GET", `/cgi-bin/configManager.cgi?action=getConfig&name=${name.replace(/\[/g, "%5B").replace(/\]/g, "%5D")}`, dev(c), { responseType: "text", timeout: 9000 });
     _cfgCache.set(key, { txt, ts: Date.now() });
     return txt;
 }
@@ -100,12 +100,41 @@ type ReglaRemota = { Type?: string; Enable?: boolean; Config?: { DetectLine?: nu
  * calibrador decía «la cámara no tiene analítica» con la línea y la zona dibujadas en ella. Para un
  * equipo sin dirección se lee y se escribe esa tabla por el canal de registro, con la misma forma.
  */
+/*
+ * 15/12: la tabla de reglas de la cámara, por donde se llegue al grabador. Por el canal de registro si el
+ * grabador llama al centro; si no, y tiene dirección, por HTTP (lib/dahua-tabla cuenta qué pasaba sin esto).
+ * `leidasPorHttp` recuerda cómo estaba cada tabla leída por HTTP: al guardar se manda sólo lo que cambió.
+ */
+const leidasPorHttp = new WeakMap<object, string>();
+async function leerTabla(c: DahuaConn, nombre: string): Promise<any | null> {
+    if (c.nvrId) {
+        const { tablaPorRegistro } = await import("@/lib/registro-video");
+        const t = await tablaPorRegistro(c.nvrId, nombre);
+        if (Array.isArray(t)) return t;
+    }
+    if (String(c.ip || "").startsWith("p2p:")) return null;
+    const { aTabla } = await import("@/lib/dahua-tabla");
+    const t = aTabla(await get(c, nombre).catch(() => ""), nombre);
+    if (Array.isArray(t)) leidasPorHttp.set(t, JSON.stringify(t));
+    return Array.isArray(t) ? t : null;
+}
+async function guardarTabla(c: DahuaConn, nombre: string, tabla: any): Promise<boolean> {
+    const antes = tabla && typeof tabla === "object" ? leidasPorHttp.get(tabla) : undefined;
+    if (antes === undefined) {
+        const { guardarTablaPorRegistro } = await import("@/lib/registro-video");
+        return guardarTablaPorRegistro(c.nvrId!, nombre, tabla);
+    }
+    const { renglonesDeCambio } = await import("@/lib/dahua-tabla");
+    const renglones = renglonesDeCambio(nombre, JSON.parse(antes), tabla);
+    if (!renglones.length) return true;
+    _cfgCache.delete(`${c.ip}:${nombre}`);
+    const r = await setCfg(c, renglones.join("&"));
+    return /^\s*OK/i.test(String(r));
+}
 async function remotas(c: DahuaConn, chIdx: number): Promise<{ nombre: string; tabla: any; reglas: ReglaRemota[]; linea: number; zona: number } | null> {
-    if (!c.nvrId) return null;
-    const { tablaPorRegistro } = await import("@/lib/registro-video");
     const nombres = [`RemoteVideoAnalyseRule[${chIdx}]`, ...(String(c.ip || "").startsWith("p2p:") ? [`VideoAnalyseRule[${chIdx}]`] : [])];
     for (const nombre of nombres) {
-        const tabla = await tablaPorRegistro(c.nvrId, nombre);
+        const tabla = await leerTabla(c, nombre);
         if (!Array.isArray(tabla)) continue;
         const reglas: ReglaRemota[] = Array.isArray(tabla[0]) ? tabla[0] : tabla;
         const de = (tipo: string) => { const prendida = reglas.findIndex((r) => r?.Type === tipo && r.Enable !== false); return prendida >= 0 ? prendida : reglas.findIndex((r) => r?.Type === tipo); };
@@ -139,8 +168,7 @@ export async function writeDahuaField(c: DahuaConn, channel: number, points: Pt[
     const rem = await remotas(c, chIdx).catch(() => null);
     if (rem && rem.zona >= 0) {
         const r = rem.reglas[rem.zona]; r.Config = { ...(r.Config || {}), DetectRegion: points.map(toDahua).map((p) => [Math.min(8191, p.x), Math.min(8191, p.y)]) };
-        const { guardarTablaPorRegistro } = await import("@/lib/registro-video");
-        if (!(await guardarTablaPorRegistro(c.nvrId!, rem.nombre, rem.tabla))) throw new Error("El equipo no aceptó la zona nueva.");
+        if (!(await guardarTabla(c, rem.nombre, rem.tabla))) throw new Error("El equipo no aceptó la zona nueva.");
         return;
     }
     const txt = await get(c, "VideoAnalyseRule");
@@ -166,8 +194,7 @@ export async function writeDahuaLine(c: DahuaConn, channel: number, points: Pt[]
     if (rem && rem.linea >= 0) {
         const r = rem.reglas[rem.linea];
         r.Config = { ...(r.Config || {}), DetectLine: points.map(toDahua).map((p) => [Math.min(8191, p.x), Math.min(8191, p.y)]), ...(direction ? { Direction: uiDirToDahua(direction) } : {}) };
-        const { guardarTablaPorRegistro } = await import("@/lib/registro-video");
-        if (!(await guardarTablaPorRegistro(c.nvrId!, rem.nombre, rem.tabla))) throw new Error("El equipo no aceptó la línea nueva.");
+        if (!(await guardarTabla(c, rem.nombre, rem.tabla))) throw new Error("El equipo no aceptó la línea nueva.");
         return;
     }
     const txt = await get(c, "VideoAnalyseRule");
@@ -201,12 +228,10 @@ const TIPO_DE: Record<string, "linea" | "zona"> = { CrossLineDetection: "linea",
 
 /** La lista de reglas del canal por el registro: la de la cámara detrás del grabador, o la propia de un equipo sin dirección. */
 async function tablaDeReglas(c: DahuaConn, chIdx: number): Promise<{ nombre: string; tabla: any; reglas: ReglaRemota[] } | null> {
-    if (!c.nvrId) return null;
-    const { tablaPorRegistro } = await import("@/lib/registro-video");
     const sinDireccion = String(c.ip || "").startsWith("p2p:");
     let propia: { nombre: string; tabla: any; reglas: ReglaRemota[] } | null = null;
     for (const nombre of [`RemoteVideoAnalyseRule[${chIdx}]`, ...(sinDireccion ? [`VideoAnalyseRule[${chIdx}]`] : [])]) {
-        const tabla = await tablaPorRegistro(c.nvrId, nombre);
+        const tabla = await leerTabla(c, nombre);
         if (!Array.isArray(tabla)) continue;
         const reglas: ReglaRemota[] = Array.isArray(tabla[0]) ? tabla[0] : tabla;
         if (reglas.some((r) => r?.Type && TIPO_DE[r.Type])) return { nombre, tabla, reglas };
@@ -247,8 +272,7 @@ export async function escribirReglaDahua(c: DahuaConn, channel: number, tipo: "l
         const r = t.reglas[i];
         if (!r || r.Type !== tipoDahua) throw new Error(`El equipo ya no tiene esa ${tipo} en ese lugar: volvé a leerlo.`);
         r.Config = { ...(r.Config || {}), [campo]: dpts.map((p) => [p.x, p.y]), ...(tipo === "linea" && direction ? { Direction: uiDirToDahua(direction) } : {}) };
-        const { guardarTablaPorRegistro } = await import("@/lib/registro-video");
-        if (!(await guardarTablaPorRegistro(c.nvrId!, t.nombre, t.tabla))) throw new Error(`El equipo no aceptó la ${tipo} nueva.`);
+        if (!(await guardarTabla(c, t.nombre, t.tabla))) throw new Error(`El equipo no aceptó la ${tipo} nueva.`);
         return;
     }
     if (String(c.ip || "").startsWith("p2p:")) throw new Error("El equipo no contestó por P2P: no se guardó nada.");
