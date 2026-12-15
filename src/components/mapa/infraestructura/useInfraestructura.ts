@@ -73,6 +73,11 @@ export function useInfraestructura(activo = true) {
             optimista((d) => ({ ...d, camaras: d.camaras.map((c) => (c.id === id ? { ...c, rumbo } : c)) }));
             return correr(() => A.editarCamara(id, { rumbo }), "No se pudo orientar la cámara");
         },
+        /** Rumbo, apertura y alcance juntos, como quedan al soltar un cono: se ve ya y se guarda. */
+        ajustarCamara: (id: string, v: { rumbo?: number | null; fov?: number | null; alcance?: number | null }) => {
+            optimista((d) => ({ ...d, camaras: d.camaras.map((c) => (c.id === id ? { ...c, ...v } : c)) }));
+            return correr(() => A.editarCamara(id, v), "No se pudo orientar la cámara");
+        },
         moverCaja: (id: string, lat: number, lng: number) => {
             optimista((d) => (d.red ? { ...d, red: { ...d.red, cajas: d.red.cajas.map((c) => (c.id === id ? { ...c, lat, lng, puntoId: null } : c)) } } : d));
             return correr(() => A.moverCaja(id, lat, lng), "No se pudo mover la caja");

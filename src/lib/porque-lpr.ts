@@ -258,6 +258,11 @@ export function fraseDelPorque(crudo: unknown): FrasePorque {
     const nada = (frase: string): FrasePorque => ({ hay: false, regla: null, frase, camino: null, barrera: null, avisos: [], correccion: null, lectura: null, antirrebote: null, geometria: null, antes: null, sombra: null });
     if (!crudo || typeof crudo !== "object") return nada("Este evento no tiene la explicación guardada: es anterior a que el sistema guardara por qué decide.");
     const p = crudo as Partial<PorqueLpr>;
+    // 15/12: lecturas que la cámara hizo y no llegaron en vivo (red del barrio cortada), pasadas al
+    // historial desde su memoria (LecturaCamara). No tienen foto ni pasaron por las reglas: lo dice.
+    if ((crudo as { origen?: unknown }).origen === "memoria-camara") {
+        return nada("Lectura recuperada de la memoria de la cámara: no llegó en vivo porque se cortó la red del barrio. No tiene foto (la cámara no la guarda) y la decisión se reconstruyó buscando la matrícula exacta en el padrón.");
+    }
     if (p.v !== 1 || !p.regla || !REGLAS.has(p.regla)) return nada(`La explicación de este evento se guardó con otra versión${p.v != null ? ` (v${p.v})` : ""} y no se puede mostrar acá.`);
     const unica = p.unica !== false;
     const avisos: string[] = [];

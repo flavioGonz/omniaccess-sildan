@@ -1,105 +1,123 @@
 "use client";
 /**
- * «Editar punto» (14/12): el único lugar donde se edita un poste. Sus datos, sus cámaras (número
- * físico, equipo, rumbo, administración) y las cajas montadas en él.
+ * «Editar punto» (14/12, rehecho el 15/12): el único lugar donde se edita un poste.
  *
- *  · Se abre SIN velo y sin cerrarse al tocar afuera: el mapa sigue visible y vivo detrás, y se
- *    puede seguir arrastrando las cámaras para apuntarlas mientras el cajón está abierto.
- *  · Cada cambio se guarda al momento (el servidor decide y la pantalla relee). No hay «Guardar».
- *  · Los equipos que se enlazaron a este punto en el mapa viejo, sin número, se muestran aparte
- *    con «Agregar como cámara»: una cámara necesita su número físico y no se inventa.
+ * Nico (15/12): «este drawer debe ser premium, falta ordenarlo, mejorar los elementos, controles,
+ * ubicaciones». Antes era un formulario de arriba abajo (tipo, select, nota, campos de número y
+ * rumbo, select de 74 equipos). Ahora, en este orden:
+ *
+ *  1. Cabecera: qué es («Poste #51»), su administración como chip con color (se cambia ahí) y
+ *     poste/columna como control segmentado. Lo que identifica al punto, arriba y junto.
+ *  2. El objeto: el poste dibujado con sus cámaras y su caja, y al lado la vista desde arriba
+ *     donde se APUNTA arrastrando (no hay campo de grados). Tocar una cámara en cualquiera de
+ *     los dos la elige en los dos, en la lista y en el mapa.
+ *  3. Cámaras: una fila compacta por cámara (número, equipo con buscador, estado en vivo, hacia
+ *     dónde mira, y un menú para lo poco frecuente). Agregar abre una fila en el lugar.
+ *  4. Cajas (con el permiso de la red) y la nota, que es lo que menos se toca, al final.
+ *
+ * Sin velo y sin cerrarse al tocar el mapa: el mapa sigue de uso detrás. Cada cambio se guarda
+ * al momento; los que se hacen arrastrando o quitando ofrecen «Deshacer» unos segundos.
  */
 import { useMemo, useState } from "react";
-import { Plus, Trash2, Video } from "lucide-react";
-import { Cajon, CajonContenido } from "@/components/ui/cajon";
+import { sileo as toast } from "sileo";
+import { Check, ChevronDown, MoreHorizontal, Plus, Trash2, X } from "lucide-react";
+import { Cajon, CajonCerrar, CajonContenido } from "@/components/ui/cajon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { COLOR_SIN_ADMINISTRACION, type AdministracionDelMapa } from "@/lib/administracion-color";
-import { MATERIALES_CAJA, ROTULO_MATERIAL, ROTULO_TIPO_PUNTO, TIPOS_PUNTO, normalizarRumbo } from "@/lib/infraestructura";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+    DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
+    DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { COLOR_SIN_ADMINISTRACION, tintaSobre, type AdministracionDelMapa } from "@/lib/administracion-color";
+import { MATERIALES_CAJA, ROTULO_MATERIAL, ROTULO_TIPO_PUNTO, TIPOS_PUNTO } from "@/lib/infraestructura";
+import { cardinal } from "@/lib/apuntar";
 import type { CamaraInfra } from "@/lib/infraestructura-servidor";
 import type { Infra, OpsInfra } from "./useInfraestructura";
 import type { SeleccionInfra } from "./CapaPuntos";
 import { SeccionCaja } from "./SeccionCaja";
+import { ComboEquipo, type Equipo } from "./ComboEquipo";
+import { IlustracionPoste } from "./ilustraciones/IlustracionPoste";
+import { VistaAerea } from "./ilustraciones/VistaAerea";
 import { cn } from "@/lib/utils";
 
-type Equipo = { id: string; name: string };
-const SIN = "__sin__";
-const chip = "h-7 px-3 rounded-full text-[12px] font-semibold border border-border";
-const chipOn = "bg-[var(--accion)] text-white border-transparent";
 const rotulo = "text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground";
+const SIN = "__sin__";
 
-/** Un dial chico: tocar el borde fija el rumbo. El ajuste fino es el número de al lado. */
-function Dial({ rumbo, color, alCambiar }: { rumbo: number | null; color: string; alCambiar: (deg: number) => void }) {
-    const r = 15;
-    const h = rumbo ?? 0, rad = ((h - 90) * Math.PI) / 180;
+/** El estado en vivo de una cámara: sin equipo, sin dato, en línea o caída. Es ESTADO: usa los tonos. */
+function estadoDe(c: CamaraInfra): { tono: "bien" | "mal" | "quieto" | "aviso"; texto: string } {
+    if (!c.deviceId) return { tono: "aviso", texto: "Falta en el sistema" };
+    if (c.enLinea == null) return { tono: "quieto", texto: "Sin dato" };
+    return c.enLinea ? { tono: "bien", texto: "En línea" } : { tono: "mal", texto: "Caída" };
+}
+
+function Numero({ c, color, alCambiar }: { c: CamaraInfra; color: string; alCambiar: (n: number) => Promise<boolean> }) {
+    const [editando, setEditando] = useState(false);
+    const [v, setV] = useState(String(c.numero));
+    if (editando) {
+        return (
+            <Input autoFocus value={v} inputMode="numeric" aria-label="Número físico" onClick={(e) => e.stopPropagation()}
+                onChange={(e) => setV(e.target.value.replace(/\D/g, ""))}
+                onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { setV(String(c.numero)); setEditando(false); } }}
+                onBlur={async () => { const n = Number(v); if (n && n !== c.numero && !(await alCambiar(n))) setV(String(c.numero)); setEditando(false); }}
+                className="h-8 w-[58px] px-2 text-center font-bold tabular-nums" />
+        );
+    }
     return (
-        <svg width={34} height={34} viewBox="-17 -17 34 34" role="slider" aria-label="Rumbo" aria-valuemin={0} aria-valuemax={359} aria-valuenow={rumbo ?? undefined}
-            className="shrink-0 cursor-pointer"
-            onClick={(e) => {
-                const b = (e.currentTarget as SVGSVGElement).getBoundingClientRect();
-                const x = e.clientX - (b.left + b.width / 2), y = e.clientY - (b.top + b.height / 2);
-                alCambiar(Math.round(((Math.atan2(x, -y) * 180) / Math.PI + 360) % 360));
-            }}>
-            <circle r={r} fill="none" stroke="currentColor" strokeOpacity={0.25} strokeWidth={1.5} />
-            <text y={-r + 6} textAnchor="middle" fontSize={6} fontWeight={700} fill="currentColor" fillOpacity={0.5}>N</text>
-            {rumbo != null && <line x1={0} y1={0} x2={Math.cos(rad) * (r - 2)} y2={Math.sin(rad) * (r - 2)} stroke={color} strokeWidth={2.5} strokeLinecap="round" />}
-            <circle r={2.5} fill={color} />
-        </svg>
+        <button type="button" title="Cambiar el número físico" onClick={(e) => { e.stopPropagation(); setEditando(true); }}
+            className="h-8 min-w-[42px] px-2 rounded-md text-[13px] font-extrabold tabular-nums" style={{ background: color, color: tintaSobre(color) }}>
+            {c.numero}
+        </button>
     );
 }
 
-function FilaCamara({ c, equipos, enlazados, admins, colorPunto, elegida, ops, alElegir }: {
-    c: CamaraInfra; equipos: Equipo[]; enlazados: Map<string, number>; admins: AdministracionDelMapa[];
-    colorPunto: string; elegida: boolean; ops: OpsInfra; alElegir: () => void;
+function FilaCamara({ c, equipos, ocupados, admins, colorPunto, elegida, ops, alElegir, alQuitar }: {
+    c: CamaraInfra; equipos: Equipo[]; ocupados: Map<string, number>; admins: AdministracionDelMapa[];
+    colorPunto: string; elegida: boolean; ops: OpsInfra; alElegir: () => void; alQuitar: () => void;
 }) {
-    const [numero, setNumero] = useState(String(c.numero));
-    const [rumbo, setRumbo] = useState(c.rumbo == null ? "" : String(c.rumbo));
-    const color = admins.find((a) => a.id === c.administracionId)?.color || colorPunto;
-    const guardarRumbo = (v: string) => {
-        const n = v.trim() === "" ? null : normalizarRumbo(v);
-        if (n === c.rumbo) return;
-        if (v.trim() !== "" && n == null) { setRumbo(c.rumbo == null ? "" : String(c.rumbo)); return; }
-        setRumbo(n == null ? "" : String(n));
-        void (n == null ? ops.editarCamara(c.id, { rumbo: null }) : ops.orientar(c.id, n));
-    };
+    const adm = admins.find((a) => a.id === c.administracionId);
+    const color = adm?.color || colorPunto;
+    const est = estadoDe(c);
     return (
-        <div onClick={alElegir} className={cn("rounded-[10px] border p-2.5 space-y-2 cursor-default", elegida ? "border-[var(--accion)] bg-[var(--accion)]/5" : "border-border bg-card")}>
-            <div className="flex items-center gap-2">
-                <span aria-hidden className="size-3 shrink-0 rounded-[4px]" style={{ background: color }} />
-                <label className={rotulo} htmlFor={`num_${c.id}`}>N°</label>
-                <Input id={`num_${c.id}`} value={numero} inputMode="numeric" onChange={(e) => setNumero(e.target.value.replace(/\D/g, ""))}
-                    onBlur={async () => { const n = Number(numero); if (!n || n === c.numero) { setNumero(String(c.numero)); return; } const r = await ops.editarCamara(c.id, { numero: n }); if (!r.ok) setNumero(String(c.numero)); }}
-                    className="h-8 w-16 font-bold tabular-nums" />
-                <Dial rumbo={c.rumbo} color={color} alCambiar={(d) => { setRumbo(String(d)); void ops.orientar(c.id, d); }} />
-                <Input value={rumbo} inputMode="numeric" aria-label="Rumbo en grados" placeholder="°" onChange={(e) => setRumbo(e.target.value.replace(/[^\d-]/g, ""))}
-                    onBlur={() => guardarRumbo(rumbo)} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-                    className="h-8 w-14 tabular-nums" />
-                <button onClick={(e) => { e.stopPropagation(); void ops.borrarCamara(c.id); }} aria-label={`Quitar la cámara ${c.numero}`}
-                    className="ml-auto size-8 grid place-items-center rounded-md hover:bg-accent text-[var(--mal)]"><Trash2 size={14} /></button>
+        <div role="button" tabIndex={-1} onClick={alElegir}
+            className={cn("flex items-center gap-2 rounded-[10px] border px-2 py-1.5 transition-colors",
+                elegida ? "border-[var(--accion)] bg-[color-mix(in_srgb,var(--accion)_7%,transparent)]" : "border-transparent hover:bg-accent/50")}>
+            <Numero c={c} color={color} alCambiar={async (n) => (await ops.editarCamara(c.id, { numero: n })).ok} />
+            <div className="min-w-0 flex-1" onClick={(e) => e.stopPropagation()}>
+                <ComboEquipo valor={c.deviceId} equipos={equipos} ocupados={ocupados} numeroPropio={c.numero} className="w-full"
+                    alElegir={(d) => void ops.enlazarEquipo(c.id, d)} />
             </div>
-            <div className="flex items-center gap-2">
-                <Select value={c.deviceId || SIN} onValueChange={(v) => ops.enlazarEquipo(c.id, v === SIN ? null : v)}>
-                    <SelectTrigger className="h-8 flex-1 min-w-0 text-[12px]"><SelectValue /></SelectTrigger>
-                    <SelectContent className="max-h-[280px]">
-                        <SelectItem value={SIN}>Sin equipo en el sistema</SelectItem>
-                        {equipos.map((d) => {
-                            const otra = enlazados.get(d.id);
-                            const ocupado = otra != null && otra !== c.numero;
-                            return <SelectItem key={d.id} value={d.id} disabled={ocupado}>{d.name}{ocupado ? ` · ya es la cámara ${otra}` : ""}</SelectItem>;
-                        })}
-                    </SelectContent>
-                </Select>
-                <Select value={c.administracionId || SIN} onValueChange={(v) => ops.editarCamara(c.id, { administracionId: v === SIN ? null : v })}>
-                    <SelectTrigger className="h-8 w-[92px] text-[12px]" aria-label="Administración de la cámara"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                        {admins.map((a) => <SelectItem key={a.id} value={a.id}>{a.sigla}</SelectItem>)}
-                        <SelectItem value={SIN}>Sin adm.</SelectItem>
-                    </SelectContent>
-                </Select>
-            </div>
-            {!c.deviceId && <p className="text-[11.5px] text-[var(--aviso)]">Existe en el campo y falta en el sistema.</p>}
+            <span className={cn("hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold whitespace-nowrap", `tono-${est.tono}`)} title={est.texto}>
+                <span aria-hidden className="size-1.5 rounded-full" style={{ background: `var(--${est.tono})` }} />{est.texto}
+            </span>
+            <span className="w-[62px] text-right text-[11.5px] tabular-nums text-muted-foreground" title="Hacia dónde mira">
+                {c.rumbo == null ? "Sin orientar" : `${c.rumbo}° ${cardinal(c.rumbo)}`}
+            </span>
+            <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                    <button type="button" onClick={(e) => e.stopPropagation()} aria-label={`Más opciones de la cámara ${c.numero}`}
+                        className="size-8 shrink-0 grid place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"><MoreHorizontal size={15} /></button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                    <DropdownMenuSub>
+                        <DropdownMenuSubTrigger>
+                            <span aria-hidden className="size-3 rounded-[4px]" style={{ background: color }} /> Administración
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent>
+                            <DropdownMenuRadioGroup value={c.administracionId || SIN} onValueChange={(v) => void ops.editarCamara(c.id, { administracionId: v === SIN ? null : v })}>
+                                {admins.map((a) => (
+                                    <DropdownMenuRadioItem key={a.id} value={a.id}><span aria-hidden className="size-3 rounded-[4px]" style={{ background: a.color }} />{a.nombre}</DropdownMenuRadioItem>
+                                ))}
+                                <DropdownMenuRadioItem value={SIN}><span aria-hidden className="size-3 rounded-[4px]" style={{ background: COLOR_SIN_ADMINISTRACION }} />Sin administración</DropdownMenuRadioItem>
+                            </DropdownMenuRadioGroup>
+                        </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                    {c.rumbo != null && <DropdownMenuItem onSelect={() => void ops.ajustarCamara(c.id, { rumbo: null })}>Quitar la orientación</DropdownMenuItem>}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem variant="destructive" onSelect={alQuitar}><Trash2 size={14} /> Quitar del punto</DropdownMenuItem>
+                </DropdownMenuContent>
+            </DropdownMenu>
         </div>
     );
 }
@@ -121,111 +139,197 @@ export function DrawerPunto({
     const p = datos.puntos.find((x) => x.id === puntoId) || null;
     const camaras = useMemo(() => datos.camaras.filter((c) => c.puntoId === puntoId), [datos.camaras, puntoId]);
     const cajas = useMemo(() => (datos.red?.cajas || []).filter((c) => c.puntoId === puntoId), [datos.red, puntoId]);
-    const enlazados = useMemo(() => new Map(datos.camaras.filter((c) => c.deviceId).map((c) => [c.deviceId as string, c.numero])), [datos.camaras]);
-    const [nueva, setNueva] = useState<{ numero: string; deviceId: string; rumbo: string }>({ numero: "", deviceId: SIN, rumbo: "" });
+    const ocupados = useMemo(() => new Map(datos.camaras.filter((c) => c.deviceId).map((c) => [c.deviceId as string, c.numero])), [datos.camaras]);
+    const [agregando, setAgregando] = useState(false);
+    const [nueva, setNueva] = useState<{ numero: string; deviceId: string | null }>({ numero: "", deviceId: null });
     const [nota, setNota] = useState<string | null>(null);
+    const [admAbierto, setAdmAbierto] = useState(false);
     const adm = administraciones.find((a) => a.id === p?.administracionId);
     const colorPunto = adm?.color || COLOR_SIN_ADMINISTRACION;
-    const pendientes = legado.filter((d) => !enlazados.has(d));
+    const pendientes = legado.filter((d) => !ocupados.has(d));
     const nombreDe = (id: string) => equipos.find((e) => e.id === id)?.name || "Equipo";
+    const colorDe = (c: CamaraInfra) => administraciones.find((a) => a.id === c.administracionId)?.color || colorPunto;
+    const elegidaId = seleccion?.tipo === "camara" ? seleccion.id : null;
 
-    const agregar = async (o?: { deviceId: string }) => {
+    const agregar = async (deviceId?: string) => {
         if (!p) return;
         const numero = Number(nueva.numero);
         if (!numero) { document.getElementById("nueva-camara-numero")?.focus(); return; }
-        const deviceId = o?.deviceId ?? (nueva.deviceId === SIN ? null : nueva.deviceId);
-        const r = await ops.crearCamara({ puntoId: p.id, numero, deviceId, rumbo: nueva.rumbo === "" ? null : normalizarRumbo(nueva.rumbo) });
-        if (r.ok) { setNueva({ numero: "", deviceId: SIN, rumbo: "" }); alElegir({ tipo: "camara", id: r.data.id }); }
+        const r = await ops.crearCamara({ puntoId: p.id, numero, deviceId: deviceId ?? nueva.deviceId });
+        if (r.ok) { setNueva({ numero: "", deviceId: null }); setAgregando(false); alElegir({ tipo: "camara", id: r.data.id }); }
+    };
+    const quitar = async (c: CamaraInfra) => {
+        const r = await ops.borrarCamara(c.id);
+        if (!r.ok || !p) return;
+        toast.action({
+            title: `Cámara ${c.numero} quitada`, duration: 6000,
+            button: {
+                title: "Deshacer", onClick: async () => {
+                    const de = await ops.crearCamara({ puntoId: p.id, numero: c.numero, deviceId: c.deviceId, rumbo: c.rumbo, administracionId: c.administracionId });
+                    if (de.ok && (c.fov != null || c.alcance != null)) await ops.editarCamara(de.data.id, { fov: c.fov, alcance: c.alcance });
+                },
+            },
+        });
     };
 
     return (
         <Cajon open={!!p} modal={false} onOpenChange={(v) => { if (!v) alCerrar(); }}>
             {p && (
-                <CajonContenido ancho="angosto" velo="tenue"
+                <CajonContenido ancho="intermedio" velo="tenue" sinCabecera
                     titulo={`${ROTULO_TIPO_PUNTO[p.tipo as keyof typeof ROTULO_TIPO_PUNTO] || "Punto"} #${p.n}`}
-                    descripcion={`${adm ? adm.nombre : "Sin administración"} · ${camaras.length} ${camaras.length === 1 ? "cámara" : "cámaras"}${datos.puede.red ? ` · ${cajas.length} ${cajas.length === 1 ? "caja" : "cajas"}` : ""}`}
-                    // El mapa sigue siendo de uso mientras esto está abierto: tocarlo no lo cierra.
+                    descripcion={`${adm ? adm.nombre : "Sin administración"} · ${camaras.length} ${camaras.length === 1 ? "cámara" : "cámaras"}`}
+                    // El mapa sigue de uso mientras esto está abierto: tocarlo no lo cierra.
                     onInteractOutside={(e) => e.preventDefault()} onPointerDownOutside={(e) => e.preventDefault()}>
-                    <div className="px-6 py-5 space-y-6 text-[13px]">
-                        <section className="space-y-3">
-                            <h3 className={rotulo}>El punto</h3>
-                            <div className="flex gap-1.5" role="radiogroup" aria-label="Tipo">
-                                {TIPOS_PUNTO.map((t) => (
-                                    <button key={t} role="radio" aria-checked={p.tipo === t} onClick={() => p.tipo !== t && ops.editarPunto(p.id, { tipo: t })} className={cn(chip, p.tipo === t && chipOn)}>{ROTULO_TIPO_PUNTO[t]}</button>
-                                ))}
-                            </div>
-                            <Select value={p.administracionId || SIN} onValueChange={(v) => ops.editarPunto(p.id, { administracionId: v === SIN ? null : v })}>
-                                <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
-                                <SelectContent>
-                                    {administraciones.map((a) => (
-                                        <SelectItem key={a.id} value={a.id}><span className="inline-flex items-center gap-2"><span className="size-3 rounded-[4px]" style={{ background: a.color }} />{a.nombre}</span></SelectItem>
-                                    ))}
-                                    <SelectItem value={SIN}><span className="inline-flex items-center gap-2"><span className="size-3 rounded-[4px]" style={{ background: COLOR_SIN_ADMINISTRACION }} />Sin administración</span></SelectItem>
-                                </SelectContent>
-                            </Select>
-                            <Textarea value={nota ?? p.nota ?? ""} onChange={(e) => setNota(e.target.value)} placeholder="Nota: calle, altura, qué hay en el poste…" rows={2}
-                                onBlur={() => { if (nota !== null && nota !== (p.nota ?? "")) void ops.editarPunto(p.id, { nota }); setNota(null); }} />
-                        </section>
-
-                        <section className="space-y-2">
-                            <h3 className={rotulo}>Cámaras</h3>
-                            {camaras.length === 0 && <p className="text-[12px] text-muted-foreground">Este punto todavía no tiene cámaras.</p>}
-                            {camaras.map((c) => (
-                                <FilaCamara key={`${c.id}_${c.numero}_${c.rumbo}`} c={c} equipos={equipos} enlazados={enlazados} admins={administraciones} colorPunto={colorPunto}
-                                    elegida={seleccion?.tipo === "camara" && seleccion.id === c.id} ops={ops} alElegir={() => alElegir({ tipo: "camara", id: c.id })} />
-                            ))}
-                            <div className="rounded-[10px] border border-dashed border-border p-2.5 space-y-2">
-                                <div className="flex items-center gap-2">
-                                    <label className={rotulo} htmlFor="nueva-camara-numero">N°</label>
-                                    <Input id="nueva-camara-numero" value={nueva.numero} inputMode="numeric" placeholder="Físico"
-                                        onChange={(e) => setNueva((n) => ({ ...n, numero: e.target.value.replace(/\D/g, "") }))}
-                                        onKeyDown={(e) => { if (e.key === "Enter") void agregar(); }} className="h-8 w-20 tabular-nums" />
-                                    <Input value={nueva.rumbo} inputMode="numeric" placeholder="Rumbo °" aria-label="Rumbo en grados"
-                                        onChange={(e) => setNueva((n) => ({ ...n, rumbo: e.target.value.replace(/[^\d-]/g, "") }))} className="h-8 w-20 tabular-nums" />
-                                    <Button size="sm" className="ml-auto" onClick={() => agregar()}><Plus size={14} /> Agregar cámara</Button>
+                    <div className="flex h-full flex-col text-[13px]">
+                        {/* 1 · Qué es */}
+                        <header className="shrink-0 border-b border-border px-6 pt-5 pb-4">
+                            <div className="flex items-start gap-3">
+                                <div className="min-w-0 flex-1">
+                                    <h2 className="text-[19px] font-bold tracking-[-0.01em] leading-tight">
+                                        {ROTULO_TIPO_PUNTO[p.tipo as keyof typeof ROTULO_TIPO_PUNTO] || "Punto"} <span className="tabular-nums">#{p.n}</span>
+                                    </h2>
+                                    <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+                                        {camaras.length} {camaras.length === 1 ? "cámara" : "cámaras"}{datos.puede.red ? ` · ${cajas.length} ${cajas.length === 1 ? "caja" : "cajas"}` : ""}{p.nota ? ` · ${p.nota}` : ""}
+                                    </p>
                                 </div>
-                                <Select value={nueva.deviceId} onValueChange={(v) => setNueva((n) => ({ ...n, deviceId: v }))}>
-                                    <SelectTrigger className="h-8 text-[12px]"><SelectValue /></SelectTrigger>
-                                    <SelectContent className="max-h-[280px]">
-                                        <SelectItem value={SIN}>Sin equipo en el sistema todavía</SelectItem>
-                                        {equipos.map((d) => {
-                                            const otra = enlazados.get(d.id);
-                                            return <SelectItem key={d.id} value={d.id} disabled={otra != null}>{d.name}{otra != null ? ` · ya es la cámara ${otra}` : ""}</SelectItem>;
+                                <CajonCerrar asChild>
+                                    <button type="button" aria-label="Cerrar" className="size-8 grid place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"><X size={17} /></button>
+                                </CajonCerrar>
+                            </div>
+                            <div className="mt-3 flex flex-wrap items-center gap-2">
+                                <Popover open={admAbierto} onOpenChange={setAdmAbierto}>
+                                    <PopoverTrigger asChild>
+                                        <button type="button" className="h-8 inline-flex items-center gap-2 rounded-full border border-border pl-2.5 pr-2 text-[12.5px] font-semibold hover:bg-accent">
+                                            <span aria-hidden className="size-3 rounded-full ring-1 ring-white/30" style={{ background: colorPunto }} />
+                                            {adm ? adm.nombre : "Sin administración"}
+                                            <ChevronDown size={13} className="text-muted-foreground" />
+                                        </button>
+                                    </PopoverTrigger>
+                                    <PopoverContent align="start" className="w-60 p-1">
+                                        {[...administraciones, null].map((a) => {
+                                            const marcada = (a?.id ?? null) === (p.administracionId ?? null);
+                                            return (
+                                                <button key={a?.id || "sin"} type="button" role="menuitemradio" aria-checked={marcada}
+                                                    onClick={() => { setAdmAbierto(false); if (!marcada) void ops.editarPunto(p.id, { administracionId: a?.id ?? null }); }}
+                                                    className="w-full flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] hover:bg-accent">
+                                                    <span aria-hidden className="size-3 rounded-[4px]" style={{ background: a?.color || COLOR_SIN_ADMINISTRACION }} />
+                                                    <span className="flex-1 truncate">{a ? a.nombre : "Sin administración"}</span>
+                                                    {a?.sigla && <span className="text-[11px] text-muted-foreground tabular-nums">{a.sigla}</span>}
+                                                    {marcada && <Check size={13} className="text-[var(--accion)]" />}
+                                                </button>
+                                            );
                                         })}
-                                    </SelectContent>
-                                </Select>
-                                <p className="text-[11.5px] text-muted-foreground">Para apuntarla, arrastrá su número en el mapa alrededor del poste.</p>
+                                    </PopoverContent>
+                                </Popover>
+                                <div role="radiogroup" aria-label="Tipo" className="inline-flex h-8 items-center rounded-full bg-muted p-0.5">
+                                    {TIPOS_PUNTO.map((t) => (
+                                        <button key={t} type="button" role="radio" aria-checked={p.tipo === t} onClick={() => p.tipo !== t && ops.editarPunto(p.id, { tipo: t })}
+                                            className={cn("h-7 rounded-full px-3.5 text-[12px] font-semibold transition-colors", p.tipo === t ? "bg-background text-foreground ring-1 ring-border" : "text-muted-foreground hover:text-foreground")}>
+                                            {ROTULO_TIPO_PUNTO[t]}
+                                        </button>
+                                    ))}
+                                </div>
                             </div>
-                            {pendientes.length > 0 && (
-                                <div className="space-y-1.5">
-                                    <p className="text-[12px] text-muted-foreground">Enlazados antes a este punto, todavía sin número físico:</p>
-                                    {pendientes.map((d) => (
-                                        <div key={d} className="flex items-center gap-2 text-[12.5px]">
-                                            <Video size={13} className="text-muted-foreground shrink-0" />
-                                            <span className="truncate">{nombreDe(d)}</span>
-                                            <Button size="sm" variant="ghost" className="ml-auto" disabled={!nueva.numero}
-                                                title={nueva.numero ? `Agregar como cámara ${nueva.numero}` : "Escribí el número físico arriba"}
-                                                onClick={() => agregar({ deviceId: d })}>Agregar como cámara{nueva.numero ? ` ${nueva.numero}` : ""}</Button>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </section>
+                        </header>
 
-                        {datos.puede.red && (
-                            <section className="space-y-2">
-                                <h3 className={rotulo}>Cajas en este punto</h3>
-                                {cajas.length === 0 && <p className="text-[12px] text-muted-foreground">Sin cajas.</p>}
-                                {cajas.map((c) => <SeccionCaja key={`${c.id}_${c.nombre}`} caja={c} ops={ops} />)}
-                                <div className="flex gap-1.5">
-                                    {MATERIALES_CAJA.map((m) => (
-                                        <Button key={m} size="sm" variant="outline" onClick={() => ops.crearCaja({ puntoId: p.id, material: m })}>
-                                            <Plus size={14} /> Caja {ROTULO_MATERIAL[m].toLowerCase()}
-                                        </Button>
-                                    ))}
+                        <div className="min-h-0 flex-1 overflow-y-auto">
+                            {/* 2 · El objeto: el poste y hacia dónde mira cada cámara */}
+                            <section className="grid grid-cols-1 sm:grid-cols-[180px_1fr] items-center gap-4 border-b border-border bg-muted/30 px-6 py-5">
+                                <div className="mx-auto h-[250px] w-[180px]">
+                                    <IlustracionPoste tipo={p.tipo} cajas={datos.puede.red ? cajas.map((k) => ({ id: k.id, material: k.material, nombre: k.nombre })) : []}
+                                        alElegir={(id) => alElegir({ tipo: "camara", id })}
+                                        camaras={camaras.map((c) => {
+                                            const est = estadoDe(c);
+                                            return {
+                                                id: c.id, numero: c.numero, color: colorDe(c), elegida: c.id === elegidaId,
+                                                estado: est.tono === "aviso" ? "quieto" : est.tono, etiqueta: `Cámara ${c.numero}: ${c.deviceName || "sin equipo en el sistema"}, ${est.texto.toLowerCase()}`,
+                                            };
+                                        })} />
                                 </div>
+                                <VistaAerea
+                                    conos={camaras.map((c) => ({ id: c.id, numero: c.numero, color: colorDe(c), rumbo: c.rumbo, fov: c.fov, alcance: c.alcance, elegida: c.id === elegidaId }))}
+                                    alElegir={(id) => alElegir({ tipo: "camara", id })}
+                                    alCambiar={(id, v, antes, origen) => {
+                                        const c = camaras.find((x) => x.id === id);
+                                        void ops.ajustarCamara(id, v);
+                                        if (origen === "arrastre" && c) {
+                                            toast.action({
+                                                title: v.fov != null && v.rumbo == null ? `Cámara ${c.numero}: apertura ${v.fov}°` : `Cámara ${c.numero} mira al ${cardinal(v.rumbo ?? antes.rumbo)} (${v.rumbo ?? antes.rumbo}°)`,
+                                                duration: 6000,
+                                                button: { title: "Deshacer", onClick: () => void ops.ajustarCamara(id, { rumbo: c.rumbo, fov: c.fov, alcance: c.alcance }) },
+                                            });
+                                        }
+                                    }} />
                             </section>
-                        )}
+
+                            {/* 3 · Cámaras */}
+                            <section className="px-6 pt-5 pb-2">
+                                <div className="mb-2 flex items-center justify-between">
+                                    <h3 className={rotulo}>Cámaras <span className="tabular-nums">· {camaras.length}</span></h3>
+                                    {!agregando && <Button size="sm" variant="ghost" onClick={() => setAgregando(true)}><Plus size={14} /> Agregar</Button>}
+                                </div>
+                                <div className="space-y-1">
+                                    {camaras.map((c) => (
+                                        <FilaCamara key={c.id} c={c} equipos={equipos} ocupados={ocupados} admins={administraciones} colorPunto={colorPunto}
+                                            elegida={c.id === elegidaId} ops={ops} alElegir={() => alElegir({ tipo: "camara", id: c.id })} alQuitar={() => void quitar(c)} />
+                                    ))}
+                                    {camaras.length === 0 && !agregando && (
+                                        <button type="button" onClick={() => setAgregando(true)}
+                                            className="w-full rounded-[10px] border border-dashed border-border px-4 py-5 text-center text-muted-foreground hover:bg-accent/50">
+                                            <span className="block font-semibold text-foreground">Este poste todavía no tiene cámaras</span>
+                                            <span className="block text-[12px]">Agregá la primera con su número físico.</span>
+                                        </button>
+                                    )}
+                                    {agregando && (
+                                        <div className="flex items-center gap-2 rounded-[10px] border border-[var(--accion)] px-2 py-1.5">
+                                            <Input id="nueva-camara-numero" autoFocus value={nueva.numero} inputMode="numeric" placeholder="N°" aria-label="Número físico de la cámara nueva"
+                                                onChange={(e) => setNueva((n) => ({ ...n, numero: e.target.value.replace(/\D/g, "") }))}
+                                                onKeyDown={(e) => { if (e.key === "Enter") void agregar(); if (e.key === "Escape") setAgregando(false); }}
+                                                className="h-8 w-[58px] px-2 text-center font-bold tabular-nums" />
+                                            <ComboEquipo valor={nueva.deviceId} equipos={equipos} ocupados={ocupados} className="min-w-0 flex-1" alElegir={(d) => setNueva((n) => ({ ...n, deviceId: d }))} />
+                                            <Button size="sm" onClick={() => void agregar()} disabled={!nueva.numero}>Agregar</Button>
+                                            <button type="button" onClick={() => setAgregando(false)} aria-label="Cancelar" className="size-8 grid place-items-center rounded-md text-muted-foreground hover:bg-accent"><X size={15} /></button>
+                                        </div>
+                                    )}
+                                </div>
+                                {pendientes.length > 0 && (
+                                    <div className="mt-3 rounded-[10px] bg-muted/50 px-3 py-2.5">
+                                        <p className="text-[12px] text-muted-foreground">Enlazados antes a este poste, todavía sin número físico:</p>
+                                        {pendientes.map((d) => (
+                                            <div key={d} className="mt-1.5 flex items-center gap-2 text-[12.5px]">
+                                                <span className="min-w-0 flex-1 truncate font-semibold">{nombreDe(d)}</span>
+                                                <Button size="sm" variant="ghost" onClick={() => { setAgregando(true); setNueva({ numero: "", deviceId: d }); }}>Darle número</Button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </section>
+
+                            {/* 4 · Cajas */}
+                            {datos.puede.red && (
+                                <section className="px-6 pt-4 pb-2">
+                                    <div className="mb-2 flex items-center justify-between">
+                                        <h3 className={rotulo}>Cajas <span className="tabular-nums">· {cajas.length}</span></h3>
+                                        <div className="flex items-center gap-1">
+                                            {MATERIALES_CAJA.map((m) => (
+                                                <Button key={m} size="sm" variant="ghost" onClick={() => ops.crearCaja({ puntoId: p.id, material: m })}><Plus size={14} /> {ROTULO_MATERIAL[m]}</Button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div className="space-y-2">
+                                        {cajas.map((c) => <SeccionCaja key={`${c.id}_${c.nombre}`} caja={c} ops={ops} />)}
+                                        {cajas.length === 0 && <p className="text-[12px] text-muted-foreground">Sin cajas en este poste.</p>}
+                                    </div>
+                                </section>
+                            )}
+
+                            {/* 5 · Nota */}
+                            <section className="px-6 pt-4 pb-6">
+                                <h3 className={cn(rotulo, "mb-2")}>Nota</h3>
+                                <Textarea value={nota ?? p.nota ?? ""} onChange={(e) => setNota(e.target.value)} placeholder="Calle, altura, qué hay en el poste…" rows={2}
+                                    onBlur={() => { if (nota !== null && nota !== (p.nota ?? "")) void ops.editarPunto(p.id, { nota }); setNota(null); }} />
+                            </section>
+                        </div>
                     </div>
                 </CajonContenido>
             )}

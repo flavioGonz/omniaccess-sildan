@@ -783,6 +783,29 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
         window.addEventListener("keydown", tecla);
         return () => window.removeEventListener("keydown", tecla);
     }, [trazo]);
+    // 15/12: links directos (los de la planilla de relevamiento): /admin/mapa?punto=51, ?camara=41,
+    // ?caja=C-07. Centra, elige y abre su cajón. Números y nombres, no ids: se leen y no cambian.
+    const linkAtendido = useRef(false);
+    useEffect(() => {
+        if (linkAtendido.current || !infra.datos || !mapRef.current || typeof window === "undefined") return;
+        const q = new URLSearchParams(window.location.search);
+        const nPunto = Number(q.get("punto")), nCam = Number(q.get("camara")), nomCaja = q.get("caja");
+        if (!nPunto && !nCam && !nomCaja) { linkAtendido.current = true; return; }
+        const d = infra.datos;
+        const cam = nCam ? d.camaras.find((c) => c.numero === nCam) : undefined;
+        const caja = nomCaja ? d.red?.cajas.find((k) => k.nombre.toLowerCase() === nomCaja.toLowerCase()) : undefined;
+        const punto = nPunto ? d.puntos.find((x) => x.n === nPunto) : cam ? d.puntos.find((x) => x.id === cam.puntoId) : caja?.puntoId ? d.puntos.find((x) => x.id === caja.puntoId) : undefined;
+        const ll: LL | null = punto ? [punto.lat, punto.lng] : caja?.lat != null && caja.lng != null ? [caja.lat, caja.lng] : null;
+        linkAtendido.current = true;
+        if (!ll) { toast.error({ title: "No encontré eso en el mapa", description: "El link nombra un punto, una cámara o una caja que ya no existe." }); return; }
+        const t = setTimeout(() => {
+            mapRef.current?.setView(ll, Math.max(mapRef.current.getZoom(), 19));
+            if (cam) { setSelInfra({ tipo: "camara", id: cam.id }); setDrawerPunto(cam.puntoId); }
+            else if (caja) { setSelInfra({ tipo: "caja", id: caja.id }); if (caja.puntoId) setDrawerPunto(caja.puntoId); else setCajaDrawer(caja.id); }
+            else if (punto) { setSelInfra({ tipo: "punto", id: punto.id }); setDrawerPunto(punto.id); }
+        }, 0);
+        return () => clearTimeout(t);
+    }, [infra.datos]);
     const enPoste = useMemo(() => new Set((infra.datos?.camaras || []).map((c) => c.deviceId).filter(Boolean) as string[]), [infra.datos]);
     const [enGaleria, setEnGaleria] = useState<ResumenGaleria>({ garita: {}, camara: {}, punto: {}, caja: {} });
     const { confirmar, elemento: confirmacion } = useConfirmar();
@@ -1973,6 +1996,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                         pie={infra.datos?.puede.red ? (
                             <div className="space-y-2">
                                 {show.red && <LeyendaRed />}
+                                <a href="/api/infraestructura/exportar" download className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--accion)] hover:underline"><FileSpreadsheet size={12} /> Descargar planilla completa</a>
                                 <button type="button" onClick={() => setImportando(true)} className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--accion)] hover:underline"><FileSpreadsheet size={12} /> Importar planilla de cámaras</button>
                             </div>
                         ) : undefined} />

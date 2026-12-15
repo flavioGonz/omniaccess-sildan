@@ -631,7 +631,7 @@ function atencionDeFila(event: any, c: { watchMap?: Record<string, any>; relectu
  * se prueba el siguiente; si no hay ninguno, el vehículo; y si tampoco, la captura achicada.
  * La chapa y el vehículo van enteros (contain); la captura llena el cuadro. 16:9, como todo acá.
  */
-function FotoDeFila({ chapas, vehiculo, captura }: { chapas: string[]; vehiculo?: string | null; captura?: string }) {
+function FotoDeFila({ chapas, vehiculo, captura, recuperada }: { chapas: string[]; vehiculo?: string | null; captura?: string; recuperada?: boolean }) {
     /* Las que no cargaron. Se guardan por dirección y no por posición: la relectura llega después
        de la fila y cambia la lista, y con un índice se salteaba un recorte que nunca se probó. */
     const [rotas, setRotas] = useState<string[]>([]);
@@ -647,10 +647,18 @@ function FotoDeFila({ chapas, vehiculo, captura }: { chapas: string[]; vehiculo?
                 : captura
                     // eslint-disable-next-line @next/next/no-img-element
                     ? <img src={conAncho(captura, 240) || captura} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" />
-                    : <span className="absolute inset-0 grid place-items-center text-white/40"><Car size={18} /></span>}
+                    // 15/12: una lectura recuperada de la memoria de la cámara no tiene foto (la cámara
+                    // no la guarda). Se dice, para que no parezca un recorte que no cargó.
+                    : recuperada
+                        ? <span className="absolute inset-0 flex flex-col items-center justify-center gap-0.5 text-center text-white/60"><Car size={15} /><span className="text-[9px] font-semibold leading-tight">Recuperada<br />sin foto</span></span>
+                        : <span className="absolute inset-0 grid place-items-center text-white/40"><Car size={18} /></span>}
         </div>
     );
 }
+
+/** Lectura que la cámara hizo y no llegó en vivo, pasada al historial desde su memoria (15/12). */
+const esRecuperada = (e: { details?: string | null; porque?: unknown }) =>
+    (e.porque as { origen?: string } | null | undefined)?.origen === "memoria-camara" || !!e.details?.startsWith("Recuperada de la memoria de la cámara");
 
 function VehicleCardSkeleton() {
     return (
@@ -714,7 +722,7 @@ const VehicleCard = memo(function VehicleCard({ event, onRegister, platesWithPar
             )}>
                 {(at.nivel || (tipo?.dot && tipo.key !== "desconocido")) && <span className={cn("absolute left-0 top-0 bottom-0 w-1", at.nivel === "alerta" ? "pleno-mal" : at.nivel === "mirar" ? "bg-[var(--aviso)]" : tipo?.dot)} />}
                 <div className="flex items-center gap-3">
-                    <FotoDeFila chapas={fotos.chapas} vehiculo={fotos.vehiculo} captura={fullImageUrl} />
+                    <FotoDeFila chapas={fotos.chapas} vehiculo={fotos.vehiculo} captura={fullImageUrl} recuperada={esRecuperada(event as { details?: string | null; porque?: unknown })} />
                     <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                             {chCard.omni ? (

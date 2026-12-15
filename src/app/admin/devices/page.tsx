@@ -415,6 +415,18 @@ export default function DevicesPage() {
     const sesion = useSessionRole();
     const [altaInicial, setAltaInicial] = useState<{ ip?: string; brand?: string; deviceType?: string; name?: string } | undefined>(undefined);
     const [editando, setEditando] = useState<any>(null);
+    // 15/12: /admin/devices?equipo=<id> abre su ficha. Son los links de la planilla de relevamiento
+    // y del mapa: de una fila de Excel se llega directo al equipo, sin buscarlo. Una sola vez por link.
+    const equipoPedido = searchParams.get("equipo");
+    const abiertoPorLink = useRef<string | null>(null);
+    useEffect(() => {
+        if (!equipoPedido || abiertoPorLink.current === equipoPedido) return;
+        const d = devices.find((x) => x.id === equipoPedido);
+        if (!d) return;
+        abiertoPorLink.current = equipoPedido;
+        const t = setTimeout(() => setEditando(d), 0);
+        return () => clearTimeout(t);
+    }, [equipoPedido, devices]);
     /** Un contador de filas tiene su propia ficha (CajonContadorFila), no la de las cámaras ni el formulario viejo. */
     const [contador, setContador] = useState<any>(null);
     /** La ficha de una central de alarma (CajonCentral): `null` cerrada, "" alta nueva. */
