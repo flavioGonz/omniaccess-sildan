@@ -137,7 +137,11 @@ async function ajusteAvisos(deviceId: string): Promise<AjusteAvisos> {
  * Para quien manda algo más que texto: `clave` es el aviso que gobierna esta alerta cuando el tipo no
  * alcanza (las de imagen: tapada, borrosa o movida), y `foto` la arma sólo si de verdad sale por Telegram o WhatsApp.
  */
-export type OpcAlerta = { clave?: ClaveAviso; foto?: () => Promise<Buffer | null> };
+export type OpcAlerta = {
+    clave?: ClaveAviso; foto?: () => Promise<Buffer | null>;
+    /** Abre la alerta sin mandar el mensaje: lo manda quien llama (varias alertas en un solo aviso). */
+    sinAviso?: boolean;
+};
 
 async function avisar(aj: AjusteAvisos, texto: string, foto?: () => Promise<Buffer | null>) {
     const aTelegram = prendido(aj, "telegram"), aWhatsApp = prendido(aj, "whatsapp");
@@ -149,16 +153,29 @@ async function avisar(aj: AjusteAvisos, texto: string, foto?: () => Promise<Buff
     if (aWhatsApp) await import("@/lib/avisos-whatsapp").then((m) => m.avisarPorWhatsApp(texto, jpeg)).catch(() => { });
 }
 
-export async function ensureAlert(deviceId: string, name: string, type: string, severity: string, message: string, opc: OpcAlerta = {}) {
+/** @returns true si abrió una alerta nueva (false: ya estaba abierta, o ese aviso está apagado en el equipo). */
+export async function ensureAlert(deviceId: string, name: string, type: string, severity: string, message: string, opc: OpcAlerta = {}): Promise<boolean> {
     const existing = await prisma.deviceAlert.findFirst({ where: { deviceId, type, active: true } });
-    if (existing) return;
+    if (existing) return false;
     // El aviso apagado en el equipo no abre alerta: ni en la tabla, ni en Telegram.
     const aj = await ajusteAvisos(deviceId);
     const clave = opc.clave || claveDeAlerta(type);
-    if (clave && !prendido(aj, clave)) return;
+    if (clave && !prendido(aj, clave)) return false;
     await prisma.deviceAlert.create({ data: { deviceId, type, severity, message, active: true } });
+    if (opc.sinAviso) return true;
     const icon = severity === "critical" ? "🔴" : "🟠";
     await avisar(aj, `${icon} <b>ALERTA · ${name}</b>\n${message}`, opc.foto);
+    return true;
+}
+
+/**
+ * Un solo mensaje por varias alertas (15/12: tres lectoras que se callan a la vez son UN problema).
+ * Sale por cada canal que tenga prendido al menos uno de los equipos.
+ */
+export async function avisarDeVarios(deviceIds: string[], texto: string) {
+    const ajustes = await Promise.all(deviceIds.map(ajusteAvisos));
+    const junto: AjusteAvisos = { telegram: ajustes.some((a) => prendido(a, "telegram")), whatsapp: ajustes.some((a) => prendido(a, "whatsapp")) };
+    await avisar(junto, texto);
 }
 /**
  * Cierra la alerta activa de ese tipo. `silencioso`: se cierra sin avisar por Telegram; es para
@@ -169,7 +186,7 @@ export async function resolveAlert(deviceId: string, name: string, type: string,
     if (!existing) return;
     await prisma.deviceAlert.update({ where: { id: existing.id }, data: { active: false, resolvedAt: new Date() } });
     if (opc.silencioso) return;
-    await avisar(await ajusteAvisos(deviceId), `🟢 <b>NORMALIZADO · ${name}</b>\n${type === "offline" ? "Volvió a responder" : type === "imagen" ? "La imagen volvió a lo habitual" : type === "lectura" ? "Volvió a leer como lee siempre" : "Condición resuelta (" + type + ")"}`, opc.foto);
+    await avisar(await ajusteAvisos(deviceId), `🟢 <b>NORMALIZADO · ${name}</b>\n${type === "offline" ? "Volvió a responder" : type === "imagen" ? "La imagen volvió a lo habitual" : type === "lectura" ? "Volvió a leer como lee siempre" : type === "silencio" ? "Volvieron a llegar sus eventos" : "Condición resuelta (" + type + ")"}`, opc.foto);
 }
 
 export async function persistAndAlert(results: HealthResult[]) {

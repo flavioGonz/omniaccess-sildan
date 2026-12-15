@@ -177,6 +177,25 @@
             "node_args": "-r ./lib-db-limite.js"
         },
         {
+            "name": "camara-log",
+            "script": "camara-log.js",
+            "cwd": "./",
+            "instances": 1,
+            "exec_mode": "fork",
+            "autorestart": true,
+            "watch": false,
+            "max_memory_restart": "256M",
+            "env": {
+                "NODE_ENV": "production",
+                "OMNI_DB_CONEXIONES": "3"
+            },
+            "error_file": "./logs/camara-log-error.log",
+            "out_file": "./logs/camara-log-out.log",
+            "log_date_format": "YYYY-MM-DD HH:mm:ss Z",
+            "merge_logs": true,
+            "node_args": "-r ./lib-db-limite.js"
+        },
+        {
             "name": "alarm-receiver",
             "script": "alarm-receiver.js",
             "cwd": "./",

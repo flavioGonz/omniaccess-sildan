@@ -105,6 +105,7 @@ const GO2RTC = (process.env.GO2RTC_API || "http://127.0.0.1:1984").replace(/\/$/
 /** Cómo se llama el servicio de go2rtc en systemd (en el lab, `go2rtc`). */
 const GO2RTC_SERVICIO = process.env.GO2RTC_SERVICIO || "go2rtc";
 const { saludDeStreams, decidirReinicio } = require("./lib-go2rtc.js");
+const Guardian = require("./lib-guardian-config.js");
 
 const log = (...a) => console.log(new Date().toISOString(), "[vigia]", ...a);
 
@@ -472,13 +473,50 @@ async function avisar(nombre, caido, detalle, minutos) {
     }
 }
 
+// ── El guardian de configuracion ────────────────────────────────────────────────
+//
+// Ver lib-guardian-config.js. Va aca, y no en cada proceso, por lo mismo que el resto del vigia:
+// el que cuida no puede depender de lo que cuida. Un .env roto deja a la web sin base; el vigia,
+// que ya leyo el suyo al arrancar, sigue en pie para restaurarlo y avisar.
+
+const GUARDIAN_BASE = Guardian.carpetaBase(__dirname);
+const AJUSTES_CADA_MS = 5 * 60_000;
+const guardian = { archivos: new Map(), ajustes: new Map(), estado: [], ajustesAl: 0, ajustesDesde: new Date(0), versiones: 0 };
+
+/** Un aviso de texto libre, por los mismos canales que las caidas. */
+async function avisarTexto(texto, asunto) {
+    log(texto);
+    const canales = (await ajuste("VIGIA_CANALES", "whatsapp,email")).split(",").map((c) => c.trim()).filter(Boolean);
+    for (const canal of canales) {
+        await encolar(canal, `⚠️ OmniAccess · ${texto}`, asunto).catch((e) => log(`no se pudo encolar el aviso por ${canal}: ${e.message}`));
+    }
+}
+
+async function cuidarConfiguracion() {
+    const r = Guardian.revisarArchivos({ dir: __dirname, base: GUARDIAN_BASE, memoria: guardian.archivos });
+    guardian.estado = r.archivos;
+    for (const e of r.eventos) await avisarTexto(e, "OmniAccess: configuración");
+
+    if (Date.now() - guardian.ajustesAl < AJUSTES_CADA_MS) return;
+    guardian.ajustesAl = Date.now();
+    // La marca se corre recien cuando la lectura salio bien: si la base no contesta, lo que cambio
+    // en ese rato se mira en la proxima.
+    const hasta = new Date();
+    const filas = await prisma.setting.findMany({ where: { updatedAt: { gt: guardian.ajustesDesde } }, select: { key: true, value: true } });
+    guardian.ajustesDesde = hasta;
+    const v = Guardian.versionarAjustes({ base: GUARDIAN_BASE, filas, memoria: guardian.ajustes });
+    guardian.versiones += v.guardadas;
+    if (v.guardadas) log(`guardian: ${v.guardadas} ajuste(s) con version nueva guardada`);
+    for (const e of v.eventos) await avisarTexto(e, "OmniAccess: configuración");
+}
+
 /** Para la franja del panel: un resumen chico, que sobrevive a que el vigia se reinicie. */
 async function publicarEstado() {
     const servicios = [...estado.entries()].map(([id, m]) => ({
         id, caido: m.caido, detalle: m.detalle,
         desde: m.caido && m.desde ? new Date(m.desde).toISOString() : null,
     }));
-    const valor = JSON.stringify({ al: new Date().toISOString(), servicios });
+    const valor = JSON.stringify({ al: new Date().toISOString(), servicios, config: guardian.estado });
     await prisma.setting.upsert({
         where: { key: "VIGIA_ESTADO" },
         create: { key: "VIGIA_ESTADO", value: valor },
@@ -572,6 +610,8 @@ async function vuelta() {
         await atender("rutas:contenedor", "el contenedor de omni-rutas", () => porDocker("omni-rutas"), levantarRutas);
         if (await rutasListo()) await atender("rutas:api", "la API de omni-rutas", () => porHttp(`${RUTAS}/nearest/v1/driving/-56.16,-34.9`), () => correr("docker restart omni-rutas", { timeout: 120_000 }).then(() => "contenedor reiniciado"));
     }
+
+    await cuidarConfiguracion().catch((e) => log("guardian: la vuelta falló:", e.message));
 
     await publicarEstado();
 }

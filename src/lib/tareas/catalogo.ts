@@ -29,6 +29,33 @@ export const SERVICIOS: Record<string, Servicio> = {
         siCae: "La comparación deja de sumar lecturas. La cámara guarda sólo sus últimas ~20: lo que pase mientras está caído no se recupera. El acceso y las lecturas siguen igual.",
         internas: [{ nombre: "Copia del registro de cada cámara", cada: "10 s" }, { nombre: "Borra lo copiado de más de 30 días", cada: "6 h" }],
     },
+    "escucha-eventos": {
+        nombre: "Escucha de eventos",
+        queHace: "Va a buscar los eventos de las cámaras que no pueden llamar a OmniAccess (por la red o por un túnel caído): se queda conectado al flujo de eventos de cada una y se los pasa al receptor.",
+        siCae: "Las cámaras elegidas para la escucha dejan de reportar: sus lecturas y analíticas no entran hasta que vuelva.",
+        internas: [{ nombre: "Tomar la lista de cámaras a escuchar", cada: "60 s" }],
+    },
+    "alarm-receiver": {
+        nombre: "Receptor de centrales",
+        queHace: "Recibe las señales de las centrales de alarma (SIA DC-09), las valida, las acusa y las convierte en eventos con la foto de las cámaras de la zona.",
+        siCae: "Las centrales no tienen a quién reportar: reintentan y, si dura, marcan falla de comunicación. No entra ninguna alarma de central.",
+    },
+    "gps-receiver": {
+        nombre: "Receptor de GPS",
+        queHace: "Recibe las posiciones y los eventos de los rastreadores GPS, cruza geocercas y lecturas, y detecta al que deja de reportar.",
+        siCae: "Los rastreadores quedan sin posición nueva y nadie avisa si uno deja de reportar.",
+        internas: [{ nombre: "Tomar cambios de geocercas", cada: "30 s" }, { nombre: "Cruce con las lecturas LPR", cada: "30 s" }, { nombre: "Rastreadores que dejaron de reportar", cada: "30 s" }],
+    },
+    "dahua-puente": {
+        nombre: "Puente de video Dahua",
+        queHace: "Trae el video de los grabadores Dahua que sólo tienen abierto el puerto web y se lo entrega al video en vivo sin convertirlo.",
+        siCae: "No hay vivo ni reproducción de las cámaras que cuelgan de esos grabadores.",
+    },
+    "telegram-bot": {
+        nombre: "Bot de Telegram",
+        queHace: "Contesta los comandos del grupo y de los privados de Telegram: últimos accesos, matrículas, cámaras en vivo, clips, lista negra.",
+        siCae: "El bot no contesta. Los avisos automáticos por Telegram siguen saliendo: los manda Envíos.",
+    },
     "omniaccess-web": {
         nombre: "Panel y API",
         queHace: "El panel de administración, los monitores, la consola del guardia y la API que usan los demás procesos (Next.js).",

@@ -7,6 +7,8 @@ import { TAREAS, servicioDe, tareaPorClave } from "@/lib/tareas/catalogo";
 import { CLAVE_PAUSADAS, olvidarPausas, tareasPausadas } from "@/lib/tareas/ejecucion";
 import { colaDeArchivo, estadisticasDocker, inspeccionarDocker, leerCrontab, listarDocker, listarPm2, listarSystemd, logsDocker, logsSystemd, reiniciarDocker, reiniciarPm2 } from "@/lib/tareas/sistema";
 import { getDispatchQueue } from "@/lib/dispatch-queue";
+import { declaradosEn, desfaseDelManifiesto, type Desfase } from "@/lib/tareas/manifiesto";
+import type { Latido } from "@/lib/silencio-dice";
 
 /**
  * Procesos y tareas: lo que corre de fondo, visto y tocado desde el panel.
@@ -271,4 +273,44 @@ export async function pausarTarea(clave: string, pausar: boolean): Promise<{ ok:
         await auditar(quien, pausar ? "Pausar tarea" : "Reanudar tarea", clave, false, e?.message);
         return { ok: false, error: e?.message || "No se pudo cambiar" };
     }
+}
+
+// ─── Lo que cuida al sistema (15/12): latido de datos, configuración y manifiesto ───────────
+
+/** Un archivo de configuración, como lo dejó el guardián del vigía (lib-guardian-config.js). */
+export type ConfigCuidada = {
+    nombre: string; rotulo: string; estado: "bien" | "dañado" | "restaurado"; motivo: string | null;
+    /** Variables que la última copia buena tenía y el archivo de ahora no. Sólo nombres. */
+    faltan: string[]; copias: number; ultimaCopia: string | null; restauradoAl?: string | null;
+};
+export type Cuidado = {
+    latidos: Latido[]; config: ConfigCuidada[];
+    /** Hace cuántos segundos escribió el vigía: si es mucho, lo de `config` es viejo. */
+    vigiaHace: number | null;
+    desfase: Desfase | null; avisos: string[];
+};
+
+/**
+ * ¿Llegan los datos, está sana la configuración, y corre lo que el manifiesto dice?
+ * Tres preguntas que «todos los procesos en línea» no contesta.
+ */
+export async function cuidadoDelSistema(): Promise<Cuidado> {
+    await exigirAjustes();
+    const avisos: string[] = [];
+    const [latidos, vigia, pm2, ecosystem] = await Promise.all([
+        import("@/lib/silencio").then((m) => m.leerLatidos()).catch((e) => { avisos.push(`Latido de datos: ${e?.message || e}`); return [] as Latido[]; }),
+        prisma.setting.findUnique({ where: { key: "VIGIA_ESTADO" } }).catch(() => null),
+        listarPm2().catch((e) => { avisos.push(`PM2: ${e?.message || e}`); return null; }),
+        import("fs/promises").then((fs) => fs.readFile(`${process.cwd()}/ecosystem.config.json`, "utf8")).then((t) => JSON.parse(t) as unknown)
+            .catch((e) => { avisos.push(`Manifiesto (ecosystem.config.json): ${e?.message || e}`); return null; }),
+    ]);
+    let config: ConfigCuidada[] = [], vigiaHace: number | null = null;
+    try {
+        const d = vigia?.value ? JSON.parse(vigia.value) : null;
+        if (Array.isArray(d?.config)) config = d.config;
+        const al = Date.parse(d?.al || "");
+        if (Number.isFinite(al)) vigiaHace = Math.round((Date.now() - al) / 1000);
+    } catch { avisos.push("No se pudo leer el estado del vigía."); }
+    const desfase = pm2 && ecosystem ? desfaseDelManifiesto(declaradosEn(ecosystem), pm2.map((p) => ({ nombre: p.nombre, vivo: p.estado === "online" }))) : null;
+    return { latidos, config, vigiaHace, desfase, avisos };
 }

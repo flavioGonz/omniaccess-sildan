@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { estadoProcesos, vivoServicios, type ServicioFila, type TareaFila, type TipoServicio } from "@/app/actions/procesos";
 import { CajonServicio, CajonTarea, duracion, megas } from "./CajonesProcesos";
 import { CADA_VIVO_MS, Linea, Pulso, tiempoArriba, useHistorias, useSegundero } from "./vivo";
+import CuidadoSection from "./CuidadoSection";
 
 /**
  * Ajustes → Procesos y tareas: lo que corre de fondo en ESTE servidor, en vivo.
@@ -184,6 +185,9 @@ export default function ProcesosSection() {
                     </section>
                 );
             })}
+
+            {/* ── Lo que «todo en línea» no dice: datos, configuración y manifiesto (15/12) ── */}
+            <CuidadoSection enPausa={enPausa} />
 
             {/* ── Tareas programadas ── */}
             <section className="space-y-2.5">
