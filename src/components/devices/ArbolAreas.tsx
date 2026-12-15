@@ -8,7 +8,7 @@ import {
     ChevronRight, Folder, FolderOpen, FolderPlus, Pencil, Trash2, Layers, Inbox, Car, Radar, HardDrive, Cpu,
     KeyRound, Satellite, Siren, DoorOpen, ScanFace, Users,
     Eye, EyeOff, ChevronsDownUp, ChevronsUpDown, GripVertical, Check, X, Palette, MousePointerClick, PanelLeftClose, PanelLeftOpen,
-    Power, PowerOff, ShieldCheck, Plus, Video,
+    Power, PowerOff, ShieldCheck, Plus, Video, ChevronDown,
 } from "lucide-react";
 import { vistaDe } from "@/lib/vista-equipo";
 import { Girando as Loader2 } from "@/components/brand/CargaOmni";
@@ -118,6 +118,19 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
     alBorrarEquipos?: () => void;
 }) {
     const [abiertas, setAbiertas] = useState<Set<string>>(new Set());
+    /**
+     * Cuál de los tres bloques tiene el lugar (15/12). Nico, con el árbol reducido a cuatro renglones
+     * porque «Tipo de equipo» y «Estado» ocupaban quince fijos debajo: «áreas queda muy apretado,
+     * debés expandir cada bloque al estar posicionado».
+     *
+     * Uno solo abierto a la vez. Con `areas`, los dos filtros quedan en un renglón cada uno que dice lo
+     * que tienen elegido, y el árbol se lleva todo el alto. Se abre con un clic (o trabajando adentro
+     * del árbol), no al pasar el mouse: bajar del árbol a «Estado» cruza «Tipo de equipo», y si ese se
+     * abriera solo, empujaría «Estado» fuera de debajo del puntero. Queda como se dejó.
+     */
+    const [bloque, setBloqueState] = useState<Bloque>("areas");
+    const setBloque = (b: Bloque) => { setBloqueState(b); try { localStorage.setItem("devices.bloque", b); } catch { } };
+    useEffect(() => { const t = setTimeout(() => { try { const v = localStorage.getItem("devices.bloque"); if (v === "tipo" || v === "estado") setBloqueState(v); } catch { } }, 0); return () => clearTimeout(t); }, []);
     const [verEquipos, setVerEquipos] = useState(true);
     const [editando, setEditando] = useState<string | null>(null);
     const [borrando, setBorrando] = useState<string | null>(null);
@@ -385,9 +398,16 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
 
     const raices = hijas(null);
     const todasAbiertas = estado.areas.length > 0 && estado.areas.every((a) => abiertas.has(a.id));
+    const tipoElegido = tipos.find((t) => t.tipo === tipoActual);
+    const alertasDeTipos = tipos.reduce((n, t) => n + (t.alertas || 0), 0);
     const filtros = tipos.length > 0 && (
-        <div className="p-2 border-t border-border/60 space-y-0.5">
-            <div className="px-2.5 pt-1 pb-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Tipo de equipo</div>
+        <BloquePlegable titulo="Tipo de equipo" abierto={bloque === "tipo"} alAlternar={() => setBloque(bloque === "tipo" ? "areas" : "tipo")}
+            resumen={<>
+                {tipoElegido ? <IconoTipo tipo={tipoElegido.tipo} size={13} className="shrink-0" /> : <Layers size={13} className="shrink-0 text-muted-foreground" />}
+                <span className="truncate text-[12px] font-semibold text-foreground/85">{tipoElegido?.rotulo || "Todos"}</span>
+                {!!(tipoElegido ? tipoElegido.alertas : alertasDeTipos) && <Punto titulo={`${tipoElegido ? tipoElegido.alertas : alertasDeTipos} con alertas o sin respuesta`} />}
+                <Cuenta n={tipoElegido ? tipoElegido.cuenta : tipos.reduce((n, t) => n + t.cuenta, 0)} />
+            </>}>
             {/* «Todos» (15/12, Nico: «un tipo de equipo Todos, para poder mostrar todo»): sin él, ver el
                 parque entero pedía ir tipo por tipo. No lleva interruptor: apagar todo no es un tipo. */}
             {(() => {
@@ -427,13 +447,23 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
                     </div>
                 );
             })}
-        </div>
+        </BloquePlegable>
     );
     /* El bloque «Estado» (15/12, Nico): lo que se le pregunta a un parque para aprontarlo. Se suma al
        tipo y al área elegidos; el número es de todo el parque. Un número en rojo es algo para atender. */
+    const estadoElegido = estados.find((e) => e.clave === estadoActual);
     const filtrosEstado = estados.length > 0 && (
-        <div className="p-2 border-t border-border/60 space-y-0.5">
-            <div className="px-2.5 pt-1 pb-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Estado</div>
+        <BloquePlegable titulo="Estado" abierto={bloque === "estado"} alAlternar={() => setBloque(bloque === "estado" ? "areas" : "estado")}
+            /* Plegado no es vacío: con un filtro puesto, lo dice y se puede soltar ahí mismo; sin
+               ninguno, muestra lo que hay para atender (los números en rojo del bloque). */
+            resumen={estadoElegido ? (
+                <button type="button" onClick={() => onEstado?.(null)} data-tooltip-id="tt-areas" data-tooltip-content="Soltar este filtro"
+                    className="pointer-events-auto inline-flex h-6 min-w-0 items-center gap-1.5 rounded-full border border-[color-mix(in_oklab,var(--accion)_40%,transparent)] bg-[color-mix(in_oklab,var(--accion)_12%,transparent)] pl-2 pr-1.5 text-[11.5px] font-semibold tono-accion hover:bg-[color-mix(in_oklab,var(--accion)_20%,transparent)]">
+                    <span className="truncate">{estadoElegido.rotulo}</span><span className="tabular-nums">{estadoElegido.cuenta}</span><X size={11} className="shrink-0" />
+                </button>
+            ) : estados.some((e) => e.alerta && e.cuenta) ? estados.filter((e) => e.alerta && e.cuenta).map((e) => (
+                <span key={e.clave} className="inline-flex items-center gap-1 text-[11px] font-semibold tabular-nums tono-mal" data-tooltip-id="tt-areas" data-tooltip-content={`${e.cuenta} · ${e.rotulo}`}><e.icono size={12} />{e.cuenta}</span>
+            )) : <span className="text-[11.5px] text-muted-foreground">Sin filtro</span>}>
             {estados.map((e) => {
                 const activo = e.clave === estadoActual; const Ico = e.icono;
                 return (
@@ -448,7 +478,7 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
                 );
             })}
             {estadoPie && <div className="px-2.5 pt-1.5 text-[10.5px] leading-snug text-muted-foreground">{estadoPie}</div>}
-        </div>
+        </BloquePlegable>
     );
 
     if (colapsado) return (
@@ -495,7 +525,9 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
                 <button type="button" onClick={() => nueva(null)} data-tooltip-id="tt-areas" data-tooltip-content="Nueva área. Ej.: «Portería», «Perímetro Norte», «Club House»."
                     className="h-7 pl-1.5 pr-2 rounded-md tono-accion hover:bg-accent text-[12px] font-semibold inline-flex items-center gap-1"><Plus size={14} /> Nueva</button>
             </div>
-            <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-0.5">
+            {/* El árbol se lleva el alto que dejan los filtros. Con uno abierto conserva al menos cinco
+                renglones; y tocar adentro (elegir un área, desplegarla) le devuelve el lugar. */}
+            <div className="flex-1 min-h-[168px] overflow-y-auto p-2 space-y-0.5" onPointerDownCapture={() => { if (bloque !== "areas") setBloque("areas"); }}>
                 {raiz(TODAS, Layers, "Todas", visibles.filter(deTipo).length, "Todos los equipos. Soltá un área acá para llevarla a la raíz.")}
                 {raices.map((a) => <Fragment key={a.id}>{fila(a, 0)}</Fragment>)}
                 {estado.areas.length === 0 && (
@@ -545,6 +577,34 @@ export function ArbolAreas({ estado, setEstado, devices, tiposVisibles, tipoActu
                 }} />
             <TooltipAreas />
         </aside>
+    );
+}
+
+type Bloque = "areas" | "tipo" | "estado";
+
+/**
+ * Un bloque de filtros que se pliega a un renglón. Plegado dice lo que tiene adentro (`resumen`).
+ * El botón que lo abre ocupa todo el renglón por detrás; el resumen va encima sin recibir clics,
+ * salvo lo que se marque `pointer-events-auto` (el chip que suelta el filtro): así no queda un botón
+ * adentro de otro.
+ */
+function BloquePlegable({ titulo, abierto, alAlternar, resumen, children }: { titulo: string; abierto: boolean; alAlternar: () => void; resumen: React.ReactNode; children: React.ReactNode }) {
+    return (
+        <section className="flex min-h-0 flex-col border-t border-border/60">
+            <div className="group relative flex h-10 shrink-0 items-center gap-2 pl-[18px] pr-3">
+                <button type="button" aria-expanded={abierto} aria-label={`${titulo}: ${abierto ? "plegar" : "desplegar"}`} onClick={alAlternar}
+                    className="absolute inset-0 rounded-none transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accion)]" />
+                <span className="pointer-events-none relative text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground group-hover:text-foreground">{titulo}</span>
+                <span className="pointer-events-none relative flex min-w-0 flex-1 items-center justify-end gap-2">{!abierto && resumen}</span>
+                <ChevronDown size={13} className={cn("pointer-events-none relative shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none", abierto && "rotate-180")} />
+            </div>
+            {/* De 0fr a 1fr: el alto se anima sin medir nada. Cerrado queda fuera del tabulador (inert). */}
+            <div className={cn("grid min-h-0 transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none", abierto ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
+                <div inert={!abierto} className={cn("min-h-0", abierto ? "overflow-y-auto" : "overflow-hidden")}>
+                    <div className="space-y-0.5 px-2 pb-2">{children}</div>
+                </div>
+            </div>
+        </section>
     );
 }
 
