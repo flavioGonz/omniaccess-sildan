@@ -67,11 +67,31 @@ async function quitar(prisma, alcance, id) {
     return lista.length - queda.length;
 }
 
+/*
+ * El grabador de una cámara, cuando quien pregunta no lo sabe (15/12). Varios lugares preguntaban sólo con
+ * la cámara —la ventana de alarmas, el webhook de las Hikvision— y un silencio puesto sobre el GRABADOR no
+ * los alcanzaba: el sitio estaba silenciado y seguía saltando. Se arma una vez cada 30 s.
+ */
+let grabadores = { t: 0, de: new Map() };
+async function grabadorDe(prisma, deviceId) {
+    if (Date.now() - grabadores.t > 30_000) {
+        try {
+            const [fila, cams] = await Promise.all([prisma.setting.findUnique({ where: { key: "NVR_CHANNEL_MAP" } }), prisma.device.findMany({ where: { deviceType: { not: "NVR" } }, select: { id: true, ip: true } })]);
+            const canales = JSON.parse((fila && fila.value) || "{}") || {};
+            const de = new Map();
+            for (const c of cams) { const e = canales[c.ip]; const n = e && (e.nvr || e.nvrId); if (n) de.set(c.id, n); }
+            grabadores = { t: Date.now(), de };
+        } catch { grabadores.t = Date.now(); /* sin saber: se usa lo último que se supo */ }
+    }
+    return grabadores.de.get(deviceId) || null;
+}
+
 /** ¿Algún silencio alcanza a este equipo? Se le pasa lo que se conozca: la cámara y/o su grabador. → el silencio o null */
 async function deEvento(prisma, { deviceId = null, nvrId = null } = {}) {
     const lista = await leer(prisma);
     if (!lista.length) return null;
     const todo = lista.find((s) => s.alcance === "todo"); if (todo) return todo;
+    if (deviceId && !nvrId) nvrId = /^nvrch-(.+)-\d+$/.test(deviceId) ? /^nvrch-(.+)-\d+$/.exec(deviceId)[1] : await grabadorDe(prisma, deviceId);
     const ids = [deviceId, nvrId].filter(Boolean);
     const porEquipo = lista.find((s) => (s.alcance === "camara" || s.alcance === "grabador") && ids.includes(s.id)); if (porEquipo) return porEquipo;
     if (!lista.some((s) => s.alcance === "area" || s.alcance === "cliente")) return null;

@@ -138,7 +138,7 @@ function Veredicto({ d, grande }: { d: Det; grande?: boolean }) {
     return <span className={cn("inline-flex items-center gap-1 rounded-full border font-bold uppercase", cls, `chip-${v.tono}`)}><ScanEye size={grande ? 14 : 11} /> {v.rotulo}</span>;
 }
 type Cam = { clienteId?: string | null; id: string; name: string; nvrName: string | null; ch: number | null; geom: Geom | null; horarios: any; ultima: Det | null };
-type Alarma = { deviceId: string; id: string; type: string; ts: string };
+type Alarma = { deviceId: string; id: string; type: string; ts: string; /** A esa cámara la alcanza un silencio: se ve y queda pendiente, pero no suena ni pone la pared en rojo. */ silenciada?: boolean };
 type Hoy = { total: number; reales: number; falsas: number };
 type Datos = { camaras: Cam[]; pendientes: Alarma[]; atendiendo: string[]; franja: Det[]; ahora: string; hoy?: Hoy; incompleto?: boolean; sitios?: SitiosVista | null;
     /** Cuántas veces disparó cada cámara en la última hora con el sitio armado (sólo la consola). */
@@ -915,7 +915,7 @@ export function VistaIntrusion() {
     // El socket adelanta la alarma: no se espera a la próxima consulta para ponerse rojo.
     useTiempoReal("general_detection", (d: any) => {
         if (!d?.id || !d.deviceId || d.type === "MOTION") return;
-        setVivas((p) => (p.some((a) => a.id === d.id) ? p : [{ id: d.id, deviceId: d.deviceId, type: d.type, ts: d.timestamp || new Date().toISOString() }, ...p]));
+        setVivas((p) => (p.some((a) => a.id === d.id) ? p : [{ id: d.id, deviceId: d.deviceId, type: d.type, ts: d.timestamp || new Date().toISOString(), silenciada: !!d.silenciada }, ...p]));
         setNuevas((p) => (p.some((x) => x.id === d.id) ? p : [{ id: d.id, deviceId: d.deviceId, deviceName: d.deviceName || null, type: d.type, snapshotPath: d.snapshotPath || null, timestamp: d.timestamp || new Date().toISOString(), acknowledged: false, label: d.label || null }, ...p]));
         latir();
         setTimeout(recargar, 1500);
@@ -928,7 +928,8 @@ export function VistaIntrusion() {
     const atendiendo = useMemo(() => new Set(datos?.atendiendo || []), [datos]);
     // El fondo dice el estado de la pared con el mismo criterio que LPR y alarmas (lib/monitor/fondos):
     // rojo mientras haya una intrusión sin atender; ámbar si sólo quedan cámaras ya tomadas por alguien.
-    const tonoPared: TonoFondo | null = vivas.length ? "mal" : atendiendo.size ? "aviso" : null;
+    // Lo silenciado no pone la pared en rojo (15/12): silenciar es «no me lo impongas», y el rojo es imponer.
+    const tonoPared: TonoFondo | null = vivas.some((a) => !a.silenciada) ? "mal" : atendiendo.size ? "aviso" : null;
     // En escritorio (la consola) el rojo es el borde del evento y la cabecera: no se tiñe la pantalla entera.
     useEffect(() => { setFondo(tactil ? fondoDe(tonoPared, tonoPared === "mal") : null); }, [tonoPared, setFondo, tactil]);
     useEffect(() => () => setFondo(null), [setFondo]);
@@ -955,14 +956,17 @@ export function VistaIntrusion() {
         return [...nuevas.filter((x) => !ids.has(x.id)), ...base].map((x) => { const dueno = duenoDe(x.id, x.deviceId); return { ...x, dueno, mio: !!dueno && dueno === datos?.yo }; });
     }, [datos, nuevas, duenoDe]);
     // Alguien tomó o soltó un cliente: se avisa a los demás y la cola se actualiza ya, sin esperar la próxima consulta.
-    useTiempoReal("caso_tomado", (x: { operador?: string; texto?: string; auto?: boolean; cliente?: string; cuantas?: number }) => {
+    useTiempoReal("caso_tomado", (x: { operador?: string; texto?: string; auto?: boolean; cliente?: string; cuantas?: number; silenciado?: boolean }) => {
         // Lo que el reparto me asignó a mí se dice fuerte y suena: es mío desde ahora, y si no lo abro se le ofrece a otro.
-        if (x?.auto && x.operador === datos?.yo) { toast.success(`Te asignaron ${x.cliente || "un cliente"}${x.cuantas ? ` · ${x.cuantas} evento${x.cuantas !== 1 ? "s" : ""}` : ""}`); sonar("alarma"); }
+        // Salvo que todo lo asignado esté silenciado: entra a la cola callado, sin ventana ni sonido para nadie.
+        if (x?.silenciado) { /* callado */ }
+        else if (x?.auto && x.operador === datos?.yo) { toast.success(`Te asignaron ${x.cliente || "un cliente"}${x.cuantas ? ` · ${x.cuantas} evento${x.cuantas !== 1 ? "s" : ""}` : ""}`); sonar("alarma"); }
         else if (x?.texto && x.operador !== datos?.yo) toast.info(x.texto);
         recargar();
     });
-    useTiempoReal("caso_reofrecido", (x: { operador?: string; de?: string; texto?: string; cliente?: string }) => {
-        if (x?.operador === datos?.yo) { toast.success(`Te pasaron ${x.cliente || "un cliente"}: ${x.de} no lo abrió`); sonar("alarma"); }
+    useTiempoReal("caso_reofrecido", (x: { operador?: string; de?: string; texto?: string; cliente?: string; silenciado?: boolean }) => {
+        if (x?.silenciado) { /* callado */ }
+        else if (x?.operador === datos?.yo) { toast.success(`Te pasaron ${x.cliente || "un cliente"}: ${x.de} no lo abrió`); sonar("alarma"); }
         else if (x?.texto) toast.info(x.texto);
         recargar();
     });
@@ -986,7 +990,8 @@ export function VistaIntrusion() {
     useEffect(() => {
         if (modo === "off" || silencio) return;
         // Lo que es de otro operador no suena acá (14/12): ya tiene quien lo atienda.
-        const mias = vivas.filter((a) => { const o = duenoDe(a.id, a.deviceId); return !o || o === datos?.yo; });
+        // Ni lo silenciado (15/12: la consola no miraba la marca y sonaba igual; la ventana flotante sí la respetaba).
+        const mias = vivas.filter((a) => { if (a.silenciada) return false; const o = duenoDe(a.id, a.deviceId); return !o || o === datos?.yo; });
         const nuevasAl = mias.filter((a) => !sonadas.current.has(a.id));
         if (nuevasAl.length) { sonar("alarma"); nuevasAl.forEach((a) => sonadas.current.add(a.id)); }
         if (modo !== "repetir" || !mias.length) return;

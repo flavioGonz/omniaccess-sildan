@@ -162,6 +162,18 @@ async function vuelta(prisma, { emitir = () => { }, telegram = async () => { }, 
         const filas = dets.length ? await prisma.alarmaAtendida.findMany({ where: { clave: { in: dets.map((d) => `d:${d.id}`) } }, select: { clave: true, operador: true, atendida: true } }) : [];
         const fila = new Map(filas.map((f) => [f.clave, f]));
         const pend = dets.filter((d) => !(fila.get(`d:${d.id}`) || {}).atendida).map((d) => ({ clave: `d:${d.id}`, deviceId: d.deviceId, cliente: de[d.deviceId] || null, ts: d.timestamp, operador: (fila.get(`d:${d.id}`) || {}).operador || null, alguien: false }));
+        // Lo silenciado (lib-silencios) se reparte igual —sigue pendiente y alguien lo tiene que decidir—, pero en
+        // silencio: ni suena al asignarlo ni cuenta para el aviso de «nadie lo atiende» (15/12, Mauricio:
+        // «silencias los avisos pero sigue avisando, sigue saliendo el popup»).
+        const S = require("./lib-silencios");
+        if ((await S.leer(prisma).catch(() => [])).length) {
+            const callada = new Map();
+            for (const p of pend) {
+                if (!callada.has(p.deviceId)) callada.set(p.deviceId, !!(await S.deEvento(prisma, { deviceId: p.deviceId }).catch(() => null)));
+                p.callado = callada.get(p.deviceId);
+            }
+        }
+        const todoCallado = (lista) => lista.length > 0 && lista.every((p) => p.callado);
         const carga = new Map(disponibles.map((o) => [o, 0]));
         for (const p of pend) if (p.operador && carga.has(p.operador)) carga.set(p.operador, carga.get(p.operador) + 1);
         const candidatos = () => disponibles.map((o) => ({ operador: o, casos: carga.get(o) || 0 }));
@@ -190,7 +202,7 @@ async function vuelta(prisma, { emitir = () => { }, telegram = async () => { }, 
                 await prisma.clienteTomado.update({ where: { clienteId: t.clienteId }, data: { operador: otro, desde: new Date(), actividad: new Date(), visto: null, intentos: probados.join("\n") } });
                 for (const p of suyas) p.operador = otro;
                 carga.set(otro, (carga.get(otro) || 0) + suyas.length);
-                emitir("caso_reofrecido", { clienteId: t.clienteId, cliente: nombre, de: t.operador, operador: otro, cuantas: suyas.length, auto: true, texto: `${t.operador} no abrió ${nombre}: pasa a ${otro}` });
+                emitir("caso_reofrecido", { clienteId: t.clienteId, cliente: nombre, de: t.operador, operador: otro, cuantas: suyas.length, auto: true, silenciado: todoCallado(suyas), texto: `${t.operador} no abrió ${nombre}: pasa a ${otro}` });
                 hecho.reofrecidos++;
             }
             // Si no queda a quién ofrecérselo, se queda con quien lo tiene (14/12: con un solo operador disponible se
@@ -210,7 +222,7 @@ async function vuelta(prisma, { emitir = () => { }, telegram = async () => { }, 
                 for (const p of lista) p.operador = a;
                 carga.set(a, (carga.get(a) || 0) + lista.length);
                 hecho.asignados += lista.length;
-                emitir("caso_tomado", { clienteId, cliente: lista[0].cliente.nombre, operador: a, cuantas: lista.length, auto: true, texto: `${lista[0].cliente.nombre} asignado a ${a} · ${plural(lista.length, "evento", "eventos")}` });
+                emitir("caso_tomado", { clienteId, cliente: lista[0].cliente.nombre, operador: a, cuantas: lista.length, auto: true, silenciado: todoCallado(lista), texto: `${lista[0].cliente.nombre} asignado a ${a} · ${plural(lista.length, "evento", "eventos")}` });
             }
         }
 
@@ -233,7 +245,7 @@ async function vuelta(prisma, { emitir = () => { }, telegram = async () => { }, 
         //    sin dueño, o asignado por el reparto a alguien que no lo abrió (si no, un evento que va pasando de mano
         //    en mano sin que nadie lo mire nunca figuraría como abandonado).
         const sinVer = new Set((await prisma.clienteTomado.findMany({ where: { auto: true, visto: null }, select: { clienteId: true } })).map((t) => t.clienteId));
-        const candidatosEsc = pend.filter((p) => { const espera = ahora - new Date(p.ts).getTime(); return (!p.operador || (p.cliente && sinVer.has(p.cliente.id))) && espera > aj.escalarMs && espera <= ESCALAR_HASTA_MS && (!aj.desde || new Date(p.ts).getTime() >= aj.desde); });
+        const candidatosEsc = pend.filter((p) => { const espera = ahora - new Date(p.ts).getTime(); return !p.callado && (!p.operador || (p.cliente && sinVer.has(p.cliente.id))) && espera > aj.escalarMs && espera <= ESCALAR_HASTA_MS && (!aj.desde || new Date(p.ts).getTime() >= aj.desde); });
         // La imagen se mira sólo para estos pocos: el análisis de omni-vision pesa y lo pendiente pueden ser miles.
         if (aj.escalar && candidatosEsc.length) {
             const an = await prisma.detection.findMany({ where: { id: { in: candidatosEsc.map((p) => p.clave.slice(2)) } }, select: { id: true, verifEstado: true, verifAnalisis: true } });
