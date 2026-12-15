@@ -22,7 +22,7 @@ import { getSlotDetail, type SlotDetail } from "@/app/actions/plazas";
 import { getBitacoraPage } from "@/app/actions/bitacora";
 import { io } from "socket.io-client";
 import { FlowAnims, FlowColumn, useFlow } from "@/components/barrio/FlowLayer";
-import { CircleDashed, Images, LogIn, LogOut, MoreHorizontal, SlidersHorizontal } from "lucide-react";
+import { CircleDashed, Copy, Images, LogIn, LogOut, MoreHorizontal, SlidersHorizontal } from "lucide-react";
 import { GaleriaPunto, type PuntoGaleria } from "@/components/mapa/GaleriaPunto";
 import { useConfirmar } from "@/components/ui/use-confirmar";
 import type { ResumenGaleria } from "@/lib/galeria";
@@ -52,6 +52,7 @@ import { DrawerCaja } from "@/components/mapa/infraestructura/SeccionCaja";
 import { PanelAdministraciones, claveAdm, guardarOcultas, leerOcultas } from "@/components/mapa/infraestructura/PanelAdministraciones";
 import { ImportarPlanilla } from "@/components/mapa/infraestructura/ImportarPlanilla";
 import { metrosTramo, recorrido as calcularRecorrido } from "@/lib/infraestructura";
+import { cercaDe, textoCoordenadas } from "@/lib/mapa-menu";
 import { ubicacionesDeLotes, type UbicacionDeLote } from "@/app/actions/administraciones";
 
 type Tool = "select" | "perimeter" | "camera" | "lote" | "division" | "street" | "garita" | "punto" | "caja" | "fibra" | "ethernet";
@@ -255,12 +256,12 @@ function ClickHandler({ onClick }: { onClick: (ll: LL) => void }) {
     useMapEvents({ click(e) { onClick([e.latlng.lat, e.latlng.lng]); } });
     return null;
 }
-function MapCtxMenu({ onCtx }: { onCtx: (oe: MouseEvent) => void }) {
+function MapCtxMenu({ onCtx }: { onCtx: (oe: MouseEvent, ll: LL) => void }) {
     useMapEvents({ contextmenu(e: any) {
         const oe = e.originalEvent as MouseEvent; try { oe?.preventDefault?.(); } catch { }
         const t = oe?.target as HTMLElement | null;
         if (t && (t.closest?.(".leaflet-marker-pane") || ["path", "polyline", "polygon", "image"].includes((t.tagName || "").toLowerCase()))) return;
-        onCtx(oe);
+        onCtx(oe, [e.latlng.lat, e.latlng.lng]);
     } });
     return null;
 }
@@ -697,7 +698,9 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
     const [pendingCam, setPendingCam] = useState<string>("");
     const [selected, setSelected] = useState<{ type: SelKind; id: string } | null>(null);
     const [saving, setSaving] = useState(false);
-    const [ctx, setCtx] = useState<{ x: number; y: number; type: CtxKind; id: string } | null>(null);
+    const [ctx, setCtx] = useState<{ x: number; y: number; type: CtxKind; id: string; ll?: LL } | null>(null);
+    // Dónde se hizo el clic derecho que abrió «Colocar cámara»: la que se elija va ahí, sin otro clic (15/12).
+    const [colocarEn, setColocarEn] = useState<LL | null>(null);
     /** Hay rastreadores GPS en el mapa: el menú del plano ofrece sus geocercas. */
     const hayGps = useHayRastreadores();
     const mapRef = useRef<L.Map | null>(null);
@@ -1474,7 +1477,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     {/* Los rastreadores GPS: se dibujan solos donde estén, aunque sea lejos del barrio. */}
                     {gpsOn !== false && <CapaGps />}
                     {(movingCam || extendDiv || intrDraw || (editing && tool !== "select")) && <ClickHandler onClick={onMapClick} />}
-                    <MapCtxMenu onCtx={(oe) => setCtx({ x: oe.clientX, y: oe.clientY, type: "map", id: "" })} />
+                    <MapCtxMenu onCtx={(oe, ll) => setCtx({ x: oe.clientX, y: oe.clientY, type: "map", id: "", ll })} />
 
                     {(base === "Satélite" || base === "Híbrido") && (
                         <TileLayer key="esri" attribution="&copy; Esri" url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}" maxNativeZoom={19} maxZoom={21} />
@@ -1859,7 +1862,7 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                                     </TooltipTrigger><TooltipContent>Cámaras: cruces y zonas</TooltipContent></Tooltip>
                                     {intrMenu && (
                                         <div className={cn(VIDRIO, "absolute top-full mt-2 left-0 z-[560] rounded-xl py-1 min-w-[180px]")} onClick={(e) => e.stopPropagation()}>
-                                            <button onClick={() => { setPlaceDrawer(true); setIntrMenu(false); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-xs font-bold"><Video size={13} className="text-[var(--accion)]" /> Colocar cámara</button>
+                                            <button onClick={() => { setColocarEn(null); setPlaceDrawer(true); setIntrMenu(false); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-xs font-bold"><Video size={13} className="text-[var(--accion)]" /> Colocar cámara</button>
                                             <div className="h-px bg-border my-1" />
                                             <button onClick={() => { setIntrDrawer("line"); setIntrMenu(false); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-xs font-bold"><Route size={13} className="text-sky-400" /> Cruces de línea</button>
                                             <button onClick={() => { setIntrDrawer("zone"); setIntrMenu(false); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-xs font-bold"><ShieldAlert size={13} className="text-sky-400" /> Zonas de intrusión</button>
@@ -2052,7 +2055,13 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
 
                 {/* Menú contextual */}
                 {ctx && !pared && (
-                    <div className="fixed z-[600] bg-popover border border-border rounded-lg shadow-xl py-1 text-xs min-w-[180px]" style={{ left: ctx.x, top: ctx.y }} onClick={(e) => e.stopPropagation()}>
+                    <div ref={(el) => {
+                        // Con «Agregar acá» el menú del mapa creció: cerca del borde de abajo o de la derecha se
+                        // salía de la pantalla. Se corre hacia adentro lo justo, después de medirlo.
+                        if (!el) return; const r = el.getBoundingClientRect();
+                        if (r.bottom > window.innerHeight - 8) el.style.top = `${Math.max(8, window.innerHeight - 8 - r.height)}px`;
+                        if (r.right > window.innerWidth - 8) el.style.left = `${Math.max(8, window.innerWidth - 8 - r.width)}px`;
+                    }} className="fixed z-[600] bg-popover border border-border rounded-lg shadow-xl py-1 text-xs min-w-[180px] max-h-[calc(100vh-16px)] overflow-y-auto" style={{ left: ctx.x, top: ctx.y }} onClick={(e) => e.stopPropagation()}>
                         {ctx.type === "camera" ? (<>
                             <button onClick={() => { const cam = data.cameras.find((c) => c.deviceId === ctx.id); if (cam && mapRef.current) mapRef.current.setView([cam.lat, cam.lng], Math.max(mapRef.current.getZoom(), 18)); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Radio size={13} className="text-red-400" /> Centrar / ver</button>
                             <button onClick={() => { setGaleria({ clase: "camara", id: ctx.id, nombre: devById[ctx.id]?.name || "Cámara" }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Images size={13} className="text-blue-400" /> Galería{enGaleria.camara[ctx.id] ? <span className="ml-auto text-[10.5px] font-semibold text-muted-foreground tabular-nums">{enGaleria.camara[ctx.id]}</span> : null}</button>
@@ -2168,7 +2177,46 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                             <button onClick={() => { const dv = ((data as any).divisions || []).find((x: any) => x.id === ctx.id); if (dv) { const st = DIV_STYLE[dv.tipo as DivTipo] || DIV_STYLE.pared; setDivCustom({ id: dv.id, tipo: dv.tipo, color: dv.color || st.color, weight: dv.weight || st.weight }); } setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Palette size={13} className="text-purple-400" /> Color y grosor</button>
                             <button onClick={() => { removeDivision(ctx.id); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-red-400"><Trash2 size={13} /> Borrar división</button>
                         </>) : ctx.type === "map" ? (<>
-                            <button onClick={() => { setEditing(true); setPlaceDrawer(true); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Video size={13} className="text-blue-400" /> Colocar cámara</button>
+                            {/* Agregar desde el mismo clic (15/12): antes había que ir a la barra, elegir la herramienta
+                                y volver a tocar el lugar. Primero, lo que ya está cerca: un poste a 4 m de otro casi
+                                siempre es un clic que no cayó sobre el ícono (así nacieron los puntos 97–99). */}
+                            {(() => {
+                                const ll = ctx.ll;
+                                const fila = "w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2";
+                                const rotulo = "px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground";
+                                const cerca = ll && infra.datos ? cercaDe(ll, infra.datos.puntos, infra.datos.red?.cajas || []) : [];
+                                const editarInfra = !!infra.datos?.puede.editar, red = !!infra.datos?.puede.red;
+                                const dibujar = (t: Tool) => {
+                                    setEditing(true); setSelected(null); setTool(t);
+                                    if (ll && t === "lote") setDraftLote([ll]);
+                                    if (ll && t === "division") setDraftDivision([ll]);
+                                    setCtx(null);
+                                };
+                                return (<>
+                                    {cerca.length > 0 && (<>
+                                        <div className={rotulo}>Cerca de acá</div>
+                                        {cerca.map((c) => (
+                                            <button key={c.tipo + c.id} onClick={() => { setSelInfra({ tipo: c.tipo, id: c.id }); if (c.tipo === "punto") setDrawerPunto(c.id); else setCajaDrawer(c.id); setCtx(null); }} className={fila}>
+                                                {c.tipo === "punto" ? <MapPin size={13} className="text-[var(--accion)]" /> : <Box size={13} className="text-[var(--accion)]" />}
+                                                <span className="min-w-0 truncate">Abrir {c.rotulo}</span>
+                                                <span className="ml-auto pl-3 text-[10.5px] font-semibold text-muted-foreground tabular-nums">{Math.round(c.metros)} m</span>
+                                            </button>
+                                        ))}
+                                        <div className="h-px bg-border my-1" />
+                                    </>)}
+                                    <div className={rotulo}>Agregar acá</div>
+                                    {editarInfra && ll && <button onClick={() => { setCtx(null); void infra.ops.crearPunto({ lat: ll[0], lng: ll[1] }).then((r) => { if (r.ok) { setSelInfra({ tipo: "punto", id: r.data.id }); setDrawerPunto(r.data.id); } }); }} className={fila}><MapPinPlus size={13} className="text-[var(--accion)]" /> Punto de instalación <span className="text-muted-foreground">· poste o columna</span></button>}
+                                    {red && ll && <button onClick={() => { setCtx(null); void infra.ops.crearCaja({ lat: ll[0], lng: ll[1] }).then((r) => { if (r.ok) { setSelInfra({ tipo: "caja", id: r.data.id }); setCajaDrawer(r.data.id); } }); }} className={fila}><Box size={13} className="text-[var(--accion)]" /> Caja estanca</button>}
+                                    <button onClick={() => { setEditing(true); setColocarEn(ll || null); setPlaceDrawer(true); setCtx(null); }} className={fila}><Video size={13} className="text-[var(--accion)]" /> Cámara…</button>
+                                    {ll && <button onClick={() => { placeGarita(ll); setCtx(null); }} className={fila}><Home size={13} className="text-[var(--accion)]" /> Puesto del guardia</button>}
+                                    <div className="h-px bg-border my-1" />
+                                    <div className={rotulo}>Dibujar desde acá</div>
+                                    <button onClick={() => dibujar("lote")} className={fila}><LandPlot size={13} className="text-muted-foreground" /> Lote</button>
+                                    <button onClick={() => dibujar("division")} className={fila}><Fence size={13} className="text-muted-foreground" /> División <span className="text-muted-foreground">· pared, tejido, alambrado</span></button>
+                                    {red && <button onClick={() => { setEditing(true); setSelected(null); setTool("fibra"); setTrazo({ tipo: "fibra", desde: null, vertices: [] }); setCtx(null); toast.info({ title: "Tramo de fibra", description: "Tocá dónde empieza: un poste, una cámara o una caja." }); }} className={fila}><Cable size={13} className="text-muted-foreground" /> Tramo de fibra</button>}
+                                    {red && <button onClick={() => { setEditing(true); setSelected(null); setTool("ethernet"); setTrazo({ tipo: "ethernet", desde: null, vertices: [] }); setCtx(null); toast.info({ title: "Tramo de ethernet", description: "Tocá dónde empieza: un poste, una cámara o una caja." }); }} className={fila}><EthernetPort size={13} className="text-muted-foreground" /> Tramo de ethernet</button>}
+                                </>);
+                            })()}
                             <div className="h-px bg-border my-1" />
                             <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-muted-foreground">Intrusión</div>
                             <button onClick={() => { setEditing(true); setIntrDrawer("line"); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Route size={13} className="text-sky-400" /> Definir cruce de línea</button>
@@ -2182,6 +2230,10 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                                 <button onClick={() => { pedirGeocerca({ que: "circulo", x: ctx.x, y: ctx.y }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><CircleDashed size={13} className="text-violet-400" /> Nueva geocerca acá</button>
                                 <button onClick={() => { pedirGeocerca({ que: "libre", x: ctx.x, y: ctx.y }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2"><Hexagon size={13} className="text-violet-400" /> Nueva de forma libre, desde acá</button>
                                 <button onClick={() => { pedirGeocerca({ que: "ver" }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-muted-foreground">Ver las geocercas</button>
+                            </>)}
+                            {ctx.ll && (<>
+                                <div className="h-px bg-border my-1" />
+                                <button onClick={() => { const t = textoCoordenadas(ctx.ll!); navigator.clipboard?.writeText(t).catch(() => { }); toast.success({ title: "Coordenadas copiadas", description: t }); setCtx(null); }} className="w-full text-left px-3 py-1.5 hover:bg-accent flex items-center gap-2 text-muted-foreground"><Copy size={13} /> Copiar coordenadas <span className="ml-auto pl-3 text-[10.5px] tabular-nums">{textoCoordenadas(ctx.ll)}</span></button>
                             </>)}
                         </>) : ctx.type === "intr" ? (() => {
                             const g = ((data as any).intrusions || []).find((x: any) => x.id === ctx.id);
@@ -2290,11 +2342,11 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                     <div className="absolute top-0 right-0 bottom-0 z-[680] w-[320px] bg-card/95 backdrop-blur-xl border-l border-border shadow-2xl flex flex-col">
                         <div className="flex items-center justify-between px-3 py-2.5 border-b border-border shrink-0">
                             <div className="text-sm font-bold flex items-center gap-2"><Video size={15} className="text-blue-400" /> Colocar cámara</div>
-                            <button onClick={() => setPlaceDrawer(false)} className={gbtn}><X size={15} /></button>
+                            <button onClick={() => { setPlaceDrawer(false); setColocarEn(null); }} className={gbtn}><X size={15} /></button>
                         </div>
                         <div className="px-2.5 pt-2 pb-1 shrink-0">
                             <div className="relative"><Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" /><input value={placeSearch} onChange={(e) => setPlaceSearch(e.target.value)} placeholder="Buscar cámara…" className="w-full h-8 pl-7 pr-2 rounded-lg bg-background border border-border text-xs focus:outline-none focus:ring-1 focus:ring-blue-500" /></div>
-                            <p className="text-[10px] text-muted-foreground mt-1.5">Arrastrá una cámara al mapa, o tocÃ¡ “Colocar” y hacé clic en el punto.</p>
+                            <p className="text-[10px] text-muted-foreground mt-1.5">{colocarEn ? "La que elijas va donde hiciste clic derecho." : "Arrastrá una cámara al mapa, o tocá “Colocar” y hacé clic en el punto."}</p>
                         </div>
                         <div className="flex-1 overflow-y-auto custom-scrollbar p-2 space-y-1.5">
                             {placeFiltered.length === 0 && <div className="text-xs text-muted-foreground p-3 text-center">{unplaced.length === 0 ? "Todas las cámaras ya están ubicadas." : "Sin resultados."}</div>}
@@ -2309,7 +2361,11 @@ export default function BarrioMap({ modo = "panel", fuente }: { modo?: "panel" |
                                         <div className="text-[12px] font-bold truncate">{d.name}</div>
                                         <div className="mt-0.5"><span className={cn("text-[9px] font-bold px-1.5 py-0.5 rounded", d.deviceType === "LPR_CAMERA" ? "bg-amber-500/15 text-amber-400" : "bg-sky-500/15 text-sky-400")}>{d.deviceType === "LPR_CAMERA" ? "LPR" : "Cámara"}</span></div>
                                     </div>
-                                    <button onClick={() => { setEditing(true); setPendingCam(d.id); setTool("camera"); }} className="text-[10px] font-bold px-2 py-1 rounded bg-blue-600 text-white hover:bg-blue-500 shrink-0">Colocar</button>
+                                    <button onClick={() => {
+                                        setEditing(true);
+                                        if (colocarEn) { const ll = colocarEn; setData((dd) => dd ? { ...dd, cameras: [...dd.cameras.filter((c) => c.deviceId !== d.id), { deviceId: d.id, lat: ll[0], lng: ll[1] }] } : dd); setColocarEn(null); setPlaceDrawer(false); toast.info({ title: `${d.name} ubicada`, description: "Guardá el mapa para que quede." }); }
+                                        else { setPendingCam(d.id); setTool("camera"); }
+                                    }} className="text-[10px] font-bold px-2 py-1 rounded bg-blue-600 text-white hover:bg-blue-500 shrink-0">Colocar</button>
                                 </div>
                             ))}
                         </div>
