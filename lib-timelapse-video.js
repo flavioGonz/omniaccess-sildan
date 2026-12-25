@@ -304,14 +304,17 @@ function armar({ carpeta, instantes, salida, camara, camaraPorFoto, opciones, au
         const conComparacion = op.comparacion && !(Array.isArray(camaraPorFoto) && new Set(camaraPorFoto).size > 1);
         if (conComparacion) fs.writeFileSync(path.join(carpeta, "compara.ass"), assComparacion({ m, instantes, inicioDia: op.contador ? inicioDia : null }));
 
-        const args = ["-n", "19", "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-framerate", String(ritmo), "-i", "f_%05d.jpg"];
-        const f = []; let entradas = 1;
+        const args = ["-n", "19", "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y"];
+        const f = []; let entradas = 0;
         /*
          * Las imágenes fijas y los fondos nacen DENTRO del grafo, no como entradas `-i` (25/12). Como entradas, ffmpeg 7
          * las lee cada una en su hilo y las reparte él: con apertura + comparación a tamaño original, llenaba la
          * memoria de cuadros del cuerpo mientras pasaba la apertura y al cuadro 81 se trababa para siempre (medido
          * dos veces en el servidor, y otra con la copia de las fotos). Adentro del grafo las pide el propio filtro
-         * cuando las necesita: la única entrada de video que queda afuera son las fotos.
+         * cuando las necesita.
+         * Las fotos también: lo que ffmpeg 7.1 no aguanta es una entrada `-i` que el grafo no pide desde el primer
+         * cuadro, y con apertura las fotos son justo eso (segunda pata del fundido). Medido con 20 fotos y un fondo
+         * de 3,2 s adelante: con `-i` el video sale de 4,6 s en vez de 22; con las fotos adentro, 22,6.
          */
         let fuentesN = 0;
         const lazo = (seg, archivo = LOGO) => { const e = `s${fuentesN++}`; f.push(`movie=filename=${rutaFiltro(archivo)},loop=loop=-1:size=1:start=0,setpts=N/${FPS}/TB,trim=duration=${seg.toFixed(2)}[${e}]`); return e; };
@@ -325,7 +328,7 @@ function armar({ carpeta, instantes, salida, camara, camaraPorFoto, opciones, au
         pasos.push("setsar=1");
         if (ritmo < FPS) pasos.push(`framerate=fps=${FPS}:interp_start=0:interp_end=255:scene=100`); else pasos.push(`fps=${FPS}`);
         pasos.push(`tpad=stop_mode=clone:stop_duration=${COLA_SEG}`);
-        f.push(`[0:v]${pasos.join(",")}[c0]`);
+        f.push(`movie=filename=f_%05d.jpg:f=image2,settb=1/90000,setpts=N/${ritmo}/TB,fps=${ritmo},${pasos.join(",")}[c0]`);
         let ult = "c0";
         if (velo) {
             const iv = lazo(cuerpo + COLA_SEG + 1, velo);
