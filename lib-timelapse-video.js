@@ -264,6 +264,9 @@ function assApertura({ m, titulo, camara, instantes, inicioDia }) {
 /** Escapa una ruta para usarla como opción de un filtro de ffmpeg. */
 const rutaFiltro = (p) => String(p).replace(/\\/g, "/").replace(/([:'\[\],;])/g, "\\$1");
 
+// Sin un cuadro nuevo en este tiempo, el armado se da por colgado. El cierre del archivo (faststart) tarda segundos, no minutos.
+const SIN_AVANCE_MS = Number(process.env.TIMELAPSE_SIN_AVANCE_MS) || 5 * 60_000;
+
 /**
  * Arma el MP4. `carpeta` tiene las fotos como f_00000.jpg, f_00001.jpg… en orden; `instantes[i]` es el de la foto i.
  * `opciones` como las deja `limpiarOpciones`. → { segundos, bytes, ancho, alto }. `alAvance(0..1)` a medida que avanza.
@@ -379,9 +382,18 @@ function armar({ carpeta, instantes, salida, camara, camaraPorFoto, opciones, au
         if (alHijo) alHijo(h);
         let err = ""; const cuadros = Math.max(1, Math.round(largo * FPS));
         h.stderr.on("data", (d) => { err = (err + d).slice(-700); });
-        h.stdout.on("data", (d) => { const r = /frame=(\d+)/g; let x, u = null; while ((x = r.exec(String(d)))) u = Number(x[1]); if (u != null && alAvance) alAvance(Math.min(1, u / cuadros)); });
-        h.on("error", (e) => no(new Error(`No se pudo lanzar ffmpeg: ${e.message}`)));
+        /*
+         * Guardia de avance (25/12): un armado quedó colgado al 55 % once días — ffmpeg vivo, con todos sus hilos
+         * esperando, 1 GB tomado — y como acá no había tope el worker lo esperó para siempre: el video siguiente
+         * de la cola nunca arrancó. Si pasan SIN_AVANCE_MS sin un cuadro nuevo, se lo mata y se dice.
+         */
+        let ultimo = -1, visto = Date.now(), colgado = false;
+        const guardia = setInterval(() => { if (Date.now() - visto > SIN_AVANCE_MS) { colgado = true; try { h.kill("SIGKILL"); } catch { } } }, 15_000);
+        h.stdout.on("data", (d) => { const r = /frame=(\d+)/g; let x, u = null; while ((x = r.exec(String(d)))) u = Number(x[1]); if (u != null && u > ultimo) { ultimo = u; visto = Date.now(); } if (u != null && alAvance) alAvance(Math.min(1, u / cuadros)); });
+        h.on("error", (e) => { clearInterval(guardia); no(new Error(`No se pudo lanzar ffmpeg: ${e.message}`)); });
         h.on("close", (c, senal) => {
+            clearInterval(guardia);
+            if (colgado) return no(new Error(`El armado se quedó ${Math.round(SIN_AVANCE_MS / 60000)} minutos sin avanzar (iba por el ${Math.round(100 * Math.max(0, ultimo) / cuadros)} %) y se cortó. Se puede volver a pedir.`));
             if (c !== 0) return no(new Error(senal ? "El armado se cortó." : `ffmpeg terminó con ${c}: ${err.trim().slice(-320) || "sin decir por qué"}`));
             try { ok({ segundos: Math.round(largo * 10) / 10, bytes: fs.statSync(salida).size, ancho: m.ancho, alto: m.total, ritmo }); } catch (e) { no(e); }
         });
