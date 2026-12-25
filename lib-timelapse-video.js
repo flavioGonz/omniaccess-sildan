@@ -306,8 +306,16 @@ function armar({ carpeta, instantes, salida, camara, camaraPorFoto, opciones, au
 
         const args = ["-n", "19", "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-framerate", String(ritmo), "-i", "f_%05d.jpg"];
         const f = []; let entradas = 1;
-        const lazo = (seg, archivo = LOGO) => { args.push("-loop", "1", "-framerate", String(FPS), "-t", seg.toFixed(2), "-i", archivo); return entradas++; };
-        const color = (seg) => { args.push("-f", "lavfi", "-t", seg.toFixed(2), "-i", `color=c=${FONDO}:s=${m.ancho}x${m.total}:r=${FPS}`); return entradas++; };
+        /*
+         * Las imágenes fijas y los fondos nacen DENTRO del grafo, no como entradas `-i` (25/12). Como entradas, ffmpeg 7
+         * las lee cada una en su hilo y las reparte él: con apertura + comparación a tamaño original, llenaba la
+         * memoria de cuadros del cuerpo mientras pasaba la apertura y al cuadro 81 se trababa para siempre (medido
+         * dos veces en el servidor, y otra con la copia de las fotos). Adentro del grafo las pide el propio filtro
+         * cuando las necesita: la única entrada de video que queda afuera son las fotos.
+         */
+        let fuentesN = 0;
+        const lazo = (seg, archivo = LOGO) => { const e = `s${fuentesN++}`; f.push(`movie=filename=${rutaFiltro(archivo)},loop=loop=-1:size=1:start=0,setpts=N/${FPS}/TB,trim=duration=${seg.toFixed(2)}[${e}]`); return e; };
+        const color = (seg) => { const e = `s${fuentesN++}`; f.push(`color=c=${FONDO}:s=${m.ancho}x${m.total}:r=${FPS}:d=${seg.toFixed(2)}[${e}]`); return e; };
 
         // ── El cuerpo: encuadre → tamaño → fundido entre fotos → barra ──
         const pasos = [];
@@ -321,12 +329,12 @@ function armar({ carpeta, instantes, salida, camara, camaraPorFoto, opciones, au
         let ult = "c0";
         if (velo) {
             const iv = lazo(cuerpo + COLA_SEG + 1, velo);
-            f.push(`[${iv}:v]format=rgba[vl]`, `[${ult}][vl]overlay=x=0:y=${op.datosPos === "arriba" ? 0 : `H-h`}:shortest=1[c1]`); ult = "c1";
+            f.push(`[${iv}]format=rgba[vl]`, `[${ult}][vl]overlay=x=0:y=${op.datosPos === "arriba" ? 0 : `H-h`}:shortest=1[c1]`); ult = "c1";
         }
         if (conLogo) {
             // El logo, chico y con algo de transparencia, en la esquina izquierda del borde contrario a los datos.
             const il = lazo(cuerpo + COLA_SEG + 1), altoLogo = par(Math.min(m.ancho, m.alto) * 0.085), mgL = Math.round(Math.min(m.ancho, m.alto) * 0.03);
-            f.push(`[${il}:v]scale=-1:${altoLogo}:flags=lanczos,format=rgba,colorchannelmixer=aa=0.9[lb]`, `[${ult}][lb]overlay=x=${mgL}:y=${op.datosPos === "arriba" ? `H-h-${mgL}` : mgL}:shortest=1[c1b]`); ult = "c1b";
+            f.push(`[${il}]scale=-1:${altoLogo}:flags=lanczos,format=rgba,colorchannelmixer=aa=0.9[lb]`, `[${ult}][lb]overlay=x=${mgL}:y=${op.datosPos === "arriba" ? `H-h-${mgL}` : mgL}:shortest=1[c1b]`); ult = "c1b";
         }
         if (conDatos) { f.push(`[${ult}]subtitles=datos.ass${fuentes}[c2]`); ult = "c2"; }
         f.push(`[${ult}]format=yuv420p,fps=${FPS},settb=AVTB[cuerpo]`); ult = "cuerpo";
@@ -334,31 +342,31 @@ function armar({ carpeta, instantes, salida, camara, camaraPorFoto, opciones, au
 
         if (conComparacion) {
             // ── El antes y después: la primera foto, un barrido, y la última; entra con un fundido desde el cuerpo ──
-            const quieta = (n) => { args.push("-loop", "1", "-framerate", String(FPS), "-t", COMPARA_SEG.toFixed(2), "-i", `f_${String(n).padStart(5, "0")}.jpg`); return entradas++; };
+            const quieta = (n) => lazo(COMPARA_SEG, `f_${String(n).padStart(5, "0")}.jpg`);
             const ia = quieta(0), ib = quieta(instantes.length - 1), igual = pasos.filter((x) => !/^(framerate|fps|tpad)=/.test(x)).join(",");
-            f.push(`[${ia}:v]${igual},fps=${FPS},format=yuv420p,settb=AVTB[qa]`, `[${ib}:v]${igual},fps=${FPS},format=yuv420p,settb=AVTB[qb]`);
+            f.push(`[${ia}]${igual},fps=${FPS},format=yuv420p,settb=AVTB[qa]`, `[${ib}]${igual},fps=${FPS},format=yuv420p,settb=AVTB[qb]`);
             f.push(`[qa][qb]xfade=transition=wipeleft:duration=${COMPARA.barrido}:offset=${COMPARA.antes}[q0]`, `[q0]subtitles=compara.ass${fuentes},format=yuv420p,fps=${FPS},settb=AVTB[compara]`);
             f.push(`[${ult}][compara]xfade=transition=fade:duration=${PASE_SEG}:offset=${(largo - PASE_SEG).toFixed(3)}[cq]`); ult = "cq";
             largo = largo + COMPARA_SEG - PASE_SEG;
         }
         if (conApertura) {
             // ── La apertura: fondo oscuro, el logo que aparece y sube apenas, y los textos animados del ASS ──
-            const bg = color(INTRO_SEG), lg = logoApertura ? lazo(INTRO_SEG, logoApertura) : -1, anchoLogo = par(Math.min(m.ancho, m.total) * 0.34);
+            const bg = color(INTRO_SEG), lg = logoApertura ? lazo(INTRO_SEG, logoApertura) : null, anchoLogo = par(Math.min(m.ancho, m.total) * 0.34);
             // Un logo propio puede ser alto o ancho: se lo hace entrar en una caja, sin deformarlo.
             const caja = (k) => `scale=w=${par(anchoLogo * k)}:h=${par(anchoLogo * k * 0.55)}:force_original_aspect_ratio=decrease:flags=lanczos`;
-            let a = `${bg}:v`;
-            if (lg >= 0) {
-                f.push(`[${lg}:v]${caja(1)},format=rgba,fade=t=in:st=0.15:d=0.8:alpha=1[la]`);
+            let a = bg;
+            if (lg) {
+                f.push(`[${lg}]${caja(1)},format=rgba,fade=t=in:st=0.15:d=0.8:alpha=1[la]`);
                 f.push(`[${a}][la]overlay=x=(W-w)/2:y='(H*0.36-h/2)+${Math.round(m.total * 0.025)}*(1-min(t/1.1,1))*(1-min(t/1.1,1))':shortest=1[a1]`); a = "a1";
             }
             f.push(`[${a}]subtitles=apertura.ass${fuentes},format=yuv420p,fps=${FPS},settb=AVTB[apertura]`);
             f.push(`[apertura][${ult}]xfade=transition=fade:duration=${PASE_SEG}:offset=${(INTRO_SEG - PASE_SEG).toFixed(3)}[x1]`); ult = "x1";
             largo = INTRO_SEG + largo - PASE_SEG;
             // ── El cierre: a oscuro, y el logo un momento ──
-            const bg2 = color(FIN_SEG); let c = `${bg2}:v`;
+            const bg2 = color(FIN_SEG); let c = bg2;
             if (logoCierre) {
                 const l2 = lazo(FIN_SEG, logoCierre);
-                f.push(`[${l2}:v]${caja(0.7)},format=rgba,fade=t=in:st=0.5:d=0.7:alpha=1,fade=t=out:st=${(FIN_SEG - 0.5).toFixed(2)}:d=0.45:alpha=1[lc]`);
+                f.push(`[${l2}]${caja(0.7)},format=rgba,fade=t=in:st=0.5:d=0.7:alpha=1,fade=t=out:st=${(FIN_SEG - 0.5).toFixed(2)}:d=0.45:alpha=1[lc]`);
                 f.push(`[${c}][lc]overlay=x=(W-w)/2:y=(H-h)/2:shortest=1[f1]`); c = "f1";
             }
             f.push(`[${c}]format=yuv420p,fps=${FPS},settb=AVTB[cierre]`);
