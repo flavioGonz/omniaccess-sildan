@@ -25,9 +25,9 @@ export type Servicio = {
 export const SERVICIOS: Record<string, Servicio> = {
     "camara-log": {
         nombre: "Registro de las cámaras LPR",
-        queHace: "Copia el registro de lecturas de cada cámara LPR (lo que la cámara dice que leyó) para compararlo con lo que recibió OmniAccess, en «Lecturas de cámara».",
-        siCae: "La comparación deja de sumar lecturas. La cámara guarda sólo sus últimas ~20: lo que pase mientras está caído no se recupera. El acceso y las lecturas siguen igual.",
-        internas: [{ nombre: "Copia del registro de cada cámara", cada: "10 s" }, { nombre: "Borra lo copiado de más de 30 días", cada: "6 h" }],
+        queHace: "Copia el registro de lecturas de cada cámara LPR (lo que la cámara dice que leyó) para compararlo con lo que recibió OmniAccess, en «Lecturas de cámara». Y pasa solo al historial las lecturas que la cámara hizo y nunca llegaron como evento (sin foto, sin abrir nada ni disparar avisos).",
+        siCae: "La comparación deja de sumar lecturas y nadie rellena las que se pierdan. La cámara guarda sólo sus últimas ~20: lo que pase mientras está caído no se recupera. El acceso y las lecturas en vivo siguen igual.",
+        internas: [{ nombre: "Copia del registro de cada cámara", cada: "10 s" }, { nombre: "Relleno de las lecturas que no llegaron en vivo", cada: "1 min" }, { nombre: "Borra lo copiado de más de 30 días", cada: "6 h" }],
     },
     "escucha-eventos": {
         nombre: "Escucha de eventos",
@@ -185,8 +185,8 @@ export type TareaProgramada = { clave: string; nombre: string; queHace: string; 
 export const TAREAS: Record<string, TareaProgramada> = {
     "/api/devices/health/tick": {
         clave: "salud-equipos", nombre: "Salud de los equipos",
-        queHace: "Sondea cada equipo, guarda la muestra y dispara las alertas de equipo caído.",
-        siFalla: "No se detecta un equipo caído y la gráfica de salud queda con un hueco.",
+        queHace: "Sondea cada equipo, guarda la muestra y dispara las alertas de equipo caído. Cada 5 minutos le hace a todo el parque una pregunta sin usuario ni clave, para avisar en UN mensaje cuando caen varios juntos (también las cámaras que no se sondean cada minuto); y una vez por día recuerda las alertas que siguen abiertas.",
+        siFalla: "No se detecta un equipo caído ni una caída conjunta, no sale el recordatorio diario, y la gráfica de salud queda con un hueco.",
     },
     "/api/devices/usuarios/tick": {
         clave: "usuarios-equipos", nombre: "Usuarios de los equipos",

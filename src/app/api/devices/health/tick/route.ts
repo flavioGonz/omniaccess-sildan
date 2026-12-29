@@ -15,6 +15,9 @@ async function ejecutar() {
         // ¿Siguen llegando sus eventos? (lib/silencio). Cada 5 minutos: el latido avisa a los veinte
         // minutos de silencio de una lectora en hora de tránsito, y cada 10 lo estiraba a media hora.
         if (new Date().getMinutes() % 5 === 0) { const { evaluarSilencio } = await import("@/lib/silencio"); await evaluarSilencio().catch((e) => console.error("[silencio]", e?.message)); }
+        // ¿Sigue estando todo el parque? Una pregunta sin clave a cada equipo cada cinco minutos, para ver las
+        // caídas conjuntas también en los que no se miran cada minuto; y una vez por día, lo que sigue abierto (lib/caida-conjunta).
+        { const { barrerSiToca, recordarSiToca } = await import("@/lib/barrido-parque"); await barrerSiToca().catch((e) => console.error("[barrido]", e?.message)); await recordarSiToca().catch((e) => console.error("[recordatorio]", e?.message)); }
         // ¿Cada lectora lee como lee siempre? (lib/salud-lectura-servidor). Una vez por hora: cuenta el día y compara contra su base.
         { const { vueltaSiToca } = await import("@/lib/salud-lectura-servidor"); await vueltaSiToca().catch((e) => console.error("[salud-lectura]", e?.message)); }
         // Diagnóstico de imagen (tapada, borrosa, movida): unas pocas cámaras por vuelta, cada una cada ~15 min.

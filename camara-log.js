@@ -23,6 +23,8 @@ const crypto = require("crypto");
 const { PrismaClient } = require("@prisma/client");
 // Claves de los equipos cifradas en la base: se leen descifradas (lib-cifrado-datos, punto 5).
 const prisma = require("./lib-cifrado-datos").enPrisma(new PrismaClient());
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const relleno = require("./lib-relleno-lecturas");
 
 /** Cada cuánto se le pide a cada cámara. Dispara a cada segundo mientras ve un vehículo (medido: 10 capturas en 14 s en LPR Salida): con 30 s se pisaban las 20 que guarda. */
 const CADA_MS = Number(process.env.CAMARA_LOG_CADA_MS || 10_000);
@@ -33,6 +35,12 @@ const REPROBAR_MS = 60 * 60_000;
 const TIEMPO_MS = 8000;
 /** Cuánto se guardan las lecturas copiadas. */
 const RETENCION_DIAS = Number(process.env.CAMARA_LOG_DIAS || 30);
+/**
+ * Cada cuánto se pasan al historial las lecturas copiadas que no llegaron como evento
+ * (lib-relleno-lecturas, 29/12). `CAMARA_LOG_RELLENO=0` lo apaga sin tocar la copia.
+ */
+const RELLENO_CADA_MS = 60_000;
+const RELLENO_PRENDIDO = process.env.CAMARA_LOG_RELLENO !== "0";
 const LIMPIEZA_MS = 6 * 3600_000;
 
 const log = (...a) => console.log(new Date().toISOString(), "[camara-log]", ...a);
@@ -125,20 +133,33 @@ async function copiar(cam) {
     est.ultimo = new Date().toISOString(); est.error = null; est.caidaDesde = null;
 }
 
+/** Lo que hizo el relleno: se guarda con el estado de las cámaras para que una pantalla lo pueda decir. */
+const estadoRelleno = { prendido: RELLENO_PRENDIDO, ultima: null, hoy: 0, dia: null, error: null };
+async function rellenarSiToca() {
+    try {
+        const r = await relleno.rellenar(prisma);
+        const hoy = new Date().toISOString().slice(0, 10);
+        if (estadoRelleno.dia !== hoy) { estadoRelleno.dia = hoy; estadoRelleno.hoy = 0; }
+        estadoRelleno.ultima = new Date().toISOString(); estadoRelleno.hoy += r.creadas; estadoRelleno.error = null;
+        if (r.creadas) log(`relleno: ${r.creadas} ${r.creadas === 1 ? "lectura pasó" : "lecturas pasaron"} al historial sin haber llegado en vivo (${Object.entries(r.porCamara).map(([n, c]) => `${n}: ${c}`).join(", ")})`);
+    } catch (e) { estadoRelleno.error = String((e && e.message) || e).slice(0, 160); log("relleno:", estadoRelleno.error); }
+}
+
 async function escribirEstado() {
-    const value = JSON.stringify({ t: new Date().toISOString(), cadaMs: CADA_MS, camaras: estado });
+    const value = JSON.stringify({ t: new Date().toISOString(), cadaMs: CADA_MS, camaras: estado, relleno: estadoRelleno });
     await prisma.setting.upsert({ where: { key: "CAMARA_LOG_ESTADO" }, update: { value }, create: { key: "CAMARA_LOG_ESTADO", value } }).catch(() => null);
 }
 
 async function principal() {
-    log(`arranca · cada ${CADA_MS / 1000} s · guarda ${RETENCION_DIAS} días`);
-    let leidas = 0, limpiado = 0;
+    log(`arranca · cada ${CADA_MS / 1000} s · guarda ${RETENCION_DIAS} días · relleno ${RELLENO_PRENDIDO ? "prendido" : "apagado"}`);
+    let leidas = 0, limpiado = 0, rellenado = 0;
     for (;;) {
         const t0 = Date.now();
         try {
             if (Date.now() - leidas > RELEER_CAMARAS_MS) { await leerCamaras(); leidas = Date.now(); }
             // En paralelo: cada cámara tarda lo suyo y una caída no demora a las demás.
             await Promise.all(camaras.map((c) => copiar(c).catch((e) => { (estado[c.id] ||= { nombre: c.name }).error = e.message; })));
+            if (RELLENO_PRENDIDO && Date.now() - rellenado > RELLENO_CADA_MS) { rellenado = Date.now(); await rellenarSiToca(); }
             await escribirEstado();
             if (Date.now() - limpiado > LIMPIEZA_MS) {
                 limpiado = Date.now();

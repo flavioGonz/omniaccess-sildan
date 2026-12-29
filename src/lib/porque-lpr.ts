@@ -258,14 +258,20 @@ export function fraseDelPorque(crudo: unknown): FrasePorque {
     const nada = (frase: string): FrasePorque => ({ hay: false, regla: null, frase, camino: null, barrera: null, avisos: [], correccion: null, lectura: null, antirrebote: null, geometria: null, antes: null, sombra: null });
     if (!crudo || typeof crudo !== "object") return nada("Este evento no tiene la explicación guardada: es anterior a que el sistema guardara por qué decide.");
     const p = crudo as Partial<PorqueLpr>;
-    // 15/12: lecturas que la cámara hizo y no llegaron en vivo (red del barrio cortada), pasadas al
-    // historial desde su memoria (LecturaCamara). No tienen foto ni pasaron por las reglas: lo dice.
-    if ((crudo as { origen?: unknown }).origen === "memoria-camara") {
+    /* Lecturas que la cámara hizo y no llegaron en vivo, pasadas al historial desde su memoria
+       (LecturaCamara). Las del 14 y 15/12 las pasó un guion a mano, que sólo miraba la matrícula
+       exacta en el padrón: no tienen regla guardada. Desde el 29/12 las pasa solo
+       lib-relleno-lecturas y las decide la misma regla que una lectura en vivo: esas se explican
+       como cualquiera, con el aviso de que son recuperadas. */
+    const recuperada = (crudo as { origen?: unknown }).origen === "memoria-camara";
+    const veces = Number((crudo as { lecturas?: unknown }).lecturas) || 0;
+    if (recuperada && (p.v !== 1 || !p.regla)) {
         return nada("Lectura recuperada de la memoria de la cámara: no llegó en vivo porque se cortó la red del barrio. No tiene foto (la cámara no la guarda) y la decisión se reconstruyó buscando la matrícula exacta en el padrón.");
     }
     if (p.v !== 1 || !p.regla || !REGLAS.has(p.regla)) return nada(`La explicación de este evento se guardó con otra versión${p.v != null ? ` (v${p.v})` : ""} y no se puede mostrar acá.`);
     const unica = p.unica !== false;
     const avisos: string[] = [];
+    if (recuperada) avisos.push(`Lectura recuperada de la memoria de la cámara: el aviso no llegó en vivo y se pasó al historial después. No tiene foto (la cámara no la guarda), no abrió ninguna barrera ni disparó avisos.${veces > 1 ? ` La cámara la leyó ${veces} veces en esa pasada.` : ""}`);
     if (p.regla === "camara-blanca" && !p.de) avisos.push("La matrícula está en la lista de la cámara y no en el padrón: conviene revisar la lista de la cámara.");
     if (p.parecida?.a) avisos.push(`Se parece a ${p.parecida.a}, la matrícula de ${invitadoDice(p.parecida.de)}. Difiere en alguna letra, y por eso no se la permite como invitado: confirmalo mirando la foto.`);
     if (p.fallas?.length) avisos.push("No se pudo consultar todo al decidir (se decidió con lo que se supo). Faltó: " + p.fallas.map((f) => f.split(":")[0]).join(", ") + ".");

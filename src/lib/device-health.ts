@@ -9,6 +9,7 @@ import { xmlField } from "@/lib/isapi-camera";
 import { sendTelegramMessage, enviarFotoTelegram } from "@/lib/telegram";
 import { claveDeAlerta, leerAjuste, prendido, type AjusteAvisos, type ClaveAviso } from "@/lib/avisos-equipo";
 import { CLASE_DE, codigoDeFalla, motivoDeFalla, type MotivoSalud } from "@/lib/salud-motivo";
+import { textoDeCaida, textoDeVuelta } from "@/lib/caida-conjunta";
 
 const GO2RTC = process.env.GO2RTC_API || "http://127.0.0.1:1984";
 
@@ -113,6 +114,16 @@ async function probeDahua(d: any, viewers: Record<string, number>): Promise<Heal
     return { ...res, reachable: s.canales?.[e!.ch] === "Connected", latencyMs: s.latencyMs, driftSec: null };
 }
 
+/**
+ * A quiénes se les pregunta cada minuto (y por eso tienen su alerta de «sin respuesta» equipo por
+ * equipo): las lectoras y los grabadores Hikvision, y lo de Dahua. Es el mismo criterio de la
+ * consulta de abajo, dicho para quien tiene el equipo en la mano (lib/barrido-parque).
+ */
+export function seMuestrea(d: { brand?: unknown; deviceType?: unknown }): boolean {
+    const marca = String(d.brand || ""), tipo = String(d.deviceType || "");
+    return (marca === "HIKVISION" && (tipo === "LPR_CAMERA" || tipo === "NVR")) || (marca === "DAHUA" && (tipo === "NVR" || tipo === "CAMERA" || tipo === "LPR_CAMERA"));
+}
+
 export async function probeAllDevices(): Promise<HealthResult[]> {
     const devices = await prisma.device.findMany({
         where: { OR: [{ brand: "HIKVISION", deviceType: { in: ["LPR_CAMERA", "NVR"] as any } }, { brand: "DAHUA" as any, deviceType: { in: ["NVR", "CAMERA", "LPR_CAMERA"] as any } }] },
@@ -193,15 +204,22 @@ export async function avisarDeVarios(deviceIds: string[], texto: string) {
  * Cierra la alerta activa de ese tipo. `silencioso`: se cierra sin avisar por Telegram; es para
  * alertas que se reconocen falsas al cambiar un criterio (no «se normalizó»: nunca estuvo mal).
  */
-export async function resolveAlert(deviceId: string, name: string, type: string, opc: Pick<OpcAlerta, "foto"> & { silencioso?: boolean } = {}) {
+export async function resolveAlert(deviceId: string, name: string, type: string, opc: Pick<OpcAlerta, "foto"> & { silencioso?: boolean } = {}): Promise<{ openedAt: Date } | null> {
     const existing = await prisma.deviceAlert.findFirst({ where: { deviceId, type, active: true } });
-    if (!existing) return;
+    if (!existing) return null;
     await prisma.deviceAlert.update({ where: { id: existing.id }, data: { active: false, resolvedAt: new Date() } });
-    if (opc.silencioso) return;
+    // Devuelve lo que cerró: quien junta varias vueltas en un solo aviso necesita saber desde cuándo estaba.
+    if (opc.silencioso) return { openedAt: existing.openedAt };
     await avisar(await ajusteAvisos(deviceId), `🟢 <b>NORMALIZADO · ${name}</b>\n${type === "offline" ? "Volvió a responder" : type === "clave" ? "Volvió a aceptar la clave" : type === "imagen" ? "La imagen volvió a lo habitual" : type === "lectura" ? "Volvió a leer como lee siempre" : type === "silencio" ? "Volvieron a llegar sus eventos" : "Condición resuelta (" + type + ")"}`, opc.foto);
+    return { openedAt: existing.openedAt };
 }
 
 export async function persistAndAlert(results: HealthResult[]) {
+    /* Las caídas y las vueltas de esta vuelta se avisan JUNTAS (29/12, lib/caida-conjunta): dos
+       grabadores y dos lectoras que dejan de contestar en el mismo minuto son un problema, no
+       cuatro. Se abren y se cierran sin avisar, y al final sale un mensaje. */
+    const cayeron: { id: string; nombre: string; texto: string }[] = [];
+    const volvieron: { id: string; nombre: string; desde: Date }[] = [];
     for (const r of results) {
         // muestra previa (para anti-flap de offline)
         const prev = await prisma.deviceHealthSample.findFirst({ where: { deviceId: r.id }, orderBy: { ts: "desc" }, select: { reachable: true } }).catch(() => null);
@@ -220,10 +238,12 @@ export async function persistAndAlert(results: HealthResult[]) {
                 await resolveAlert(r.id, r.name, "offline");
                 if (prev && prev.reachable === false) await ensureAlert(r.id, r.name, "clave", "warning", TEXTO_FALLA[r.motivo!], { clave: "offline" });
             } else if (prev && prev.reachable === false) {
-                await ensureAlert(r.id, r.name, "offline", "critical", r.motivo ? TEXTO_FALLA[r.motivo] + (r.motivo === "error" && r.codigo ? ` (HTTP ${r.codigo})` : "") : "Sin respuesta: no contestó la consulta de salud");
+                const texto = r.motivo ? TEXTO_FALLA[r.motivo] + (r.motivo === "error" && r.codigo ? ` (HTTP ${r.codigo})` : "") : "Sin respuesta: no contestó la consulta de salud";
+                if (await ensureAlert(r.id, r.name, "offline", "critical", texto, { sinAviso: true })) cayeron.push({ id: r.id, nombre: r.name, texto });
             }
         } else {
-            await resolveAlert(r.id, r.name, "offline");
+            const cerrada = await resolveAlert(r.id, r.name, "offline", { silencioso: true });
+            if (cerrada) volvieron.push({ id: r.id, nombre: r.name, desde: cerrada.openedAt });
             await resolveAlert(r.id, r.name, "clave");
             // DISCO (NVR)
             if (r.disksOk === false) await ensureAlert(r.id, r.name, "disk", "critical", "Disco del NVR degradado / SMART no OK");
@@ -245,6 +265,16 @@ export async function persistAndAlert(results: HealthResult[]) {
             }
         }
     }
+    // Uno solo se avisa como siempre; dos o más, en un mensaje que dice cuántos callan en esa red.
+    if (cayeron.length === 1) await avisarDeVarios([cayeron[0].id], `🔴 <b>ALERTA · ${cayeron[0].nombre}</b>\n${cayeron[0].texto}`);
+    else if (cayeron.length > 1) {
+        const { contarAhora } = await import("@/lib/barrido-parque");
+        const redes = await contarAhora().catch(() => []);
+        await avisarDeVarios(cayeron.map((c) => c.id), textoDeCaida(cayeron.map((c) => c.nombre), redes));
+    }
+    if (volvieron.length === 1) await avisarDeVarios([volvieron[0].id], `🟢 <b>NORMALIZADO · ${volvieron[0].nombre}</b>\nVolvió a responder`);
+    else if (volvieron.length > 1) await avisarDeVarios(volvieron.map((v) => v.id), textoDeVuelta(volvieron.map((v) => v.nombre), Date.now() - Math.min(...volvieron.map((v) => v.desde.getTime()))));
+
     // Poda: 1 vez por hora, samples > 14 días
     if (new Date().getMinutes() === 3) {
         const cutoff = new Date(Date.now() - 14 * 24 * 3600 * 1000);
