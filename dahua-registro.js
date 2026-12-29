@@ -23,6 +23,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { PrismaClient } = require("@prisma/client");
 const prisma = require("./lib-cifrado-datos").enPrisma(new PrismaClient());
+const { hayQueProbar, sigueVivo } = require("./lib-relevo-canal.js");
 
 const CLAVE = "DAHUA_REGISTRO";
 const PUERTO_DEFECTO = 7000;
@@ -127,6 +128,24 @@ function atarSub(c, su, intento = 0) {
     }).catch(() => { });
 }
 
+/** Le pregunta al canal principal si sigue ahí; si en 5 s no contesta nada, lo cierra para que entre la llamada nueva. */
+const relevos = new Map();
+function relevar(previo, ipNueva) {
+    const ya = relevos.get(previo.deviceId);
+    if (ya) return ya.then((r) => (r === "relevado" ? "otro" : r));
+    const p = (async () => {
+        const pregunta = Date.now();
+        try { previo.llamar("global.keepAlive", { timeout: 60 }); } catch { /* ya cerrado */ }
+        for (let i = 0; i < 20 && previo.ultimo < pregunta && !previo.s.destroyed; i++) await new Promise((ok) => setTimeout(ok, 250));
+        if (sigueVivo({ ultimoMs: previo.ultimo, preguntaMs: pregunta, esElCanal: canales.get(previo.deviceId) === previo })) return "vivo";
+        dice(`${previo.nombre}: llamó de nuevo desde ${ipNueva} y el canal que había (${previo.ip}) no contesta: se releva`);
+        anotarContacto(previo.deviceId, 1); canales.delete(previo.deviceId);
+        try { previo.s.destroy(); } catch { /* ya cerrado */ }
+        return "relevado";
+    })().finally(() => relevos.delete(previo.deviceId));
+    relevos.set(previo.deviceId, p); return p;
+}
+
 function alConectar(s) {
     const ip = String(s.remoteAddress || "").replace(/^::ffff:/, "");
     const de = `${ip}:${s.remotePort}`;
@@ -192,7 +211,16 @@ function alConectar(s) {
             paso = "quieto"; setTimeout(() => s.destroy(), 2000).unref(); return;
         }
         // Tras entrar, el grabador abre varias conexiones más: con el canal ya vivo no se usan.
-        const previo = canales.get(deviceId);
+        let previo = canales.get(deviceId);
+        // Relevo del canal muerto (29/12, el porqué en lib-relevo-canal.js): antes de tomar esta llamada por una
+        // conexión más para el video, se mira si el canal que hay sigue contestando.
+        if (previo && !previo.s.destroyed && previo.desde && hayQueProbar({ ipNueva: ip, ipCanal: previo.ip, calladoMs: Date.now() - previo.ultimo, latidoMs: LATIDO_MS })) {
+            const r = await relevar(previo, ip);
+            if (s.destroyed) return;
+            // Otra llamada del mismo equipo ya hizo el relevo: ésta se cierra y el equipo la vuelve a abrir cuando entre.
+            if (r === "otro") { paso = "quieto"; setTimeout(() => s.destroy(), 500).unref(); return; }
+            previo = canales.get(deviceId);
+        }
         // Esas conexiones de más son las que el equipo ofrece para el video: quedan anotadas en el
         // canal principal (ociosas) para atarles un flujo cuando haga falta.
         if (previo && !previo.s.destroyed) {

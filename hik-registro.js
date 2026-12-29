@@ -57,6 +57,8 @@ const deviceDe = (idIsup) => Object.entries(ajuste.equipos).find(([, id]) => id 
 async function resolver() {
     const d = ajuste.direccion; if (!d) return null;
     if (/^\d+\.\d+\.\d+\.\d+$/.test(d)) return d;
+    // Primero al servidor de nombres, sin la memoria del sistema (29/12): con `lookup` solo, un cambio de IP se veía tarde.
+    try { const r = await dns.resolve4(d); if (r && r.length) return r.includes(direccionIp) ? direccionIp : r[0]; } catch { /* se prueba por el sistema */ }
     try { return (await dns.lookup(d, 4)).address; } catch { return direccionIp; }
 }
 
@@ -433,6 +435,20 @@ const servidor = http.createServer(async (req, res) => {
 servidor.listen(CONTROL, "127.0.0.1", () => log(`control en 127.0.0.1:${CONTROL}`));
 lanzar().catch((e) => { error = e.message; });
 // El nombre del centro puede cambiar de dirección (IP dinámica): si cambió, la escucha se reinicia con la nueva.
-setInterval(async () => { try { await leerAjuste(); const ip = await resolver(); if (hijo && ip && JSON.stringify([ajuste.activo, ajuste.puerto, ajuste.puertoAlarmas, ajuste.puertoVideo, ip, ajuste.clave]) !== firma) { log(`cambió la dirección o el ajuste (${ip}): se reinicia la escucha`); parar(); } } catch { /* se reintenta */ } }, 5 * 60_000).unref();
+/*
+ * La IP pública del centro cambia sola cada dos o tres días (medido: 17, 19, 22 y 25/12) y con ella se caen todos los
+ * equipos a la vez. Esto se miraba cada 5 minutos, así que el Hikvision quedaba afuera hasta 5 minutos más de lo
+ * necesario (25/12: salió 17:17:51, la escucha se reinició 17:21:27). Ahora se mira cada 20 s; una IP nueva tiene que
+ * verse dos veces seguidas antes de reiniciar, para que una respuesta rara del DNS no corte a nadie. (29/12)
+ */
+let ipVista = null;
+setInterval(async () => {
+    try {
+        await leerAjuste(); const ip = await resolver(); if (!hijo || !ip) return;
+        if (JSON.stringify([ajuste.activo, ajuste.puerto, ajuste.puertoAlarmas, ajuste.puertoVideo, ip, ajuste.clave]) === firma) { ipVista = null; return; }
+        if (ip !== direccionIp && ipVista !== ip) { ipVista = ip; return; }
+        ipVista = null; log(`cambió la dirección o el ajuste (${ip}): se reinicia la escucha`); parar();
+    } catch { /* se reintenta */ }
+}, 20_000).unref();
 process.on("uncaughtException", (e) => log("error sin atender:", e?.message || e));
 for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => { parar(); setTimeout(() => process.exit(0), 300); });
