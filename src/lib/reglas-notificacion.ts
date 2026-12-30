@@ -66,6 +66,9 @@ const ETIQUETA: Record<string, string> = {
     INTRUSION: "Intrusión en zona",
     REGION_ENTER: "Entrada a zona",
     REGION_EXIT: "Salida de zona",
+    // Cámaras térmicas (30/12): la detección de fuego y la alarma de calor del equipo.
+    FUEGO: "Fuego (cámara térmica)",
+    CALOR: "Alarma de calor (cámara térmica)",
     CENTRAL: "Alarma de central",
     // Un evento de central que nadie tomó, o que se tomó y no se trató, a tiempo (lib/centrales/tratamiento).
     CENTRAL_ESCALADO: "Alarma de central sin atender",

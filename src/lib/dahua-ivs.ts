@@ -39,6 +39,13 @@ async function setCfg(c: DahuaConn, query: string): Promise<string> {
     return authenticatedRequest("GET", `/cgi-bin/configManager.cgi?action=setConfig&${enc}`, dev(c), { responseType: "text", timeout: 9000 });
 }
 
+/** Una tabla de configuración del equipo, en texto y sin la memoria de 20 s (lib/dahua-termica: se lee justo antes y después de guardar). */
+export async function configDahuaFresca(c: DahuaConn, name: string): Promise<string> { _cfgCache.delete(`${c.ip}:${name}`); return get(c, name); }
+/** setConfig con los renglones dados («Tabla[n].Campo=valor»). Devuelve si el equipo contestó OK. */
+export async function ponerConfigDahua(c: DahuaConn, renglones: string[]): Promise<boolean> { return /^\s*OK/i.test(String(await setCfg(c, renglones.join("&")))); }
+/** Un pedido suelto al equipo (capacidades y demás), en texto. */
+export async function pedirDahua(c: DahuaConn, ruta: string): Promise<string> { return String(await authenticatedRequest("GET", ruta, dev(c), { responseType: "text", timeout: 9000 })); }
+
 /** Parsea el bloque de reglas de un canal (0-based) y extrae línea/zona. */
 function parseChannel(txt: string, chIdx: number) {
     const rules: Record<number, { type?: string; dir?: string; enable?: boolean; name?: string; region: Record<number, Pt>; line: Record<number, Pt> }> = {};

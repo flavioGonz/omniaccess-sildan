@@ -1,0 +1,41 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><title>OmniAccess · Driver Dahua · Cámaras térmicas</title>
+<link rel="stylesheet" href="estilo.css">
+<style>
+@page :first{margin:15mm 17mm 14mm 17mm}
+.cej2{font-size:8pt;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--accion);margin:0 0 3mm}
+tr{break-inside:avoid}
+</style></head><body>
+
+<section>
+<p class="cej2">Anexo · 30 de diciembre de 2026</p>
+<h2><span class="n">18</span>Cámaras térmicas (línea TPC)</h2>
+<p>Una cámara térmica híbrida tiene dos sensores, el visible y el térmico, con la misma dirección IP. El grabador los tiene como dos canales, y en OmniAccess son <b>dos cámaras</b>: cada una con su imagen, sus reglas y sus eventos. Este anexo dice cómo se reconocen, qué se calibra desde la pestaña <b>Térmica</b> y qué eventos entran.</p>
+<div class="kpis"><div class="kpi"><b>2</b><span>cámaras en OmniAccess por cada térmica híbrida</span></div><div class="kpi"><b>4:3</b><span>la imagen térmica, aunque el grabador la entregue agrandada</span></div><div class="kpi"><b>2</b><span>eventos nuevos: Fuego y Alarma de calor</span></div><div class="kpi"><b>0</b><span>grados: este modelo no mide temperatura</span></div></div>
+<table><thead><tr><th>Sensor</th><th>Cómo queda en OmniAccess</th><th>Cómo se lo reconoce</th></tr></thead><tbody>
+<tr><td>Visible</td><td style="font-weight:400">Una cámara con la IP de la cámara, tal cual.</td><td style="font-weight:400">Imagen 16:9, en colores reales.</td></tr>
+<tr><td>Térmico</td><td style="font-weight:400">Otra cámara, con la misma IP terminada en <b>#2</b>. Figura como «Cámara térmica» y se filtra por ese tipo en Dispositivos.</td><td style="font-weight:400">Imagen 4:3. Es el único de los dos canales para el que el grabador tiene modo de aviso de fuego.</td></tr>
+</tbody></table>
+<div class="nota av"><b>Una térmica en colores sigue siendo térmica.</b> La cámara puede pintar la imagen térmica con una paleta de colores en vez de grises. No es el sensor visible: se distingue por la proporción 4:3 y porque los colores no son los de la escena.</div>
+</section>
+
+<section><h2><span class="n">19</span>La pestaña Térmica del calibrador</h2>
+<p>Aparece al abrir el calibrador de una cámara de la línea térmica. Lee los ajustes de la cámara por su grabador y guarda sólo lo que se cambió; después vuelve a leer y avisa si algo no quedó como se pidió.</p>
+<table><thead><tr><th>Sección</th><th>Qué se ajusta</th><th>Para qué</th></tr></thead><tbody>
+<tr><td>Detección de fuego</td><td style="font-weight:400">Prendida o apagada, sensibilidad, tamaño mínimo del objetivo y, si se quiere, cuánto tiene que durar antes de avisar.</td><td style="font-weight:400">Más sensibilidad detecta fuentes de calor más chicas y da más falsos. El tamaño mínimo descarta un escape o una luminaria.</td></tr>
+<tr><td>Punto caliente</td><td style="font-weight:400">Si la cámara marca y sigue el punto más caliente de la imagen.</td><td style="font-weight:400">Ayuda a quien mira a ver dónde está el calor.</td></tr>
+<tr><td>Alarma de calor</td><td style="font-weight:400">Prendida o apagada.</td><td style="font-weight:400">Es la alarma propia del equipo. No tiene umbral que fijar.</td></tr>
+<tr><td>Líneas y zonas de intrusión</td><td style="font-weight:400">Lleva a la pestaña Intrusión, que dibuja sobre la imagen térmica.</td><td style="font-weight:400">Cruce de línea e intrusión de noche, con niebla o entre vegetación.</td></tr>
+</tbody></table>
+<div class="nota"><b>Lo que no se puede, y por qué.</b> No hay umbral en grados: este modelo no mide temperatura. No se dibuja una zona de fuego: el grabador no la entrega en una forma que se pueda leer, así que la detección es sobre toda la imagen. Y por ahora sólo funciona con grabadores que tienen dirección propia; con uno que sólo llama por P2P la pestaña lo dice y no escribe nada.</div>
+</section>
+
+<section><h2><span class="n">20</span>Eventos de una térmica</h2>
+<table><thead><tr><th>Evento</th><th>Cuándo sale</th><th>Cómo lo trata el centro</th></tr></thead><tbody>
+<tr><td>Fuego</td><td style="font-weight:400">La detección de fuego de la cámara se dispara.</td><td style="font-weight:400">Entra a la cola como cualquier evento. <b>Avisa con el sitio armado o desarmado.</b></td></tr>
+<tr><td>Alarma de calor</td><td style="font-weight:400">La alarma de calor del equipo se dispara.</td><td style="font-weight:400">Igual que Fuego: no espera al horario de armado.</td></tr>
+<tr><td>Cruce de línea, intrusión</td><td style="font-weight:400">Las reglas dibujadas sobre la imagen térmica.</td><td style="font-weight:400">Como en cualquier cámara: respetan el armado.</td></tr>
+</tbody></table>
+<div class="nota"><b>Un silencio puesto a mano sí los calla.</b> Si un operador silencia esa cámara o ese cliente, Fuego y Alarma de calor entran a la cola pero no suenan, igual que el resto. El horario de armado no los frena; el silencio sí, porque lo puso una persona.</div>
+<div class="nota av"><b>Sin probar con un fuego real.</b> Los dos eventos se piden al grabador y el pedido no altera a los grabadores sin térmicas, pero todavía no se vio llegar ninguno. La primera vez que se prenda la detección conviene probarla con una fuente de calor a la vista de la cámara.</div>
+<div class="cierre"><span>OmniAccess · Drivers &amp; protocolos · Dahua · Anexo de cámaras térmicas</span><span>Medido contra un NVR5464 con dos TPC-BF2221 · 30 de diciembre de 2026</span></div>
+</section></body></html>

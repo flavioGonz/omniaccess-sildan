@@ -51,7 +51,14 @@ const CODE_MAP = {
     CrossRegionDetection: "INTRUSION",
     IntrusionDetection: "INTRUSION",
     CrossFenceDetection: "LINECROSS",
+    // Cámaras térmicas (30/12): se pidieron estos dos códigos a los dos grabadores con dirección y los dos siguieron
+    // mandando latidos y eventos como siempre, así que pedirlos no rompe a los que no tienen térmicas.
+    // No se vio llegar ninguno todavía: no hubo un fuego con qué probar.
+    FireWarning: "FUEGO",
+    HeatImagingTemper: "CALOR",
 };
+/** El fuego no espera al horario: estos tipos avisan con el sitio armado o desarmado. Un silencio puesto a mano sí los calla. */
+const SIEMPRE_AVISA = new Set(["FUEGO", "CALOR"]);
 const CODIGOS = Object.keys(CODE_MAP);
 /** Cada cuánto se le pide un latido al equipo, y cuánto silencio se tolera antes de reconectar. */
 const LATIDO_S = 15;
@@ -212,7 +219,8 @@ async function onEvent(nvr, code, gtype, idx, data, origen = "dahua") {
     // El horario es el del CLIENTE de ese equipo si tiene uno propio; si no, el general.
     const cliente = await require("./lib-clientes").clienteDe(prisma, nvr.id, camId).catch(() => null);
     // Y si la CÁMARA tiene lo suyo (apagada, o con horario y calendario propios, 12/12), eso entra en la cuenta: estadoDeEquipo.
-    const arm = await require("./lib-armado").estadoDeEquipo(prisma, cliente && cliente.id, camId || deviceId).catch(() => ({ armado: true }));
+    let arm = await require("./lib-armado").estadoDeEquipo(prisma, cliente && cliente.id, camId || deviceId).catch(() => ({ armado: true }));
+    if (!arm.armado && SIEMPRE_AVISA.has(gtype)) { detalles.avisoIgual = arm.motivo || "desarmado"; arm = { ...arm, armado: true }; }
     if (!arm.armado) detalles.desarmado = arm.motivo || "desarmado";
     try {
         const det = await prisma.detection.create({ data: { deviceId, type: gtype, eventType: code, label: camId ? clase : (clase || `canal ${ch} sin mapear`), details: JSON.stringify(detalles), timestamp: new Date(),

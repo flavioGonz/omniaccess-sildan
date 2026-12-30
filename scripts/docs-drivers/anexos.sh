@@ -28,6 +28,6 @@ w.add_metadata({"/Title": sys.argv[2]})
 w.write(sys.argv[1]); print(sys.argv[1].split("/")[-1], len(w.pages), "páginas")
 P
 }
-unir dahua "OmniAccess · Driver Dahua, registro P2P, altavoces y cámaras por P2P" dahua-altavoces dahua-camaras-p2p dahua-conexion dahua-cambios
+unir dahua "OmniAccess · Driver Dahua, registro P2P, altavoces y cámaras por P2P" dahua-altavoces dahua-camaras-p2p dahua-conexion dahua-termicas dahua-cambios
 unir hikvision "OmniAccess · Driver Hikvision y registro P2P por ISUP" hikvision-isup hikvision-conexion hikvision-cambios
 rm -rf "$t"

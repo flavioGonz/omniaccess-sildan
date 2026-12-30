@@ -109,7 +109,7 @@ const MAX_POR_FUENTE = 400;
 
 /** Las alarmas de una central (Alarm Hub): el tipo va en eventType (alarm-receiver.js). */
 const NOMBRE_CENTRAL: Record<string, string> = { ROBO: "Robo", PANICO: "Pánico", INCENDIO: "Incendio", SABOTAJE: "Sabotaje", COACCION: "Coacción", MEDICA: "Emergencia médica", GAS: "Gas", AGUA: "Pérdida de agua", TEMPERATURA: "Temperatura", GENERAL: "Alarma" };
-const NOMBRE_INTRUSION: Record<string, string> = { CENTRAL: "Alarma de central", LINECROSS: "Cruce de línea", INTRUSION: "Intrusión", REGION_ENTER: "Entra a zona", REGION_EXIT: "Sale de zona", OTHER: "Evento de cámara" };
+const NOMBRE_INTRUSION: Record<string, string> = { CENTRAL: "Alarma de central", LINECROSS: "Cruce de línea", INTRUSION: "Intrusión", REGION_ENTER: "Entra a zona", REGION_EXIT: "Sale de zona", FUEGO: "Fuego", CALOR: "Alarma de calor", OTHER: "Evento de cámara" };
 
 /**
  * `conDesarmados`: también lo que llegó con el sitio desarmado. Por defecto NO (12/12, Mauricio: lo
@@ -202,7 +202,7 @@ export async function listarAlarmas(horas: number, { conDesarmados = false }: { 
             ts: d.timestamp.toISOString(), camara: (d.deviceId && nombre.get(d.deviceId)) || null, deviceId: d.deviceId, plate: null, areaId: areaZona(d as any),
             prioridad: d.type === "CENTRAL" && prioridades ? prioridades[claseDeAlarma(d.eventType)] : null,
             foto: fotoDeDeteccion(d),
-            tono: d.type === "LINECROSS" || d.type === "INTRUSION" || d.type === "CENTRAL" ? "mal" : "aviso",
+            tono: d.type === "LINECROSS" || d.type === "INTRUSION" || d.type === "CENTRAL" || d.type === "FUEGO" ? "mal" : "aviso",
             estado: d.acknowledged ? "atendida" : "pendiente", atendidaPor: null, atendidaAt: d.ackAt?.toISOString() || null,
             resultado: d.ackKind === "false" ? "falsa" : d.ackKind === "real" ? "real" : null, accessEventId: null,
             ...notaDe(atendida.get(`d:${d.id}`)),

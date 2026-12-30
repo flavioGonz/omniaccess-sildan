@@ -32,8 +32,8 @@ export const reaccionar = (chat: string, msg: string, emoji: string) => WA.reacc
  * Se elige con el ajuste CHATBOT_MODO («intrusion», que es lo que vale si falta; «lpr» deja el de
  * antes). Quién puede escribirle lo sigue decidiendo la lista blanca del webhook, antes de llegar acá.
  */
-const NOMBRE: Record<string, string> = { CENTRAL: "Alarma de central", LINECROSS: "Cruce de línea", INTRUSION: "Intrusión", REGION_ENTER: "Entra a zona", REGION_EXIT: "Sale de zona", MOTION: "Movimiento", OTHER: "Evento de cámara" };
-const ICONO: Record<string, string> = { CENTRAL: "🚨", LINECROSS: "〰️", INTRUSION: "🚷", REGION_ENTER: "➡️", REGION_EXIT: "⬅️", MOTION: "👣", OTHER: "📹" };
+const NOMBRE: Record<string, string> = { CENTRAL: "Alarma de central", LINECROSS: "Cruce de línea", INTRUSION: "Intrusión", REGION_ENTER: "Entra a zona", REGION_EXIT: "Sale de zona", MOTION: "Movimiento", FUEGO: "Fuego", CALOR: "Alarma de calor", OTHER: "Evento de cámara" };
+const ICONO: Record<string, string> = { CENTRAL: "🚨", LINECROSS: "〰️", INTRUSION: "🚷", REGION_ENTER: "➡️", REGION_EXIT: "⬅️", MOTION: "👣", FUEGO: "🔥", CALOR: "🌡️", OTHER: "📹" };
 const ZONA = "America/Montevideo";
 const hora = (d: Date) => d.toLocaleTimeString("es-UY", { timeZone: ZONA, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 const dia = (d: Date) => d.toLocaleDateString("es-UY", { timeZone: ZONA, day: "2-digit", month: "2-digit" });
