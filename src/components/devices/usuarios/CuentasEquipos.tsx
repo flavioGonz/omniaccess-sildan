@@ -30,7 +30,7 @@ import { cn } from "@/lib/utils";
 import { hace } from "@/lib/fechas";
 import type { EstadoAreas } from "@/app/actions/areas";
 import { gestoraDeArea } from "@/lib/usuarios-equipo/areas";
-import { CLASES, PROCEDENCIAS, type Clase, type Procedencia } from "@/lib/usuarios-equipo/inventario";
+import { CLASES, PROCEDENCIAS, rotuloDeOrigen, type Clase, type Procedencia } from "@/lib/usuarios-equipo/inventario";
 import { ACCION_EQUIPOS } from "@/lib/usuarios-equipo/acciones";
 import { useSessionRole } from "@/hooks/useSessionRole";
 import { IconoTipo } from "@/components/devices/ArbolAreas";
@@ -364,7 +364,7 @@ function Conectados({ deviceIds, nombreDe, puede, alMarcar }: { deviceIds: strin
                                 </span>
                                 <span className="block text-[11.5px] text-muted-foreground truncate">en {nombreDe(s.deviceId)} · {hace(s.vistaPrimera)}</span>
                             </span>
-                            <Chip tono={p.tono}>{s.origenNombre && proc !== "servidor" ? s.origenNombre : p.rotulo}</Chip>
+                            <Chip tono={p.tono}>{rotuloDeOrigen(proc, s.origenNombre)}</Chip>
                             {proc === "desconocida" && puede && (
                                 <Button variant="outline" size="sm" onClick={() => alMarcar({ tipo: "ip", ip: s.ip, cuenta: s.nombre, equipo: nombreDe(s.deviceId) })}><ShieldCheck />Es conocida</Button>
                             )}

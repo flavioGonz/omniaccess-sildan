@@ -13,7 +13,7 @@ import { Momento } from "@/components/ui/celdas";
 import { Chip, Cargando, ErrorEstado } from "@/components/ui/estados";
 import { Pista } from "@/components/ui/pista";
 import { hace } from "@/lib/fechas";
-import { CLASES, PROCEDENCIAS, type Procedencia } from "@/lib/usuarios-equipo/inventario";
+import { CLASES, PROCEDENCIAS, rotuloDeOrigen, type Procedencia } from "@/lib/usuarios-equipo/inventario";
 import { useSessionRole } from "@/hooks/useSessionRole";
 import { useDatos, type FichaUsuarios, type CuentaVista, type SesionVista } from "@/components/devices/usuarios/datos";
 import { MarcarConocida, type QueMarcar } from "@/components/devices/usuarios/MarcarConocida";
@@ -112,7 +112,7 @@ function FilaSesion({ s, puedeMarcar, alMarcar }: { s: SesionVista; puedeMarcar:
         <li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-[12.5px]">
             <span className="font-semibold">{s.nombre}</span>
             <span className="tabular-nums text-muted-foreground">{s.ip}</span>
-            <Chip tono={p.tono}>{s.origenNombre && s.procedencia !== "servidor" ? s.origenNombre : p.rotulo}</Chip>
+            <Chip tono={p.tono}>{rotuloDeOrigen(s.procedencia as Procedencia, s.origenNombre)}</Chip>
             <span className="text-muted-foreground">vista desde {hace(s.vistaPrimera)}</span>
             {s.procedencia === "desconocida" && puedeMarcar && <Button variant="outline" size="sm" className="ml-auto" onClick={alMarcar}><ShieldCheck />Es conocida</Button>}
         </li>

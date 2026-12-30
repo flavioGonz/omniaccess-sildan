@@ -1,7 +1,7 @@
 // Cuando caen varios equipos juntos se dice una vez y se dice qué significa (lib/caida-conjunta, 29/12).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { armarRecordatorio, FALLAS_PARA_CAER, HACE_POCO_MS, juzgarBarrido, lecturaDeRed, OLVIDO_MS, parquePorRed, redDe, textoDeCaida, textoDeVuelta, tocaRecordar, type EstadoPresencia } from "../src/lib/caida-conjunta";
+import { armarRecordatorio, FALLAS_PARA_CAER, HACE_POCO_MS, juzgarBarrido, lecturaDeRed, muestrasDelBarrido, OLVIDO_MS, parquePorRed, redDe, textoDeCaida, textoDeVuelta, tocaRecordar, type EstadoPresencia } from "../src/lib/caida-conjunta";
 import { seMuestrea } from "../src/lib/device-health";
 
 const T = Date.parse("2026-12-16T12:25:00Z");
@@ -98,4 +98,28 @@ test("el recordatorio junta en un renglón las que cayeron juntas y deja afuera 
 test("a quiénes se les pregunta cada minuto: lectoras y grabadores Hikvision, y lo de Dahua", () => {
     const m = (brand: string, deviceType: string) => seMuestrea({ brand, deviceType });
     assert.deepEqual([m("HIKVISION", "NVR"), m("HIKVISION", "LPR_CAMERA"), m("HIKVISION", "CAMERA"), m("HIKVISION", "LPR_INTERIOR"), m("DAHUA", "CAMERA"), m("AKUVOX", "NVR")], [true, true, false, false, true, false]);
+});
+
+// ── 30/12: el barrido deja la historia de conexión de los equipos que la salud no mira ──────────────
+test("el barrido guarda la muestra de las cámaras de intrusión, no la de lectoras ni grabadores", () => {
+    const equipos = [
+        { id: "cam", brand: "HIKVISION", deviceType: "CAMERA" },
+        { id: "lpr", brand: "HIKVISION", deviceType: "LPR_CAMERA" },
+        { id: "nvr", brand: "HIKVISION", deviceType: "NVR" },
+        { id: "colgada", brand: "HIKVISION", deviceType: "CAMERA" },
+        { id: "muda", brand: "HIKVISION", deviceType: "CAMERA" },
+        { id: "sin-preguntar", brand: "HIKVISION", deviceType: "CAMERA" },
+    ];
+    const r = muestrasDelBarrido(equipos, { cam: { ok: true, ms: 18 }, lpr: { ok: true, ms: 9 }, nvr: { ok: false }, colgada: { ok: false, colgada: true }, muda: { ok: false, colgada: false } }, seMuestrea);
+    assert.deepEqual(r, [
+        { deviceId: "cam", reachable: true, motivo: null, latencyMs: 18 },
+        // La que acepta la conexión y no contesta está en la red: es su web, no el cable.
+        { deviceId: "colgada", reachable: false, motivo: "colgada", latencyMs: null },
+        { deviceId: "muda", reachable: false, motivo: "sin-red", latencyMs: null },
+    ]);
+});
+
+test("una respuesta que salió del recuerdo se guarda sin latencia: ese tiempo no es del equipo", () => {
+    const r = muestrasDelBarrido([{ id: "cam", brand: "HIKVISION", deviceType: "CAMERA" }], { cam: { ok: true, ms: null } }, seMuestrea);
+    assert.deepEqual(r, [{ deviceId: "cam", reachable: true, motivo: null, latencyMs: null }]);
 });

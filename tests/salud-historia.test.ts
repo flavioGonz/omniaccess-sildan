@@ -75,3 +75,21 @@ test("no llegar, rechazar la clave y andar mal son tramos y caídas distintos", 
 test("la duración se dice como una persona", () => {
     assert.deepEqual([duroLegible(12), duroLegible(130), duroLegible(120), duroLegible(1440 * 3 + 240)], ["12 min", "2 h 10 min", "2 h", "3 días 4 h"]);
 });
+
+// ── 30/12: las cámaras de intrusión guardan una muestra cada 5 minutos (el barrido), no cada minuto ──
+test("con una muestra cada cinco minutos, el espacio entre dos muestras no es un hueco", () => {
+    const cada5 = (desde: number, hasta: number, ok: boolean) => Array.from({ length: (hasta - desde) / 5 }, (_, i) => m(desde + i * 5, ok));
+    const ms = [...cada5(0, 20, true), ...cada5(20, 30, false), ...cada5(30, 60, true)];
+    // Leídas como si fueran de a una por minuto, cada espacio de cinco es «no se sabe»…
+    assert.ok(tramosDe(ms, min(0), min(60)).some((t) => t.estado === "sin-dato"));
+    // …y con su ritmo, son tres tramos seguidos.
+    const ts = tramosDe(ms, min(0), min(60), 5 * 60_000);
+    assert.deepEqual(ts.map((t) => [t.estado, Math.round((t.hasta - t.desde) / 60_000)]), [["bien", 20], ["mal", 10], ["bien", 30]]);
+});
+
+test("cada cinco minutos, un hueco de verdad sigue siendo un hueco", () => {
+    const ms = [m(0, true), m(5, true), m(40, true), m(45, true), m(50, true), m(55, true)];
+    const ts = tramosDe(ms, min(0), min(60), 5 * 60_000);
+    // La última antes del hueco vale lo que dura un paso (5 min), no hasta la que sigue.
+    assert.deepEqual(ts.map((t) => [t.estado, Math.round((t.hasta - t.desde) / 60_000)]), [["bien", 10], ["sin-dato", 30], ["bien", 20]]);
+});

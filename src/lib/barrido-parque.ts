@@ -7,11 +7,11 @@
  * (No confundir con lib/presencia, que es otra cosa: quién está ADENTRO del barrio.)
  */
 import { prisma } from "@/lib/prisma";
-import { respondeWeb } from "@/lib/equipo-responde";
+import { respondeWebMedido } from "@/lib/equipo-responde";
 import { avisarDeVarios, ensureAlert, resolveAlert, seMuestrea } from "@/lib/device-health";
 import {
-    armarRecordatorio, BARRIDO_CADA_MIN, JUNTOS_MIN, juzgarBarrido, MISMO_CORTE_MS, parquePorRed, RECORDATORIO_HORA, redDe, textoDeCaida, textoDeVuelta, tocaRecordar,
-    type EstadoPresencia, type FilaDeRed,
+    armarRecordatorio, BARRIDO_CADA_MIN, JUNTOS_MIN, juzgarBarrido, MISMO_CORTE_MS, muestrasDelBarrido, parquePorRed, RECORDATORIO_HORA, redDe, textoDeCaida, textoDeVuelta, tocaRecordar,
+    type EstadoPresencia, type FilaDeRed, type RespuestaBarrido,
 } from "@/lib/caida-conjunta";
 
 const AJUSTE_PRESENCIA = "PRESENCIA_PARQUE";
@@ -42,14 +42,19 @@ async function equiposDelParque(): Promise<Equipo[]> {
     return todos.filter((d) => !apagados.has(d.id) && !!redDe(d.ip)).map((d) => ({ ...d, ip: String(d.ip), brand: d.brand ? String(d.brand) : null, deviceType: String(d.deviceType) }));
 }
 
-/** La pregunta corta, sin usuario ni clave, a cada uno. */
-async function preguntar(equipos: Equipo[]): Promise<Record<string, boolean>> {
-    const out: Record<string, boolean> = {};
+/** La pregunta corta, sin usuario ni clave, a cada uno. Con el detalle (colgada, cuánto tardó) para la historia. */
+async function preguntarConDetalle(equipos: Equipo[]): Promise<Record<string, RespuestaBarrido>> {
+    const out: Record<string, RespuestaBarrido> = {};
     for (let i = 0; i < equipos.length; i += TANDA) {
-        await Promise.all(equipos.slice(i, i + TANDA).map(async (e) => { out[e.id] = (await respondeWeb(e.ip, e.httpPort).catch(() => ({ ok: false }))).ok; }));
+        await Promise.all(equipos.slice(i, i + TANDA).map(async (e) => {
+            const x = await respondeWebMedido(e.ip, e.httpPort).catch(() => null);
+            out[e.id] = !x ? { ok: false } : x.r.ok ? { ok: true, ms: x.ms } : { ok: false, colgada: x.r.colgada };
+        }));
     }
     return out;
 }
+const soloSiContesto = (d: Record<string, RespuestaBarrido>): Record<string, boolean> => Object.fromEntries(Object.entries(d).map(([id, r]) => [id, r.ok]));
+const preguntar = async (equipos: Equipo[]) => soloSiContesto(await preguntarConDetalle(equipos));
 
 /**
  * Para el aviso de una caída que detectó el tick: de los que contestaban hace un rato, cuántos
@@ -67,9 +72,15 @@ export async function barrerSiToca(): Promise<{ barrio: boolean; cayeron: number
     // 20 s de margen: el tick llega cada minuto, no en el segundo exacto.
     if (ahora - guardado.t < BARRIDO_CADA_MIN * 60_000 - 20_000) return { barrio: false, cayeron: 0, volvieron: 0 };
     const equipos = await equiposDelParque();
-    const contesto = await preguntar(equipos);
+    const detalle = await preguntarConDetalle(equipos);
+    const contesto = soloSiContesto(detalle);
     const v = juzgarBarrido(guardado.equipos, contesto, ahora);
     await guardarAjuste(AJUSTE_PRESENCIA, { t: ahora, equipos: v.estado });
+    /* La historia de conexión de los que la salud de cada minuto no mira (30/12, caida-conjunta ›
+       muestrasDelBarrido). Va a la misma tabla que las demás, así el cajón de Salud y la poda de 14
+       días son los mismos. Si no se puede guardar, el barrido sigue: lo que avisa no depende de esto. */
+    const muestras = muestrasDelBarrido(equipos, detalle, seMuestrea);
+    if (muestras.length) await prisma.deviceHealthSample.createMany({ data: muestras.map((m) => ({ ...m, ts: new Date(ahora) })) }).catch(() => null);
     const de = new Map(equipos.map((e) => [e.id, e]));
 
     // ── Caídas: sólo se avisan cuando son varias. Una cámara de intrusión que cae sola no avisaba antes y no avisa ahora.

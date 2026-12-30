@@ -31,17 +31,20 @@ import { diagnosticoDe, ROTULO_CLASE, type SaludDe } from "@/lib/salud-motivo";
 import { caidasDe, duroLegible, lineaDeTiempo, resumenDe, serieDe, tramosDe, type AlertaSalud, type Hito, type Muestra, type Punto, type Tramo } from "@/lib/salud-historia";
 
 const PERIODOS = [{ h: 6, rotulo: "6 h" }, { h: 24, rotulo: "24 h" }, { h: 72, rotulo: "3 días" }, { h: 168, rotulo: "7 días" }];
-/** Las muestras son una por minuto: mientras el cajón está abierto se vuelve a leer a ese ritmo. */
+/** Las muestras más seguidas son una por minuto: mientras el cajón está abierto se vuelve a leer a ese ritmo. */
 const REFRESCO_MS = 60_000;
 /** Cuántos hitos se muestran de entrada. Un enlace que pierde paquetes deja decenas de caídas de un minuto. */
 const HITOS_DE_ENTRADA = 30;
 
 type Equipo = { id: string; name: string; deviceType: string; brand?: string | null; ip?: string | null };
-type Datos = { clave: string; desde: number; hasta: number; muestras: Muestra[]; alertas: AlertaSalud[] } | { clave: string; error: string };
+/** `cadaMin` y `medicion`: con qué ritmo y cómo se midió a este equipo (lo dice el servidor; ver health-history). */
+type Datos = { clave: string; desde: number; hasta: number; muestras: Muestra[]; alertas: AlertaSalud[]; cadaMin: number; medicion: "consulta" | "barrido" } | { clave: string; error: string };
 type Lapso = { desde: number; hasta: number };
 
-/** A quiénes se les guarda una muestra por minuto (lib/device-health › probeAllDevices). Al resto, sólo sus alertas. */
-const seMuestrea = (d: Equipo) => (d.brand === "HIKVISION" && ["LPR_CAMERA", "NVR"].includes(d.deviceType)) || (d.brand === "DAHUA" && ["NVR", "CAMERA", "LPR_CAMERA"].includes(d.deviceType));
+/* Qué se le mide a cada uno (30/12). A las lectoras y los grabadores, la consulta de salud de cada
+   minuto, con su clave. Al resto —las cámaras de intrusión—, la pregunta del barrido cada 5 minutos,
+   sin clave: dice si están en la red. Antes a esos no se les guardaba nada y el cajón traía sólo alertas. */
+const QUE_MIDE_EL_BARRIDO = "Se le pregunta sin usuario ni clave si su web contesta: dice si el equipo está en la red, no si acepta la clave.";
 
 // ── Cómo se pinta cada tramo. El rayado acompaña al color: «estado» y «credenciales» son los dos
 //    ámbar, y sin el rayado no se distinguirían (ni en gris, ni para quien no separa rojo de ámbar).
@@ -98,7 +101,7 @@ function Contenido({ equipo, saludAhora }: { equipo: Equipo; saludAhora?: SaludD
                 if (!vivo) return;
                 if (!r.ok || !j?.ok) { setDatos({ clave, error: j?.error || `El servidor contestó ${r.status}.` }); return; }
                 const hasta = Date.now();
-                setDatos({ clave, desde: hasta - horas * 3_600_000, hasta, muestras: j.samples || [], alertas: j.alerts || [] });
+                setDatos({ clave, desde: hasta - horas * 3_600_000, hasta, muestras: j.samples || [], alertas: j.alerts || [], cadaMin: Number(j.cadaMin) > 0 ? Number(j.cadaMin) : 1, medicion: j.medicion === "barrido" ? "barrido" : "consulta" });
             } catch {
                 // Una pantalla vacía porque el servidor no contestó y una vacía porque no hay muestras son cosas distintas.
                 if (vivo) setDatos((d) => (d && d.clave === clave && !("error" in d) ? d : { clave, error: "No se pudo leer el historial: el servidor no contestó." }));
@@ -116,7 +119,7 @@ function Contenido({ equipo, saludAhora }: { equipo: Equipo; saludAhora?: SaludD
 
     const cuentas = useMemo(() => {
         if (!listo) return null;
-        const tramos = tramosDe(listo.muestras, listo.desde, listo.hasta);
+        const tramos = tramosDe(listo.muestras, listo.desde, listo.hasta, listo.cadaMin * 60_000);
         const caidas = caidasDe(tramos, listo.hasta);
         return {
             tramos, caidas, resumen: resumenDe(listo.muestras, tramos, listo.hasta),
@@ -182,9 +185,9 @@ function Contenido({ equipo, saludAhora }: { equipo: Equipo; saludAhora?: SaludD
                         <CajonSeccion titulo="En el período" compacta>
                             {listo.muestras.length === 0 ? (
                                 <p className="text-[13px] text-muted-foreground max-w-prose">
-                                    {seMuestrea(equipo)
+                                    {listo.medicion === "consulta"
                                         ? "No hay ninguna muestra guardada en este período. Si el equipo es nuevo, la primera aparece en un minuto."
-                                        : "A este tipo de equipo no se le guarda la respuesta minuto a minuto (eso se hace con las lectoras de matrículas y los grabadores). Lo que sí queda acá abajo son sus alertas."}
+                                        : `No hay ninguna muestra guardada en este período. A este equipo se le guarda una cada ${listo.cadaMin} minutos desde el 30/12; si es nuevo, la primera aparece en la próxima vuelta.`}
                                 </p>
                             ) : (
                                 <>
@@ -193,16 +196,17 @@ function Contenido({ equipo, saludAhora }: { equipo: Equipo; saludAhora?: SaludD
                                             tono={cuentas.resumen.disponibilidad == null ? undefined : cuentas.resumen.disponibilidad >= 99 ? "bien" : cuentas.resumen.disponibilidad >= 90 ? "aviso" : "mal"} />
                                         <Cifra rotulo="Caídas" valor={String(cuentas.resumen.caidas)} nota={cuentas.resumen.caidaMasLarga ? `la más larga, ${duroLegible(cuentas.resumen.caidaMasLarga)}` : "ninguna"} />
                                         <Cifra rotulo="Latencia típica" valor={cuentas.resumen.latenciaMediana != null ? `${cuentas.resumen.latenciaMediana} ms` : "—"} nota={cuentas.resumen.latenciaP95 != null ? `casi siempre bajo ${cuentas.resumen.latenciaP95} ms` : "sin respuestas"} />
-                                        <Cifra rotulo="Última muestra" valor={cuentas.resumen.ultima ? hace(cuentas.resumen.ultima).replace(/^hace /, "") : "—"} nota={`${cuentas.resumen.muestras.toLocaleString("es-UY")} muestras`} />
+                                        <Cifra rotulo="Última muestra" valor={cuentas.resumen.ultima ? hace(cuentas.resumen.ultima).replace(/^hace /, "") : "—"} nota={`${cuentas.resumen.muestras.toLocaleString("es-UY")} muestras, ${listo.cadaMin === 1 ? "una por minuto" : `una cada ${listo.cadaMin} min`}`} />
                                     </div>
 
                                     <Franja tramos={cuentas.tramos} lapso={listo} horas={horas} cursor={cursor} alCursor={setCursor} resaltado={resaltado} />
+                                    {listo.medicion === "barrido" && <p className="mt-2 text-[11.5px] text-muted-foreground max-w-prose">{QUE_MIDE_EL_BARRIDO}</p>}
                                 </>
                             )}
                         </CajonSeccion>
 
                         {listo.muestras.length > 0 && (
-                            <CajonSeccion titulo="Latencia" icono={Timer} compacta pista="Cuánto tarda el equipo en contestar la consulta de salud, promediado por tramo. Donde no hay línea, no contestó: el fondo dice por qué.">
+                            <CajonSeccion titulo="Latencia" icono={Timer} compacta pista={listo.medicion === "barrido" ? "Cuánto tarda la web del equipo en contestar la pregunta del barrido, promediado por tramo. Donde no hay línea, no contestó: el fondo dice por qué." : "Cuánto tarda el equipo en contestar la consulta de salud, promediado por tramo. Donde no hay línea, no contestó: el fondo dice por qué."}>
                                 <Grafica serie={cuentas.latencia} tramos={cuentas.tramos} lapso={listo} horas={horas} unidad="ms" cursor={cursor} alCursor={setCursor} resaltado={resaltado} />
                             </CajonSeccion>
                         )}

@@ -61,6 +61,18 @@ export async function respondeHost(host: string, espera = ESPERA_MS): Promise<Re
     recuerdo().set(host, { al: Date.now(), r });
     return r;
 }
+/**
+ * Lo mismo, diciendo cuánto tardó (el barrido lo guarda como latencia, lib/barrido-parque). `ms` es
+ * null cuando no contestó, y también cuando la respuesta salió del recuerdo: ese tiempo no es del equipo.
+ */
+export async function respondeWebMedido(ip: string, httpPort?: number | string | null): Promise<{ r: Responde; ms: number | null }> {
+    const host = await hostHttp(ip || "", httpPort).catch(() => String(ip || ""));
+    const previo = recuerdo().get(host);
+    const recordada = !!previo && Date.now() - previo.al < (previo.r.ok ? RECUERDO_BIEN_MS : RECUERDO_MAL_MS);
+    const t0 = Date.now();
+    const r = await respondeHost(host);
+    return { r, ms: r.ok && !recordada ? Date.now() - t0 : null };
+}
 /** Para las pruebas, y para «Reintentar»: volver a preguntar ya. */
 export function olvidarRespuesta(ip?: string) { if (!ip) recuerdo().clear(); else for (const k of [...recuerdo().keys()]) if (k.split(":")[0] === ip) recuerdo().delete(k); }
 

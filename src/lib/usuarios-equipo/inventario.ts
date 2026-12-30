@@ -35,6 +35,15 @@ export const PROCEDENCIAS: Record<Procedencia, { rotulo: string; tono: "info" | 
     desconocida: { rotulo: "IP desconocida", tono: "mal" },
 };
 
+/**
+ * Qué se escribe en el chip de una sesión. Una IP propia cargada a mano lleva su nombre al lado
+ * («OmniAccess · Lab por el túnel»): si no, no se sabría cuál de los caminos de OmniAccess es.
+ */
+export function rotuloDeOrigen(proc: Procedencia, origenNombre: string | null | undefined): string {
+    if (proc !== "servidor") return origenNombre || (PROCEDENCIAS[proc] || PROCEDENCIAS.desconocida).rotulo;
+    return origenNombre && origenNombre !== PROCEDENCIAS.servidor.rotulo ? `${PROCEDENCIAS.servidor.rotulo} · ${origenNombre}` : PROCEDENCIAS.servidor.rotulo;
+}
+
 export type Fuentes = {
     /** Las IP con las que los equipos ven al servidor (interfaces y destino de eventos). */
     servidor: Set<string>;
@@ -44,11 +53,18 @@ export type Fuentes = {
     equipos: Map<string, string>;
     /** ip → nombre de las IP que alguien marcó como conocidas. */
     conocidas: Map<string, string>;
+    /**
+     * ip → nombre de las IP que también son OmniAccess y el servidor no puede adivinar: cómo lo ven
+     * los equipos cuando llega por un túnel (la IP del router que hace el NAT), o el otro servidor
+     * mientras conviven dos. Se cargan a mano (lib/usuarios-equipo/conocidas, `propia`).
+     */
+    propias?: Map<string, string>;
 };
 
 /** De dónde viene una sesión. El orden importa: una IP del servidor no es «otro equipo» aunque figure como tal. */
 export function procedencia(ip: string, f: Fuentes): { procedencia: Procedencia; nombre: string | null } {
     if (f.servidor.has(ip)) return { procedencia: "servidor", nombre: "OmniAccess" };
+    if (f.propias?.has(ip)) return { procedencia: "servidor", nombre: f.propias.get(ip)! };
     if (f.grabadores.has(ip)) return { procedencia: "grabador", nombre: f.grabadores.get(ip)! };
     if (f.equipos.has(ip)) return { procedencia: "equipo", nombre: f.equipos.get(ip)! };
     if (f.conocidas.has(ip)) return { procedencia: "conocida", nombre: f.conocidas.get(ip)! };
@@ -108,6 +124,31 @@ export function fusionarSesiones(abiertas: SesionPrevia[], leidas: SesionLeida[]
     }
     for (const lista of libres.values()) plan.cerradas.push(...lista);
     return plan;
+}
+
+/**
+ * Los ingresos del propio OmniAccess, juntos en una sola sesión por cuenta (30/12).
+ *
+ * Cada pedido que el servidor le hace a un equipo (la salud de cada minuto, esta misma lectura) figura
+ * en el equipo como un ingreso con su hora. Guardando uno por fila, en 63 días el lab juntó 479.221
+ * sesiones y el 99,9 % eran suyas: unas 7.800 por día, entre las que quedaron enterradas las dos de
+ * un `admin` que entró a dos cámaras desde una notebook. De OmniAccess alcanza con saber que está
+ * entrando; cada ingreso de cualquier otro origen sigue siendo un dato y no se toca.
+ *
+ * Sin hora de entrada a propósito: así la fila de una vuelta es la misma de la vuelta siguiente
+ * (fusionarSesiones compara cuenta, IP y hora) y dura lo que dura OmniAccess hablando con el equipo.
+ */
+export function juntarPropias(leidas: SesionLeida[] | null, esPropia: (ip: string) => boolean): SesionLeida[] | null {
+    if (!leidas) return null;
+    const vistas = new Set<string>(), out: SesionLeida[] = [];
+    for (const l of leidas) {
+        if (!esPropia(l.ip)) { out.push(l); continue; }
+        const k = `${l.nombre}\u0000${l.ip}`;
+        if (vistas.has(k)) continue;
+        vistas.add(k);
+        out.push({ nombre: l.nombre, ip: l.ip, desde: null });
+    }
+    return out;
 }
 
 /** El tipo de alerta de equipo (DeviceAlert.type) de cada aviso: uno por cuenta y uno por cuenta+IP. */

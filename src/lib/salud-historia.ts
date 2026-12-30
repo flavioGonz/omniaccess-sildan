@@ -22,13 +22,22 @@ import { claseDe, type ClaseFalla } from "./salud-motivo";
 export type Muestra = { ts: string; reachable: boolean; motivo?: string | null; latencyMs: number | null; memPct: number | null };
 export type AlertaSalud = { id: string; type: string; severity: string; message: string; openedAt: string; resolvedAt: string | null; active: boolean };
 
-/** Se toma una muestra por minuto: más de esto sin ninguna es un hueco (el servidor no midió). */
-export const HUECO_MS = 3 * 60_000;
+/** Una muestra por minuto (lectoras y grabadores, lib/device-health). Las cámaras de intrusión, una cada 5 (lib/barrido-parque). */
+export const CADA_MS = 60_000;
+/** Más de tres pasos sin ninguna muestra es un hueco: el servidor no midió. */
+export const HUECO_MS = 3 * CADA_MS;
 
 export type Tramo = { desde: number; hasta: number; estado: "bien" | "mal" | "sin-dato"; /** Sólo en `mal`: por qué. null = no se sabe. */ clase: ClaseFalla | null };
 
-/** La franja de disponibilidad entre `desde` y `hasta`, tramo por tramo. */
-export function tramosDe(muestras: Muestra[], desde: number, hasta: number): Tramo[] {
+/**
+ * La franja de disponibilidad entre `desde` y `hasta`, tramo por tramo.
+ *
+ * `cadaMs` es el ritmo con el que se midió ESE equipo (30/12). Estaba fijo en un minuto: con las
+ * muestras de cada cinco de las cámaras de intrusión, cada espacio entre dos muestras pasaba el
+ * límite del hueco y la franja salía rayada de «no se sabe» de punta a punta.
+ */
+export function tramosDe(muestras: Muestra[], desde: number, hasta: number, cadaMs = CADA_MS): Tramo[] {
+    const hueco = 3 * cadaMs;
     const out: Tramo[] = [];
     const poner = (a: number, b: number, estado: Tramo["estado"], clase: ClaseFalla | null = null) => {
         if (b <= a) return;
@@ -39,13 +48,13 @@ export function tramosDe(muestras: Muestra[], desde: number, hasta: number): Tra
     for (let i = 0; i < muestras.length; i++) {
         const t = Date.parse(muestras[i].ts);
         if (!(t >= desde && t <= hasta)) continue;
-        if (t - cursor > HUECO_MS) poner(cursor, t, "sin-dato");
+        if (t - cursor > hueco) poner(cursor, t, "sin-dato");
         const sig = i + 1 < muestras.length ? Date.parse(muestras[i + 1].ts) : hasta;
-        const fin = Math.min(hasta, sig - t > HUECO_MS ? t + 60_000 : sig);
+        const fin = Math.min(hasta, sig - t > hueco ? t + cadaMs : sig);
         poner(Math.max(cursor, t), fin, muestras[i].reachable ? "bien" : "mal", muestras[i].reachable ? null : claseDe(muestras[i].motivo));
         cursor = fin;
     }
-    if (hasta - cursor > HUECO_MS || !out.length) poner(cursor, hasta, "sin-dato"); else if (out.length) out[out.length - 1].hasta = hasta;
+    if (hasta - cursor > hueco || !out.length) poner(cursor, hasta, "sin-dato"); else if (out.length) out[out.length - 1].hasta = hasta;
     return out;
 }
 

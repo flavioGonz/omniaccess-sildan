@@ -185,12 +185,12 @@ export type TareaProgramada = { clave: string; nombre: string; queHace: string; 
 export const TAREAS: Record<string, TareaProgramada> = {
     "/api/devices/health/tick": {
         clave: "salud-equipos", nombre: "Salud de los equipos",
-        queHace: "Sondea cada equipo, guarda la muestra y dispara las alertas de equipo caído. Cada 5 minutos le hace a todo el parque una pregunta sin usuario ni clave, para avisar en UN mensaje cuando caen varios juntos (también las cámaras que no se sondean cada minuto); y una vez por día recuerda las alertas que siguen abiertas.",
+        queHace: "Sondea cada equipo, guarda la muestra y dispara las alertas de equipo caído. Cada 5 minutos le hace a todo el parque una pregunta sin usuario ni clave, para avisar en UN mensaje cuando caen varios juntos (también las cámaras que no se sondean cada minuto) y guardarles a ésas su historia de conexión; y una vez por día recuerda las alertas que siguen abiertas.",
         siFalla: "No se detecta un equipo caído ni una caída conjunta, no sale el recordatorio diario, y la gráfica de salud queda con un hueco.",
     },
     "/api/devices/usuarios/tick": {
         clave: "usuarios-equipos", nombre: "Usuarios de los equipos",
-        queHace: "Cada 5 minutos lee quién está conectado a cada equipo y, cada hora, sus cuentas locales. Avisa de cuentas que no creó OmniAccess y de sesiones desde IP desconocidas. Sólo lee: no cambia nada en los equipos.",
+        queHace: "Cada 5 minutos lee quién está conectado a cada equipo y, cada hora, sus cuentas locales. Avisa de cuentas que no creó OmniAccess y de sesiones desde IP desconocidas. Los ingresos del propio OmniAccess se guardan como una sola sesión por equipo. Sólo lee: no cambia nada en los equipos.",
         siFalla: "Las cuentas y las sesiones de la ficha de cada equipo quedan con la hora de la última lectura buena, y no se avisa de cuentas ni de accesos nuevos.",
     },
     "/api/visitas/tick": {

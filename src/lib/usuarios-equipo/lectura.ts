@@ -14,7 +14,7 @@ import { leeUsuarios } from "@/lib/drivers/catalogo";
 import { equiposApagados } from "@/lib/apagado";
 import { getEventTarget } from "@/lib/isapi-alarmhost";
 import type { CuentaLeida, SesionLeida, CapacidadesLeidas } from "@/lib/usuarios-equipo/hikvision";
-import { clasificar, procedencia, fusionarCuentas, fusionarSesiones, alertaCuenta, alertaSesion, type Fuentes } from "@/lib/usuarios-equipo/inventario";
+import { clasificar, procedencia, fusionarCuentas, fusionarSesiones, juntarPropias, alertaCuenta, alertaSesion, type Fuentes } from "@/lib/usuarios-equipo/inventario";
 import { ACCION_EQUIPOS, QUIEN_LECTURA } from "@/lib/usuarios-equipo/acciones";
 import { leerIpsConocidas } from "@/lib/usuarios-equipo/conocidas";
 
@@ -57,8 +57,10 @@ export async function fuentesDeProcedencia(equipos: Pick<Device, "ip" | "name" |
         if (d.deviceType === "NVR") grabadores.set(ip, d.name);
         resto.set(ip, d.name);
     }
-    const conocidas = new Map((await leerIpsConocidas()).map((x) => [x.ip, x.nombre] as [string, string]));
-    return { servidor, grabadores, equipos: resto, conocidas };
+    const lista = await leerIpsConocidas();
+    const conocidas = new Map(lista.filter((x) => !x.propia).map((x) => [x.ip, x.nombre] as [string, string]));
+    const propias = new Map(lista.filter((x) => x.propia).map((x) => [x.ip, x.nombre] as [string, string]));
+    return { servidor, grabadores, equipos: resto, conocidas, propias };
 }
 
 const registrar = (accion: string, objetivo: string, detalle: string) =>
@@ -79,7 +81,8 @@ export type ResultadoEquipo = { deviceId: string; sesiones: "ok" | "error" | "si
 
 async function aplicarSesiones(d: Device, leidas: SesionLeida[] | null, f: Fuentes, ahora: Date): Promise<number> {
     const abiertas = await prisma.sesionEquipo.findMany({ where: { deviceId: d.id, hasta: null }, select: { id: true, nombre: true, ip: true, desdeEquipo: true, procedencia: true } });
-    const plan = fusionarSesiones(abiertas, leidas);
+    // Los ingresos del propio OmniAccess van juntos en una fila por cuenta: eran el 99,9 % de la tabla (juntarPropias).
+    const plan = fusionarSesiones(abiertas, juntarPropias(leidas, (ip) => procedencia(ip, f).procedencia === "servidor"));
     let avisos = 0;
     if (plan.siguen.length) await prisma.sesionEquipo.updateMany({ where: { id: { in: plan.siguen } }, data: { vistaUltima: ahora } });
     if (plan.cerradas.length) await prisma.sesionEquipo.updateMany({ where: { id: { in: plan.cerradas } }, data: { hasta: ahora } });

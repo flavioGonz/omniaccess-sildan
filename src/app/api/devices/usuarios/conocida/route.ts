@@ -2,7 +2,9 @@
  * POST /api/devices/usuarios/conocida — marcar (o desmarcar) como conocida una cuenta no gestionada o
  * una IP de origen (openspec usuarios-de-equipos). No toca ningún equipo: sólo cierra o reabre sus avisos.
  *   { tipo: "cuenta", cuentaId, conocida: true, motivo }
- *   { tipo: "ip", ip, nombre, motivo }   ·   { tipo: "ip", ip, quitar: true }
+ *   { tipo: "ip", ip, nombre, motivo, propia? }   ·   { tipo: "ip", ip, quitar: true }
+ * `propia: true` dice que esa IP también es OmniAccess (el servidor visto a través de un túnel, o el
+ * otro servidor): sus sesiones pasan a contarse como las del servidor, las de antes incluidas.
  * Pide `dispositivos.usuarios` y queda en Auditoría con quién y por qué.
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -11,7 +13,7 @@ import { exigirFuncion } from "@/lib/funcion-servidor";
 import { rechazoPorPermiso } from "@/lib/permiso-servidor";
 import { getSession } from "@/app/actions/auth";
 import { ACCION_EQUIPOS } from "@/lib/usuarios-equipo/acciones";
-import { alertaCuenta, alertaSesion } from "@/lib/usuarios-equipo/inventario";
+import { alertaCuenta } from "@/lib/usuarios-equipo/inventario";
 import { leerIpsConocidas, guardarIpsConocidas, IP_VALIDA } from "@/lib/usuarios-equipo/conocidas";
 
 export const dynamic = "force-dynamic";
@@ -48,13 +50,19 @@ export async function POST(req: NextRequest) {
         }
         const nombre = String(b.nombre || "").trim().slice(0, 60);
         if (!nombre) return NextResponse.json({ ok: false, error: "Poné un nombre para esa IP (por ejemplo, «PC de la guardia»)." }, { status: 400 });
-        await guardarIpsConocidas([...lista.filter((x) => x.ip !== ip), { ip, nombre, motivo: motivo || null, por: quien, cuando: new Date().toISOString() }]);
-        // Las sesiones abiertas desde esa IP pasan a «conocida» y sus avisos se cierran.
+        const propia = b.propia === true;
+        await guardarIpsConocidas([...lista.filter((x) => x.ip !== ip), { ip, nombre, motivo: motivo || null, por: quien, cuando: new Date().toISOString(), ...(propia ? { propia: true } : {}) }]);
+        // Las sesiones abiertas desde esa IP pasan a «conocida» (o a «OmniAccess») y sus avisos se cierran.
         const abiertas = await prisma.sesionEquipo.findMany({ where: { ip, hasta: null, procedencia: "desconocida" }, select: { id: true, deviceId: true, nombre: true } });
-        if (abiertas.length) await prisma.sesionEquipo.updateMany({ where: { id: { in: abiertas.map((a) => a.id) } }, data: { procedencia: "conocida", origenNombre: nombre } });
-        for (const a of abiertas) await prisma.deviceAlert.updateMany({ where: { deviceId: a.deviceId, type: alertaSesion(a.nombre, ip), active: true }, data: { active: false, resolvedAt: new Date() } });
-        await prisma.accionSistema.create({ data: { quien, accion: ACCION_EQUIPOS.IP_CONOCIDA, objetivo: ip, ok: true, detalle: `${nombre}${motivo ? ` · ${motivo}` : ""}` } });
-        return NextResponse.json({ ok: true, sesiones: abiertas.length });
+        if (abiertas.length) await prisma.sesionEquipo.updateMany({ where: { id: { in: abiertas.map((a) => a.id) } }, data: { procedencia: propia ? "servidor" : "conocida", origenNombre: nombre } });
+        /* Una IP propia: también las de antes. Son miles por día y eran lo que tapaba la historia; con el
+           rótulo viejo, filtrar «IP desconocida» seguiría trayendo al propio OmniAccess durante los 90
+           días de retención. Qué se avisó en su momento, y quién la marcó, queda en Auditoría. */
+        const deAntes = propia ? (await prisma.sesionEquipo.updateMany({ where: { ip, procedencia: "desconocida" }, data: { procedencia: "servidor", origenNombre: nombre } })).count : 0;
+        // Los avisos de esa IP se cierran todos, no sólo los de las sesiones abiertas: puede quedar alguno de una sesión que se cerró mientras el equipo no contestaba.
+        const cerrados = (await prisma.deviceAlert.updateMany({ where: { active: true, type: { startsWith: "sesion-desconocida:", endsWith: `@${ip}` } }, data: { active: false, resolvedAt: new Date() } })).count;
+        await prisma.accionSistema.create({ data: { quien, accion: ACCION_EQUIPOS.IP_CONOCIDA, objetivo: ip, ok: true, detalle: `${nombre}${propia ? " · es OmniAccess" : ""}${motivo ? ` · ${motivo}` : ""}` } });
+        return NextResponse.json({ ok: true, sesiones: abiertas.length, deAntes, avisosCerrados: cerrados });
     }
     return NextResponse.json({ ok: false, error: "Pedido no válido" }, { status: 400 });
 }

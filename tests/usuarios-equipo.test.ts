@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "fs";
 import path from "path";
 import { parsearCuentasHik, parsearSesionesHik, parsearCapacidadesHik, normalizarIp } from "@/lib/usuarios-equipo/hikvision";
-import { clasificar, procedencia, fusionarCuentas, fusionarSesiones, type Fuentes } from "@/lib/usuarios-equipo/inventario";
+import { clasificar, procedencia, fusionarCuentas, fusionarSesiones, juntarPropias, type Fuentes } from "@/lib/usuarios-equipo/inventario";
 import { claseDeApi } from "@/lib/permisos-api";
 import { funcionPorId } from "@/lib/funciones";
 import { PERMISOS } from "@/lib/permisos";
@@ -143,4 +143,45 @@ test("áreas: hereda de la madre, el ajuste propio manda, «Sin área» y un ár
     assert.equal(areaGestora(estado as any, "cam4").area, null);
     assert.equal(areaGestora(estado as any, "sin-area").gestionada, false);
     assert.deepEqual([...ramaDe(estado as any, "acc")].sort(), ["acc", "norte", "sur"]);
+});
+
+// ── 30/12: el 99,9 % de las 479.221 sesiones guardadas en el lab eran del propio OmniAccess ──────────
+test("procedencia: una IP propia cargada a mano es «servidor», con su nombre", () => {
+    const f: Fuentes = { ...F, propias: new Map([["192.0.2.131", "Lab por el túnel"]]) };
+    assert.deepEqual(procedencia("192.0.2.131", f), { procedencia: "servidor", nombre: "Lab por el túnel" });
+    // La IP de este servidor sigue diciéndose igual, y manda sobre una propia con el mismo número.
+    assert.deepEqual(procedencia("198.51.100.10", { ...f, propias: new Map([["198.51.100.10", "otro"]]) }), { procedencia: "servidor", nombre: "OmniAccess" });
+    // Sin la lista (las Fuentes de antes) todo sigue como estaba.
+    assert.deepEqual(procedencia("192.0.2.131", F), { procedencia: "desconocida", nombre: null });
+});
+
+test("juntar propias: los ingresos del servidor son una sola sesión por cuenta, sin hora de entrada", () => {
+    const propia = (ip: string) => ip === "198.51.100.10";
+    const leidas = [
+        { nombre: "admin", ip: "198.51.100.10", desde: "2026-12-30T10:00:01" },
+        { nombre: "admin", ip: "198.51.100.10", desde: "2026-12-30T10:04:58" },
+        { nombre: "operador", ip: "198.51.100.10", desde: "2026-12-30T10:02:00" },
+        { nombre: "admin", ip: "192.0.2.200", desde: "2026-12-30T09:00:00" },
+        { nombre: "admin", ip: "192.0.2.200", desde: "2026-12-30T09:30:00" },
+    ];
+    assert.deepEqual(juntarPropias(leidas, propia), [
+        { nombre: "admin", ip: "198.51.100.10", desde: null },
+        { nombre: "operador", ip: "198.51.100.10", desde: null },
+        // Las de afuera no se tocan: ahí cada ingreso es un dato.
+        { nombre: "admin", ip: "192.0.2.200", desde: "2026-12-30T09:00:00" },
+        { nombre: "admin", ip: "192.0.2.200", desde: "2026-12-30T09:30:00" },
+    ]);
+    assert.equal(juntarPropias(null, propia), null);
+});
+
+test("juntar propias: de una vuelta a la otra la fila del servidor sigue, aunque el ingreso sea otro", () => {
+    const propia = (ip: string) => ip === "198.51.100.10";
+    const abierta = [{ id: "s1", nombre: "admin", ip: "198.51.100.10", desdeEquipo: null }];
+    const vuelta = juntarPropias([{ nombre: "admin", ip: "198.51.100.10", desde: "2026-12-30T10:09:59" }], propia);
+    assert.deepEqual(fusionarSesiones(abierta, vuelta), { nuevas: [], siguen: ["s1"], cerradas: [] });
+    // La primera vuelta después del cambio: las filas viejas (una por ingreso) se cierran y queda una.
+    const viejas = [{ id: "v1", nombre: "admin", ip: "198.51.100.10", desdeEquipo: "2026-12-30T10:00:01" }, { id: "v2", nombre: "admin", ip: "198.51.100.10", desdeEquipo: "2026-12-30T10:04:58" }];
+    const p = fusionarSesiones(viejas, vuelta);
+    assert.deepEqual(p.cerradas.sort(), ["v1", "v2"]);
+    assert.deepEqual(p.nuevas, [{ nombre: "admin", ip: "198.51.100.10", desde: null }]);
 });

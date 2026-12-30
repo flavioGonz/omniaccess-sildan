@@ -164,3 +164,28 @@ export function armarRecordatorio(alertas: AlertaAbierta[], ahora: number): stri
     if (otras.length > NOMBRES_MAX) renglones.push(`• y ${otras.length - NOMBRES_MAX} más`);
     return [`📌 <b>SIGUE SIN RESOLVER</b> · ${viejas.length === 1 ? "1 alerta" : `${viejas.length} alertas`}`, ...renglones].join("\n");
 }
+
+// ── La historia de conexión de los equipos que la salud no mira (30/12) ──────────────────────────
+/*
+ * La salud de cada minuto es sólo de las lectoras y los grabadores. De las cámaras de intrusión
+ * —la mayor parte del parque— no quedaba nada: al abrir su historial, «a este tipo de equipo no se
+ * le guarda la respuesta». Con el corte del 16/12 se supo que 40 equipos estaban sin llegada porque
+ * alguien fue a mirar; cuándo había empezado hubo que deducirlo de otra tabla.
+ *
+ * El barrido ya les pregunta a todos cada BARRIDO_CADA_MIN, sin usuario ni clave. Guardar lo que
+ * contestaron es su historia de conexión. Dice si el equipo ESTÁ EN LA RED: una cámara que rechaza
+ * la clave contesta igual, y acá figura «en línea». Si acepta la clave lo dice la consulta en vivo.
+ */
+export type RespuestaBarrido = { ok: boolean; /** Aceptó la conexión y no contestó: su web, no la red. */ colgada?: boolean; /** null: salió del recuerdo, no se midió. */ ms?: number | null };
+export type MuestraBarrido = { deviceId: string; reachable: boolean; motivo: "sin-red" | "colgada" | null; latencyMs: number | null };
+
+/** Las muestras a guardar: las de los equipos que no tienen la de cada minuto, y sólo de los que se preguntó. */
+export function muestrasDelBarrido<E extends { id: string }>(equipos: E[], respuestas: Record<string, RespuestaBarrido | undefined>, seMuestrea: (e: E) => boolean): MuestraBarrido[] {
+    const out: MuestraBarrido[] = [];
+    for (const e of equipos) {
+        const r = respuestas[e.id];
+        if (!r || seMuestrea(e)) continue;
+        out.push({ deviceId: e.id, reachable: r.ok, motivo: r.ok ? null : r.colgada ? "colgada" : "sin-red", latencyMs: r.ok && r.ms != null ? Math.max(1, Math.round(r.ms)) : null });
+    }
+    return out;
+}
