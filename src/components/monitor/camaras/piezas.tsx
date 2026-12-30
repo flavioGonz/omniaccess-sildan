@@ -4,6 +4,8 @@ import { lineasDe, zonasDe } from "@/lib/geom-intrusion";
 import { useEffect, useId, useRef, useState } from "react";
 import { Girando as Loader2, IsotipoAnimado } from "@/components/brand/CargaOmni";
 import { abrirWebRTC, flujoParaWebRTC, prepararWebRTC, type VivoRTC } from "@/lib/vivo-rtc";
+import { useGrabadorCaido } from "@/lib/grabadores-caidos";
+import { Unplug } from "lucide-react";
 import type { Disposicion } from "@/lib/monitor/disposiciones";
 import { colaDeSiluetas, ritmoParaAtraso, primerDatoDeVideo, relojDeAtraso, sostenDeHuecos } from "@/lib/siluetas-sincronia";
 import { cn } from "@/lib/utils";
@@ -187,7 +189,14 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
     const avisar = useRef(alResultado); avisar.current = alResultado;
     const medir = useRef(alMedir); medir.current = alMedir;
     const darAtraso = useRef(alAtraso); darAtraso.current = alAtraso;
+    /**
+     * El grabador de esta cámara no está llamando al centro (30/12): no hay video que pedir. En vez de reintentar
+     * para siempre contra un 500, el cuadro lo dice, con desde cuándo. Cuando el grabador vuelve, se conecta solo.
+     */
+    const caido = useGrabadorCaido(src);
+    const afuera = !!caido;
     useEffect(() => {
+        if (afuera) return;
         const v = ref.current; if (!v) return;
         const id = ++serieVivo;
         // HLS (Safari) se mantiene al día solo y carga por segmentos: no se le corrige el atraso a mano.
@@ -356,16 +365,23 @@ export function Vivo({ src, alResultado, className, alMedir, alAtraso, carga = t
             // Sin esto el navegador mantiene la descarga abierta y go2rtc sigue sirviendo el canal.
             try { v.pause(); v.removeAttribute("src"); v.load(); } catch { }
         };
-    }, [src]);
+    }, [src, afuera]);
     return (
         <>
-            <video ref={ref} muted playsInline autoPlay disablePictureInPicture className={className} />
+            <video ref={ref} muted playsInline autoPlay disablePictureInPicture className={className} style={afuera ? { visibility: "hidden" } : undefined} />
+            {caido && (
+                <span role="status" className="absolute inset-0 z-[1] flex flex-col items-center justify-center gap-1.5 bg-black/45 px-3 text-center text-white pointer-events-none animate-in fade-in duration-300 [text-shadow:0_1px_6px_rgba(0,0,0,.8)]">
+                    <Unplug size={22} strokeWidth={1.75} aria-hidden />
+                    <span className="text-[11px] font-bold uppercase tracking-[0.16em]">Grabador sin conexión</span>
+                    <span className="max-w-full truncate text-[11px] opacity-85 tabular-nums">{caido.grabador} · desde {new Date(caido.desde).toLocaleString("es-UY", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>
+                </span>
+            )}
             {/* El último cuadro mientras se reconecta: mismo lugar y mismo ajuste que el video. */}
             <canvas ref={lienzo} className={className} style={{ display: "none" }} aria-hidden />
             {/* Abriendo: el esqueleto con el isotipo al centro, sobre lo que haya debajo (la foto del canal),
                 hasta el primer cuadro (11/12, Mauricio: «todos los loaders: el logo animado, en el centro, con
                 skeleton; no chips»). Sin fondo propio: no tapa la foto, la barre el brillo. */}
-            {carga && <span ref={abriendo} aria-hidden className="absolute inset-0 z-[1] grid place-items-center overflow-hidden esqueleto-brillo pointer-events-none transition-opacity duration-300 text-neutral-700 [filter:drop-shadow(0_1px_6px_rgba(255,255,255,.9))] dark:text-white dark:[filter:drop-shadow(0_2px_8px_rgba(0,0,0,.8))]">
+            {carga && !afuera && <span ref={abriendo} aria-hidden className="absolute inset-0 z-[1] grid place-items-center overflow-hidden esqueleto-brillo pointer-events-none transition-opacity duration-300 text-neutral-700 [filter:drop-shadow(0_1px_6px_rgba(255,255,255,.9))] dark:text-white dark:[filter:drop-shadow(0_2px_8px_rgba(0,0,0,.8))]">
                 <IsotipoAnimado size={34} titulo="Abriendo el video" />
             </span>}
             {/* Reconectando: lo mismo, sobre el último cuadro guardado, con su leyenda (ya no es una píldora). */}
