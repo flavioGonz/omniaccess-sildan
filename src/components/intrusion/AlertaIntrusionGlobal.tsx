@@ -307,7 +307,9 @@ export default function AlertaIntrusionGlobal({ soloLectura = false, decide = fa
     // Apagada en esta pantalla (Avisos en pantalla → Intrusión): la barra no sale, así que tampoco suena.
     const apagadaAca = usePrefsAvisos().apagados.includes("intrusion");
     // En la consola no hay ventana, pero lo pendiente sigue sonando como cuando la había.
-    const suena = (visible || alertaPanel || (enVistaIntrusion && punteroFino && porCamaraViva.length > 0)) && !apagadaAca;
+    // La bandeja del panel es la misma consola (30/12): ahí tampoco hay ventana, y lo pendiente suena igual que en /monitor/intrusion.
+    const enBandejaPanel = !soloLectura && !!pathname?.startsWith("/admin/bandeja");
+    const suena = (visible || alertaPanel || ((enVistaIntrusion || enBandejaPanel) && punteroFino && porCamaraViva.length > 0)) && !apagadaAca;
     useEffect(() => {
         if (!suena) { ultimaCantidad.current = 0; return; }
         if (!silencio && alarmasVivas > ultimaCantidad.current) pitido(true);
