@@ -33,6 +33,7 @@ import { fechaCorta, hora, horaSeg, hace, duracion } from "@/lib/fechas";
 import { useSiluetas } from "@/lib/use-siluetas";
 import { useTiempoReal } from "@/lib/tiempo-real";
 import { geomDeIntrusion, VEREDICTOS } from "@/lib/vision-capa";
+import { Mirada, MiradaUnaVez } from "@/components/brand/Mirada";
 import type { Verificacion } from "@/lib/verificacion";
 import { getDetectionHistory, type DetHistItem, type IntrusionCam } from "@/app/actions/detections";
 import { META_DETECCION, GeomOverlay, type Geom } from "@/components/intrusion/comun";
@@ -392,6 +393,11 @@ export function FichaDeteccion({ det, cam, geom, onClose, onResolveAlarm, hasAla
                             <video key={clip.url} src={clip.url} autoPlay muted loop playsInline onPlaying={() => setClipVisible(true)} onError={() => setClipVisible(false)}
                                 className={cn("absolute inset-0 w-full h-full object-cover transition-opacity duration-500", clipVisible ? "opacity-100" : "opacity-0")} />
                         )}
+                        {/* La mirada (components/brand/Mirada): mientras OmniVision verifica la captura, la trama queda
+                            mirándola; cuando llega el veredicto, resuelve con su tono y se va. */}
+                        {!oculto && !enVideo && src && !hallazgo && (verificando
+                            ? <Mirada estado="mirando" className="z-[5]" />
+                            : ver ? <MiradaUnaVez clave={`${cur.id}:${ver.rotulo}`} resultado={ver.tono === "bien" || ver.tono === "mal" || ver.tono === "aviso" ? ver.tono : "neutro"} className="z-[5]" /> : null)}
                         {/* Las reglas de la CÁMARA no van sobre un aviso de OmniVision: dibujaban líneas que no tenían nada que ver. */}
                         {!oculto && !vision && !hallazgo && <GeomOverlay geom={geom} alert={alarmaPendiente || atencionAbierta} />}
                         {/* Dónde está lo encontrado. */}

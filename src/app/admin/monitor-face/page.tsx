@@ -24,6 +24,7 @@ import {
     Eye,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { MiradaUnaVez } from "@/components/brand/Mirada";
 import { VisorEventoAcceso } from "@/components/eventos/VisorEventoAcceso";
 import Image from "next/image";
 import { AccessEvent, Device, Unit } from "@prisma/client";
@@ -121,12 +122,8 @@ function LiveCam({ deviceId, label, pulseId, cap }: { deviceId: string | null; l
         <div className={cn("relative w-full aspect-video rounded-lg overflow-hidden border-2 mb-2.5 shrink-0 transition-all duration-300", flash ? "border-emerald-400 shadow-[0_0_24px_rgba(52,211,153,0.55)]" : "border-border")}>
             <FLiveVideo deviceId={deviceId} className="absolute inset-0 w-full h-full" />
             <div className="absolute top-1.5 left-2 flex items-center gap-1 text-[9px] font-bold text-white/90 z-10" style={{ textShadow: "0 1px 3px rgba(0,0,0,0.9)" }}><span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" /> EN VIVO · {label}</div>
-            {flash && <div className="absolute inset-0 bg-emerald-400/10 pointer-events-none z-10" />}
-            {flash && (
-                <div className="absolute inset-0 overflow-hidden pointer-events-none z-10">
-                    <div className="absolute left-0 right-0 h-[3px] bg-emerald-400 shadow-[0_0_14px_4px_rgba(52,211,153,0.85)]" style={{ animation: "capscan 0.9s ease-out" }} />
-                </div>
-            )}
+            {/* La mirada (components/brand/Mirada): la misma firma de todo reconocimiento, en vez de la raya verde que bajaba. */}
+            {flash && <MiradaUnaVez clave={pulseId || "rostro"} sobre="video" resultado="bien" className="z-10" />}
             {shown && (
                 <div className="absolute bottom-2 left-2 right-2 z-20 flex items-center gap-2 p-1.5 rounded-lg bg-black/80 backdrop-blur border border-emerald-400/50 shadow-lg animate-in fade-in slide-in-from-bottom-3 zoom-in-95 duration-300">
                     {shown.img ? (

@@ -894,11 +894,6 @@
   }
 }
 
-@keyframes capscan {
-  0% { top: -4px; opacity: 0; }
-  12% { opacity: 1; }
-  100% { top: 100%; opacity: 0; }
-}
 
 
 /* Ocultar el botón de Chromecast/AirPlay nativo que el navegador inyecta sobre los <video> */
@@ -2708,4 +2703,106 @@ tr.omni-fila-p1-viva > td { animation-duration: .9s; }
   display: inline-block; transform: translate(-50%, -50%); white-space: nowrap; pointer-events: none;
   padding: 1px 6px; border-radius: 999px; font: 700 10.5px/1.5 var(--font-outfit, system-ui), sans-serif; font-variant-numeric: tabular-nums;
   color: #fff; background: rgb(15 23 42 / 0.72); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.25);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════════════════════════
+   LA MIRADA · la trama de puntos del reconocimiento (components/brand/Mirada, 30/12)
+
+   Una sola animación para «el sistema está reconociendo algo», en LPR, rostros, filas e intrusión.
+   Todo CSS: un fondo de puntos repetido y dos máscaras (el óvalo del sujeto y una onda que lo
+   recorre). No lee píxeles, así que va igual sobre una foto o sobre un video.
+   Los tiempos están en el componente (MIRADA_MIRA_MS, MIRADA_RESUELVE_MS): si se cambian allá,
+   se cambian acá.
+   ══════════════════════════════════════════════════════════════════════════════════════════════ */
+.mirada {
+  position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 7;
+  /* La grilla crece con el cuadro: la trama tiene que verse igual en una miniatura que en una pared. */
+  container-type: inline-size;
+  --m-paso: clamp(5px, 1.15cqw, 12px);
+  --m-punto: calc(var(--m-paso) * .18);      /* el radio del punto */
+  --m-tono: #fff;         /* mientras mira, y cuando no hay nada que juzgar, es blanca */
+  --m-ovalo: radial-gradient(ellipse var(--m-rx) var(--m-ry) at var(--m-x) var(--m-y), #000 0, #000 52%, transparent 100%);
+}
+.mirada[data-estado="bien"]  { --m-tono: var(--bien); }
+.mirada[data-estado="aviso"] { --m-tono: var(--aviso); }
+.mirada[data-estado="mal"]   { --m-tono: var(--mal); }
+
+/* Lo de afuera se apaga y se va de foco: lo que importa es lo que se está mirando. */
+.mirada-fuera {
+  position: absolute; inset: 0;
+  background: rgb(4 7 12 / .34);
+  -webkit-backdrop-filter: blur(5px) saturate(.8); backdrop-filter: blur(5px) saturate(.8);
+  -webkit-mask-image: radial-gradient(ellipse calc(var(--m-rx) * 1.55) calc(var(--m-ry) * 1.55) at var(--m-x) var(--m-y), transparent 0, transparent 52%, #000 100%);
+          mask-image: radial-gradient(ellipse calc(var(--m-rx) * 1.55) calc(var(--m-ry) * 1.55) at var(--m-x) var(--m-y), transparent 0, transparent 52%, #000 100%);
+  animation: mirada-entra .3s ease-out both;
+}
+/* Sobre un video que no para el desenfoque se recalcula en cada cuadro: ahí es sólo un velo. */
+.mirada[data-sobre="video"] .mirada-fuera { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgb(4 7 12 / .46); }
+
+/* La trama. Dos grillas: la gruesa se ve siempre; la fina, corrida medio paso, se mezcla con lo que
+   tiene debajo y por eso se enciende más donde la imagen es clara (el efecto de medio tono). */
+.mirada-trama {
+  position: absolute; inset: 0;
+  background-image: radial-gradient(circle at 50% 50%, var(--m-tono) 0, var(--m-tono) var(--m-punto), transparent calc(var(--m-punto) + .7px));
+  background-size: var(--m-paso) var(--m-paso);
+  opacity: .78;
+  -webkit-mask-image: var(--m-ovalo), linear-gradient(105deg, rgb(0 0 0 / .16) 0%, #000 36%, #000 50%, rgb(0 0 0 / .16) 86%);
+          mask-image: var(--m-ovalo), linear-gradient(105deg, rgb(0 0 0 / .16) 0%, #000 36%, #000 50%, rgb(0 0 0 / .16) 86%);
+  -webkit-mask-size: 100% 100%, 260% 100%; mask-size: 100% 100%, 260% 100%;
+  -webkit-mask-repeat: no-repeat, repeat; mask-repeat: no-repeat, repeat;
+  -webkit-mask-composite: source-in; mask-composite: intersect;
+  transform-origin: var(--m-x) var(--m-y);
+  animation: mirada-trama-entra .34s cubic-bezier(.2, .7, .2, 1) both, mirada-onda 1.5s linear infinite;
+  transition: opacity .2s;
+}
+.mirada-trama-fina {
+  --m-punto: calc(var(--m-paso) * .115);
+  background-position: calc(var(--m-paso) / 2) calc(var(--m-paso) / 2);
+  mix-blend-mode: overlay; opacity: 1;
+  animation-delay: .06s, -.5s;
+}
+
+/* Resuelve: la trama toma el tono, se cierra sobre el sujeto y se va; queda un instante el marco. */
+.mirada:not([data-estado="mirando"]) .mirada-trama { animation: mirada-trama-cierra .5s cubic-bezier(.4, 0, .7, .2) both; }
+.mirada:not([data-estado="mirando"]) .mirada-fuera { animation: mirada-sale .5s ease-in both; }
+
+.mirada-marco { position: absolute; left: var(--m-cl); top: var(--m-ct); width: var(--m-cw); height: var(--m-ch); opacity: 0; }
+.mirada-marco > i { position: absolute; width: min(18px, 34%); height: min(18px, 34%); border: 2px solid var(--m-tono); filter: drop-shadow(0 0 2px rgb(0 0 0 / .65)); }
+.mirada-marco > i:nth-child(1) { left: -3px;  top: -3px;    border-right: 0; border-bottom: 0; border-top-left-radius: 6px; }
+.mirada-marco > i:nth-child(2) { right: -3px; top: -3px;    border-left: 0;  border-bottom: 0; border-top-right-radius: 6px; }
+.mirada-marco > i:nth-child(3) { left: -3px;  bottom: -3px; border-right: 0; border-top: 0;    border-bottom-left-radius: 6px; }
+.mirada-marco > i:nth-child(4) { right: -3px; bottom: -3px; border-left: 0;  border-top: 0;    border-bottom-right-radius: 6px; }
+.mirada:not([data-estado="mirando"]) .mirada-marco { animation: mirada-marco .62s cubic-bezier(.2, .7, .2, 1) both; }
+
+/* En una terminal o un tótem: luces de fondo y el rótulo grande al pie. Sobre evidencia, nunca. */
+.mirada-luces {
+  position: absolute; inset: -10%;
+  background:
+    radial-gradient(circle at 16% 22%, rgb(255 190 120 / .30) 0 3.2%, transparent 4.6%),
+    radial-gradient(circle at 84% 18%, rgb(255 255 255 / .22) 0 6%, transparent 8%),
+    radial-gradient(circle at 12% 78%, rgb(255 170 110 / .22) 0 7%, transparent 9.5%),
+    radial-gradient(circle at 30% 46%, rgb(210 225 255 / .16) 0 5%, transparent 7%),
+    radial-gradient(circle at 90% 62%, rgb(255 255 255 / .12) 0 4%, transparent 5.6%),
+    radial-gradient(circle at 7% 52%, rgb(255 180 120 / .20) 0 2.4%, transparent 3.6%);
+  filter: blur(7px);
+  -webkit-mask-image: radial-gradient(ellipse calc(var(--m-rx) * 1.25) calc(var(--m-ry) * 1.25) at var(--m-x) var(--m-y), transparent 0, transparent 70%, #000 100%);
+          mask-image: radial-gradient(ellipse calc(var(--m-rx) * 1.25) calc(var(--m-ry) * 1.25) at var(--m-x) var(--m-y), transparent 0, transparent 70%, #000 100%);
+  animation: mirada-luces 9s ease-in-out infinite alternate;
+}
+.mirada-rotulo { position: absolute; left: 0; right: 0; bottom: 7%; margin: 0; display: grid; justify-items: center; gap: 4px; text-align: center; color: #fff; text-shadow: 0 1px 10px rgb(0 0 0 / .6); animation: mirada-entra .3s ease-out both; }
+.mirada-rotulo > b { font-size: clamp(20px, 5.4cqw, 34px); font-weight: 700; letter-spacing: -0.01em; line-height: 1.1; }
+.mirada-rotulo > span { font-size: clamp(13px, 2.9cqw, 17px); font-weight: 400; color: rgb(255 255 255 / .86); }
+
+@keyframes mirada-entra { from { opacity: 0; } to { opacity: 1; } }
+@keyframes mirada-sale { from { opacity: 1; } to { opacity: 0; } }
+@keyframes mirada-trama-entra { from { opacity: 0; transform: scale(1.07); } }
+@keyframes mirada-onda { from { -webkit-mask-position: 0 0, 160% 0; mask-position: 0 0, 160% 0; } to { -webkit-mask-position: 0 0, -100% 0; mask-position: 0 0, -100% 0; } }
+@keyframes mirada-trama-cierra { 0% { transform: scale(1); } 30% { opacity: 1; transform: scale(1.015); } 100% { opacity: 0; transform: scale(.9); } }
+@keyframes mirada-marco { 0% { opacity: 0; transform: scale(1.14); } 34% { opacity: 1; transform: scale(1); } 72% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes mirada-luces { from { transform: translate3d(-1.2%, .8%, 0) scale(1); } to { transform: translate3d(1.4%, -1%, 0) scale(1.04); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .mirada-fuera, .mirada-trama, .mirada-luces, .mirada-rotulo { animation: none !important; }
+  .mirada:not([data-estado="mirando"]) .mirada-trama, .mirada:not([data-estado="mirando"]) .mirada-fuera { opacity: 0; }
+  .mirada:not([data-estado="mirando"]) .mirada-marco { animation: none; opacity: 1; }
 }

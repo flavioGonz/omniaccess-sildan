@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils";
 import { ChapaMercosur } from "@/components/tracking/ChapaMercosur";
 import { ContornoDeteccion } from "@/components/tracking/ContornoDeteccion";
 import { montarVivo } from "@/lib/vivo";
-import { leerRecuadro } from "@/lib/deteccion";
+import { cajaVehiculo, leerRecuadro } from "@/lib/deteccion";
 import { leerChapa } from "@/lib/categoria-chapa";
 import { getCarLogo } from "@/lib/car-logos";
 import { datoDeCamara, useMarcasCamara } from "@/lib/marca-vehiculo";
@@ -51,6 +51,7 @@ import { describirObjeto } from "@/components/visor/FichaVisor";
 import { chapaDe, esSinLectura, MarcaOmniVision, MarcaVerificacion, textoChapa } from "@/components/vision/ChapaReleida";
 import { useClipEvento } from "@/lib/clip-evento";
 import { AjusteVideoFicha } from "@/components/video/AjusteVideoFicha";
+import { MiradaUnaVez } from "@/components/brand/Mirada";
 
 export type CuadroAvistamiento = {
     plate: string;
@@ -477,8 +478,10 @@ export function VisorCuadro({
     const reiniciar = useCallback(() => { setEscala(1); setPos({ x: 0, y: 0 }); }, []);
 
     /** La proporción real de la foto, de donde venga. */
+    /** La foto que ya terminó de cargar: la mirada corre sobre ella, no sobre el hueco mientras baja. */
+    const [fotoCargada, setFotoCargada] = useState<string | null>(null);
     const medir = useCallback((i: HTMLImageElement) => {
-        if (i.naturalWidth && i.naturalHeight) setProporcion(i.naturalWidth / i.naturalHeight);
+        if (i.naturalWidth && i.naturalHeight) { setProporcion(i.naturalWidth / i.naturalHeight); setFotoCargada(i.getAttribute("src")); }
     }, []);
 
     // Cada foto se abre sin acercar: heredar el zoom de la anterior desorienta.
@@ -1041,6 +1044,15 @@ export function VisorCuadro({
                                     </div>
                                 </div>
                             </>
+                        )}
+
+                        {/* La mirada (components/brand/Mirada): al abrir la captura, la trama pasa UNA vez sobre
+                            el vehículo y resuelve con el tono del evento. Es la firma de que esto lo
+                            reconoció OmniAccess; después se va y queda la foto. Sin dónde cayó la chapa,
+                            mira el centro del cuadro. */}
+                        {modo === "foto" && !enPaso && !limpio && !enVideo && (
+                            <MiradaUnaVez clave={fotoUrl} activa={!!fotoUrl && fotoCargada === fotoUrl} caja={cajaVehiculo(recuadro) || recuadro} holgura={cajaVehiculo(recuadro) ? 0.9 : 2.6}
+                                tono={tono} resultado="neutro" conMarco={!verContorno && !!recuadro} className="z-[5]" />
                         )}
 
                         {/* La retícula marca dónde estaba la chapa EN ESA FOTO. Sobre el vivo
