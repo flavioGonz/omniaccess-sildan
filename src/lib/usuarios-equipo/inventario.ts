@@ -155,3 +155,35 @@ export function juntarPropias(leidas: SesionLeida[] | null, esPropia: (ip: strin
 export const alertaCuenta = (nombre: string) => `cuenta-no-gestionada:${nombre}`;
 export const alertaSesion = (nombre: string, ip: string) => `sesion-desconocida:${nombre}@${ip}`;
 export const PREFIJOS_ALERTA = ["cuenta-no-gestionada:", "sesion-desconocida:"] as const;
+const PREFIJO_SESION = "sesion-desconocida:";
+
+/** La IP de un aviso de sesión, sacada de su tipo. La cuenta puede llevar arroba: vale la última. */
+export function ipDeAlertaSesion(tipo: string): string | null {
+    if (!tipo.startsWith(PREFIJO_SESION)) return null;
+    const i = tipo.lastIndexOf("@");
+    return i > PREFIJO_SESION.length - 1 ? tipo.slice(i + 1) : null;
+}
+
+/**
+ * Los avisos de «sesión desde una IP desconocida» que ya no dicen nada cierto (30/12).
+ *
+ * La procedencia se decidía una sola vez, al ver la sesión por primera vez, y el aviso se cerraba
+ * sólo en la vuelta en que la sesión se cerraba. Medido en el lab: quedaban abiertos, desde hacía un
+ * mes, siete avisos de un grabador que se dio de alta DESPUÉS de que entrara a sus cámaras, y seis del
+ * NVR LPR que cambió de IP y ya estaba cargado con la nueva. Un aviso que nadie puede cerrar haciendo
+ * lo correcto enseña a no mirarlos.
+ *
+ * Sobran dos clases:
+ *  · los de una IP que AHORA se conoce (un equipo o un grabador dado de alta, una IP marcada);
+ *  · los que no tienen ninguna sesión desconocida abierta de esa cuenta desde esa IP. Esto sólo se
+ *    puede decir si el equipo contestó: `abiertas === null` es «no se sabe», y no cierra nada.
+ */
+export function avisosDeSesionQueSobran(activos: string[], abiertas: { nombre: string; ip: string }[] | null, f: Fuentes): string[] {
+    const vivas = abiertas ? new Set(abiertas.filter((a) => procedencia(a.ip, f).procedencia === "desconocida").map((a) => alertaSesion(a.nombre, a.ip))) : null;
+    return activos.filter((tipo) => {
+        const ip = ipDeAlertaSesion(tipo);
+        if (ip == null) return false;
+        if (procedencia(ip, f).procedencia !== "desconocida") return true;
+        return !!vivas && !vivas.has(tipo);
+    });
+}

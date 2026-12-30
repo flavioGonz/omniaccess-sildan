@@ -14,7 +14,7 @@ import { leeUsuarios } from "@/lib/drivers/catalogo";
 import { equiposApagados } from "@/lib/apagado";
 import { getEventTarget } from "@/lib/isapi-alarmhost";
 import type { CuentaLeida, SesionLeida, CapacidadesLeidas } from "@/lib/usuarios-equipo/hikvision";
-import { clasificar, procedencia, fusionarCuentas, fusionarSesiones, juntarPropias, alertaCuenta, alertaSesion, type Fuentes } from "@/lib/usuarios-equipo/inventario";
+import { clasificar, procedencia, fusionarCuentas, fusionarSesiones, juntarPropias, avisosDeSesionQueSobran, alertaCuenta, alertaSesion, type Fuentes } from "@/lib/usuarios-equipo/inventario";
 import { ACCION_EQUIPOS, QUIEN_LECTURA } from "@/lib/usuarios-equipo/acciones";
 import { leerIpsConocidas } from "@/lib/usuarios-equipo/conocidas";
 
@@ -94,15 +94,40 @@ async function aplicarSesiones(d: Device, leidas: SesionLeida[] | null, f: Fuent
             await registrar(ACCION_EQUIPOS.SESION_DESCONOCIDA, d.name, `${s.nombre} desde ${s.ip}${s.desde ? ` · entró ${s.desde}` : ""}`);
         }
     }
-    // Una alerta de sesión se cierra cuando ya no queda ninguna sesión abierta de esa cuenta desde esa IP.
-    if (plan.cerradas.length) {
-        const cerradas = abiertas.filter((a) => plan.cerradas.includes(a.id) && a.procedencia === "desconocida");
-        for (const c of cerradas) {
-            const sigue = await prisma.sesionEquipo.count({ where: { deviceId: d.id, hasta: null, nombre: c.nombre, ip: c.ip } });
-            if (!sigue) await cerrarAlerta(d.id, alertaSesion(c.nombre, c.ip));
+    /* Lo que se sabe AHORA manda sobre lo que se sabía al ver la sesión por primera vez (30/12): una
+       sesión que sigue abierta y venía de una IP desconocida deja de serlo si esa IP ya es un equipo
+       cargado, un grabador o una IP marcada. Y los avisos se ponen al día con eso (inventario ›
+       avisosDeSesionQueSobran). Sólo cuando el equipo contestó: una lectura fallida no cierra nada. */
+    if (leidas) {
+        for (const a of abiertas.filter((x) => plan.siguen.includes(x.id) && x.procedencia === "desconocida")) {
+            const p = procedencia(a.ip, f);
+            if (p.procedencia !== "desconocida") await prisma.sesionEquipo.update({ where: { id: a.id }, data: { procedencia: p.procedencia, origenNombre: p.nombre } });
         }
+        const [activos, vivas] = await Promise.all([
+            prisma.deviceAlert.findMany({ where: { deviceId: d.id, active: true, type: { startsWith: "sesion-desconocida:" } }, select: { type: true } }),
+            prisma.sesionEquipo.findMany({ where: { deviceId: d.id, hasta: null }, select: { nombre: true, ip: true } }),
+        ]);
+        for (const tipo of avisosDeSesionQueSobran(activos.map((x) => x.type), vivas, f)) await cerrarAlerta(d.id, tipo);
     }
     return avisos;
+}
+
+/**
+ * Lo mismo para TODO el parque, una vez por vuelta y sin depender de que cada equipo conteste: una
+ * cámara que rechaza la clave no deja leer sus sesiones, y su aviso de «IP desconocida» quedaba
+ * abierto para siempre aunque la IP ya fuera un grabador dado de alta.
+ */
+async function ponerAvisosAlDia(f: Fuentes): Promise<number> {
+    const abiertas = await prisma.sesionEquipo.findMany({ where: { hasta: null, procedencia: "desconocida" }, select: { id: true, ip: true } });
+    for (const a of abiertas) {
+        const p = procedencia(a.ip, f);
+        if (p.procedencia !== "desconocida") await prisma.sesionEquipo.update({ where: { id: a.id }, data: { procedencia: p.procedencia, origenNombre: p.nombre } });
+    }
+    const activos = await prisma.deviceAlert.findMany({ where: { active: true, type: { startsWith: "sesion-desconocida:" } }, select: { id: true, type: true } });
+    const sobran = new Set(avisosDeSesionQueSobran([...new Set(activos.map((a) => a.type))], null, f));
+    const ids = activos.filter((a) => sobran.has(a.type)).map((a) => a.id);
+    if (ids.length) await prisma.deviceAlert.updateMany({ where: { id: { in: ids } }, data: { active: false, resolvedAt: new Date() } });
+    return ids.length;
 }
 
 async function aplicarCuentas(d: Device, leidas: CuentaLeida[] | null, ahora: Date): Promise<number> {
@@ -174,6 +199,8 @@ export async function vueltaUsuarios(opc: { soloEquipo?: string; soloEquipos?: s
     let i = 0;
     const trabajador = async () => { while (i < lista.length) { const d = lista[i++]; res.push(await leerEquipo(d, tocaCuentas(d.id), f, ahora).catch((e) => ({ deviceId: d.id, sesiones: "error" as const, cuentas: "error" as const, avisos: 0, error: errorLectura(e) }))); } };
     await Promise.all(Array.from({ length: Math.min(EN_PARALELO, lista.length) }, trabajador));
+
+    if (!solo) await ponerAvisosAlDia(f).catch(() => 0);
 
     // Retención: las sesiones cerradas viejas se borran (las abiertas nunca).
     if (!solo) await prisma.sesionEquipo.deleteMany({ where: { hasta: { lt: new Date(ahora.getTime() - RETENCION_SESIONES_DIAS * 86_400_000) } } }).catch(() => null);

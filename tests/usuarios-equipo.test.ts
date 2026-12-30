@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "fs";
 import path from "path";
 import { parsearCuentasHik, parsearSesionesHik, parsearCapacidadesHik, normalizarIp } from "@/lib/usuarios-equipo/hikvision";
-import { clasificar, procedencia, fusionarCuentas, fusionarSesiones, juntarPropias, type Fuentes } from "@/lib/usuarios-equipo/inventario";
+import { clasificar, procedencia, fusionarCuentas, fusionarSesiones, juntarPropias, ipDeAlertaSesion, avisosDeSesionQueSobran, alertaSesion, type Fuentes } from "@/lib/usuarios-equipo/inventario";
 import { claseDeApi } from "@/lib/permisos-api";
 import { funcionPorId } from "@/lib/funciones";
 import { PERMISOS } from "@/lib/permisos";
@@ -184,4 +184,25 @@ test("juntar propias: de una vuelta a la otra la fila del servidor sigue, aunque
     const p = fusionarSesiones(viejas, vuelta);
     assert.deepEqual(p.cerradas.sort(), ["v1", "v2"]);
     assert.deepEqual(p.nuevas, [{ nombre: "admin", ip: "198.51.100.10", desde: null }]);
+});
+
+// ── 30/12: un aviso de «IP desconocida» no puede sobrevivir a que la IP deje de serlo ────────────────
+test("la IP de un aviso de sesión se saca de su tipo, aunque la cuenta lleve arroba", () => {
+    assert.equal(ipDeAlertaSesion(alertaSesion("admin", "192.0.2.108")), "192.0.2.108");
+    assert.equal(ipDeAlertaSesion(alertaSesion("tecnico@ies", "192.0.2.77")), "192.0.2.77");
+    assert.equal(ipDeAlertaSesion("cuenta-no-gestionada:admin"), null);
+});
+
+test("sobran los avisos de una IP que ahora se conoce, y los que ya no tienen sesión abierta", () => {
+    const f: Fuentes = { ...F, grabadores: new Map([...F.grabadores, ["192.0.2.108", "NVR LPR"]]) };
+    const activos = [
+        alertaSesion("admin", "192.0.2.108"),   // el grabador que cambió de IP y ya está cargado con la nueva
+        alertaSesion("admin", "192.0.2.200"),   // sigue entrando desde una IP que nadie conoce
+        alertaSesion("admin", "192.0.2.201"),   // la sesión se cerró y el aviso quedó
+        "cuenta-no-gestionada:instalador",      // no es de sesiones: no se toca
+    ];
+    const abiertas = [{ nombre: "admin", ip: "192.0.2.108" }, { nombre: "admin", ip: "192.0.2.200" }];
+    assert.deepEqual(avisosDeSesionQueSobran(activos, abiertas, f), [alertaSesion("admin", "192.0.2.108"), alertaSesion("admin", "192.0.2.201")]);
+    // Sin saber qué sesiones hay (el equipo no contestó), sólo se cierran los de IP que ya se conocen.
+    assert.deepEqual(avisosDeSesionQueSobran(activos, null, f), [alertaSesion("admin", "192.0.2.108")]);
 });
