@@ -74,14 +74,29 @@ export async function GET(req: NextRequest) {
         { marca: "Dahua", protocolo: "Registro automático", puerto: estado?.puerto || ajuste.puerto, estado: !estado ? "caido" : !ajuste.activo ? "apagado" : estado.error ? "error" : "escuchando" },
         { marca: "Hikvision", protocolo: `ISUP 5.0 · eventos por el ${ajIsup.puertoAlarmas}${estIsup?.error ? " · " + estIsup.error : ""}`, puerto: ajIsup.puerto, estado: !estIsup ? "caido" : !ajIsup.activo ? "apagado" : estIsup.escuchando ? "escuchando" : "error" },
     ];
+    /*
+     * La conexión de cada equipo en los últimos 7 días (29/12): disponibilidad, cortes y el peor. Sale del historial
+     * que anotan los dos registros (lib-cortes.js). `null` mientras no haya desde cuándo medir: no se inventa un 100 %.
+     */
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const C = require("../../../../../lib-cortes.js");
+    const ahora = Date.now();
+    const [marcaCortes, cortes7] = await Promise.all([
+        prisma.setting.findUnique({ where: { key: "CORTES_DESDE" } }).catch(() => null),
+        prisma.corteConexion.findMany({ where: { OR: [{ fin: null }, { fin: { gte: new Date(ahora - 7 * 864e5) } }] }, select: { deviceId: true, inicio: true, fin: true } }).catch(() => []),
+    ]);
+    const medidoDesde = marcaCortes ? new Date(marcaCortes.value).getTime() : null;
+    const cortesDe = new Map<string, { inicio: Date; fin: Date | null }[]>();
+    for (const c of cortes7) { const l = cortesDe.get(c.deviceId) || []; l.push(c); cortesDe.set(c.deviceId, l); }
+    const conexionDe = (id: string) => (medidoDesde ? { ...C.resumen(cortesDe.get(id) || [], Math.max(ahora - 7 * 864e5, medidoDesde), ahora), medidoDesde: new Date(medidoDesde).toISOString() } : null);
     const filasIsup = deIsup.map((g) => { const v = vivosIsup.get(g.id); return { id: g.id, nombre: g.name, idRegistro: ajIsup.equipos[g.id] || "", sugerido: "", conectado: !!v?.conectado, ip: v?.ip || null, desde: v?.desde || null, eventos: v?.eventos || 0, ultimoEvento: v?.ultimoEvento || null, suscrito: !!v?.suscrito, rechazo: false,
-        ultimoContacto: v?.ultimoContacto || (g.lastOnlinePush ? g.lastOnlinePush.toISOString() : null), cortes: v?.cortes || 0, paraVideo: 0, tipo: g.deviceType === "CAMERA" ? "camara" : "grabador", soloP2P: true, marca: "Hikvision", clase: String(g.deviceType), modelo: v?.modelo || null, cliente: clienteDe.get(g.id) || null }; });
+        ultimoContacto: v?.ultimoContacto || (g.lastOnlinePush ? g.lastOnlinePush.toISOString() : null), cortes: v?.cortes || 0, paraVideo: 0, tipo: g.deviceType === "CAMERA" ? "camara" : "grabador", soloP2P: true, marca: "Hikvision", clase: String(g.deviceType), modelo: v?.modelo || null, cliente: clienteDe.get(g.id) || null, conexion: conexionDe(g.id) }; });
     return NextResponse.json({
         ajuste, host, escuchas, servicio: estado ? { corre: true, escuchando: !!estado.escuchando, puerto: estado.puerto, error: estado.error || null, subidas: estado.subidas?.total || 0 } : { corre: false, escuchando: false, puerto: null, error: null, subidas: 0 },
         grabadores: grabadores.map((g) => { const v = vivos.get(g.id); return { id: g.id, nombre: g.name, idRegistro: ajuste.equipos[g.id] || "", sugerido: idSugerido(g.id), conectado: !!v?.conectado, ip: v?.ip || null, desde: v?.desde || null, eventos: v?.eventos || 0, ultimoEvento: v?.ultimoEvento || null, suscrito: !!v?.suscrito, rechazo: !!v?.rechazo,
             // El último contacto: el del canal si el servicio lo tiene; si no, el que quedó en la ficha del equipo.
             ultimoContacto: v?.ultimoContacto || (ajuste.equipos[g.id] && g.lastOnlinePush ? g.lastOnlinePush.toISOString() : null), cortes: v?.cortes || 0, paraVideo: v?.paraVideo || 0,
-            tipo: g.deviceType === "CAMERA" ? "camara" : "grabador", soloP2P: String(g.ip || "").startsWith("p2p:"), marca: "Dahua", clase: String((g as any).deviceType || "NVR"), cliente: clienteDe.get(g.id) || null }; }).concat(filasIsup as any),
+            tipo: g.deviceType === "CAMERA" ? "camara" : "grabador", soloP2P: String(g.ip || "").startsWith("p2p:"), marca: "Dahua", clase: String((g as any).deviceType || "NVR"), cliente: clienteDe.get(g.id) || null, conexion: ajuste.equipos[g.id] ? conexionDe(g.id) : null }; }).concat(filasIsup as any),
         clientes: clientes.map((c) => ({ id: c.id, nombre: c.nombre })),
         desconocidos: [...(estado?.desconocidos || []).map((d: any) => ({ ...d, marca: "Dahua" })), ...(estIsup?.desconocidos || [])],
         // Lo que hay que cargar en un equipo Hikvision. La clave del centro sólo la ve quien puede dar de alta equipos.

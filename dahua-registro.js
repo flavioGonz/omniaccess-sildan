@@ -24,6 +24,9 @@ const crypto = require("crypto");
 const { PrismaClient } = require("@prisma/client");
 const prisma = require("./lib-cifrado-datos").enPrisma(new PrismaClient());
 const { hayQueProbar, sigueVivo } = require("./lib-relevo-canal.js");
+const Cortes = require("./lib-cortes.js");
+// El historial de cortes no puede tirar el registro: si la base no contesta, se dice y se sigue.
+const anotarCorte = (p) => p.catch((e) => dice(`no se pudo anotar el corte: ${e && e.message}`));
 
 const CLAVE = "DAHUA_REGISTRO";
 const PUERTO_DEFECTO = 7000;
@@ -140,6 +143,7 @@ function relevar(previo, ipNueva) {
         if (sigueVivo({ ultimoMs: previo.ultimo, preguntaMs: pregunta, esElCanal: canales.get(previo.deviceId) === previo })) return "vivo";
         dice(`${previo.nombre}: llamó de nuevo desde ${ipNueva} y el canal que había (${previo.ip}) no contesta: se releva`);
         anotarContacto(previo.deviceId, 1); canales.delete(previo.deviceId);
+        anotarCorte(Cortes.abrir(prisma, { deviceId: previo.deviceId, via: "dahua", inicio: new Date(previo.ultimo), causa: "relevo", ipAntes: previo.ip }));
         try { previo.s.destroy(); } catch { /* ya cerrado */ }
         return "relevado";
     })().finally(() => relevos.delete(previo.deviceId));
@@ -266,13 +270,13 @@ function alConectar(s) {
         }
         if (tipo === 0xb0 && paso === "entrada") {
             if (h[8] !== 0) { frenos.set(canal.deviceId, canal.huella); dice(`${canal.nombre}: rechazó el usuario o la clave. No se reintenta hasta que cambien en su ficha.`); canal.rechazo = true; s.destroy(); return; }
-            sesion = h.readUInt32LE(16); paso = "vivo"; canal.sesion = sesion >>> 0; canal.entrando = false; canal.desde = Date.now(); frenos.delete(canal.deviceId);
+            sesion = h.readUInt32LE(16); paso = "vivo"; canal.sesion = sesion >>> 0; canal.entrando = false; canal.desde = Date.now(); frenos.delete(canal.deviceId); anotarCorte(Cortes.cerrar(prisma, { deviceId: canal.deviceId, fin: new Date(), ipDespues: ip }));
             dice(`${canal.nombre}: canal abierto desde ${canal.ip} (ID ${canal.idRegistro})`);
             suscribir().catch(() => { });
             suscribirFotos().catch(() => { });
             const latido = setInterval(() => {
                 if (s.destroyed) return clearInterval(latido);
-                if (Date.now() - canal.ultimo > SILENCIO_MAX_MS) { dice(`${canal.nombre}: sin respuesta, se corta para que reconecte`); return s.destroy(); }
+                if (Date.now() - canal.ultimo > SILENCIO_MAX_MS) { dice(`${canal.nombre}: sin respuesta, se corta para que reconecte`); canal.motivo = "silencio"; return s.destroy(); }
                 llamar("global.keepAlive", { timeout: 60 });
                 anotarContacto(canal.deviceId);
                 // La suscripción que no entró se vuelve a pedir; y el último contacto queda en la ficha del equipo.
@@ -292,7 +296,7 @@ function alConectar(s) {
                     && Date.now() - (cortePorVideo.get(canal.deviceId) || 0) > 600_000) {
                     cortePorVideo.set(canal.deviceId, Date.now());
                     dice(`${canal.nombre}: entró sin conexiones para el video, se corta para que entre de nuevo`);
-                    return s.destroy();
+                    canal.motivo = "sin-video"; return s.destroy();
                 }
                 if (!canal.guardado || Date.now() - canal.guardado > 60_000) { canal.guardado = Date.now(); prisma.device.updateMany({ where: { id: canal.deviceId }, data: { lastOnlinePush: new Date() } }).catch(() => { }); }
             }, LATIDO_MS);
@@ -353,7 +357,7 @@ function alConectar(s) {
         // Sus conexiones de video se cierran con él (7/12): una cámara suelta ofrece sólo 3, y si quedaban abiertas de
         // este lado, al volver a entrar no abría ninguna («Sin foto del canal», y un corte cada tres minutos sin arreglo).
         if (canal) for (const x of canal.ociosas || []) { try { x.s.destroy(); } catch { } }
-        if (canal && canales.get(canal.deviceId) === canal) { canales.delete(canal.deviceId); if (canal.desde) { anotarContacto(canal.deviceId, 1); dice(`${canal.nombre}: se cortó el canal`); } }
+        if (canal && canales.get(canal.deviceId) === canal) { canales.delete(canal.deviceId); if (canal.desde) { anotarContacto(canal.deviceId, 1); dice(`${canal.nombre}: se cortó el canal`); anotarCorte(Cortes.abrir(prisma, { deviceId: canal.deviceId, via: "dahua", inicio: new Date(canal.ultimo), causa: canal.motivo || "cierre", ipAntes: canal.ip })); } }
     });
     s.on("error", () => { });
 }
@@ -1092,5 +1096,7 @@ http.createServer((q, r) => {
 
 acomodar();
 setInterval(() => { acomodar().catch(() => { }); }, 20_000);
+// A los 30 s de arrancar ya volvieron los que iban a volver enseguida: se anota qué dejó el reinicio (lib-cortes.js).
+setTimeout(() => anotarCorte(Cortes.alArrancar(prisma, { via: "dahua", equipos: Object.keys(ajuste.equipos || {}).map((deviceId) => { const c = canales.get(deviceId); return { deviceId, conectadoDesde: c && c.desde ? c.desde : null, ip: c ? c.ip : null }; }) })), 30_000).unref();
 process.on("uncaughtException", (e) => dice(`excepción: ${e && e.message}`));
 process.on("unhandledRejection", (e) => dice(`promesa: ${e && e.message}`));

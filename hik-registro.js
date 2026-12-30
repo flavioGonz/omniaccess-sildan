@@ -20,6 +20,7 @@ const net = require("net");
 const fs = require("fs");
 const path = require("path");
 const dns = require("dns").promises;
+const Cortes = require("./lib-cortes.js");
 const { spawn, execFile } = require("child_process");
 const { PrismaClient } = require("@prisma/client");
 const prisma = require("./lib-cifrado-datos").enPrisma(new PrismaClient());
@@ -51,6 +52,10 @@ async function leerAjuste() {
     } catch (e) { log("no se pudo leer el ajuste:", e.message); }
     return ajuste;
 }
+// Historial de cortes (lib-cortes.js). No puede tirar el servicio: si la base no contesta, se dice y se sigue.
+const anotarCorte = (p) => p.catch((e) => log("no se pudo anotar el corte:", e?.message || e));
+let motivoParada = null;
+function alSalir(idIsup, s, causa = "cierre") { const deviceId = deviceDe(idIsup); if (deviceId) anotarCorte(Cortes.abrir(prisma, { deviceId, via: "isup", inicio: new Date(s.ultimoContacto || Date.now()), causa })); }
 const deviceDe = (idIsup) => Object.entries(ajuste.equipos).find(([, id]) => id === idIsup)?.[0] || null;
 
 /** La dirección pública que se le da al equipo: si es un nombre se resuelve acá (el SDK la escribe tal cual en el equipo). */
@@ -87,7 +92,8 @@ async function lanzar() {
     este.on("exit", (c, senial) => {
         log(`el programa de ISUP terminó (código ${c}, señal ${senial || "ninguna"})`);
         if (hijo === este) hijo = null;
-        escuchando = false; for (const s of sesiones.values()) { if (s.sesion != null) s.cortes++; s.sesion = null; }
+        escuchando = false; for (const [id, s] of sesiones) { if (s.sesion != null) { s.cortes++; alSalir(id, s, motivoParada || "reinicio-centro"); } s.sesion = null; }
+        motivoParada = null;
         for (const p of pendientes.values()) p.no(new Error("el servicio de ISUP se reinició")); pendientes.clear();
         if (c) error = error || `El programa de ISUP terminó (código ${c})`;
         setTimeout(() => { if (!hijo) lanzar().catch(() => { }); }, 8000).unref();
@@ -144,11 +150,12 @@ async function alRenglon(j) {
         const s = sesiones.get(j.id) || nueva(j.id);
         s.sesion = j.sesion; s.desde = Date.now(); s.ultimoContacto = Date.now(); s.visto = Date.now(); s.protocolo = j.protocolo || null;
         log(`entró ${j.id} (sesión ${j.sesion})${deviceDe(j.id) ? "" : " · sin adoptar"}`);
-        const deviceId = deviceDe(j.id); if (deviceId) prisma.device.updateMany({ where: { id: deviceId }, data: { lastOnlinePush: new Date() } }).catch(() => { });
+        const deviceId = deviceDe(j.id); s.motivo = null; if (deviceId) anotarCorte(Cortes.cerrar(prisma, { deviceId, fin: new Date() }));
+        if (deviceId) prisma.device.updateMany({ where: { id: deviceId }, data: { lastOnlinePush: new Date() } }).catch(() => { });
         setTimeout(() => conocer(j.id), 400); setTimeout(() => mirarOrigen(j.id), 300);
         return;
     }
-    if (j.que === "sale") { for (const [id, s] of sesiones) if (s.sesion === j.sesion) { s.sesion = null; s.cortes++; log(`salió ${id}`); } return; }
+    if (j.que === "sale") { for (const [id, s] of sesiones) if (s.sesion === j.sesion) { s.sesion = null; s.cortes++; log(`salió ${id}`); alSalir(id, s); } return; }
     if (j.que === "alarma-fotos") { log(`la alarma trae ${j.n} foto(s) adentro · crudo: ${j.crudo}`); return; }
     if (j.que === "alarma") return alAlarma(j);
 }
@@ -447,8 +454,14 @@ setInterval(async () => {
         await leerAjuste(); const ip = await resolver(); if (!hijo || !ip) return;
         if (JSON.stringify([ajuste.activo, ajuste.puerto, ajuste.puertoAlarmas, ajuste.puertoVideo, ip, ajuste.clave]) === firma) { ipVista = null; return; }
         if (ip !== direccionIp && ipVista !== ip) { ipVista = ip; return; }
-        ipVista = null; log(`cambió la dirección o el ajuste (${ip}): se reinicia la escucha`); parar();
+        ipVista = null; log(`cambió la dirección o el ajuste (${ip}): se reinicia la escucha`); if (ip !== direccionIp) {
+            motivoParada = "ip-centro";
+            // Los Dahua tardan hasta 70 s en darse por caídos: se recalifica ahora y otra vez a los 3 minutos.
+            anotarCorte(Cortes.porCambioDeIpDelCentro(prisma)); setTimeout(() => anotarCorte(Cortes.porCambioDeIpDelCentro(prisma)), 180_000).unref();
+        }
+        parar();
     } catch { /* se reintenta */ }
 }, 20_000).unref();
+setTimeout(() => anotarCorte(Cortes.alArrancar(prisma, { via: "isup", equipos: Object.entries(ajuste.equipos || {}).map(([deviceId, id]) => { const s = sesiones.get(id); return { deviceId, conectadoDesde: s && s.sesion != null ? s.desde : null, ip: null }; }) })), 30_000).unref();
 process.on("uncaughtException", (e) => log("error sin atender:", e?.message || e));
 for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => { parar(); setTimeout(() => process.exit(0), 300); });

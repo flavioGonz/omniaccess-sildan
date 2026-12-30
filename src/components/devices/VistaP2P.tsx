@@ -7,6 +7,8 @@ import { Tabla, type ColumnaTabla } from "@/components/ui/tabla";
 import { Chip } from "@/components/ui/estados";
 import { Momento, Nada } from "@/components/ui/celdas";
 import { AsociarP2P } from "./AsociarP2P";
+import { HistorialConexion, porciento } from "./HistorialConexion";
+import { duracion } from "@/lib/tablero-reglas";
 
 /**
  * Equipos P2P (SST, 1/12, Mauricio: «clasificar los dispositivos que recibimos por P2P»): los que
@@ -27,13 +29,13 @@ export type DatosP2P = {
     /** Una por protocolo P2P: quién escucha, en qué puerto y cómo está. */
     escuchas?: { marca: string; protocolo: string; puerto: number | null; estado: "escuchando" | "apagado" | "error" | "caido" }[];
     servicio: { corre: boolean; escuchando: boolean; puerto: number | null; error: string | null };
-    grabadores: { id: string; nombre: string; idRegistro: string; conectado: boolean; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; suscrito: boolean; rechazo: boolean; ultimoContacto?: string | null; cortes?: number; soloP2P?: boolean; tipo?: "grabador" | "camara"; marca?: string; modelo?: string | null; clase?: string; cliente?: { id: string; nombre: string; color: string } | null }[];
+    grabadores: { id: string; nombre: string; idRegistro: string; conectado: boolean; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; suscrito: boolean; rechazo: boolean; ultimoContacto?: string | null; cortes?: number; conexion?: { disponibilidad: number; cortes: number; peorSeg: number; abajoSeg: number; afueraDesde: string | null; medidoDesde: string } | null; soloP2P?: boolean; tipo?: "grabador" | "camara"; marca?: string; modelo?: string | null; clase?: string; cliente?: { id: string; nombre: string; color: string } | null }[];
     clientes?: { id: string; nombre: string }[];
     desconocidos: { id: string; ip: string; visto: string; marca?: string; modelo?: string | null; serie?: string | null; tipo?: "grabador" | "camara" | null; nombre?: string | null }[];
     /** Lo que se carga en un equipo Hikvision (ISUP). La clave sólo llega a quien puede dar de alta. */
     isup?: { puerto: number; puertoAlarmas: number; clave: string | null };
 };
-type Fila = { clave: string; nombre: string; idRegistro: string; estado: "conectado" | "sin-conectar" | "rechazo" | "sin-alta"; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; deviceId: string | null; contacto: string | null; cortes: number; cliente: { nombre: string; color: string } | null; soloP2P: boolean ; camara?: boolean; marca?: string; modelo?: string | null; clase?: string };
+type Fila = { clave: string; nombre: string; idRegistro: string; estado: "conectado" | "sin-conectar" | "rechazo" | "sin-alta"; ip: string | null; desde: string | null; eventos: number; ultimoEvento: string | null; deviceId: string | null; contacto: string | null; cortes: number; conexion: NonNullable<DatosP2P["grabadores"][number]["conexion"]> | null; cliente: { nombre: string; color: string } | null; soloP2P: boolean ; camara?: boolean; marca?: string; modelo?: string | null; clase?: string };
 
 /** Cuántos equipos tiene la vista: los que tienen ID de registro más los que se presentaron sin alta. */
 export const cuentaP2P = (d: DatosP2P | null) => (d ? d.grabadores.filter((g) => g.idRegistro).length + d.desconocidos.length : 0);
@@ -42,6 +44,8 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar, pedidoAsociar = 
     /** El cajón de asociar: `null` cerrado, "" para uno que todavía no se presentó, o el ID con que se presentó. */
     const [asociar, setAsociar] = useState<string | null>(null);
     const alDarDeAlta = setAsociar;
+    /** El equipo del que se está mirando el historial de conexión (29/12). */
+    const [historial, setHistorial] = useState<string | null>(null);
     useEffect(() => { if (pedidoAsociar > 0) setAsociar(""); }, [pedidoAsociar]);
     const filas = useMemo<Fila[]>(() => {
         if (!datos) return [];
@@ -49,7 +53,7 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar, pedidoAsociar = 
         const suyas: Fila[] = datos.grabadores.filter((g) => g.idRegistro).map((g) => ({
             clave: g.id, nombre: g.nombre, idRegistro: g.idRegistro, estado: g.rechazo ? "rechazo" : g.conectado ? "conectado" : "sin-conectar",
             ip: g.ip, desde: g.desde, eventos: g.eventos, ultimoEvento: g.ultimoEvento, deviceId: g.id,
-            contacto: g.ultimoContacto || null, cortes: g.cortes || 0, cliente: g.cliente || null, soloP2P: !!g.soloP2P, camara: g.tipo === "camara", marca: g.marca, modelo: g.modelo, clase: g.clase,
+            contacto: g.ultimoContacto || null, cortes: g.cortes || 0, conexion: g.conexion || null, cliente: g.cliente || null, soloP2P: !!g.soloP2P, camara: g.tipo === "camara", marca: g.marca, modelo: g.modelo, clase: g.clase,
         }));
         return suyas.filter((f) => !t || `${f.nombre} ${f.idRegistro} ${f.ip || ""}`.toLowerCase().includes(t));
     }, [datos, busqueda]);
@@ -63,7 +67,15 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar, pedidoAsociar = 
         { clave: "cliente", titulo: "Cliente", ancho: 170, valor: (f) => f.cliente?.nombre || "", celda: (f) => (f.cliente ? <span className="inline-flex items-center gap-2 min-w-0"><span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: f.cliente.color }} /><span className="truncate">{f.cliente.nombre}</span></span> : f.deviceId ? <span className="tono-aviso text-[12.5px]">Sin cliente</span> : <Nada />) },
         { clave: "id", titulo: "ID de registro", ancho: 190, valor: (f) => f.idRegistro, celda: (f) => <span className="font-mono text-[12.5px]">{f.idRegistro}</span> },
         { clave: "estado", titulo: "Canal", ancho: 150, valor: (f) => f.estado, celda: (f) => f.estado === "conectado" ? <Chip tono="bien">Conectado</Chip> : f.estado === "rechazo" ? <Chip tono="mal">Rechazó la clave</Chip> : f.estado === "sin-alta" ? <Chip tono="info">Se presentó</Chip> : <Chip tono="aviso">Sin conectar</Chip> },
-        { clave: "contacto", titulo: "Último contacto", ancho: 160, valor: (f) => f.contacto || "", celda: (f) => (f.contacto ? <div><Momento t={f.contacto} />{f.cortes > 0 && <div className="text-[11px] text-muted-foreground tabular-nums">{f.cortes} {f.cortes === 1 ? "corte" : "cortes"} desde que arrancó</div>}</div> : <span className="text-[12.5px] text-muted-foreground">Nunca llamó</span>) },
+        { clave: "contacto", titulo: "Último contacto", ancho: 160, valor: (f) => f.contacto || "", celda: (f) => (f.contacto ? <div><Momento t={f.contacto} /></div> : <span className="text-[12.5px] text-muted-foreground">Nunca llamó</span>) },
+        // Disponibilidad de los últimos 7 días, del historial de cortes (29/12). Se abre el detalle con un clic.
+        // Sin historial todavía se muestra «—»: un 100 % que nadie midió sería un dato inventado.
+        { clave: "conexion", titulo: "Conexión · 7 días", ancho: 190, valor: (f) => (f.conexion ? f.conexion.disponibilidad : -1), celda: (f) => (f.deviceId && f.conexion ? (
+            <button type="button" title="Ver el historial de cortes" onClick={(e) => { e.stopPropagation(); setHistorial(f.deviceId); }} className="group -mx-1.5 rounded-md px-1.5 py-0.5 text-left transition-colors hover:bg-muted">
+                <div className={`tabular-nums font-semibold ${f.conexion.afueraDesde || f.conexion.disponibilidad < 0.99 ? "text-[var(--mal)]" : f.conexion.disponibilidad < 0.999 ? "text-[var(--aviso)]" : ""}`}>{porciento(f.conexion.disponibilidad)}</div>
+                <div className="text-[11px] text-muted-foreground tabular-nums group-hover:text-foreground">{f.conexion.cortes === 0 ? "sin cortes" : `${f.conexion.cortes} ${f.conexion.cortes === 1 ? "corte" : "cortes"} · el peor ${duracion(f.conexion.peorSeg)}`}</div>
+            </button>
+        ) : <Nada />) },
         { clave: "ip", titulo: "Llama desde", ancho: 150, valor: (f) => f.ip || "", celda: (f) => (f.ip ? <span className="tabular-nums">{f.ip}</span> : <Nada />) },
         { clave: "desde", titulo: "Conectado desde", ancho: 150, valor: (f) => f.desde || "", celda: (f) => (f.desde && f.estado !== "sin-conectar" ? <Momento t={f.desde} /> : <Nada />) },
         { clave: "eventos", titulo: "Eventos por el canal", ancho: 170, valor: (f) => f.eventos, celda: (f) => (f.deviceId ? <span className="tabular-nums">{f.eventos}{f.ultimoEvento ? <span className="text-muted-foreground"> · último <Momento t={f.ultimoEvento} /></span> : null}</span> : <Nada />) },
@@ -147,6 +159,7 @@ export function VistaP2P({ datos, busqueda, alAbrir, alCambiar, pedidoAsociar = 
                         pie={<span className="tabular-nums">{aparecidos.length} sin adoptar</span>} />
                 )}
             </section>
+            {historial && <HistorialConexion deviceId={historial} alCerrar={() => setHistorial(null)} />}
             {asociar !== null && datos && <AsociarP2P idPresentado={asociar || null} datos={datos} host={datos.host || ""} alCerrar={() => { setAsociar(null); alCambiar(); }} alCambiar={alCambiar} />}
         </div>
     );

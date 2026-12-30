@@ -1001,6 +1001,24 @@ model ReportSchedule {
 }
 
 // ── Salud de dispositivos: muestreo histórico + alertas (health tick 24/7) ──
+/// Un corte de un equipo que llama al centro (P2P de Dahua, ISUP de Hikvision): cuándo dejó de contestar, cuándo
+/// volvió y por qué. `fin` vacío: sigue afuera. Lo escriben dahua-registro.js y hik-registro.js (lib-cortes.js).
+model CorteConexion {
+  id        String    @id @default(cuid())
+  deviceId  String
+  via       String
+  inicio    DateTime
+  fin       DateTime?
+  segundos  Int?
+  causa     String
+  ipAntes   String?
+  ipDespues String?
+  creadoEn  DateTime  @default(now())
+
+  @@index([deviceId, inicio])
+  @@index([fin])
+}
+
 model DeviceHealthSample {
   id        String   @id @default(cuid())
   deviceId  String
