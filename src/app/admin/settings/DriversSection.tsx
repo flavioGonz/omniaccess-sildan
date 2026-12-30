@@ -22,7 +22,7 @@ import { sileo as toast } from "sileo";
 import { ProtocoloAnimado, DIALOGOS_DAHUA } from "./ProtocoloAnimado";
 import { RegistroDahua } from "./RegistroDahua";
 import { getDriverLogos, saveDriverLogo, deleteDriverLogo } from "@/app/actions/devices";
-import { SOPORTE, QUE_ES, NECESITA, evaluar, type Soporte, type Capacidad, type Alcance } from "@/lib/drivers/catalogo";
+import { SOPORTE, QUE_ES, NECESITA, evaluar, type Soporte, type Capacidad, type Alcance, cambiosDe, versionDe } from "@/lib/drivers/catalogo";
 import { cn } from "@/lib/utils";
 
 // Logos por defecto; el usuario puede subir el suyo por driver (se guarda en Settings).
@@ -264,7 +264,7 @@ function DocumentoDriver({ soporte }: { soporte: Soporte }) {
                 </div>
                 <div className="min-w-0 flex-1">
                     <p className="text-[13px] font-semibold text-foreground truncate">{doc.titulo}</p>
-                    <p className="text-[11.5px] text-muted-foreground">PDF · {doc.paginas} páginas · al {doc.fecha}</p>
+                    <p className="text-[11.5px] text-muted-foreground tabular-nums">{versionDe(soporte.marca) ? `Versión ${versionDe(soporte.marca)} · ` : ""}PDF · {doc.paginas} páginas · al {doc.fecha}</p>
                 </div>
                 <button type="button" onClick={() => setLeyendo(true)}
                     className="h-8 px-3 rounded-[6px] bg-[color:var(--accion)] text-[color:var(--accion-texto)] text-[12.5px] font-semibold inline-flex items-center gap-1.5 hover:bg-[color:var(--accion-sobre)] transition-colors">
@@ -283,7 +283,31 @@ function DocumentoDriver({ soporte }: { soporte: Soporte }) {
                     {leyendo && <iframe src={`${doc.archivo}#view=FitH`} title={doc.titulo} className="flex-1 w-full bg-muted" />}
                 </DialogContent>
             </Dialog>
+            <CambiosDriver marca={soporte.marca} />
         </>
+    );
+}
+
+/** El registro de cambios del driver: la última versión a la vista y las anteriores al desplegar. */
+function CambiosDriver({ marca }: { marca: string }) {
+    const [todo, setTodo] = useState(false);
+    const lista = cambiosDe(marca);
+    if (!lista.length) return null;
+    return (
+        <div className="mt-3">
+            <div className="mb-1.5 flex items-center justify-between">
+                <p className="text-[12px] font-semibold text-foreground">Registro de cambios</p>
+                {lista.length > 1 && <button type="button" onClick={() => setTodo((v) => !v)} className="text-[11.5px] font-medium text-[color:var(--accion)] hover:underline">{todo ? "Sólo la última" : `Ver las ${lista.length} versiones`}</button>}
+            </div>
+            <ol className="rounded-[8px] border border-border divide-y divide-border">
+                {(todo ? lista : lista.slice(0, 1)).map((c) => (
+                    <li key={c.version} className="px-3 py-2.5 animate-in fade-in slide-in-from-top-1 duration-200">
+                        <p className="text-[12px] tabular-nums"><span className="font-semibold text-foreground">Versión {c.version}</span><span className="text-muted-foreground"> · {c.fecha}</span></p>
+                        <ul className="mt-1 space-y-1 text-[12px] leading-snug text-muted-foreground">{c.que.map((q) => <li key={q} className="flex gap-2"><span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-muted-foreground/60" />{q}</li>)}</ul>
+                    </li>
+                ))}
+            </ol>
+        </div>
     );
 }
 

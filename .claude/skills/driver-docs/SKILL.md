@@ -22,8 +22,8 @@ tamaño de página).
 
 | Marca | Base | Anexos |
 |---|---|---|
-| dahua | `dahua-base.pdf` (escrito a mano) | `dahua-altavoces.html`, `dahua-camaras-p2p.html` |
-| hikvision | `hikvision-base.pdf` (lo genera `gen.js`; se copia acá) | `hikvision-isup.html` |
+| dahua | `dahua-base.pdf` (escrito a mano) | `dahua-altavoces.html`, `dahua-camaras-p2p.html`, `dahua-conexion.html`, registro de cambios (generado) |
+| hikvision | `hikvision-base.pdf` (lo genera `gen.js`; se copia acá) | `hikvision-isup.html`, `hikvision-conexion.html`, registro de cambios (generado) |
 
 Las demás marcas salen enteras de `scripts/docs-drivers/gen.js`. Todos los anexos usan `estilo.css`.
 
@@ -34,7 +34,11 @@ Las demás marcas salen enteras de `scripts/docs-drivers/gen.js`. Todos los anex
    que los que hay y **agregarlo a la línea `unir` de `anexos.sh`**.
 3. Correr `sh scripts/docs-drivers/anexos.sh` (necesita `google-chrome` y `pypdf`). Imprime las
    páginas de cada PDF.
-4. En `src/lib/drivers/catalogo.ts`, en la marca: actualizar `documento.paginas` con ese número,
+4. **Registro de cambios, siempre**: una entrada nueva al principio de `src/lib/drivers/cambios.json` en la marca, con
+   versión (se sube el segundo número), fecha y qué cambió o qué se aprendió de la marca. De ahí salen la última
+   página del PDF (`cambios.js`, la corre `anexos.sh`) y el «Registro de cambios» del cajón del driver. No se
+   escribe a mano en ningún otro lado.
+4b. En `src/lib/drivers/catalogo.ts`, en la marca: actualizar `documento.paginas` con ese número,
    `documento.fecha` con la de hoy y, si cambió, `documento.titulo`. Si cambió lo que se puede hacer
    por cada vía, también la tabla `porVia` (la muestra el panel).
 5. **Abrir el PDF y mirarlo**: que el anexo nuevo no se corte entre páginas y que el número de

@@ -24,6 +24,8 @@ Se responde y se escribe **en español** (código, comentarios, commits, textos 
 - Los PDF de drivers (`public/drivers/docs/`) son públicos: sin nombres de clientes, direcciones ni
   claves. **Se actualizan con cada cambio de un driver** (`scripts/docs-drivers/anexos.sh` + páginas
   y fecha en `src/lib/drivers/catalogo.ts`).
+- **Cada cambio o aprendizaje de una marca lleva su entrada versionada** en `src/lib/drivers/cambios.json`:
+  de ahí salen el registro de cambios del PDF y el del cajón del driver (skill `driver-docs`).
 
 ## Qué hay
 

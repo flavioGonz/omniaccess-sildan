@@ -1,0 +1,38 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><title>OmniAccess · Driver Hikvision · Conexión estable</title>
+<link rel="stylesheet" href="estilo.css">
+<style>
+@page :first{margin:15mm 17mm 14mm 17mm}
+.cej2{font-size:8pt;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--accion);margin:0 0 3mm}
+</style></head><body>
+
+<section>
+<p class="cej2">Anexo · 29 de diciembre de 2026</p>
+<h2><span class="n">A5</span>Conexión estable: que el equipo no se pierda</h2>
+<p>Un equipo que llama al centro (ISUP de Hikvision) depende de dos conexiones a internet: la del sitio y la del centro. Las dos pueden cambiar de IP pública sin aviso. Este anexo dice qué pasa en cada caso, cómo se carga el equipo para que vuelva solo y dónde se ve cuánto estuvo afuera.</p>
+<div class="kpis"><div class="kpi"><b>12 h</b><span>cada cuánto cambia de IP un sitio con IP dinámica</span></div><div class="kpi"><b>20 s</b><span>lo que tarda el centro en notar que cambió su propia IP</span></div><div class="kpi"><b>4</b><span>veces cambió la IP del centro en doce días de medición</span></div><div class="kpi"><b>20 s</b><span>error máximo en el inicio de cada corte anotado</span></div></div>
+<div class="nota av"><b>El centro se carga por nombre, nunca por IP.</b> En el equipo, en Red → Acceso a plataforma, el tipo de dirección es <b>nombre de dominio</b> y la dirección es el nombre del centro. Un equipo con el centro cargado por IP deja de llamar para siempre el día que al centro le cambia la IP, y no se lo puede recuperar a distancia: hay que ir al sitio.</div>
+</section>
+
+<section><h2><span class="n">A6</span>Qué pasa en cada caso</h2>
+<table><thead><tr><th>Qué pasó</th><th>Qué hace OmniAccess</th><th>Cuánto queda afuera</th></tr></thead><tbody>
+<tr><td>Al sitio le cambia la IP</td><td style="font-weight:400">El equipo sale del registro y vuelve a entrar solo desde la IP nueva.</td><td style="font-weight:400">Lo que tarde el equipo en volver a registrarse.</td></tr>
+<tr><td>Al centro le cambia la IP</td><td style="font-weight:400">El centro lo nota en 20 segundos, con dos lecturas iguales, y vuelve a abrir la escucha con la IP nueva: es la que el equipo recibe para mandar sus alarmas y su video.</td><td style="font-weight:400">Menos de un minuto. Antes de la versión 1.3, hasta 5.</td></tr>
+<tr><td>Se actualiza OmniAccess</td><td style="font-weight:400">La escucha se reinicia y el equipo vuelve a entrar.</td><td style="font-weight:400">Unos 20 segundos.</td></tr>
+</tbody></table>
+</section>
+
+<section><h2><span class="n">A7</span>Dónde se ve</h2>
+<p>En <b>Dispositivos → P2P</b>, la columna <b>Conexión · 7 días</b> muestra la disponibilidad de cada equipo, cuántos cortes tuvo y el más largo. Tocándola se abre el historial de 30 días: cada corte con su duración, la IP de antes y la de después, y la causa.</p>
+<table><thead><tr><th>Causa</th><th>Qué quiere decir</th></tr></thead><tbody>
+<tr><td>Cambió la IP del sitio</td><td style="font-weight:400">El equipo volvió desde otra IP pública. Es el proveedor del sitio renovando la conexión; no es una falla.</td></tr>
+<tr><td>El equipo volvió a llamar</td><td style="font-weight:400">Volvió desde la misma IP: se reinició el equipo o su router.</td></tr>
+<tr><td>Dejó de contestar</td><td style="font-weight:400">El centro lo dio por caído por silencio. Si se repite, mirar el internet del sitio.</td></tr>
+<tr><td>Cambió la IP pública del centro</td><td style="font-weight:400">Cayeron todos a la vez por un cambio del lado del centro.</td></tr>
+<tr><td>Corte general</td><td style="font-weight:400">Tres o más sitios distintos cayeron casi juntos: el problema estuvo en el centro o en su internet, no en cada sitio.</td></tr>
+<tr><td>Reinicio del servicio del centro</td><td style="font-weight:400">Una actualización de OmniAccess. Dura segundos.</td></tr>
+<tr><td>No se sabe</td><td style="font-weight:400">El equipo ya estaba afuera cuando se empezó a anotar.</td></tr>
+</tbody></table>
+<div class="nota"><b>El historial empieza el día que se instala esta versión.</b> De antes no hay datos, y la pantalla lo dice con «medido desde». El inicio de cada corte es el último contacto del equipo: puede adelantarse hasta 20 segundos al corte real.</div>
+<div class="nota"><b>Si un equipo no llama hace días</b> y no figura ningún intento suyo: revisar en el sitio la luz, el internet y que el centro esté cargado por nombre. Desde el centro no se puede hacer nada hasta que el equipo vuelva a llamar.</div>
+<div class="cierre"><span>OmniAccess · Drivers &amp; protocolos · Hikvision · Anexo de conexión</span><span>Medido durante doce días con once equipos · 29 de diciembre de 2026</span></div>
+</section></body></html>

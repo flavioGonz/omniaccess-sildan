@@ -23,6 +23,8 @@
  */
 
 /** Las cosas que un equipo puede hacer por OmniAccess. */
+import CAMBIOS from "./cambios.json";
+
 export type Capacidad = "lpr" | "rostro" | "rfid" | "bitacora" | "relé" | "conteo" | "video" | "usuarios" | "sesiones" | "alarmas" | "analiticas" | "posicion" | "comandos" | "altavoz";
 
 export const QUE_ES: Record<Capacidad, string> = {
@@ -80,7 +82,7 @@ export type Alcance = "si" | "parcial" | "no" | "sin probar";
 export const SOPORTE: Soporte[] = [
     {
         marca: "HIKVISION", rotulo: "Hikvision", estado: "andando",
-        documento: { titulo: "Driver Hikvision y registro P2P por ISUP", archivo: "/drivers/docs/hikvision.pdf", fecha: "8/12/2026", paginas: 7 },
+        documento: { titulo: "Driver Hikvision y registro P2P por ISUP", archivo: "/drivers/docs/hikvision.pdf", fecha: "29/12/2026", paginas: 10 },
         hace: ["lpr", "rostro", "rfid", "bitacora", "relé", "video", "usuarios", "sesiones"],
         // «p2p» acá es ISUP 5.0 (hik-registro), medido el 7 y 8/12 contra un DS-7732NXI-K4.
         porVia: [
@@ -156,7 +158,7 @@ export const SOPORTE: Soporte[] = [
         // «altavoz» desde el 3/12: el DH-VCS-SH30 por su API web (lib/altavoz-terminal), medido en SST.
         hace: ["video", "analiticas", "altavoz"],
         hook: null,
-        documento: { titulo: "Driver Dahua, registro P2P, altavoces y cámaras por P2P", archivo: "/drivers/docs/dahua.pdf", fecha: "11/12/2026", paginas: 10 },
+        documento: { titulo: "Driver Dahua, registro P2P, altavoces y cámaras por P2P", archivo: "/drivers/docs/dahua.pdf", fecha: "29/12/2026", paginas: 13 },
         porVia: [
             { que: "Eventos de cruce de línea e intrusión", directa: "si", p2p: "si", nota: "Si llegan por las dos vías queda una sola detección." },
             { que: "Persona o vehículo, y qué regla disparó", directa: "si", p2p: "si" },
@@ -269,6 +271,16 @@ export const SOPORTE: Soporte[] = [
 ];
 
 export const soporteDe = (marca: string) => SOPORTE.find((s) => s.marca === marca);
+
+/**
+ * El registro de cambios de cada driver, versionado (29/12, Mauricio: «con cada cambio y aprendizaje de la marca,
+ * changelog del driver y su doc actualizada»). Vive en cambios.json porque lo leen dos: el cajón del driver y
+ * scripts/docs-drivers/cambios.js, que arma con él la última página del PDF. Lo más nuevo va primero.
+ * Con cada cambio de un driver: una entrada nueva ahí, `sh scripts/docs-drivers/anexos.sh` y las páginas acá.
+ */
+export type CambioDriver = { version: string; fecha: string; que: string[] };
+export const cambiosDe = (marca: string): CambioDriver[] => (CAMBIOS as Record<string, CambioDriver[]>)[marca] || [];
+export const versionDe = (marca: string): string | null => cambiosDe(marca)[0]?.version || null;
 
 /**
  * Qué necesita cada clase de equipo para servir de algo.
