@@ -58,11 +58,12 @@ function cerrar(prisma, { deviceId, fin, ipDespues }) {
  * vez llamó: si ya volvió, queda anotado el corte del reinicio; si no, queda abierto desde su último contacto.
  * `equipos`: [{ deviceId, conectadoDesde: ms | null, ip }]. También deja anotado desde cuándo se mide (CORTES_DESDE).
  */
-async function alArrancar(prisma, { via, equipos, ahora = Date.now() }) {
+async function alArrancar(prisma, { via, equipos, ahora = Date.now(), ultimos = null }) {
     const desde = await prisma.setting.findUnique({ where: { key: "CORTES_DESDE" } }).catch(() => null);
     if (!desde) await prisma.setting.create({ data: { key: "CORTES_DESDE", value: new Date(ahora).toISOString() } }).catch(() => { });
-    const fichas = await prisma.device.findMany({ where: { id: { in: equipos.map((e) => e.deviceId) } }, select: { id: true, lastOnlinePush: true } });
-    const ultimo = new Map(fichas.map((d) => [d.id, d.lastOnlinePush]));
+    // `ultimos`: el último contacto de cada equipo leído ANTES de empezar a escuchar. Leerlo acá no sirve (30/12): el
+    // equipo que ya volvió se lo pisó al entrar, y el corte del reinicio salía de 0 segundos y con el inicio después del fin.
+    const ultimo = ultimos || await ultimosContactos(prisma);
     for (const e of equipos) {
         await enFila(e.deviceId, async () => {
             const abierto = await prisma.corteConexion.findFirst({ where: { deviceId: e.deviceId, fin: null } });
@@ -71,6 +72,7 @@ async function alArrancar(prisma, { via, equipos, ahora = Date.now() }) {
             const reciente = ahora - u.getTime() < 5 * 60_000;
             if (e.conectadoDesde) {
                 if (!reciente) return;                 // volvió, pero venía de afuera de antes: no hay con qué medirlo
+                if (e.conectadoDesde <= u.getTime()) return;   // un corte no puede terminar antes de empezar
                 const ya = await prisma.corteConexion.findFirst({ where: { deviceId: e.deviceId, fin: { gte: u } } });
                 if (ya) return;
                 await prisma.corteConexion.create({ data: { deviceId: e.deviceId, via, inicio: u, fin: new Date(e.conectadoDesde), segundos: Math.max(0, Math.round((e.conectadoDesde - u.getTime()) / 1000)), causa: "reinicio-centro", ipDespues: e.ip || null } });
@@ -79,6 +81,12 @@ async function alArrancar(prisma, { via, equipos, ahora = Date.now() }) {
             }
         });
     }
+}
+
+/** El último contacto de cada equipo, como está en la base ahora. Los registros lo piden apenas arrancan. */
+async function ultimosContactos(prisma) {
+    const fichas = await prisma.device.findMany({ where: { lastOnlinePush: { not: null } }, select: { id: true, lastOnlinePush: true } });
+    return new Map(fichas.map((d) => [d.id, d.lastOnlinePush]));
 }
 
 /**
@@ -121,4 +129,4 @@ function resumen(cortes, desdeMs, hastaMs) {
     return { disponibilidad: Math.max(0, 1 - abajo / total), cortes: n, peorSeg: Math.round(peor / 1000), abajoSeg: Math.round(abajo / 1000), afueraDesde };
 }
 
-module.exports = { CAUSAS, afinar, abrir, cerrar, alArrancar, porCambioDeIpDelCentro, generales, resumen };
+module.exports = { CAUSAS, afinar, abrir, cerrar, alArrancar, ultimosContactos, porCambioDeIpDelCentro, generales, resumen };

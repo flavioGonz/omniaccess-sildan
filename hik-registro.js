@@ -462,6 +462,7 @@ setInterval(async () => {
         parar();
     } catch { /* se reintenta */ }
 }, 20_000).unref();
-setTimeout(() => anotarCorte(Cortes.alArrancar(prisma, { via: "isup", equipos: Object.entries(ajuste.equipos || {}).map(([deviceId, id]) => { const s = sesiones.get(id); return { deviceId, conectadoDesde: s && s.sesion != null ? s.desde : null, ip: null }; }) })), 30_000).unref();
+const ultimosAlArrancar = Cortes.ultimosContactos(prisma).catch(() => null);
+setTimeout(async () => anotarCorte(Cortes.alArrancar(prisma, { via: "isup", ultimos: await ultimosAlArrancar, equipos: Object.entries(ajuste.equipos || {}).map(([deviceId, id]) => { const s = sesiones.get(id); return { deviceId, conectadoDesde: s && s.sesion != null ? s.desde : null, ip: null }; }) })), 30_000).unref();
 process.on("uncaughtException", (e) => log("error sin atender:", e?.message || e));
 for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => { parar(); setTimeout(() => process.exit(0), 300); });

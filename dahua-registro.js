@@ -1097,6 +1097,7 @@ http.createServer((q, r) => {
 acomodar();
 setInterval(() => { acomodar().catch(() => { }); }, 20_000);
 // A los 30 s de arrancar ya volvieron los que iban a volver enseguida: se anota qué dejó el reinicio (lib-cortes.js).
-setTimeout(() => anotarCorte(Cortes.alArrancar(prisma, { via: "dahua", equipos: Object.keys(ajuste.equipos || {}).map((deviceId) => { const c = canales.get(deviceId); return { deviceId, conectadoDesde: c && c.desde ? c.desde : null, ip: c ? c.ip : null }; }) })), 30_000).unref();
+const ultimosAlArrancar = Cortes.ultimosContactos(prisma).catch(() => null);
+setTimeout(async () => anotarCorte(Cortes.alArrancar(prisma, { via: "dahua", ultimos: await ultimosAlArrancar, equipos: Object.keys(ajuste.equipos || {}).map((deviceId) => { const c = canales.get(deviceId); return { deviceId, conectadoDesde: c && c.desde ? c.desde : null, ip: c ? c.ip : null }; }) })), 30_000).unref();
 process.on("uncaughtException", (e) => dice(`excepción: ${e && e.message}`));
 process.on("unhandledRejection", (e) => dice(`promesa: ${e && e.message}`));
